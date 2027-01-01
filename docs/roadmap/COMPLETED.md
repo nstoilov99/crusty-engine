@@ -5607,7 +5607,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 | No background along the ground's edges, with the levels that the cull chooses | ✅ `no_background_shows_between_two_levels`, every fourth of its 1,000 cameras |
 | The commands equal the CPU's choice in every scenario, also with one mesh at three sizes | ✅ `verify`, 0 instances differ; `a_view_draws_the_coarsest_level_that_is_right_enough` |
 | `bench_100k` draws at most 3 million triangles over all views | ✅ 0.56 million, 4.1 before |
-| `crowd` passes `bench --check` | ❌ Measured in [M16.16](#m1616-the-whole-gate), with M16.14 in it: 1.726 ms instead of 1.446. OWNER_CROWD |
+| `crowd` passes `bench --check` | ❌ Measured in [M16.16](#m1616-the-whole-gate), with M16.14 in it: 1.726 ms instead of 1.446. The owner accepted it |
 
 **Deferred ledger**
 
@@ -5717,7 +5717,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 | A cut shows no trace in its first frame | ✅ test: the same, bit by bit, as a first frame |
 | With the setting off, images are unchanged | ✅ `verify`: every scenario from before runs with it off, and no picture changed by the resolve |
 | The ground stays sharp while the camera turns: at least 0.9 | ✅ 0.9922, held at 0.98 |
-| At most 0.3 ms at 1920 x 1080 on the RTX 5080 | ✅ 0.122 in `big_world`, 0.105 to 0.122 in all scenes ([M16.16](#m1616-the-whole-gate)) |
+| At most 0.3 ms at 1920 x 1080 on the RTX 5080 | ✅ 0.122 in `big_world`, 0.105 to 0.122 in all scenes at 100% ([M16.16](#m1616-the-whole-gate)) |
 
 **Deferred ledger**
 
@@ -5759,12 +5759,12 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **At 50% a still picture flickers more,** by up to 8% of the brightest light at its edges, against 5% at 100%.
 
 ### M16.16 The whole gate
-**Status:** ✅ **Complete** (2027-01-01), in [#217](https://github.com/nstoilov99/crusty-engine/pull/217). Closes CRU-214, CRU-263 and CRU-110, and with them M16.
+**Status:** ✅ **Complete** (2027-01-01), in [#217](https://github.com/nstoilov99/crusty-engine/pull/217). Closes CRU-214 and CRU-110, and with them M16.
 
 **Goal:** M16 is measured.
 
 **What the gate is about:** a world of 128 × 128 cells of 64 m around the origin, made from a seed by `cargo xtask big-world`, and a flight of 8 km along its diagonal at 60 m/s,
-2 to 80 m over the ground, which looks back once. Without a window it has 535 frames, 15 m apart, and every one of them counts. Calls and triangles are those of all five views, the
+2 to 80 m over the ground, which looks back once. Without a window it has 535 frames: 533 steps of 15 m and a last one of 5 m. Every one of them counts. Calls and triangles are those of all five views, the
 camera and four cascades. Triangles are read back from the commands that the cull wrote. Process memory is the highest that the system reports.
 
 **The whole gate, measured once more** at `52e34e97`
@@ -5775,7 +5775,7 @@ camera and four cascades. Triangles are read back from the commands that the cul
 | GPU memory at most 3 GB | ✅ 0.74 GB |
 | At most 64 indirect calls in each frame | ✅ 35 |
 | At most 3 million triangles in each frame | ✅ 2.29 million |
-| The same flight in real time on the RTX 5080: no frame lacks a cell | ✅ 141,973 frames. At most 4 sectors waited, in 256 of them, with the coarser ground in their place |
+| The same flight in real time on the RTX 5080: no frame lacks a cell | ✅ None in 141,973 frames. At most 4 sectors waited for cells or props, in 256 of them |
 | Streaming on the main thread at most 2 ms in the worst frame, 1 ms at p99 | ✅ 0.37 and 0.20 |
 | Culling at most 0.2 ms | ✅ 0.086 |
 | The resolve of anti-aliasing at most 0.3 ms | ✅ 0.122 |
@@ -5783,9 +5783,10 @@ camera and four cascades. Triangles are read back from the commands that the cul
 | The whole GPU frame at most 3 ms | ✅ 0.870, and 0.791 with a scene at 67% |
 | Fine geometry 16 km away is the shot at the origin | ✅ `verify`, `reference_16km` |
 | Terrain collision passes the parity suite of client and server | ✅ On a live server, native and in WASM, in M16.8 and with props in M16.12; its native half runs in every test run |
-| A touched texture cooks again only what depends on it; no pak is wholly in memory | ✅ `crates/cook/tests/content.rs`; the flight reads from its pak of 348 MB |
-| A packaged game shows its scene, with no model source and no RON in its pak | ✅ `verify --packaged`, 16 of 16 on Linux and on the RTX 5080 |
-| A fresh checkout without an import cache passes `verify` | ✅ CI on Linux and on Windows starts without one |
+| A touched texture cooks again only what depends on it; no pak is wholly in memory | ✅ `crates/cook/tests/content.rs`; `reading_an_entry_reads_only_its_bytes` |
+| A packaged game shows its scene, with its materials and playing animations | ✅ `verify --packaged`, `main` and `locomotion_demo` among its 16, on Linux and on the RTX 5080 |
+| Its pak holds no model source and no RON | ✅ `crates/cook/tests/content.rs` looks at every entry |
+| A fresh checkout without an import cache passes `verify` | ✅ CI on Linux and on Windows, which removes the cache of its tests first, since this PR |
 | Anti-aliasing: still pictures at least 0.95 like the reference, and nothing left of what has passed after one second | ✅ At least 0.9989, and 0 pixels |
 | Upsampling at 67%: at least 0.92 like the native picture | ✅ At least 0.9949 |
 
@@ -5807,16 +5808,21 @@ The old scenes there, p50 and p99 in ms, before M16 → now:
 | `bench_lights` | 0.611, 0.752 → 0.757, 0.912 | 0.100, 0.105 → 0.059, 0.063 | 1.199, 1.310 → 1.181, 1.294 | 0.247, 0.297 → 0.261, 0.305 |
 | `bench_empty` | 0.113, 0.115 → 0.219, 0.220 | 0.013, 0.013 → 0.013, 0.013 | 0.141, 0.168 → 0.141, 0.166 | 0.194, 0.223 → 0.186, 0.214 |
 
-**Most are slower on the GPU,** by more than `bench --check` allows. In every scene 0.11 ms are the resolve of anti-aliasing. Two things come on top:
+**Most are slower on the GPU,** by more than the 5% and 10% of `bench --check`. (It compares nothing itself here, for M16 changed the presets.) In every scene 0.11 ms are the resolve of anti-aliasing. Two things come on top:
 
 - **`crowd`:** its geometry takes 0.15 ms longer. That fits that each character is skinned twice, in this pose and the last, for its velocity. It was not measured apart.
-- **`bench_lights`:** its lighting takes 0.426 ms instead of 0.350, where 1.5 are allowed. With 1,024 lights the lighting waits about 0.1 ms once any pass is recorded in the place of the
-  resolve. It is not the jitter, not an image that the resolve reads, and not the clusters. What the card waits for is not known (CRU-263).
+- **`bench_lights`:** its lighting with the clusters takes 0.427 ms instead of 0.351, where 1.5 are allowed. With 1,024 lights the lighting waits about 0.1 ms once any pass is recorded in the place of the
+  resolve. It is not the jitter, not an image that the resolve reads, and not the clusters. What the card waits for is not known.
 
-`bench_100k` takes half the time, for its levels of detail. OWNER_ACCEPTS
+`bench_100k` takes half the time, for its levels of detail. The owner accepted these times on 2027-01-01,
+and `benchmarks/baseline-5080.json` holds them.
+
+**The demo** is the flight seen from six places. The command gives the last frame of 36 at 60 in a second, after the pictures of the frames before it have gone into it:
+`game --headless --flight <s> --frames 36 --dt 0.0166667 --preset floor --capture-frames 35 --capture <folder>`, in `big-world/128/game` of the target folder, with 10, 32.5, 55, 72.5, 95 and 117.5 for `<s>`.
 
 **Deferred ledger**
 
+- **Why the lighting of 1,024 lights waits 0.1 ms** is to be found, as the owner asked: CRU-263.
 - **CRU-244** (one type for a frustum) stays in the backlog. It changes nothing that one sees.
 - **A frame that is recorded and never submitted** leaves new images in a wrong layout: CRU-260, older than M16.
 - **Pictures of the headless flight have a faint smear behind stones:** its steps are 15 m, and the mean of the last frames cannot follow them. At 60 frames each second there is none.

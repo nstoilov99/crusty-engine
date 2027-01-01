@@ -2376,7 +2376,7 @@ M16's gate is measured in a world of 128 × 128 cells that nobody commits: `carg
 
 For whoever fills cells with more: navigation and game content (M19), light probes (M20).
 
-**The big world is the full load, not a sample.** Each of its 16,384 cells has terrain with a height every metre, 16 large props with collision and 64 small ones without, and
+**The big world is the full load, not a sample.** Each of its 16,384 cells has terrain with a height every 2 m, 16 large props with collision and 64 small ones without, and
 everything together stays within the limits. `cargo xtask fly --headless` says for each frame how much is left:
 
 | Of a frame, at the floor preset | The big world needs | Limit |
@@ -2389,11 +2389,12 @@ everything together stays within the limits. `cargo xtask fly --headless` says f
 **What costs what:**
 - **A call is a geometry block of 28 MiB in one view,** whether the view sees something of it or not. So it is the variety of meshes that counts, not how many instances there are.
 - **Triangles come from the props.** A mesh without good levels of detail costs more than a hundred others.
-- **Whatever is always loaded is paid 16,384 times:** the heights, the large props and the sectors' own meshes are. Data that is needed only near the camera belongs to a cell.
+- **Some things are always loaded, for the whole world:** the heights of 16,384 cells, their 262,144 large props, and a mesh for each of the 1,024 sectors. Data that is needed only near the camera does not belong there.
 - **The main thread has 2 ms for streaming in the worst frame.** Reading and building is the workers' (`lifecycle.rs`); the main thread hands over what is finished.
 
 **Something new for each cell** (a navmesh, probes) has to follow these rules:
-- It is **cooked by a rule of its own** in `crates/cook`, with the files it depends on, so that a change to one cell cooks one cell. The ground's heights are in the cook's input, not in the scene.
+- It is **made by a rule** of the cook (`crates/rules`), which names every file that it reads. Collision is one rule for a whole scene that writes only the cells that came out different. A height on an edge is in
+  up to four cells, and a navmesh or a probe reads its neighbours too: all of them are made again.
 - It is **read through `asset_source`**, which finds it in the folder or in the pak, and never the whole pak.
 - It is **asked for by the streamer's rings** and may come late. The picture shows something coarser until then, never a hole; the game waits for what it stands on.
 - `detail.rs` learns **how a frame lacks it**, so that `fly` names the cell and the frame.
