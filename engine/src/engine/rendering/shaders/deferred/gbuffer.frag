@@ -33,9 +33,16 @@ layout(set = 1, binding = 1) readonly buffer Materials {
 } materials;
 layout(set = 1, binding = 2) uniform texture2D textures[];
 
+// How large a pixel of the picture is in the scene's: a texture is as fine as the picture shows
+// it.
+vec2 finer() {
+    return frame.render_size / frame.output_size;
+}
+
 // One draw has instances of several materials, so the slot differs within it.
 vec4 sample_slot(uint slot) {
-    return texture(sampler2D(textures[nonuniformEXT(slot)], material_sampler), frag_uv);
+    return texture(sampler2D(textures[nonuniformEXT(slot)], material_sampler), frag_uv,
+                   log2(finer().y));
 }
 
 // What the ground, or anything else, is made of at one place.
@@ -114,7 +121,7 @@ vec4 weights(vec2 place, vec2 along_x, vec2 along_y) {
 Surface of_ground() {
     vec2 cell = vec2(frag_paint.y >> 16 & 0xff, frag_paint.y >> 24);
     vec2 place = (frag_uv + cell) * 64.0;
-    vec2 along_x = dFdx(place), along_y = dFdy(place);
+    vec2 along_x = dFdx(place) * finer().x, along_y = dFdy(place) * finer().y;
     vec4 weights = weights(place, along_x, along_y);
     // Where the sector begins in the world, so that a picture goes on in the next one.
     vec2 corner = frag_origin - cell * 64.0;

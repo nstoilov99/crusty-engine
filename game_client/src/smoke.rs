@@ -41,7 +41,13 @@ const RESIZE_AT: u64 = 60;
 
 /// How much smaller the window is asked to become, in pixels. Smaller, not
 /// larger: a window may not grow past the screen it is on.
-const SHRINK: [u32; 2] = [160, 90];
+/// By an odd number, as a player may.
+const SHRINK: [u32; 2] = [161, 91];
+
+/// At how many percent of the window's size the scene is drawn, one after the other and
+/// again. The window changes its size at the first of them.
+const RENDER_SCALES: [u32; 3] = [67, 50, 100];
+const FRAMES_OF_A_SCALE: u64 = 20;
 
 /// How far a run through a streamed world gets before it turns back, in metres:
 /// the sectors behind it show the coarse ground of far away then, and their cells
@@ -163,6 +169,11 @@ impl Smoke {
                 presented_before: None,
             });
         }
+    }
+
+    /// `PostProcessingSettings::render_scale_percent` of this frame.
+    pub fn render_scale_percent(&self) -> u32 {
+        RENDER_SCALES[(self.frame / FRAMES_OF_A_SCALE) as usize % RENDER_SCALES.len()]
     }
 
     /// How far from the camera a world is to be streamed this frame. It goes
@@ -355,7 +366,7 @@ mod tests {
     use super::*;
 
     const START: [u32; 2] = [1280, 720];
-    const SMALLER: [u32; 2] = [1120, 630];
+    const SMALLER: [u32; 2] = [1119, 629];
 
     /// A healthy render thread that has presented `presented` frames.
     fn rendered(presented: u64) -> Rendered {
@@ -443,6 +454,20 @@ mod tests {
     }
 
     #[test]
+    fn the_window_changes_its_size_while_the_scene_is_smaller() {
+        let at = |frame| {
+            let smoke = Smoke {
+                frame,
+                ..Smoke::default()
+            };
+            smoke.render_scale_percent()
+        };
+        let scales: Vec<u32> = (0..FRAMES).step_by(20).map(at).collect();
+        assert_eq!(scales, [67, 50, 100, 67, 50, 100]);
+        assert_eq!((at(RESIZE_AT - 1), at(RESIZE_AT)), (100, 67));
+    }
+
+    #[test]
     fn a_run_that_has_to_stream_fails_without_a_world() {
         let mut smoke =
             Smoke::from_args(&args(&["game", "--smoke", "--smoke-stream"])).expect("a run");
@@ -476,7 +501,7 @@ mod tests {
     #[test]
     fn a_run_whose_swapchain_follows_the_window_passes() {
         let done = run(true, Some(SMALLER), true).expect("passes");
-        assert!(done.contains("from 1280x720 to 1120x630"), "{done}");
+        assert!(done.contains("from 1280x720 to 1119x629"), "{done}");
         assert!(done.contains("frames were presented to it"), "{done}");
     }
 
@@ -527,7 +552,7 @@ mod tests {
         assert!(error.contains("no swapchain was made"), "{error}");
         let error = run(true, Some(START), true).expect_err("old size");
         assert!(
-            error.contains("the window is 1120x630 and the swapchain 1280x720"),
+            error.contains("the window is 1119x629 and the swapchain 1280x720"),
             "{error}"
         );
     }

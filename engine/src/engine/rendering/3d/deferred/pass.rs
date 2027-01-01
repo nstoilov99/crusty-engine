@@ -28,8 +28,11 @@ use vulkano::image::view::ImageView;
 /// Everything a pass may need to recreate its own size-dependent targets.
 pub struct PassResizeContext {
     pub allocator: Arc<GpuAllocator>,
+    /// Of what the scene is drawn to.
     pub width: u32,
     pub height: u32,
+    /// Of the resolved picture, and all that comes after it.
+    pub output: [u32; 2],
 }
 
 /// Snapshot of the shared resources and cross-pass outputs that descriptor
@@ -46,6 +49,8 @@ pub struct PassInputs {
     pub gbuffer_depth: Arc<ImageView>,
     /// HDR scene color (owned by `DeferredRenderer`, recreated first).
     pub hdr_target: Arc<ImageView>,
+    /// The same, resolved and at output size: what bloom and all after it read.
+    pub picture: Arc<ImageView>,
     // Cross-pass outputs.
     pub shadow_map: Arc<ImageView>,
     pub shadow_sampler: Arc<Sampler>,
