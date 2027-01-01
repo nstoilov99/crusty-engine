@@ -50,9 +50,12 @@ pub(crate) fn cook(picture: &RgbaImage, holds: Holds) -> Result<Texels, Box<dyn 
         let rgba: Vec<u8> = texels.flat_map(|texel| encode(*texel, holds)).collect();
         bytes.extend(compress(&rgba, level.size.map(|size| size as u32), form)?);
     }
+    let whole = level.texels.first().copied();
+    let [r, g, b, _] = whole.unwrap_or_else(|| decode(picture.get_pixel(0, 0).0, holds));
     Ok(Texels {
         form,
         size: [width, height],
+        mean: [r, g, b],
         bytes,
     })
 }
@@ -335,8 +338,26 @@ mod tests {
         });
         assert_eq!(
             made,
-            ["5f0327c43113a0dd", "7d01cc374a6098ef", "65701a7ecc4426df"]
+            ["16e6fc8993bca07f", "809dc0300e07b322", "4c6e692376297a88"]
         );
+    }
+
+    /// Before anything is rounded to a byte or packed into a block.
+    #[test]
+    fn the_mean_is_that_of_the_light() {
+        let halves = RgbaImage::from_fn(6, 5, |x, _| match x < 3 {
+            true => Rgba([0, 255, 188, 255]),
+            false => Rgba([255, 255, 0, 255]),
+        });
+        let mean = |holds| cook(&halves, holds).expect("cooked").mean;
+        let [r, g, b] = mean(Holds::Color);
+        assert!((r - 0.5).abs() < 1e-6 && (g - 1.0).abs() < 1e-6, "{r} {g}");
+        assert!((b - light(188.0) / 2.0).abs() < 1e-6, "{b}");
+        let [_, _, b] = mean(Holds::Data);
+        assert!((b - 188.0 / 255.0 / 2.0).abs() < 1e-6, "{b}");
+        let one = RgbaImage::from_pixel(1, 1, Rgba([255, 0, 188, 255]));
+        let one = cook(&one, Holds::Color).expect("cooked");
+        assert_eq!(one.mean, [1.0, 0.0, light(188.0)]);
     }
 
     #[test]

@@ -43,7 +43,7 @@ pub mod rendering_3d {
     };
     pub use local_lights::{LocalLight, MAX_LOCAL_LIGHTS};
     pub use material::{Material, MaterialStore, MaterialTable};
-    pub use material_instance::MaterialInstanceDef;
+    pub use material_instance::{read_material, MaterialInstanceDef};
     pub use mesh::{create_cube, create_plane};
     pub use mesh_manager::{GpuMesh, MeshManager, StagedGpuMesh};
     pub use props::{FrameProps, PropArena, PropStager, StagedProps};

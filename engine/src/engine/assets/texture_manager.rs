@@ -1,5 +1,7 @@
 use super::asset_source::{below_content_root, clean, content_key, AssetFiles};
-use super::texture::{cooked_name, Holds, Texels};
+#[cfg(feature = "asset-disk")]
+use super::texture::Texels;
+use super::texture::{self, Holds};
 use crate::engine::rendering::common::TextureUploads;
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
@@ -125,10 +127,9 @@ impl TextureManager {
         let files = AssetFiles::game();
         #[cfg(feature = "asset-disk")]
         if let Some(folder) = files.folder() {
-            use super::texture::{cooked, kept, picture_of};
+            use super::texture::{kept, picture_of};
             let Some(background) = &self.background else {
-                let texels = Texels::from_file(cooked(&folder, path, *holds)?.file)?;
-                return self.uploads.add(&texels);
+                return self.uploads.add(&texture::read(&files, path, *holds)?);
             };
             if let Some(texels) = kept(&folder, path, *holds) {
                 return self.uploads.add(&texels);
@@ -138,8 +139,7 @@ impl TextureManager {
             background.cook(from.clone(), folder);
             return Ok(view);
         }
-        let texels = Texels::from_file(files.read_bytes(&cooked_name(path, *holds))?)?;
-        self.uploads.add(&texels)
+        self.uploads.add(&texture::read(&files, path, *holds)?)
     }
 
     /// The picture is another one now. In the background it is cooked first, and until then
