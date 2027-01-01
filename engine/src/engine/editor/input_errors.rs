@@ -5,7 +5,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 
 use super::field_errors::FieldError;
-use super::input_labels::{modifier_label, pretty_name, source_label};
+use super::input_labels::{modifier_label, pretty_name, source_label, trigger_label};
 use super::input_page::{BindingAt, InputPage, Named, Place, Selected};
 use super::settings_crusty::ProjectPage;
 use crate::engine::input::enhanced_action::InputActionSet;
@@ -16,7 +16,7 @@ use crate::engine::input::trigger::InputTrigger;
 pub(super) struct InputError {
     pub place: Place,
     field: &'static str,
-    pub why: &'static str,
+    pub why: String,
     /// The key that has it, as its row calls it. An action can have many.
     key: Option<String>,
 }
@@ -55,10 +55,39 @@ pub(super) fn trigger_problem(
     }
 }
 
+/// Every trigger has to fire in the same frame. Tap and Released fire on
+/// release, all other kinds need active input. Timing alone is not exclusive:
+/// even a hold or pulse can fire on the first frame if its interval is short.
+pub(super) fn trigger_conflict(
+    before: &[InputTrigger],
+    candidate: &InputTrigger,
+    after: &[InputTrigger],
+) -> Option<String> {
+    use InputTrigger::{Released, Tap};
+    let on_release = |trigger: &InputTrigger| matches!(trigger, Released | Tap { .. });
+    let conflict = |a: &InputTrigger, b: &InputTrigger| {
+        // evaluate_triggers stops at Idle. A tap after Released never sees the press.
+        if matches!((a, b), (Released, Tap { .. })) {
+            return Some("Tap must come before Released to see the press".to_owned());
+        }
+        (on_release(a) != on_release(b)).then(|| {
+            format!(
+                "{} and {} are never true at once",
+                trigger_label(a),
+                trigger_label(b)
+            )
+        })
+    };
+    before
+        .iter()
+        .find_map(|it| conflict(it, candidate))
+        .or_else(|| after.iter().find_map(|it| conflict(candidate, it)))
+}
+
 /// In the order of the page.
 pub(super) fn errors(set: &InputActionSet) -> Vec<InputError> {
     let mut all = Vec::new();
-    let mut add = |place: Place, field: &'static str, why: Option<&'static str>| {
+    let mut add = |place: Place, field: &'static str, why: Option<&str>| {
         let key = match &place {
             Place::Key(at, _) => set.contexts[at.context]
                 .entries
@@ -68,10 +97,10 @@ pub(super) fn errors(set: &InputActionSet) -> Vec<InputError> {
                 .map(|binding| source_label(&binding.source)),
             _ => None,
         };
-        let error = |why| InputError {
+        let error = |why: &str| InputError {
             place,
             field,
-            why,
+            why: why.to_owned(),
             key,
         };
         all.extend(why.map(error));
@@ -97,7 +126,10 @@ pub(super) fn errors(set: &InputActionSet) -> Vec<InputError> {
             }
         }
         for (at, trigger) in action.triggers.iter().enumerate() {
-            let why = trigger_problem(trigger, name, is_there);
+            let conflict = trigger_conflict(&action.triggers[..at], trigger, &[]);
+            let why = conflict
+                .as_deref()
+                .or_else(|| trigger_problem(trigger, name, is_there));
             add(Place::Trigger(name.clone(), at), TRIGGER, why);
         }
         for (at, modifier) in action.modifiers.iter().enumerate() {
@@ -142,7 +174,7 @@ impl InputError {
                 None => owner,
             },
             field: self.field,
-            why: self.why.into(),
+            why: self.why.clone(),
         }
     }
 }
@@ -220,6 +252,67 @@ mod tests {
     fn links(set: &InputActionSet) -> Vec<String> {
         let fields = errors(set).into_iter().map(|it| it.as_field());
         fields.map(|it| it.link(&["", "", "", "Input"])).collect()
+    }
+
+    #[test]
+    fn pressed_and_released_can_never_fire_together() {
+        use crate::engine::input::pipeline::evaluate_triggers;
+        use crate::engine::input::trigger::TriggerState;
+        use crate::engine::input::value::InputValue;
+        let mut jump = InputActionDefinition::new(InputValueType::Digital)
+            .with_trigger(InputTrigger::Pressed)
+            .with_trigger(InputTrigger::Released);
+        for was_active in [false, true] {
+            for active in [false, true] {
+                assert_ne!(
+                    evaluate_triggers(
+                        &mut jump.triggers,
+                        &InputValue::Digital(active),
+                        was_active,
+                        0.016,
+                        &|_| false
+                    ),
+                    TriggerState::Triggered
+                );
+            }
+        }
+        let mut set = InputActionSet::new();
+        set.add_action("jump", jump);
+        assert_eq!(links(&set), ["Fix Input ▸ Jump ▸ Trigger"]);
+        let error = errors(&set).remove(0);
+        assert_eq!(error.place, Place::Trigger("jump".into(), 1));
+        assert_eq!(error.why, "Pressed and Released are never true at once");
+    }
+
+    #[test]
+    fn release_triggers_exclude_active_input_in_either_slot() {
+        use InputTrigger::*;
+        let tap = Tap {
+            max_duration: 0.3,
+            elapsed: 0.0,
+            was_active: false,
+        };
+        let held = Held {
+            duration: 0.1,
+            elapsed: 0.0,
+            fired: false,
+        };
+        let pulse = Pulse {
+            interval: 0.1,
+            trigger_limit: 0,
+            elapsed: 0.0,
+            pulse_count: 0,
+        };
+        for active in [Pressed, Down, held, pulse, with("fly")] {
+            for release in [&Released, &tap] {
+                let one = std::slice::from_ref(release);
+                assert!(trigger_conflict(one, &active, &[]).is_some());
+                assert!(trigger_conflict(&[], &active, one).is_some());
+            }
+            assert!(trigger_conflict(&[Down], &active, &[Pressed]).is_none());
+        }
+        assert!(trigger_conflict(&[Released], &tap, &[]).is_some());
+        assert!(trigger_conflict(&[tap], &Released, &[]).is_none());
     }
 
     #[test]

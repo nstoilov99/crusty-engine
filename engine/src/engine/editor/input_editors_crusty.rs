@@ -924,7 +924,7 @@ fn list_row(
                     false => keys_by_device(&sources),
                 };
                 // A key that does two things is allowed: here alone it is said.
-                let warning = wrong.map(ToString::to_string).or(clash);
+                let warning = wrong.or(clash);
                 let warning = warning.map_or(String::new(), |why| format!("\n{why}"));
                 show_tooltip_for(ui, rect, &format!("{}\n{keys}{warning}", pretty_name(name)));
             }
@@ -1169,10 +1169,12 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     ) {
         ui.named("Triggers", |ui| {
             ui.add_space(PAD);
-            explain(
-                ui,
-                "Triggers decide when the action starts, such as after a long press.",
-            );
+            let hint = if action.triggers.len() >= 2 {
+                "All of them must match at once"
+            } else {
+                "Triggers decide when the action starts, such as after a long press."
+            };
+            explain(ui, hint);
             trigger_list(ui, &mut action.triggers, name, &others, icons, to_trigger);
         });
     }

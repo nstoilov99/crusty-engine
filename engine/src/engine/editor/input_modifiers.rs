@@ -8,7 +8,7 @@ use crusty_gui::widgets::{
 };
 
 use super::input_editors_crusty::{trash_button, Icons, FIELD_W, GAP, LABEL_W, PAD};
-use super::input_errors::{modifier_problem, trigger_problem, TRIGGER};
+use super::input_errors::{modifier_problem, trigger_conflict, trigger_problem, TRIGGER};
 use super::input_labels::{
     curve_label, modifier_help, modifier_label, pretty_name, swizzle_label, trigger_help,
     trigger_label, SWIZZLE_ORDERS,
@@ -22,7 +22,7 @@ use crate::engine::input::value::InputValueType;
 
 /// A button that adds one of `options`, which it shows when it is clicked. Each is a name
 /// and what it is for.
-fn add_menu(ui: &mut Ui, label: &str, options: &[(&'static str, &'static str)]) -> Option<usize> {
+fn add_menu(ui: &mut Ui, label: &str, options: &[(&str, &str, Option<String>)]) -> Option<usize> {
     let id = ui.alloc_id(("add menu", label));
     let button = Button::add(ui, label);
     ui.name_next("add");
@@ -33,7 +33,11 @@ fn add_menu(ui: &mut Ui, label: &str, options: &[(&'static str, &'static str)]) 
     let mut chosen = None;
     Popup::new(id, button.rect, 220.0).show(ui, |ui| {
         ui.named("add", |ui| {
-            for (at, (name, help)) in options.iter().enumerate() {
+            for (at, (name, help, blocked)) in options.iter().enumerate() {
+                if let Some(why) = blocked {
+                    ui.menu_item_blocked(name, None, Some(why));
+                    continue;
+                }
                 let mut is_chosen = false;
                 let row = SelectableValue::new(&mut is_chosen, true, *name).show(ui);
                 if row.hovered {
@@ -61,21 +65,25 @@ fn list_of<T>(
     ui: &mut Ui,
     items: &mut Vec<T>,
     [goes_to, skip]: [Option<usize>; 2],
-    draw: impl Fn(&mut Ui, &mut T, bool),
+    draw: impl Fn(&mut Ui, &mut T, bool, &[T], &[T]) -> bool,
     icons: &Icons,
 ) {
     let mut removed = None;
-    for (at, item) in items.iter_mut().enumerate() {
+    for at in 0..items.len() {
         if skip == Some(at) {
             continue;
         }
         ui.named(&(at + 1).to_string(), |ui| {
             let height = ui.style().metrics.control_height;
             let start = ui.cursor();
-            draw(ui, item, goes_to == Some(at));
+            let (before, tail) = items.split_at_mut(at);
+            let Some((item, after)) = tail.split_first_mut() else {
+                return;
+            };
+            let remove = draw(ui, item, goes_to == Some(at), before, after);
             let at_end = start + Vec2::new(LABEL_W + FIELD_W + PAD, 0.0);
             let trash = Rect::from_min_size(at_end, Vec2::splat(height));
-            if trash_button(ui, None, trash, "remove", "Remove", icons) {
+            if trash_button(ui, None, trash, "remove", "Remove", icons) || remove {
                 removed = Some(at);
             }
         });
@@ -139,8 +147,9 @@ pub(super) fn modifier_list(
     let shape = of.zone_shape(value_type);
     let zone = of_stick.then(|| stick_dead_zone(ui, modifiers, goes_to, shape));
     let skip = zone.and_then(|(at, _)| at);
-    let draw = |ui: &mut Ui, it: &mut InputModifier, goes_here: bool| {
+    let draw = |ui: &mut Ui, it: &mut InputModifier, goes_here: bool, _: &[_], _: &[_]| {
         modifier_rows(ui, it, value_type, goes_here, shape);
+        false
     };
     let added = ui.alloc_id("added modifier");
     list_of(ui, modifiers, [goes_to, skip], draw, icons);
@@ -176,7 +185,7 @@ pub(super) fn modifier_list(
     all.retain(|it| !(of_stick && is_dead_zone(it)));
     let names: Vec<_> = all
         .iter()
-        .map(|it| (modifier_label(it), modifier_help(it)))
+        .map(|it| (modifier_label(it), modifier_help(it), None))
         .collect();
     if let Some(at) = add_menu(ui, "Add Modifier", &names) {
         modifiers.extend(all.into_iter().nth(at));
@@ -631,14 +640,18 @@ pub(super) fn trigger_list(
     icons: &Icons,
     goes_to: Option<usize>,
 ) {
-    let draw = |ui: &mut Ui, it: &mut InputTrigger, goes_here: bool| {
-        trigger_rows(ui, it, (own, actions), goes_here);
+    let draw = |ui: &mut Ui, it: &mut InputTrigger, goes_here: bool, before: &[_], after: &[_]| {
+        trigger_rows(ui, it, (own, actions), goes_here, before, after)
     };
     list_of(ui, triggers, [goes_to, None], draw, icons);
     let all = every_trigger();
-    let names = all
-        .each_ref()
-        .map(|it| (trigger_label(it), trigger_help(it)));
+    let names = all.each_ref().map(|it| {
+        (
+            trigger_label(it),
+            trigger_help(it),
+            trigger_conflict(triggers, it, &[]),
+        )
+    });
     if let Some(at) = add_menu(ui, "Add Trigger", &names) {
         triggers.extend(all.into_iter().nth(at));
     }
@@ -690,30 +703,43 @@ fn trigger_rows(
     it: &mut InputTrigger,
     (own, actions): (&str, &[String]),
     goes_here: bool,
-) {
+    before: &[InputTrigger],
+    after: &[InputTrigger],
+) -> bool {
     let label = trigger_label(it);
+    let conflict = trigger_conflict(before, it, &[]);
+    let fix = conflict.as_ref().map(|_| format!("Remove {label}"));
     let row = |label| {
         let row = FormRow::new(label).label_width(LABEL_W);
         row.no_reset().max_field(FIELD_W)
     };
     let mut other = None;
-    let first = row(TRIGGER).help(trigger_help(it)).show(ui, |ui| {
-        ui.name_next("kind");
-        let list = ComboBox::new("trigger").selected_text(label).width(FIELD_W);
-        list.show_ui(ui, |ui| {
-            for one in every_trigger() {
-                let mut is_it = trigger_label(&one) == label;
-                let name = trigger_label(&one);
-                let line = SelectableValue::new(&mut is_it, true, name).show(ui);
-                if line.hovered {
-                    show_tooltip_for(ui, line.rect, trigger_help(&one));
+    let first = row(TRIGGER)
+        .help(trigger_help(it))
+        .warning(conflict.as_deref())
+        .blocking(conflict.is_some())
+        .fix(fix.as_deref())
+        .show(ui, |ui| {
+            ui.name_next("kind");
+            let list = ComboBox::new("trigger").selected_text(label).width(FIELD_W);
+            list.show_ui(ui, |ui| {
+                for one in every_trigger() {
+                    let mut is_it = trigger_label(&one) == label;
+                    let name = trigger_label(&one);
+                    if let Some(why) = trigger_conflict(before, &one, after) {
+                        ui.menu_item_blocked(name, None, Some(&why));
+                        continue;
+                    }
+                    let line = SelectableValue::new(&mut is_it, true, name).show(ui);
+                    if line.hovered {
+                        show_tooltip_for(ui, line.rect, trigger_help(&one));
+                    }
+                    if line.clicked && name != label {
+                        other = Some(one);
+                    }
                 }
-                if line.clicked && name != label {
-                    other = Some(one);
-                }
-            }
+            });
         });
-    });
     ui.add_space(GAP);
     let is_there = |name: &str| actions.iter().any(|it| it == name);
     let problem = trigger_problem(it, own, is_there);
@@ -739,6 +765,7 @@ fn trigger_rows(
     if let Some(other) = other {
         *it = other;
     }
+    first.fix
 }
 
 fn trigger_fields(ui: &mut Ui, trigger: &mut InputTrigger, own: &str, actions: &[String]) {
