@@ -584,6 +584,8 @@ fn a_spark_over_a_pattern_leaves_no_trail() {
 #[test]
 fn a_thin_wire_stays_before_what_moves() {
     for (scale, mut scene) in scenes() {
+        // Both sides of the wire are darker than the wall, or one would make up for the other.
+        scene.stage.light.directional_light_dir = Vec3::new(1.0, 0.0, -1.0).normalize().into();
         let camera = front();
         let pixel = 20.0 * (camera.fov / 2.0).tan() / scene.size[1] as f32;
         let camera = camera.view();
@@ -613,7 +615,12 @@ fn a_thin_wire_stays_before_what_moves() {
                 scene.stage.supersample = None;
                 scene.stage.hdr()
             };
-            let sum = |light: &[Vec3]| light.iter().map(|light| light.element_sum()).sum::<f32>();
+            let is_near = |at: usize| (at % width).abs_diff(width / 2) <= 3;
+            // Only around the wire: the rounding of the whole wall is more than a wire.
+            let sum = |light: &[Vec3]| {
+                let near = light.iter().enumerate().filter(|(at, _)| is_near(*at));
+                near.map(|(_, light)| light.element_sum()).sum::<f32>()
+            };
             let all: Vec<_> = (0..64).map(|frame| draw(frame, true, false)).collect();
             let empty = draw(64, false, true);
             let wall = sum(&empty);
@@ -621,7 +628,7 @@ fn a_thin_wire_stays_before_what_moves() {
             // And none of it is where the wall has gone since.
             let aside = |light: &Vec<Vec3>| {
                 let off = light.iter().zip(&empty).enumerate();
-                let off = off.filter(|(at, _)| (at % width).abs_diff(width / 2) > 3);
+                let off = off.filter(|(at, _)| !is_near(*at));
                 off.map(|(_, (a, b))| (*a - *b).abs().max_element())
                     .fold(0.0, f32::max)
             };
@@ -631,10 +638,11 @@ fn a_thin_wire_stays_before_what_moves() {
             let light = all[32..].iter().map(|light| (light - wall) / whole);
             let (least, most) = light.fold((f32::MAX, f32::MIN), |(a, b), l| (a.min(l), b.max(l)));
             println!("wire {far} m before a step of {step}: {least} to {most} of {whole}");
-            // A dark thing counts for more than its share, since a bright one counts for less.
-
-            assert!(least > 1.0 && most < 2.7, "{least} to {most}");
-            assert!(most - least < [0.3, 0.6, 0.6][scale], "{least} to {most}");
+            // A smaller scene keeps too little of it before something that slides close behind it.
+            let fades = scale > 0 && far < 1.0;
+            let (at_least, steady) = if fades { (0.25, 0.3) } else { (0.8, 0.15) };
+            assert!(least > at_least && most < 1.15, "{least} to {most}");
+            assert!(most - least < steady, "{least} to {most}");
             assert!(copies < 0.002, "{copies}");
         }
     }
