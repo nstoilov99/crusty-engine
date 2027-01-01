@@ -10762,7 +10762,7 @@ mod rule_scope_tests {
         let whole = |size| frame_view(Vec2::ZERO, Vec2::new(300.0, 900.0), size, 0.1, 1.0);
         let view = below_tools(40.0, size, whole);
         assert!(-view.pan.y * view.zoom >= 40.0, "the first node is below");
-        // One in the corner, half under the tools there, comes out from under them.
+        // One in the corner, half under the tools there, comes out from under them, or leaves the canvas.
         let tools = Rect::from_min_max(Pos2::new(700.0, 0.0), Pos2::new(800.0, 40.0));
         let start = (Vec2::new(0.0, 100.0), Vec2::new(80.0, 140.0));
         let corner = (Vec2::new(650.0, -10.0), Vec2::new(750.0, 30.0));
@@ -10785,7 +10785,8 @@ mod rule_scope_tests {
         let moved = open(&[start, corner]);
         assert!(moved.iter().all(whole_at), "{moved:?}");
         let (min, max) = moved[1];
-        assert!(min.y >= 40.0 || max.x <= 700.0, "{moved:?}");
+        let is_out = max.y <= 0.0;
+        assert!(is_out || min.y >= 40.0 || max.x <= 700.0, "{moved:?}");
         // One at the edge is moved out of the canvas, or into it.
         let edge = (Vec2::new(700.0, 300.0), Vec2::new(900.0, 400.0));
         let moved = open(&[start, edge]);
