@@ -6377,7 +6377,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 | Exactly the cells with a changed height are cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names` |
 | Sculpt, fly away, switch tabs, play, stop, save; the player stands on it | ✅ In parts: `a_hill_is_made_undone_and_saved_with_the_mouse`, `unsaved_ground_comes_back_and_is_saved_with_its_scene`, `a_world_that_is_taken_down_keeps_its_new_heights`, `a_character_runs_over_the_hills_of_a_streamed_world` |
 | Stopped at each step of a save: all old or all new | ✅ `a_save_that_is_cut_short_is_ended_or_was_none`, `both_files_of_an_edge_are_saved` |
-| A brush of 50 m on the 8 km world under 8 ms at p99 | **Not run:** needs the owner's PC: CRU-258 |
+| A brush of 50 m on the 8 km world under 8 ms at p99 | ✅ On the owner's RTX 5080, 2027-01-01, three runs of a stroke of 310 frames: p99 6.04, 6.01 and 5.78 ms, no frame over 6.8 ms. An undo and a redo: at most 7.4 ms |
 | Goldens: the mode with circle and panel, before and after a stroke | ✅ `tests/visual/golden/ground_sculpt` |
 
 **Deferred ledger**
@@ -6411,7 +6411,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 | No collision is cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names`: with the files of a painted sector saved, the cook has nothing to write |
 | Goldens: a painted ground near and far, without a line at sectors or where the far mesh starts | ✅ scenarios `painted_world`, `painted_world_near`; the paint mode in `ground_paint` |
 | No indirect call more, and at most 100 MiB of GPU memory, in every frame of the headless flight | ✅ `fly --headless --painted`: 535 frames, no call more, at most 80 MB |
-| On the RTX 5080 within the limits of `fly` | **Not run:** needs the owner's PC: CRU-258 |
+| On the RTX 5080 within the limits of `fly` | ✅ `cargo xtask fly --painted`, 2027-01-01: within them in 136,821 frames. Streaming on the main thread 0.21 ms at p99, 0.38 ms in the worst frame |
 
 **Deferred ledger**
 
@@ -6473,7 +6473,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 |---|---|
 | A replay finds an entity, an asset and a command, and opens each | ✅ scenario `command_palette` |
 | Goldens: results, chips on, the snapping menu, an F1 page | ✅ scenarios `command_palette`, `asset_filter`, `snapping`, `component_help` |
-| 20,000 names searched in under 5 ms for each letter (owner's PC) | ⏳ 0.8 ms on the build machine; the owner's PC: CRU-258 |
+| 20,000 names searched in under 5 ms for each letter (owner's PC) | ✅ 2027-01-01: 1.2 ms for the slowest letter in three runs; 0.8 ms on the build machine |
 | Killed with unsaved work of each kind, the editor offers it, and the files are untouched | ✅ `game_client/tests/autosave.rs` |
 
 **Deferred ledger**
@@ -6522,7 +6522,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 
 **Deferred ledger**
 
-- **On the owner's RTX 5080:** the brush at 50 m (M18.9), painted ground in `fly` (M18.10) and a letter in the palette (M18.12): CRU-258.
+- **The speeds on the owner's RTX 5080** were measured on 2027-01-01 (CRU-258, in the tables of M18.9, M18.10 and M18.12), at the merge of [#200](https://github.com/nstoilov99/crusty-engine/pull/200). The PC's screen was probably locked during the flight. In a stroke, the longest single wait was 4.7 ms in the streaming step, with 0.3 ms of computing.
 - **What the demo showed in the editor,** such as the hierarchy's dot on the wrong row: CRU-257.
 - **Ctrl+C leaves the server of a check running:** CRU-259.
 - **A value of the wrong kind in the scene's `editor` part** (a folder without a name, for example) is left out with a message, and not kept.
