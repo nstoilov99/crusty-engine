@@ -307,10 +307,8 @@ fn color_of(files: &AssetFiles, path: &str) -> Result<Vec3, Box<dyn Error>> {
     let textures = material.textures(&beside);
     let mean = |slot: Option<(String, Holds)>| {
         let read = slot.map(|(file, holds)| texture::read(files, &clean(&file), holds));
-        let mean = read
-            .transpose()
-            .map(|read| read.map(|it| Vec3::from(it.mean)));
-        mean
+        let mean = read.transpose()?.map(|it| Vec3::from(it.mean));
+        Ok::<_, Box<dyn Error>>(mean)
     };
     let all = mean(textures.albedo)?.unwrap_or(Vec3::ONE);
     // The texture that stands in for none says that nothing of it is metal.

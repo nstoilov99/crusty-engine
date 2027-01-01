@@ -170,7 +170,7 @@ fn mesh(kind: usize) -> Model {
     }
     // A wall through the middle with a way through, above and below the floor between them.
     let way = vec![(1.0, 2.0, vec![[0.0, 2.2], [STOREY, STOREY + 2.2]])];
-    boxes.add_wall(kind % 2 == 0, inner, [0.0, WALL], high, &way);
+    boxes.add_wall(kind.is_multiple_of(2), inner, [0.0, WALL], high, &way);
     let (low, top) = (STOREY - WALL, STOREY);
     // That floor, but where the stairs go. It lies within the wall through the middle too.
     boxes.add([-inner, -inner, low], [inner, 2.0, top]);

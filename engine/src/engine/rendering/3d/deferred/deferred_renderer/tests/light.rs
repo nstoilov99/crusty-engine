@@ -59,7 +59,7 @@ impl Scene {
             files,
             tree: Tree::new(still.triangles),
             sky,
-            sun: Vec3::from(sun.color) * sun.intensity,
+            sun: sun.color * sun.intensity,
             air: Arc::new(Atmosphere::new(&sky)),
         }
     }
