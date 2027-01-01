@@ -77,7 +77,7 @@ impl App {
             &scene.components,
             self.core.game_world.hecs(),
             &scene.current_scene_relative,
-            "this scene",
+            true,
         );
         for other in &scene.registry.dormant {
             users.scene(
@@ -85,7 +85,7 @@ impl App {
                 &scene.components,
                 other.world.hecs(),
                 &other.relative_path,
-                &other.display_name,
+                false,
             );
         }
         // Include edits that have not reached disk yet, even a table cell

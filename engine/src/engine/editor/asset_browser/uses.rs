@@ -82,7 +82,7 @@ impl AssetUses {
         components: &ComponentRegistry,
         world: &World,
         file: &str,
-        name: &str,
+        current: bool,
     ) {
         if is_at(file, path) {
             return;
@@ -109,7 +109,7 @@ impl AssetUses {
                     object = format!("{} / {object}", n.0);
                 }
             }
-            if name == "this scene" {
+            if current {
                 self.current = Some(file.to_owned());
             }
             let icon = HierarchyPanel::entity_icon_stem(SceneView::new(world), id);
@@ -182,7 +182,12 @@ impl AssetUses {
         match (saved, here, untitled) {
             (0, true, _) | (1, true, false) => "This scene uses it".into(),
             (0, false, true) => "An unsaved scene uses it".into(),
-            (_, true, true) => format!("Used by {files} and this unsaved scene"),
+            (_, true, true) if self.current.as_deref() == Some("") => {
+                format!("Used by {files} and this unsaved scene")
+            }
+            (_, true, true) => {
+                format!("Used by {files}, including this scene, and an unsaved scene")
+            }
             (_, false, true) => format!("Used by {files} and an unsaved scene"),
             (_, true, false) => format!("Used by {files}, including this scene"),
             _ => format!("Used by {files}"),
@@ -239,7 +244,7 @@ mod tests {
             &ComponentRegistry::engine(),
             &world,
             "hero.scene",
-            "this scene",
+            true,
         );
         for _ in 0..2 {
             uses.document(path, "move.blend", r#"(clip:"models/hero.fbx#Walk")"#);
@@ -252,6 +257,12 @@ mod tests {
         assert!(rows[1].1.is_some());
         assert_eq!(rows[2], ("move.blend", None));
         assert_eq!(uses.heading(), "Used by 2 files, including this scene");
+        assert_eq!(uses.clone().files(), ["hero.scene", "move.blend"]);
+        uses.scene(path, &ComponentRegistry::engine(), &world, "", false);
+        assert_eq!(
+            uses.heading(),
+            "Used by 2 files, including this scene, and an unsaved scene"
+        );
         assert_eq!(uses.files(), ["hero.scene", "move.blend"]);
     }
 
