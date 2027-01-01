@@ -31,6 +31,7 @@ layout(push_constant) uniform LightData {
 #include "frame_uniforms.glsl"
 #include "local_lights.glsl"
 #include "sky.glsl"
+#include "indirect_light.glsl"
 
 #define SHADOW_SET 1
 #include "sun_shadow.glsl"
@@ -180,10 +181,8 @@ void main() {
         : 1.0;
 
     float ssao = texture(ssao_map, frag_uv).r;
-    // Not `mix`: with one colour for both the sum is exactly that.
-    vec3 ambient_light = lights.ambient_below
-        + (lights.ambient_above - lights.ambient_below) * (N.z * 0.5 + 0.5);
-    vec3 ambient = ambient_light * albedo * ao * ssao;
+    vec3 ambient =
+        indirect_light(N, lights.ambient_above, lights.ambient_below) * albedo * ao * ssao;
 
     // Emissive is added after shadow — it's a light source, not a shadow receiver.
     vec3 emissive = texture(g_emissive, frag_uv).rgb;

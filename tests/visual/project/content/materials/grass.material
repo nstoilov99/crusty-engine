@@ -1,0 +1,11 @@
+(
+    name: "Grass",
+    base_color_factor: (0.12, 0.22, 0.06, 1.0),
+    metallic_factor: 0.0,
+    roughness_factor: 0.9,
+    emissive_factor: (0.0, 0.0, 0.0),
+    albedo_texture: "",
+    normal_texture: "",
+    metallic_roughness_texture: "",
+    ao_texture: "",
+)

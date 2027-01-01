@@ -1,6 +1,6 @@
 #version 460
 
-// For the tests: what `sun_shadow` says of a list of points.
+// For the tests: what the lighting pass's own functions say of a list of points.
 
 layout(local_size_x = 64) in;
 
@@ -13,7 +13,8 @@ layout(set = 0, binding = 0) readonly buffer Points {
 };
 struct Shade {
     vec4 cascades;  // `cascade_weights`
-    vec4 sun;       // in x: how much of it the point gets
+    vec3 indirect;  // `indirect_light`
+    float sun;      // `sun_shadow`
 };
 layout(set = 0, binding = 1) writeonly buffer Shades {
     Shade shades[];
@@ -24,11 +25,14 @@ layout(set = 0, binding = 1) writeonly buffer Shades {
 #define FRAME_BINDING 0
 #include "frame_uniforms.glsl"
 #include "sun_shadow.glsl"
+#include "indirect_light.glsl"
 
-layout(push_constant) uniform Sun {
+layout(push_constant) uniform Light {
     vec3 to_sun;
     float shadow_normal_offset;
-} sun;
+    vec4 ambient_above;
+    vec4 ambient_below;
+} light;
 
 void main() {
     if (gl_GlobalInvocationID.x >= points.length()) {
@@ -36,6 +40,8 @@ void main() {
     }
     Point point = points[gl_GlobalInvocationID.x];
     vec3 relative_pos = point.position.xyz - frame.camera_position;
-    float lit = sun_shadow(relative_pos, point.normal.xyz, sun.to_sun, sun.shadow_normal_offset);
-    shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), vec4(lit));
+    vec3 normal = point.normal.xyz;
+    vec3 indirect = indirect_light(normal, light.ambient_above.rgb, light.ambient_below.rgb);
+    float sun = sun_shadow(relative_pos, normal, light.to_sun, light.shadow_normal_offset);
+    shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), indirect, sun);
 }

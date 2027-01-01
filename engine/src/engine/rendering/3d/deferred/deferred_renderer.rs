@@ -2864,14 +2864,15 @@ impl Default for PostProcessingSettings {
 
 #[cfg(test)]
 mod tests {
-    /// The sun's shadow at points of the world. A child, so that it reaches the
-    /// renderer's passes and `Stage` as this module does.
+    // Children, so that they reach the renderer's passes and `Stage` as this module does.
     mod far_away;
     mod ground;
+    mod light;
     mod local_lights;
     mod overlays;
     mod paint;
     mod particles;
+    mod points;
     mod resolve;
     mod shadow;
     mod sky;

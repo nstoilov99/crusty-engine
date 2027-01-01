@@ -1,0 +1,11 @@
+(
+    name: "Blue",
+    base_color_factor: (0.1, 0.25, 0.6, 1.0),
+    metallic_factor: 0.0,
+    roughness_factor: 0.9,
+    emissive_factor: (0.0, 0.0, 0.0),
+    albedo_texture: "",
+    normal_texture: "",
+    metallic_roughness_texture: "",
+    ao_texture: "",
+)
