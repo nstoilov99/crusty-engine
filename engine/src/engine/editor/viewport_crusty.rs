@@ -425,9 +425,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
     let changes = ctx.changes.filter(|_| ctx.play.mode == PlayMode::Edit);
     if let Some(changes) = changes {
-        let width = changes_width(ui, changes);
-        // At one place in every width: it has buttons.
-        overlay.changes = overlay.chip_below(image_rect, width);
+        overlay.changes = changes_rect(ui, &overlay, image_rect, changes);
     }
     let in_panel = ui.contains_pointer(image_rect);
     let pointer = ui.ctx().input.pointer_pos;
@@ -963,6 +961,8 @@ const CHIP_GAP: f32 = 6.0;
 const CHIP_PAD: f32 = 8.0;
 /// Between the state and each of the keys.
 const CHIP_PART: f32 = 14.0;
+/// Of the question about the changed values, which has two lines.
+const QUESTION_H: f32 = 44.0;
 
 impl Chip<'_> {
     fn width(&self, ui: &mut Ui) -> f32 {
@@ -1067,76 +1067,130 @@ fn play_chip(play: PlayView) -> Chip<'static> {
     }
 }
 
-/// What the chip says about the values that were changed while the game ran, and its buttons.
-fn changes_parts(after: &AfterPlay) -> (String, Vec<(Button, ChangesAnswer)>) {
-    let values = match after.changes.len() {
-        1 => "1 value".to_string(),
-        count => format!("{count} values"),
-    };
-    let answered = match after.kept() {
-        Some(1) => Some((
-            "1 value kept".to_string(),
-            "Takes it out of the scene again",
-        )),
-        Some(count) => {
-            let text = format!("{count} values kept");
-            Some((text, "Takes them out of the scene again"))
+/// What is said about the values that were changed while the game ran.
+struct ChangesSay {
+    text: String,
+    /// Under it.
+    more: &'static str,
+    /// The text where there is no room for that.
+    short: String,
+    buttons: Vec<(Button, ChangesAnswer)>,
+}
+
+impl ChangesSay {
+    fn new(after: &AfterPlay) -> Self {
+        let values = |count: usize| match count {
+            1 => "1 value".to_string(),
+            count => format!("{count} values"),
+        };
+        let count = after.changes.len();
+        let answered = match after.kept() {
+            Some(count) => Some((
+                format!("{} kept", values(count)),
+                "Takes out of the scene again what you kept",
+            )),
+            None if after.is_discarded() => Some((
+                format!("{} discarded", values(count)),
+                "Brings back what you discarded",
+            )),
+            None => None,
+        };
+        if let Some((text, tip)) = answered {
+            let undo = Button::new("Undo").tooltip(tip);
+            return Self {
+                short: text.clone(),
+                text,
+                more: "",
+                buttons: vec![(undo, ChangesAnswer::BringBack)],
+            };
         }
-        None if after.is_discarded() => {
-            let text = format!("{values} discarded");
-            Some((text, "Brings back what you discarded"))
+        let show = Button::new("Review\u{2026}").name("Show");
+        let show = show.tooltip("Each value, before and while playing");
+        let discard = Button::new(format!("Discard {count}")).name("Discard");
+        let discard = discard.tooltip(format!("Discard  Esc\n{DISCARD}"));
+        let keep = match count {
+            1 => "Keep 1 changed value?".to_string(),
+            count => format!("Keep {count} changed values?"),
+        };
+        Self {
+            text: format!("The scene is as before Play. {keep}"),
+            more: "The next Play discards them",
+            short: keep,
+            buttons: vec![
+                (discard.danger_outline(), ChangesAnswer::Discard),
+                (show, ChangesAnswer::Show),
+                (keep_button(&after.changes).primary(), ChangesAnswer::Keep),
+            ],
         }
-        None => None,
-    };
-    if let Some((text, tip)) = answered {
-        let undo = Button::new("Undo").tooltip(tip);
-        return (text, vec![(undo, ChangesAnswer::BringBack)]);
     }
-    let show = Button::new("Review\u{2026}").name("Show");
-    let show = show.tooltip("Each value, before and while playing");
-    let discard = Button::new("Discard").tooltip(format!("{DISCARD} (Esc)"));
-    let buttons = vec![
-        (discard.danger_outline(), ChangesAnswer::Discard),
-        (show, ChangesAnswer::Show),
-        (keep_button(&after.changes), ChangesAnswer::Keep),
-    ];
-    (format!("{values} changed while playing"), buttons)
+
+    /// With the whole text, or the short one.
+    fn width(&self, ui: &mut Ui, is_short: bool) -> f32 {
+        let font = ui.style().fonts.body;
+        let text = if is_short { &self.short } else { &self.text };
+        let mut painter = ui.painter();
+        let text = painter.measure_text_family(text, font, None, FontFamily::Medium);
+        let buttons = self.buttons.iter();
+        let buttons = buttons.map(|(it, _)| it.desired_size(ui).x + CHIP_GAP);
+        (CHIP_PAD + text.x + CHIP_PART - CHIP_GAP + buttons.sum::<f32>() + GROUP_PAD).ceil()
+    }
 }
 
-fn changes_width(ui: &mut Ui, after: &AfterPlay) -> f32 {
-    let font = ui.style().fonts.body;
-    let (text, buttons) = changes_parts(after);
-    let mut painter = ui.painter();
-    let text = painter.measure_text_family(&text, font, None, FontFamily::Medium);
-    let buttons = buttons
-        .iter()
-        .map(|(it, _)| it.desired_size(ui).x + CHIP_GAP);
-    (CHIP_PAD + text.x + CHIP_PART - CHIP_GAP + buttons.sum::<f32>() + GROUP_PAD).ceil()
+/// The question is under the tools, where the state of the game was, and the answer where every
+/// editor says what it has just done: at the middle of the bottom.
+fn changes_rect(ui: &mut Ui, overlay: &Overlay, image: Rect, after: &AfterPlay) -> Option<Rect> {
+    const FROM_BOTTOM: f32 = 12.0;
+    let say = ChangesSay::new(after);
+    if !after.waits() {
+        let width = say.width(ui, false);
+        let x = (image.center().x - width * 0.5).round();
+        let at = Pos2::new(x, image.max.y - FROM_BOTTOM - GROUP_H);
+        return overlay.chip_at(image, at, width);
+    }
+    let mut rect = overlay.chip_below(image, say.width(ui, false));
+    if let Some(rect) = &mut rect {
+        rect.max.y = rect.min.y + QUESTION_H;
+    }
+    rect.or_else(|| overlay.chip_below(image, say.width(ui, true)))
 }
 
-/// After Stop, where the state of the game was: the way to keep what was changed.
 fn changes_chip(ui: &mut Ui, rect: Rect, after: &AfterPlay) -> Option<ChangesAnswer> {
     let style = ui.style();
-    let (text, buttons) = changes_parts(after);
+    let say = ChangesSay::new(after);
+    let has_more = rect.height() > GROUP_H;
+    let text = if has_more || !after.waits() {
+        &say.text
+    } else {
+        &say.short
+    };
     let id = ui.alloc_id("vp_changes");
     ui.name_next(match after.kept() {
         Some(_) => "kept changes",
         None if after.is_discarded() => "discarded changes",
         None => "play changes",
     });
-    ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, &text, rect);
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, text, rect);
     group(ui, rect);
     let font = style.fonts.body;
-    let at = Pos2::new(rect.min.x + CHIP_PAD, rect.center().y - font * 1.25 * 0.5);
+    let line = font * 1.25;
+    let lines = if has_more { 2.0 * line + 2.0 } else { line };
+    let at = Pos2::new(rect.min.x + CHIP_PAD, rect.center().y - lines * 0.5);
     let (color, medium) = (style.palette.text, FontFamily::Medium);
     let used = ui
         .painter()
-        .text_family(at, &text, font, color, None, medium);
+        .text_family(at, text, font, color, None, medium);
+    if has_more {
+        let at = at + Vec2::new(0.0, line + 2.0);
+        let color = style.palette.text_secondary;
+        ui.painter().text(at, say.more, font, color, None);
+    }
     let mut x = at.x + used.x + CHIP_PART;
+    // As far from the right edge as from the two others.
+    let top = rect.center().y - BUTTON_H * 0.5;
     let mut answer = None;
-    for (button, does) in buttons {
+    for (button, does) in say.buttons {
         let size = Vec2::new(button.desired_size(ui).x, BUTTON_H);
-        let at = Rect::from_min_size(Pos2::new(x, rect.min.y + GROUP_PAD), size);
+        let at = Rect::from_min_size(Pos2::new(x, top), size);
         if button.at(at).show(ui).clicked {
             answer = Some(does);
         }
