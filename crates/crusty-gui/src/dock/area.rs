@@ -395,6 +395,12 @@ fn needs_of(name: f32, tab: &str, opts: &LayoutOpts) -> TabNeeds {
     }
 }
 
+/// Whether a tab of this `width` has room for its whole name, and for its cross no more: one
+/// alone in a narrow panel. Its menu closes it.
+fn gives_up_cross(name: f32, (before, after): (f32, f32), width: f32) -> bool {
+    before + name + after > width && before + name + TAB_PAD <= width
+}
+
 pub struct DockArea<'a> {
     root: &'a mut DockNode,
     state: &'a mut DockState,
@@ -1438,6 +1444,13 @@ fn draw_tabs(
         let title = opts.title(tab);
         let font = style.fonts.body;
         let (before, after) = tab_sides(tab, opts);
+        let name_w = text.measure(title, font, None).x.ceil();
+        let has_cross = opts.close_buttons && !gives_up_cross(name_w, (before, after), tab_w);
+        let after = if has_cross || !opts.close_buttons {
+            after
+        } else {
+            TAB_PAD
+        };
         let tab_rect = Rect::from_min_size(
             Pos2::new(x, tab_bar_rect.min.y + 1.0),
             Vec2::new(tab_w, bar_h - 1.0),
@@ -1518,8 +1531,8 @@ fn draw_tabs(
             left += TAB_ICON + TAB_ICON_GAP;
         }
         // Under the pointer its cross takes the place.
-        if opts.is_dirty(tab) && !(hovered && opts.close_buttons) {
-            let x = match opts.close_buttons {
+        if opts.is_dirty(tab) && !(hovered && has_cross) {
+            let x = match has_cross {
                 true => tab_rect.max.x - CLOSE_INSET - CLOSE_BUTTON_W * 0.5,
                 false => left + label_size.x + DIRTY_GAP + DIRTY_DOT * 0.5,
             };
@@ -1545,7 +1558,7 @@ fn draw_tabs(
         // × close button, right-aligned inside the tab. Clicks report a
         // close request (host commits) and never start a tab drag.
         let mut over_close = false;
-        if opts.close_buttons {
+        if has_cross {
             let s = CLOSE_BUTTON_W;
             let close_rect = Rect::from_center_size(
                 Pos2::new(tab_rect.max.x - CLOSE_INSET - s * 0.5, tab_rect.center().y),
@@ -2120,6 +2133,11 @@ mod tests {
         let long = needs_of(300.0, "a long one", &opts);
         let both = (long.least, long.whole);
         assert_eq!(both, (beside + NAME_LEAST, beside + 300.0));
+        // A narrow panel: the whole name without the cross, or a cut one with it.
+        let sides = tab_sides("hierarchy", &opts);
+        assert!(!gives_up_cross(53.0, sides, 90.0));
+        assert!(gives_up_cross(53.0, sides, 84.0));
+        assert!(!gives_up_cross(53.0, sides, 70.0));
     }
 
     #[test]
