@@ -39,7 +39,7 @@ pub(super) fn dialog_window<'a>(title: &str, width: f32) -> Window<'a> {
         .modal(true)
         .resizable(false)
         .collapsible(false)
-        .anchor_center(true)
+        .anchor_dialog()
         .default_size(Vec2::new(width, 120.0))
         .padding(Vec2::splat(16.0))
         .auto_size(true)

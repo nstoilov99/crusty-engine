@@ -855,3 +855,27 @@ fn a_color_field_is_its_swatch() {
     assert_eq!(click(&mut h, "Tint/before"), swatch.value);
     assert_eq!(click(&mut h, "Tint/swatch0"), other);
 }
+
+#[test]
+fn dialog_keeps_its_top_until_it_runs_out_of_room() {
+    let mut h = harness_or_skip!([600, 500]);
+    let mut size = |height| {
+        let mut rect = Rect::ZERO;
+        h.run_frames(3, |ui| {
+            rect = Window::new("Build")
+                .anchor_dialog()
+                .auto_size(true)
+                .show(ui, |ui| ui.add_space(height))
+                .expect("open")
+                .rect;
+        });
+        rect
+    };
+    let initial = size(100.0);
+    assert!((initial.center().y - 250.0).abs() <= 0.5);
+    assert_eq!(size(180.0).min.y, initial.min.y);
+    assert_eq!(size(80.0).min.y, initial.min.y);
+    let tall = size(400.0);
+    assert_eq!(tall.max.y, 500.0);
+    assert_eq!(size(100.0).min.y, tall.min.y);
+}

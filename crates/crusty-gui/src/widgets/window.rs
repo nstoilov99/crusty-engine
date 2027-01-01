@@ -31,6 +31,8 @@ pub struct Window<'open> {
     close_on_click_outside: bool,
     auto_size: bool,
     anchor_center: bool,
+    keep_top: bool,
+    close_tip: Option<String>,
     title_bar: bool,
     padding: Option<Vec2>,
     scope: Option<String>,
@@ -59,6 +61,8 @@ impl<'open> Window<'open> {
             close_on_click_outside: false,
             auto_size: false,
             anchor_center: false,
+            keep_top: false,
+            close_tip: None,
             title_bar: true,
             padding: None,
             scope: None,
@@ -143,6 +147,19 @@ impl<'open> Window<'open> {
         self
     }
 
+    /// Center the first measured frame, then grow downwards while there is room.
+    pub fn anchor_dialog(mut self) -> Self {
+        self.anchor_center = true;
+        self.keep_top = true;
+        self
+    }
+
+    /// When closing the window leaves a job running, say so on the cross too.
+    pub fn close_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.close_tip = Some(text.into());
+        self
+    }
+
     /// Between the frame and what is in it, instead of the style's.
     pub fn padding(mut self, padding: Vec2) -> Self {
         self.padding = Some(padding);
@@ -208,15 +225,25 @@ impl<'open> Window<'open> {
             }
         }
         size = size.max(min_size);
+        let state_id = id.with("state");
+        let previous = ui.ctx().memory.get(state_id);
+        let opening = previous.is_none_or(|m| m.frames_unseen > 0);
+        // The first pass has only the default height. On the second pass we can
+        // center the measured body. Also center anew after a screen resize.
+        let pinned =
+            self.keep_top && !opening && previous.is_some_and(|m| m.aux_vec2 == screen.size());
+        let anchor = |pos: Pos2, size: Vec2| {
+            let center = screen.center() - size * 0.5;
+            let y = if pinned { pos.y } else { center.y.round() };
+            Pos2::new(
+                center.x.round(),
+                y.clamp(screen.min.y, (screen.max.y - size.y).max(screen.min.y)),
+            )
+        };
         if self.anchor_center {
-            // Whole points keep its lines sharp.
-            pos = Pos2::new(
-                (screen.center().x - size.x * 0.5).round(),
-                (screen.center().y - size.y * 0.5).round(),
-            );
+            pos = anchor(pos, size);
         }
 
-        let state_id = id.with("state");
         let first_time = ui.ctx().memory.get(state_id).is_none();
         if first_time {
             ui.ctx_mut().memory.get_or_default(state_id).aux_anim = 1.0;
@@ -319,10 +346,7 @@ impl<'open> Window<'open> {
         }
 
         if self.anchor_center {
-            pos = Pos2::new(
-                (screen.center().x - size.x * 0.5).round(),
-                (screen.center().y - size.y * 0.5).round(),
-            );
+            pos = anchor(pos, size);
         }
         // Keep the whole window inside the screen.
         if screen.width() > 0.0 {
@@ -463,6 +487,13 @@ impl<'open> Window<'open> {
                     crate::ui_tree::WidgetKind::Button,
                     "close",
                     close_rect,
+                );
+            }
+            if close_hovered && self.modal {
+                super::show_tooltip_for(
+                    &mut bar,
+                    close_rect,
+                    self.close_tip.as_deref().unwrap_or("Close    Esc"),
                 );
             }
             if let Some(scope) = &self.scope {
@@ -635,6 +666,11 @@ impl<'open> Window<'open> {
             let mem = ui.ctx_mut().memory.get_or_default(state_id);
             mem.seen_this_frame = true;
             mem.last_rect = rect;
+            mem.aux_vec2 = if opening && self.auto_size {
+                Vec2::ZERO
+            } else {
+                screen.size()
+            };
             mem.bool_state = collapsed;
             mem.aux_anim = openness;
         }
