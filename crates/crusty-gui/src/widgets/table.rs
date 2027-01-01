@@ -20,6 +20,7 @@ pub struct Column {
     resizable: bool,
     sortable: bool,
     numeric: bool,
+    indent: f32,
     help: String,
     fill: bool,
 }
@@ -34,6 +35,7 @@ impl Column {
             resizable: false,
             sortable: false,
             numeric: false,
+            indent: 0.0,
             help: String::new(),
             fill: false,
         }
@@ -54,6 +56,13 @@ impl Column {
     /// Align the heading to the right edge of a number column.
     pub fn numeric(mut self, numeric: bool) -> Self {
         self.numeric = numeric;
+        self
+    }
+
+    /// The heading begins this far into the column: over the text of cells that have a
+    /// picture before it.
+    pub fn indent(mut self, indent: f32) -> Self {
+        self.indent = indent;
         self
     }
 
@@ -384,14 +393,15 @@ impl Table {
                 });
             }
             let sorted = state.sort.is_some_and(|(by, _)| by == i);
-            let room = (cell.width() - 12.0 - if sorted { 16.0 } else { 0.0 }).max(0.0);
+            let mark = if sorted { 16.0 } else { 0.0 };
+            let room = (cell.width() - 12.0 - col.indent - mark).max(0.0);
             let font = style.fonts.body;
             let shown = ui
                 .painter()
                 .elide(&col.header, font, room, crate::text::Elide::End);
             let size = ui.painter().measure_text(&shown, font, None);
             let text_w = size.x;
-            let left = cell.min.x + 6.0;
+            let left = cell.min.x + 6.0 + col.indent;
             let x = if col.numeric {
                 left + room - text_w
             } else {

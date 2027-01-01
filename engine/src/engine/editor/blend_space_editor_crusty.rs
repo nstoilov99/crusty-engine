@@ -8,14 +8,14 @@ use super::asset_docs::{
     transport::{Transport, Wish},
 };
 use super::asset_field_crusty::AssetSlot;
-use super::document_frame::{section, DocumentFrame};
+use super::document_frame::{done_note, section, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::graph_editor::GraphEditorState;
 use super::input_editors_crusty::trash_button;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use super::pick_list::{line_text, name_text};
 use super::preview_stage::{floor_switch, frame_button};
-use super::row_layout::{label_width, ICON_BUTTON};
+use super::row_layout::{label_width, GAP, ICON_BUTTON};
 use super::status_bar_crusty::reason_shows_where;
 use super::value_chip::ValueChip;
 use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
@@ -40,7 +40,7 @@ use super::anim_preview_crusty::{skinned_preview_pane, PreviewPaneCtx};
 use super::blend_space_editor::{BlendSpaceEditorState, CanvasMenu, Field, FieldEvent, Fresh};
 use super::blend_space_preview::{DEFAULT_SPLIT, MIN_PANE};
 use super::theme::tokens::{asset_color, grid_major, grid_minor};
-use super::widgets::segmented_control;
+use super::widgets::segmented_control_named;
 use crate::engine::animation::blend_space::{BlendAxis, BlendSample, BlendSpaceDoc};
 use crate::engine::assets::import::asset_label;
 
@@ -55,10 +55,12 @@ pub const MARGIN_L: f32 = 72.0;
 pub const MARGIN_B: f32 = 48.0;
 pub const MARGIN_R: f32 = 16.0;
 pub const MARGIN_T: f32 = 36.0;
-/// Height of the one-axis strip.
-pub const STRIP_H: f32 = 120.0;
+/// Height of the one-axis strip where the tab has room, and its least: the name of a sample
+/// still fits under the mark of the value.
+pub const STRIP_H: f32 = 140.0;
+const STRIP_LEAST: f32 = 78.0;
 /// What the line of one axis gets of the tab, with its labels.
-const LINE_PANE: f32 = 170.0;
+const LINE_PANE: f32 = STRIP_H + MARGIN_T + MARGIN_B;
 /// The least length of the axes of a map: under that samples cannot be placed by hand.
 pub const MAP_MIN: f32 = 260.0;
 const SAMPLE_R: f32 = 10.0;
@@ -67,11 +69,14 @@ const SAMPLE_HIT: f32 = 12.0;
 const ARROW_LEN: f32 = 22.0;
 const ARROW_HEAD: f32 = 6.0;
 const ARROW_GAP: f32 = 8.0;
-const TOAST_MS: f32 = 1800.0;
-/// The clip: 128 for its name, beside the picture and the arrow of the list.
+/// The clip: 128 for its name, beside the picture and the arrow of the list. And the most:
+/// the field of an asset is as wide everywhere.
 const CLIP_MIN: f32 = 128.0 + 50.0;
+const CLIP_MOST: f32 = 360.0;
 /// The room of the dot with the number of a sample.
 const DOT_W: f32 = 24.0;
+/// The arrow of a list at the end of its field.
+const LIST_ARROW: f32 = 20.0;
 /// A number of the table in a tab that is too narrow for its own width.
 const NUMBER_LEAST: f32 = 64.0;
 /// The longest name of a clip on the canvas.
@@ -86,10 +91,12 @@ const TABLE_GAP: f32 = 8.0;
 const TABLE_PAD: f32 = 8.0;
 /// What "Add Sample" has of the head.
 const TABLE_ADD: f32 = 124.0;
+/// Where the words that say how many samples have no clip begin, after the heading "Clip".
+const NOTE_LEAD: f32 = 48.0;
 /// The rows that the table shows before it scrolls, and those that it always has: for them
 /// the map gives way.
 const TABLE_ROWS: usize = 4;
-const TABLE_ROWS_LEAST: usize = 2;
+const TABLE_ROWS_LEAST: usize = 3;
 /// Where the picture and the map are higher than this, the table gets more rows.
 const ABOVE_WISH: f32 = 480.0;
 
@@ -216,7 +223,6 @@ pub fn blend_space_editor_panel(
             if state.selection != chosen {
                 state.reveal = state.selection;
             }
-            draw_toast(ui, panes.plot, state);
             if let Some(table) = table {
                 table_splitter(ui, &table, s, state);
                 state.row_hover = None;
@@ -224,6 +230,7 @@ pub fn blend_space_editor_panel(
                     sample_table(ui, table.table, s, state, fields)
                 });
             }
+            done_note(ui, bar.rest, &mut state.toast);
         },
         |ui, (state, fields)| {
             if let Some(problem) = state.problem() {
@@ -268,13 +275,15 @@ fn axes(
     let h = ui.style().metrics.control_height;
     let mut count = state.doc.axis_count;
     let help = "One value blends along a line, two values over a map";
-    axis_row(ui, "Number", help)
+    axis_row(ui, "Axes", help)
         .name("Dimensions")
         .show(ui, |ui| {
             let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
-            let labels = ["One", "Two"];
+            // A script calls them by their old words.
+            let parts = [("One", "1"), ("Two", "2")];
             let now = usize::from(state.doc.is_2d());
-            if let Some(i) = segmented_control(ui, "bs_axis_count", rect, &labels, now, true) {
+            let id = "bs_axis_count";
+            if let Some(i) = segmented_control_named(ui, id, rect, &parts, now, true) {
                 count = i as u32 + 1;
             }
         });
@@ -297,11 +306,17 @@ fn axes(
     }
 }
 
-/// A row of the axes: its label beside the field, as wide as in the Inspector.
+/// A panel narrower than this has the label of a row above its field.
+const LABEL_BESIDE: f32 = 300.0;
+
+/// A row of the axes: its label beside the field, as wide as in the Inspector. In a narrow
+/// panel the label is above, so that the field shows all of its words.
 fn axis_row<'a>(ui: &Ui, label: &'a str, help: &'a str) -> FormRow<'a> {
+    let width = ui.available_size().x;
     FormRow::new(label)
         .help(help)
-        .label_width(label_width(ui.available_size().x))
+        .label_width(label_width(width))
+        .label_above(width < LABEL_BESIDE)
 }
 
 /// The numbers that an axis can follow: those of the animation graphs that use the blend space
@@ -505,14 +520,15 @@ struct Columns {
 }
 
 impl Columns {
-    /// Over the whole `width`: the numbers have their width and the clip the rest, down to
-    /// its least. In a tab that is narrower than that the numbers give way. After the bin the
-    /// head has "Add Sample".
+    /// The clip has the width of the field of an asset and the numbers stand right after it,
+    /// at one place with one axis and with two. In a tab that is too narrow for that the
+    /// clip gives way down to its least, then the numbers. After the bin the head has "Add
+    /// Sample".
     fn table(width: f32, numbers: usize) -> Self {
         let room = width - TABLE_DOT - TABLE_GAP - ICON_BUTTON - TABLE_ADD;
         let each = (room - CLIP_MIN) / numbers.max(1) as f32;
         let each = each.clamp(NUMBER_LEAST + TABLE_GAP, TABLE_NUMBER + TABLE_GAP);
-        let clip_w = (room - numbers as f32 * each).max(CLIP_MIN);
+        let clip_w = (room - numbers as f32 * each).clamp(CLIP_MIN, CLIP_MOST);
         let first = TABLE_DOT + clip_w + TABLE_GAP;
         Self {
             clip: (TABLE_DOT, clip_w),
@@ -591,6 +607,42 @@ fn head_tip(doc: &BlendSpaceDoc, at: usize) -> String {
     }
 }
 
+/// Said once for all samples that have no clip, in the head of the list and not at each
+/// row. A click goes to the first of them.
+fn missing_note(ui: &mut Ui, room: Rect, state: &mut BlendSpaceEditorState) {
+    const SIGN: f32 = 14.0;
+    let Some((_, missing)) = state.missing_clips() else {
+        return;
+    };
+    let text = match missing {
+        1 => "1 sample needs a clip".to_string(),
+        missing => format!("{missing} samples need a clip"),
+    };
+    let st = ui.style();
+    let font = st.fonts.body;
+    let words = ui.painter().measure_text(&text, font, None);
+    let width = SIGN + 6.0 + words.x;
+    if width > room.width() {
+        return;
+    }
+    let area = Rect::from_min_size(room.min, Vec2::new(width, room.height()));
+    let id = ui.alloc_id("missing clips");
+    ui.name_next("missing clips");
+    let response = ui.interact(id, area);
+    ui.record(id, WidgetKind::Button, &text, area);
+    if let Some(icon) = ui.ctx().icons.warning {
+        let center = Pos2::new(area.min.x + SIGN * 0.5, area.center().y);
+        let place = ui.ctx().snap_square(center, SIGN);
+        ui.painter().image(place, icon, Color::WHITE);
+    }
+    let at = Pos2::new(area.max.x - words.x, area.center().y - words.y * 0.5);
+    ui.painter().text(at, &text, font, st.palette.text, None);
+    Tooltip::new("Go to the first of them").show_for(ui, area);
+    if response.clicked {
+        state.show_missing_clip();
+    }
+}
+
 /// The key that adds a sample, at the end of the head of the table.
 fn add_sample(ui: &mut Ui, state: &mut BlendSpaceEditorState, end: Rect) {
     let wrong = state.doc.active_axes().iter().any(|a| a.min >= a.max);
@@ -651,6 +703,13 @@ fn sample_table(
         table_head(ui, head, &columns, &state.doc);
         let end = Rect::from_min_max(head.min, head.max - Vec2::new(TABLE_GAP, 0.0));
         add_sample(ui, state, end);
+        // Over the clips, which it is about: after their heading.
+        let clips = head.min.x + columns.clip.0;
+        let room = Rect::from_min_max(
+            Pos2::new(clips + NOTE_LEAD, head.min.y),
+            Pos2::new(clips + columns.clip.1, head.max.y),
+        );
+        missing_note(ui, room, state);
         ScrollArea::new(area.max.y - head.max.y - TABLE_PAD * s)
             .rows(row)
             .auto_shrink(false)
@@ -735,7 +794,13 @@ fn sample_row(
         Vec2::new(clip_w, h),
     );
     let is_fresh = state.fresh.is_some_and(|fresh| fresh.index == i);
-    if let Some(Fresh { is_open: false, .. }) = state.fresh.filter(|_| is_fresh) {
+    // The table goes to the row first: a list opens at a field that is in view.
+    let view = ui.clip_rect();
+    let is_seen = view.min.y <= row.min.y + 1.0 && row.max.y <= view.max.y + 1.0;
+    let is_new = matches!(state.fresh, Some(Fresh { is_open: false, .. })) && is_fresh;
+    if (is_new || state.wants_clip == Some(i)) && !is_seen {
+        ui.scroll_to(row);
+    } else if is_new {
         if !Popup::is_open(ui, slot_id) {
             Popup::toggle(ui, slot_id);
         }
@@ -743,25 +808,23 @@ fn sample_row(
             index: i,
             is_open: true,
         });
-        // The list that opens now scrolls by itself: the table goes to the sample when
-        // the list has closed.
-        ui.scroll_to(row);
-    }
-    if state.wants_clip == Some(i) {
+    } else if state.wants_clip == Some(i) {
         state.wants_clip = None;
         if !Popup::is_open(ui, slot_id) {
             Popup::toggle(ui, slot_id);
         }
     }
+    let is_fresh = is_fresh && matches!(state.fresh, Some(Fresh { is_open: true, .. }));
     let (pick, _) = ui.run_at(
         clip_area,
         Direction::TopDown,
         id.with("clip cell"),
         inside,
         |ui| {
+            // The field of an asset as everywhere: one row, with its two keys.
             let slot = AssetSlot {
                 is_compact: true,
-                is_bare: true,
+                keeps_keys: true,
                 can_be_none: false,
                 window_thumbs: fields.float_thumbs,
                 empty_label: "Choose clip\u{2026}",
@@ -771,7 +834,10 @@ fn sample_row(
         },
     );
     if sample.clip.is_empty() && !Popup::is_open(ui, slot_id) {
-        crusty_gui::widgets::warning_sign(ui, clip_area);
+        // Inside the field, before the arrow of its list. Behind the field are its two keys.
+        let end = clip_area.max.x - 2.0 * (ICON_BUTTON + GAP) - LIST_ARROW;
+        let field = Rect::from_min_max(clip_area.min, Pos2::new(end, clip_area.max.y));
+        crusty_gui::widgets::warning_sign(ui, field);
     }
     let mut picked = pick.filter(|clip| *clip != sample.clip);
     if is_fresh && picked.is_none() && !Popup::is_open(ui, slot_id) {
@@ -1007,7 +1073,7 @@ pub struct Panes {
 /// The least that the line or the map needs along the splitter's way.
 fn plot_least(doc: &BlendSpaceDoc, is_wide: bool, s: f32) -> f32 {
     match (doc.is_2d(), is_wide) {
-        (false, _) => (STRIP_H + MARGIN_B) * s,
+        (false, _) => (STRIP_LEAST + MARGIN_T + MARGIN_B) * s,
         (true, true) => (MAP_MIN + MARGIN_L + MARGIN_R) * s,
         (true, false) => (MAP_MIN + MARGIN_T + MARGIN_B) * s,
     }
@@ -1075,7 +1141,7 @@ fn above_least(doc: &BlendSpaceDoc, width: f32, s: f32) -> f32 {
 
 /// The table has the foot of the tab: its head, as many rows as there are samples, four at
 /// most where the map above has no more than it needs, and more in a higher tab, and
-/// [`TABLE_PAD`] under them. `wanted` is the height that the user gave it. The head and two
+/// [`TABLE_PAD`] under them. `wanted` is the height that the user gave it. The head and three
 /// rows it has always: in a tab that is too low for all, the map gives way. `None` without a
 /// sample.
 pub fn table_room(
@@ -2109,23 +2175,60 @@ fn place_label(
     Some(rect)
 }
 
-/// A free place for the weight of a sample: at `at`, else the nearest line above or below.
-fn free_label(at: Pos2, size: Vec2, occupied: &mut Vec<Rect>, low: f32, high: f32) -> Option<Rect> {
-    let mut candidates = std::iter::once(at.y).chain((1..=5).flat_map(|i| {
-        let d = i as f32 * (size.y + 3.0);
-        [at.y - d, at.y + d]
-    }));
-    let y = candidates.find(|y| {
-        let area = Rect::from_min_size(Pos2::new(at.x, *y), size);
-        area.min.y >= low
-            && area.max.y <= high
-            && occupied
-                .iter()
-                .all(|other| !overlap(other.expand(2.0), area))
-    })?;
-    let rect = Rect::from_min_size(Pos2::new(at.x, y), size);
-    occupied.push(rect);
-    Some(rect)
+/// How far the weight of a sample is moved from its place to be free: not at all, else by
+/// lines, the nearest first.
+fn weight_steps(height: f32) -> impl Iterator<Item = f32> {
+    std::iter::once(0.0).chain((1..=5).flat_map(move |i| {
+        let d = i as f32 * (height + 3.0);
+        [-d, d]
+    }))
+}
+
+/// Whether `area` is between `low` and `high` and on nothing that is `occupied`.
+fn is_free(area: Rect, occupied: &[Rect], low: f32, high: f32) -> bool {
+    let is_clear = |other: &Rect| !overlap(other.expand(2.0), area);
+    area.min.y >= low && area.max.y <= high && occupied.iter().all(is_clear)
+}
+
+/// A free place for the weight of a sample: at `area`, else the nearest line above or below.
+fn free_label(area: Rect, occupied: &mut Vec<Rect>, low: f32, high: f32) -> Option<Rect> {
+    let moved = |by: f32| area.translate(Vec2::new(0.0, by));
+    let by = weight_steps(area.height()).find(|by| is_free(moved(*by), occupied, low, high))?;
+    occupied.push(moved(by));
+    Some(moved(by))
+}
+
+/// Where the weights of the samples are: all moved by the same way, so that those of
+/// samples at one height stand on one line. Each for itself where no line has room for all.
+fn weight_places(
+    areas: &[Rect],
+    occupied: &mut Vec<Rect>,
+    low: f32,
+    high: f32,
+) -> Vec<Option<Rect>> {
+    let height = areas.first().map_or(0.0, |area| area.height());
+    let moved = |area: &Rect, by: f32| area.translate(Vec2::new(0.0, by));
+    let fits_all = |by: &f32| {
+        let mut taken = occupied.clone();
+        areas.iter().all(|area| {
+            let area = moved(area, *by);
+            let is_ok = is_free(area, &taken, low, high);
+            taken.push(area);
+            is_ok
+        })
+    };
+    match weight_steps(height).find(fits_all) {
+        Some(by) => {
+            let places: Vec<Rect> = areas.iter().map(|area| moved(area, by)).collect();
+            occupied.extend(&places);
+            places.into_iter().map(Some).collect()
+        }
+        None => {
+            let each = areas.iter();
+            each.map(|area| free_label(*area, occupied, low, high))
+                .collect()
+        }
+    }
 }
 
 fn draw_samples(
@@ -2173,9 +2276,8 @@ fn draw_samples(
         p.line_segment(from, to, st.metrics.border, line);
     }
     // Over a sample the diamond is a line around its dot, so that the number stays read.
-    let over = centers
-        .iter()
-        .any(|c| (c.x - marker.x).abs() < r && (c.y - marker.y).abs() < r);
+    let is_under = |c: &Pos2| (c.x - marker.x).abs() < r && (c.y - marker.y).abs() < r;
+    let over = centers.iter().any(is_under);
     let half = if over { r + 7.0 * s } else { 8.0 * s };
     let [x, y] = state.preview_input();
     let text = if two {
@@ -2192,11 +2294,20 @@ fn draw_samples(
     let bounds = Rect::from_min_max(Pos2::new(left, canvas.min.y), canvas.max);
     let away = half + 5.0 * s;
     let beside = chip_size.x * 0.5 + away;
-    let places = [
-        marker - Vec2::new(0.0, away + chip_size.y * 0.5),
-        marker + Vec2::new(beside, 0.0),
-        marker - Vec2::new(beside, 0.0),
-    ]
+    let weight_h = ui
+        .painter()
+        .measure_text_family("100%", font, None, FontFamily::Mono)
+        .y
+        + 10.0 * s;
+    let above = marker - Vec2::new(0.0, away + chip_size.y * 0.5);
+    let after = marker + Vec2::new(beside, 0.0);
+    let before = marker - Vec2::new(beside, 0.0);
+    let places = match over {
+        // Above a sample is how much of it plays, and under it its name: the value is
+        // beside it, or above all of that where a neighbour is near.
+        true => [after, before, above - Vec2::new(0.0, weight_h + 3.0 * s)],
+        false => [above, after, before],
+    }
     .map(|place| kept_inside(Rect::from_center_size(place, chip_size), bounds));
     let is_free = |chip: &Rect| {
         // The name of a sample is under its dot.
@@ -2205,7 +2316,7 @@ fn draw_samples(
                 *c - Vec2::new(NAME_W * 0.25, r + 2.0),
                 *c + Vec2::new(NAME_W * 0.25, r + 22.0 * s),
             );
-            overlap(sample, *chip)
+            !is_under(c) && overlap(sample, *chip)
         };
         !overlap(
             *chip,
@@ -2251,15 +2362,25 @@ fn draw_samples(
             true => st.palette.text_secondary,
             false => st.palette.text,
         };
-        if let Some(area) = place_label(centers[i], r + 5.0 * s, size, bounds, &mut occupied) {
+        // The sample that is previewed keeps its name: under the diamond around it.
+        let away = match is_under(&centers[i]) {
+            true => half + 4.0 * s,
+            false => r + 5.0 * s,
+        };
+        if let Some(area) = place_label(centers[i], away, size, bounds, &mut occupied) {
+            if is_under(&centers[i]) {
+                // The line from the value to the axis does not go through the name.
+                p.rect_filled(area.expand(2.0), 0.0, st.palette.window);
+            }
             p.text(area.min, &name, font, color, None);
         }
     }
 
-    // How much of each sample is in the blend, while a value is previewed.
+    // How much of each sample is in the blend: over its dot, all on one line where they can.
     let low = plot.min.y - 32.0 * s;
     let high = plot.max.y;
     let fill = asset_color("animation");
+    let mut labels = Vec::new();
     for &(i, weight) in &weights {
         let Some(c) = centers.get(i).copied() else {
             continue;
@@ -2267,41 +2388,53 @@ fn draw_samples(
         let pct = format!("{:.0}%", weight * 100.0);
         let size = p.measure_text_family(&pct, font, None, FontFamily::Mono);
         let w = size.x.max(48.0 * s);
+        let height = weight_h;
         let mut x = c.x - w * 0.5;
-        if (marker.x - c.x).abs() < w * 0.5 + 12.0 * s {
+        let is_here = is_under(&c);
+        // The line from the value goes up beside a sample that it is not on.
+        if !is_here && (marker.x - c.x).abs() < w * 0.5 + 12.0 * s {
             x += if c.x < plot.center().x { w } else { -w };
         }
         if two {
             // Beside a map are the values of its Y axis.
-            x = x.min(plot.max.x - w).max(plot.min.x + 2.0);
+            x = x.min(plot.max.x - w).max(plot.min.x - 12.0 * s);
         }
-        if let Some(area) = free_label(
-            Pos2::new(x, c.y - 45.0 * s),
-            Vec2::new(w, size.y + 10.0 * s),
-            &mut occupied,
-            low,
-            high,
-        ) {
-            p.text_family(
-                area.min + Vec2::new((w - size.x) * 0.5, 0.0),
-                &pct,
-                font,
-                st.palette.text,
-                None,
-                FontFamily::Mono,
-            );
-            let start = Pos2::new(area.min.x, area.max.y - 4.0 * s);
-            p.rect_filled(
-                Rect::from_min_size(start, Vec2::new(w, 4.0 * s)),
-                st.rounding.small,
-                st.palette.stroke_strong,
-            );
-            p.rect_filled(
-                Rect::from_min_size(start, Vec2::new(w * weight, 4.0 * s)),
-                st.rounding.small,
-                fill,
-            );
-        }
+        // Over the diamond, which is larger than a dot.
+        let lift = match is_here {
+            true => half + 5.0 * s + height,
+            false => 45.0 * s,
+        };
+        let area = Rect::from_min_size(Pos2::new(x, c.y - lift), Vec2::new(w, height));
+        labels.push((area, pct, size, weight));
+    }
+    let areas: Vec<Rect> = labels.iter().map(|label| label.0).collect();
+    for (area, (_, pct, size, weight)) in weight_places(&areas, &mut occupied, low, high)
+        .into_iter()
+        .zip(&labels)
+    {
+        let Some(area) = area else {
+            continue;
+        };
+        let w = area.width();
+        p.text_family(
+            area.min + Vec2::new((w - size.x) * 0.5, 0.0),
+            pct,
+            font,
+            st.palette.text,
+            None,
+            FontFamily::Mono,
+        );
+        let start = Pos2::new(area.min.x, area.max.y - 4.0 * s);
+        p.rect_filled(
+            Rect::from_min_size(start, Vec2::new(w, 4.0 * s)),
+            st.rounding.small,
+            st.palette.stroke_strong,
+        );
+        p.rect_filled(
+            Rect::from_min_size(start, Vec2::new(w * weight, 4.0 * s)),
+            st.rounding.small,
+            fill,
+        );
     }
     match over {
         true => p.polygon_stroke(&diamond_points(marker, half), 1.5 * s, white),
@@ -2329,25 +2462,6 @@ fn kept_inside(rect: Rect, bounds: Rect) -> Rect {
     let x = (bounds.min.x - rect.min.x).max(0.0) - (rect.max.x - bounds.max.x).max(0.0);
     let y = (bounds.min.y - rect.min.y).max(0.0) - (rect.max.y - bounds.max.y).max(0.0);
     rect.translate(Vec2::new(x, y))
-}
-
-fn draw_toast(ui: &mut Ui, rect: Rect, state: &mut BlendSpaceEditorState) {
-    let Some((msg, at)) = state.toast.clone() else {
-        return;
-    };
-    if crate::engine::utils::clock::elapsed(at).as_secs_f32() * 1000.0 > TOAST_MS {
-        state.toast = None;
-        return;
-    }
-    let st = ui.style();
-    let pad = st.spacing.padding;
-    let mut p = ui.painter();
-    let size = p.measure_text(&msg, st.fonts.body, None) + Vec2::splat(pad * 2.0);
-    let r = Rect::from_min_size(Pos2::new(rect.max.x - size.x - pad, rect.min.y + pad), size);
-    // A note of what was done: no edge, so that it does not look like a button.
-    p.rect_filled(r, st.rounding.small, st.palette.elevated);
-    let at = r.min + Vec2::splat(pad);
-    p.text(at, &msg, st.fonts.body, st.palette.text_secondary, None);
 }
 
 fn handle_panel_keys(
@@ -2421,19 +2535,35 @@ mod tests {
     #[test]
     fn neighbouring_weights_use_separate_lines() {
         let mut occupied = Vec::new();
-        let mut next = || {
-            free_label(
-                Pos2::new(20.0, 40.0),
-                Vec2::new(50.0, 14.0),
-                &mut occupied,
-                0.0,
-                60.0,
-            )
-            .unwrap()
-        };
+        let area = Rect::from_min_size(Pos2::new(20.0, 40.0), Vec2::new(50.0, 14.0));
+        let mut next = || free_label(area, &mut occupied, 0.0, 60.0).unwrap();
         let first = next();
         let second = next();
         assert!(second.max.y < first.min.y);
+    }
+
+    #[test]
+    fn the_weights_of_samples_at_one_height_stand_on_one_line() {
+        let size = Vec2::new(48.0, 24.0);
+        let areas = [
+            Rect::from_min_size(Pos2::new(0.0, 100.0), size),
+            Rect::from_min_size(Pos2::new(200.0, 100.0), size),
+        ];
+        // Something is on the place of the second: both go up, not one.
+        let chip = Rect::from_min_size(Pos2::new(210.0, 104.0), Vec2::new(40.0, 16.0));
+        let mut occupied = vec![chip];
+        let places = weight_places(&areas, &mut occupied, 0.0, 200.0);
+        let [Some(first), Some(second)] = places[..] else {
+            panic!("{places:?}");
+        };
+        assert_eq!(first.min.y, second.min.y);
+        assert!(second.max.y < chip.min.y);
+        assert_eq!(occupied.len(), 3);
+        // No line is free for both: each takes the nearest of its own, or is left out.
+        let wall = Rect::from_min_size(Pos2::new(200.0, 0.0), Vec2::new(48.0, 90.0));
+        let mut occupied = vec![chip, wall];
+        let places = weight_places(&areas, &mut occupied, 0.0, 130.0);
+        assert_eq!(places, [Some(areas[0]), None]);
     }
 
     #[test]
@@ -2501,6 +2631,9 @@ mod tests {
         one.axis_count = 1;
         let strip = plot_rect(&one, canvas, MARGIN_L, 1.0);
         assert_eq!(strip.height(), STRIP_H);
+        // A low pane has what its labels leave, down to the least.
+        let low = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, plot_least(&one, false, 1.0)));
+        assert_eq!(plot_rect(&one, low, MARGIN_L, 1.0).height(), STRIP_LEAST);
         assert_eq!(strip.center().y, room.center().y);
         assert_eq!((strip.min.x, strip.max.x), (room.min.x, room.max.x));
         // Never inverted, however small the panel.
@@ -2566,17 +2699,17 @@ mod tests {
         assert_eq!(own.bar.max.y, own.table.min.y);
         let above = panes(&doc, own.above, [None; 2], 1.0);
         assert!(plot_rect(&doc, above.plot, MARGIN_L, 1.0).height() >= MAP_MIN);
-        // 180 px lower the map would be under its least size with four: two stay, and the
+        // 180 px lower the map would be under its least size with four: three stay, and the
         // map gives way. A narrow tab has them too.
         let low = room(920.0, 386.0, None).expect("a table");
-        assert_eq!(low.table.height(), rows(2.0));
+        assert_eq!(low.table.height(), rows(3.0));
         assert!(room(600.0, 700.0, None).is_some());
         // A high tab shows more rows, and never more than there are.
         let high = room(1240.0, 754.0, None).expect("a table");
         assert_eq!(high.table.height(), rows(6.0));
-        // What the user drags stays between two rows and what the map leaves.
+        // What the user drags stays between three rows and what the map leaves.
         let least = room(920.0, 574.0, Some(10.0)).expect("a table");
-        assert_eq!(least.table.height(), rows(2.0));
+        assert_eq!(least.table.height(), rows(3.0));
         let much = room(920.0, 574.0, Some(900.0)).expect("a table");
         assert_eq!(much.table.height(), rows(6.0));
         assert!(much.above.height() >= MAP_MIN + MARGIN_T + MARGIN_B);
@@ -2589,13 +2722,35 @@ mod tests {
     }
 
     #[test]
+    fn a_low_tab_with_one_axis_shows_three_samples() {
+        let mut doc = doc_2d();
+        doc.axis_count = 1;
+        doc.samples = vec![BlendSample::default(); 4];
+        // The tab at 1280 x 720 with Assets open under it.
+        let body = Rect::from_min_size(Pos2::new(0.0, 98.0), Vec2::new(918.0, 434.0));
+        let room = table_room(&doc, body, None, 1.0).expect("a table");
+        assert_eq!(room.table.height(), 4.0 * TABLE_ROW + TABLE_PAD);
+        let above = panes(&doc, room.above, [None; 2], 1.0);
+        assert!(above.view.height() >= MIN_PANE);
+        let strip = plot_rect(&doc, above.plot, 24.0, 1.0);
+        assert!(strip.height() >= STRIP_LEAST, "{strip:?}");
+        // With room the line has its whole height.
+        let high = Rect::from_min_size(Pos2::new(0.0, 98.0), Vec2::new(918.0, 590.0));
+        let room = table_room(&doc, high, None, 1.0).expect("a table");
+        let above = panes(&doc, room.above, [None; 2], 1.0);
+        assert_eq!(plot_rect(&doc, above.plot, 24.0, 1.0).height(), STRIP_H);
+    }
+
+    #[test]
     fn the_clip_has_what_the_numbers_of_the_table_leave() {
         let after = ICON_BUTTON + TABLE_ADD;
         let wide = Columns::table(1240.0, 3);
         let each = TABLE_NUMBER + TABLE_GAP;
-        assert_eq!(wide.end + after, 1240.0, "over the whole width");
+        assert_eq!(wide.clip.1, CLIP_MOST, "the field of an asset is no wider");
         assert_eq!(wide.numbers[2], (wide.end - each, TABLE_NUMBER));
         assert_eq!(wide.numbers[0].0, TABLE_DOT + wide.clip.1 + TABLE_GAP);
+        // One axis or two: the numbers begin at one place.
+        assert_eq!(Columns::table(1240.0, 2).numbers[0], wide.numbers[0]);
         // Narrower than that the clip is at its least, and the numbers give way.
         let narrow = Columns::table(600.0, 3);
         assert_eq!(narrow.clip.1, CLIP_MIN);

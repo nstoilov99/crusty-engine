@@ -145,7 +145,7 @@ impl ReversibleEdit for BlendSpaceEdit {
     fn description(&self) -> String {
         match self {
             Self::SetAxisCount { to, .. } => {
-                format!("Set Axes {}", if *to >= 2 { "2D" } else { "1D" })
+                if *to >= 2 { "Two Axes" } else { "One Axis" }.to_string()
             }
             Self::SetAxis { label, .. } | Self::SetSample { label, .. } => label.clone(),
             Self::SetSmoothing { .. } => "Set Smoothing".into(),
@@ -377,13 +377,31 @@ impl BlendSpaceEditorState {
             self.preview_stale = false;
             self.preview_meshes = mesh_assets.to_vec();
         }
-        let input = preview_input(&self.doc, self.preview_point);
+        let input = self.preview_input();
         self.preview.advance(dt, input);
     }
 
-    /// The input the preview plays at: the preview point, else the axis minimums.
+    /// The input the preview plays at: where it was put, else where it rests.
     pub fn preview_input(&self) -> [f32; 2] {
-        preview_input(&self.doc, self.preview_point)
+        self.preview_point.unwrap_or_else(|| self.rest_point())
+    }
+
+    /// Where the preview is before anybody moved it: at 0 of each axis, or at the place
+    /// nearest to that which the samples reach. So the first look has a blend to show.
+    fn rest_point(&self) -> [f32; 2] {
+        let zero = preview_input(&self.doc, None);
+        let Ok(space) = &self.compiled else {
+            return zero;
+        };
+        let mut at = [0.0, zero[1]];
+        let axes = self.doc.active_axes().len();
+        for (i, weight) in space.weights(zero).as_slice() {
+            let point = space.points()[*i];
+            for axis in 0..axes {
+                at[axis] += weight * point[axis];
+            }
+        }
+        at
     }
 
     /// Choose the preview mesh (empty = auto); one "Set Preview Mesh" entry.
@@ -706,12 +724,10 @@ impl BlendSpaceEditorState {
         self.preview_drag = false;
     }
 
-    /// The samples the preview point blends and their weights (document
-    /// indices), empty without a point or a compiled space.
+    /// The samples the preview blends and their weights (document indices), empty without
+    /// a compiled space.
     pub fn preview_weights(&self) -> Vec<(usize, f32)> {
-        let Some(p) = self.preview_point else {
-            return Vec::new();
-        };
+        let p = self.preview_input();
         match (&self.played, &self.compiled) {
             (Some(played), _) => {
                 let weights = played.compiled.as_ref().map(|space| space.weights(p));
@@ -1006,7 +1022,7 @@ mod tests {
         s.set_axis_count(1);
         assert!(!s.doc.is_2d());
         assert_eq!(s.doc.samples[1].y, 0.5, "hidden, not lost");
-        assert_eq!(s.stack.undo_description().as_deref(), Some("Set Axes 1D"));
+        assert_eq!(s.stack.undo_description().as_deref(), Some("One Axis"));
         s.set_axis_count(1);
         assert_eq!(s.stack.undo_len(), 2, "a no-op flip records nothing");
     }
@@ -1313,8 +1329,32 @@ mod canvas_tests {
         let expect = s.compiled.as_ref().expect("compiled").weights([4.0, 0.0]);
         assert_eq!(ws, expect.as_slice().to_vec());
         assert!((ws.iter().map(|w| w.1).sum::<f32>() - 1.0).abs() < 1e-5);
+        // Nobody moved it: it rests at 0, where the first sample is, and says so.
         s.clear_preview();
-        assert!(s.preview_weights().is_empty());
+        assert_eq!(s.preview_input(), [0.0, 0.0]);
+        assert_eq!(s.preview_weights(), [(0, 1.0)]);
+    }
+
+    #[test]
+    fn the_preview_rests_at_zero_or_where_the_samples_are_nearest_to_it() {
+        // 0 is out of the range of the first axis, and no sample is at its low end.
+        let mut s = state();
+        s.doc.axes[0] = BlendAxis::new("Speed", 2.0, 6.0);
+        for (sample, x) in s.doc.samples.iter_mut().zip([4.0, 6.0, 6.0]) {
+            sample.x = x;
+        }
+        s.recompile();
+        assert_eq!(s.preview_input(), [4.0, 0.0]);
+        assert_eq!(s.preview_weights(), [(0, 1.0)]);
+        // One axis: the other value of a sample is not in it.
+        s.doc.axis_count = 1;
+        s.doc.samples[0].y = 0.5;
+        s.recompile();
+        assert_eq!(s.preview_input(), [4.0, 0.0]);
+        // Nothing to blend: 0, or the end of the range that is nearest to it.
+        s.doc.samples.clear();
+        s.recompile();
+        assert_eq!(s.preview_input(), [2.0, 0.0]);
     }
 
     #[test]

@@ -21,6 +21,9 @@ pub type CellId = (String, Name);
 type RowList = Rc<Vec<(String, Value)>>;
 
 /// One undo step.
+/// No column is as wide as its widest value beyond this: a long text is cut in its cell.
+const WIDEST: f32 = 320.0;
+
 pub struct TableEdit {
     change: Change,
     /// What the Edit menu calls it.
@@ -203,7 +206,10 @@ pub struct TableEditorState {
     /// Goes up when a row comes or goes, and with `edits` when anything changes.
     shape: u64,
     edits: u64,
-    name_width: Option<(f32, f32)>,
+    /// See [`widest`](Self::widest): the size of the letters, and the widths by column.
+    widths: (f32, HashMap<String, f32>),
+    /// See [`unpublished`](Self::unpublished).
+    published: Option<HashMap<String, Value>>,
     mistakes: Option<(u64, Rc<[Mistake]>)>,
     whole: Option<(u64, Rc<[Name]>)>,
     /// An edit of this cell goes on: the pointer is down, or somebody types.
@@ -263,7 +269,8 @@ impl TableEditorState {
             shown: None,
             shape: 0,
             edits: 0,
-            name_width: None,
+            widths: (0.0, HashMap::new()),
+            published: None,
             whole: None,
             mistakes: None,
             held: None,
@@ -290,19 +297,10 @@ impl TableEditorState {
         self.table.ty().path == <game_shared::combat::Ability as game_shared::table::TableRow>::PATH
     }
 
-    /// Every field of a row, in the order of the grid: what one compares first comes first.
+    /// Every field of a row, in the order of the grid, which is that of the details: nobody
+    /// looks for a value at two places.
     pub fn all_columns(&self) -> Vec<&'static schema::Field> {
-        let fields = self.table.ty().row.fields();
-        if !self.abilities() {
-            return fields.iter().collect();
-        }
-        let first = ["name", "slot", "kind", "amount", "cooldown_secs"];
-        let mut columns: Vec<_> = first
-            .iter()
-            .filter_map(|name| fields.iter().find(|f| f.key == *name))
-            .collect();
-        columns.extend(fields.iter().filter(|f| !first.contains(&&*f.key)));
-        columns
+        self.table.ty().row.fields().iter().collect()
     }
 
     /// The columns of the grid: those that the user wants to see.
@@ -317,6 +315,11 @@ impl TableEditorState {
     /// details too.
     pub fn shows_key(&self, has_room: bool) -> bool {
         self.key_shown.unwrap_or(has_room)
+    }
+
+    /// Nobody chose in "Columns" whether the keys have a column: the room decides.
+    pub fn key_follows_room(&self) -> bool {
+        self.key_shown.is_none()
     }
 
     pub fn show_key(&mut self, shows: bool) {
@@ -357,26 +360,47 @@ impl TableEditorState {
         }
     }
 
-    /// How wide the longest name is, 320 at most. Measuring every name on every frame would
-    /// defeat the grid's virtualization.
-    pub fn name_width(&mut self, font: f32, mut measure: impl FnMut(&str) -> f32) -> f32 {
-        if let Some((size, width)) = self.name_width {
-            if size == font {
-                return width;
-            }
+    /// How wide the widest cell of a column is, [`WIDEST`] at most. `column` is the key of
+    /// its field, and "" for the column of the keys; `measure` says it for the key and the
+    /// value of a row. It is kept until a value of the column changes: measuring every cell on
+    /// every frame would defeat the grid's virtualization.
+    pub fn widest(
+        &mut self,
+        font: f32,
+        column: &str,
+        mut measure: impl FnMut(&str, &Value) -> f32,
+    ) -> f32 {
+        if self.widths.0 != font {
+            self.widths = (font, HashMap::new());
         }
-        let mut width = measure("Name");
-        for (_, value) in self.table.rows() {
-            if let Some(Value::Text(name)) = value.field("name") {
-                width = width.max(measure(name));
-            }
-            if width >= 320.0 {
+        if let Some(width) = self.widths.1.get(column) {
+            return *width;
+        }
+        let mut width = 0.0_f32;
+        for (key, value) in self.table.rows() {
+            width = width.max(measure(key, value));
+            if width >= WIDEST {
                 break;
             }
         }
-        let width = width.min(320.0);
-        self.name_width = Some((font, width));
+        let width = width.min(WIDEST);
+        self.widths.1.insert(column.into(), width);
         width
+    }
+
+    /// The server has the rows as they are saved now: this tab gave them to it.
+    pub fn set_published(&mut self) {
+        self.published = Some(self.saved.clone());
+    }
+
+    /// How many rows the server does not have as they are here: changed, new or taken out
+    /// since this tab last published. `None` before that: nobody asks the server what it has.
+    pub fn unpublished(&self) -> Option<usize> {
+        let published = self.published.as_ref()?;
+        let rows = self.table.rows();
+        let differs = |(key, row): &&(String, Value)| published.get(key) != Some(row);
+        let gone = |key: &&String| !rows.iter().any(|(it, _)| it == *key);
+        Some(rows.iter().filter(differs).count() + published.keys().filter(gone).count())
     }
 
     pub fn saved(&self, key: &str) -> Option<&Value> {
@@ -537,7 +561,7 @@ impl TableEditorState {
         self.edits += 1;
         if is_other_shape {
             self.shape = self.edits;
-            self.name_width = None;
+            self.widths.1.clear();
         }
     }
 
@@ -558,9 +582,9 @@ impl TableEditorState {
             ..
         } = &change
         {
-            if old.field("name") != new.field("name") {
-                self.name_width = None;
-            }
+            // The keys stay: the row is the same one.
+            let same = |column: &str| column.is_empty() || old.field(column) == new.field(column);
+            self.widths.1.retain(|column, _| same(column));
         }
         self.stack.record(TableEdit { change, what });
         self.changed(is_other_shape);
@@ -577,9 +601,7 @@ impl TableEditorState {
         if before == after {
             return Ok(());
         }
-        if &**field == "name" {
-            self.name_width = None;
-        }
+        self.widths.1.remove(&**field);
         let cell = (row.to_string(), field.clone());
         self.is_fresh = true;
         if self.held.as_ref() == Some(&cell) {
