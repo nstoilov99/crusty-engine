@@ -2381,9 +2381,6 @@ fn plot_hint(ui: &mut Ui, rect: Rect, state: &CurveEditorState, st: &Style) {
     );
 }
 
-/// The transient status line: what the last gesture did. Bottom-centre and
-/// fading, the same place and curve the graph canvas uses — one message at a
-/// time rather than a stack, because this panel's gestures are one at a time.
 // ── keyboard ────────────────────────────────────────────────────────────────
 
 const SHAPE_KEYS: [char; 6] = ['4', '7', '2', '1', '5', '9'];

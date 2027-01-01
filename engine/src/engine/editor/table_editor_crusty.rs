@@ -1126,11 +1126,9 @@ fn grid(
                                 return unused_cell(ui, value, &field.key);
                             }
                             let mut area = ui.available();
-                            if joined && field.key == "name" {
-                                if abilities {
-                                    kind_tile(ui, icons, area, value);
-                                    area.min.x += TILE_W;
-                                }
+                            if joined && field.key == "name" && abilities {
+                                kind_tile(ui, icons, area, value);
+                                area.min.x += TILE_W;
                             }
                             let height = ui.style().metrics.control_height;
                             let area = Rect::from_center_size(
