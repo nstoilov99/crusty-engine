@@ -34,6 +34,8 @@ enum Keep {
 #[derive(Clone, Copy, Debug)]
 struct Way {
     directions: usize,
+    /// The directions are the texels of an octahedron.
+    octa: bool,
     near: f32,
     keep: Keep,
     see: See,
@@ -163,7 +165,15 @@ impl Volume {
                 is_solid: is_solid(tree, place),
             })
             .collect();
-        let directions = spread(way.directions);
+        let directions = match way.octa {
+            true => {
+                let side = way.directions.isqrt();
+                (0..side * side)
+                    .map(|i| unfold(((i % side) as f32 + 0.5) / side as f32, ((i / side) as f32 + 0.5) / side as f32))
+                    .collect()
+            }
+            false => spread(way.directions),
+        };
         let seen = sites
             .par_iter()
             .flat_map_iter(|site| {
@@ -246,6 +256,14 @@ impl Volume {
             See::Nearest => self.nearest::<1>(along).iter().all(|i| {
                 seen[*i].is_none_or(|it| way.length() < it.distance + 0.05)
             }),
+            See::Planes(4) if self.way.octa => {
+                let side = self.way.directions.isqrt() as i32;
+                let [x, y] = fold(along).map(|it| (it * side as f32 - 0.5).floor() as i32);
+                [(0, 0), (1, 0), (0, 1), (1, 1)].iter().all(|(dx, dy)| {
+                    let i = wrapped(x + dx, y + dy, side);
+                    seen[i].is_none_or(|it| it.normal.dot(at - it.place) > -0.02)
+                })
+            }
             See::Planes(count) => self.nearest::<8>(along)[..count]
                 .iter()
                 .all(|i| seen[*i].is_none_or(|it| it.normal.dot(at - it.place) > -0.02)),
@@ -264,6 +282,19 @@ impl Volume {
         }
         best.map(|it| it.1)
     }
+}
+
+/// A texel of an octahedron, also one beyond its edge, which folds over.
+fn wrapped(mut x: i32, mut y: i32, side: i32) -> usize {
+    if x < 0 || x >= side {
+        x = x.clamp(0, side - 1);
+        y = side - 1 - y;
+    }
+    if y < 0 || y >= side {
+        y = y.clamp(0, side - 1);
+        x = side - 1 - x;
+    }
+    (y * side + x) as usize
 }
 
 /// On something or in it, too: 2 cm off.
@@ -310,12 +341,13 @@ fn fold(d: Vec3) -> [f32; 2] {
 
 impl Keep {
     /// For each direction that light comes from, what it adds to each of the numbers kept.
-    fn gather(self, directions: &[Vec3]) -> Vec<Vec<f32>> {
-        let each = 4.0 * PI / directions.len() as f32;
+    fn gather(self, directions: &[Vec3], angles: &[f32]) -> Vec<Vec<f32>> {
+        let angle = |d: &Vec3| angles[directions.iter().position(|it| it == d).expect("one")];
         // Of the irradiance over pi.
         let bands = [1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25];
         let harmonic = |count: usize| {
             let of = |d: &Vec3| {
+                let each = angle(d);
                 let all = harmonics(*d).into_iter().zip(bands).take(count);
                 all.map(|(it, band)| it * band * each).collect()
             };
@@ -391,7 +423,7 @@ impl<'a> Lit<'a> {
         });
         Self {
             volume,
-            gather: keep.gather(&volume.directions),
+            gather: keep.gather(&volume.directions, &angles(volume)),
             around: around.collect(),
         }
     }
@@ -596,7 +628,8 @@ fn try_it(case: &Case, way: Way) {
 fn way(text: &str) -> Way {
     let all: Vec<&str> = text.split_whitespace().collect();
     Way {
-        directions: all[0].parse().expect("directions"),
+        directions: all[0].trim_end_matches('o').parse().expect("directions"),
+        octa: all[0].ends_with('o'),
         near: all[1].parse().expect("metres"),
         keep: match all[2] {
             "sh4" => Keep::Sh4,
@@ -731,5 +764,243 @@ fn shadow_map() {
             }
             println!("{} worst: {worst:?}", case.name);
         });
+    }
+}
+
+/// The sun at what the probes see, traced when it stood elsewhere: how old may that be?
+#[test]
+#[ignore]
+fn old_sun() {
+    for case in [rooms(), window(), houses()] {
+        let scene = &case.scene;
+        with_first(&case, |volume, lit, at_points| {
+            for hour in HOURS {
+                let (_, light) = scene.sky_at(hour);
+                let sky: Vec<Vec3> = volume
+                    .directions
+                    .iter()
+                    .map(|it| scene.air.onto_surfaces(&light, *it))
+                    .collect();
+                let mut line = format!("{} {hour}:", case.name);
+                let mut right: Vec<f32> = Vec::new();
+                for degrees in [0.0, 0.5, 1.0, 2.0, 4.0] {
+                    let (_, before) = scene.sky_at(hour - degrees / 15.0);
+                    let start = std::time::Instant::now();
+                    let to_sun = light.path.to_sun;
+                    let rays = std::sync::atomic::AtomicUsize::new(0);
+                    let sun: Vec<Vec3> = volume
+                        .seen
+                        .par_iter()
+                        .map(|seen| {
+                            let Some(it) = seen else {
+                                return Vec3::ZERO;
+                            };
+                            let facing = it.normal.dot(to_sun);
+                            if facing <= 0.0 {
+                                return Vec3::ZERO;
+                            }
+                            rays.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let from = (it.place + it.normal * 1e-3).as_dvec3();
+                            match scene.tree.is_hit(from, before.path.to_sun, f64::INFINITY) {
+                                false => light.sun * facing / PI,
+                                true => Vec3::ZERO,
+                            }
+                        })
+                        .collect();
+                    let took = start.elapsed().as_secs_f32();
+                    let rays = rays.into_inner();
+                    let (kept, _) = lit.rounds(&sun, &sky, 40);
+                    let found: Vec<f32> =
+                        at_points.iter().map(|(a, r)| luminance(from(a, r, &kept))).collect();
+                    if degrees == 0.0 {
+                        line += &format!(" {rays} rays, {:.1} M/s;", rays as f32 / took / 1e6);
+                        right = found;
+                        continue;
+                    }
+                    let count = right.len() as f32;
+                    let middle = (right.iter().sum::<f32>() / count).max(1e-9);
+                    let mut off: Vec<f32> =
+                        found.iter().zip(&right).map(|(a, b)| (a - b).abs() / middle).collect();
+                    off.sort_by(f32::total_cmp);
+                    let sum = found.iter().sum::<f32>() / count / middle - 1.0;
+                    line += &format!(
+                        " {degrees} deg {:+.2}% {:.1}% at 95%, {:.0}% at most;",
+                        sum * 100.0,
+                        off[off.len() * 95 / 100] * 100.0,
+                        off[off.len() - 1] * 100.0
+                    );
+                }
+                println!("{line}");
+            }
+        });
+    }
+}
+
+/// How many rounds until the light stands, from nothing, when the sun or a lamp goes, and for
+/// probes that arrive beside lit ones.
+#[test]
+#[ignore]
+fn rounds() {
+    for case in [rooms(), window(), houses()] {
+        let scene = &case.scene;
+        with_first(&case, |volume, lit, at_points| {
+            let (_, light) = scene.sky_at(12.0);
+            let sky: Vec<Vec3> = volume
+                .directions
+                .iter()
+                .map(|it| scene.air.onto_surfaces(&light, *it))
+                .collect();
+            let to_sun = light.path.to_sun;
+            let sun: Vec<Vec3> = volume
+                .seen
+                .par_iter()
+                .map(|seen| match seen {
+                    Some(it) if it.normal.dot(to_sun) > 0.0 => {
+                        let from = (it.place + it.normal * 1e-3).as_dvec3();
+                        match scene.tree.is_hit(from, to_sun, f64::INFINITY) {
+                            false => light.sun * it.normal.dot(to_sun) / PI,
+                            true => Vec3::ZERO,
+                        }
+                    }
+                    _ => Vec3::ZERO,
+                })
+                .collect();
+            let read = |rounds| {
+                let (kept, _) = lit.rounds(&sun, &sky, rounds);
+                at_points.iter().map(|(a, r)| luminance(from(a, r, &kept))).collect::<Vec<f32>>()
+            };
+            let right = read(60);
+            let middle = right.iter().sum::<f32>() / right.len() as f32;
+            let mut line = format!("{}:", case.name);
+            for rounds in [1, 2, 3, 4, 6, 8, 12, 18, 24] {
+                let found = read(rounds);
+                let sum = found.iter().sum::<f32>() / right.len() as f32 / middle;
+                let most = found.iter().zip(&right).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+                line += &format!(" {rounds}: {:.1}% ({:.0}%);", sum * 100.0, most / middle * 100.0);
+            }
+            println!("{line}");
+        });
+    }
+}
+
+/// How much of all directions each stands for.
+fn angles(volume: &Volume) -> Vec<f32> {
+    let count = volume.directions.len();
+    if !volume.way.octa {
+        return vec![4.0 * PI / count as f32; count];
+    }
+    let side = count.isqrt();
+    // By many directions, each to the texel that it is in.
+    let fine = spread(200_000);
+    let mut all = vec![0.0; count];
+    for along in &fine {
+        let [x, y] = fold(*along).map(|it| ((it * side as f32) as usize).min(side - 1));
+        all[y * side + x] += 4.0 * PI / fine.len() as f32;
+    }
+    all
+}
+
+/// Places around what each direction met, on its plane, that the same piece of all directions
+/// covers.
+fn places(volume: &Volume, tree: &Tree, count: usize) -> Vec<Vec<Vec3>> {
+    let each = volume.way.directions;
+    let fine = spread(each * count);
+    let mut parts: Vec<Vec<Vec3>> = vec![Vec::new(); each];
+    for along in fine {
+        parts[volume.nearest::<1>(along)[0]].push(along);
+    }
+    volume
+        .seen
+        .par_iter()
+        .enumerate()
+        .map(|(i, seen)| {
+            let Some(it) = seen else {
+                return Vec::new();
+            };
+            if count == 1 {
+                return vec![it.place];
+            }
+            let from = volume.sites[i / each].place;
+            let on = |along: &Vec3| {
+                let far = it.normal.dot(it.place - from) / it.normal.dot(*along);
+                let hit = tree.first_hit(from.as_dvec3(), *along, FAR)?;
+                // Only what is on the same plane, as the normal is the same then.
+                ((hit.distance as f32 - far).abs() < 0.02).then(|| from + *along * far)
+            };
+            let all: Vec<Vec3> = parts[i % each].iter().filter_map(on).collect();
+            if all.is_empty() { vec![it.place] } else { all }
+        })
+        .collect()
+}
+
+fn sun_at(volume: &Volume, tree: &Tree, places: &[Vec<Vec3>], to_sun: Vec3, sun: Vec3) -> Vec<Vec3> {
+    let all = volume.seen.par_iter().zip(places);
+    all.map(|(seen, places)| {
+        let Some(it) = seen else {
+            return Vec3::ZERO;
+        };
+        let facing = it.normal.dot(to_sun);
+        if facing <= 0.0 {
+            return Vec3::ZERO;
+        }
+        let is_lit = |at: &&Vec3| {
+            !tree.is_hit((**at + it.normal * 1e-3).as_dvec3(), to_sun, f64::INFINITY)
+        };
+        let share = places.iter().filter(is_lit).count() as f32 / places.len() as f32;
+        sun * facing * share / PI
+    })
+    .collect()
+}
+
+/// The sun at more than one place for each direction, and its steps from minute to minute.
+#[test]
+#[ignore]
+fn parts() {
+    for case in [window(), houses()] {
+        let scene = &case.scene;
+        for text in std::env::var("WAYS").expect("ways").split(',') {
+            let way = way(text);
+            let volume = Volume::new(scene, way, &case.points, case.low);
+            let lit = Lit::new(&volume, &scene.tree);
+            let at_points: Vec<_> = case
+                .points
+                .par_iter()
+                .map(|it| (volume.around(&scene.tree, it.position, it.normal), way.keep.read(it.normal)))
+                .collect();
+            for count in [1, 4, 8, 16] {
+                let places = places(&volume, &scene.tree, count);
+                let found = |hour: f32| -> Vec<f32> {
+                    let (_, light) = scene.sky_at(hour);
+                    let sky: Vec<Vec3> =
+                        volume.directions.iter().map(|it| scene.air.onto_surfaces(&light, *it)).collect();
+                    let sun = sun_at(&volume, &scene.tree, &places, light.path.to_sun, light.sun);
+                    let (kept, _) = lit.rounds(&sun, &sky, 30);
+                    at_points.iter().map(|(a, r)| luminance(from(a, r, &kept))).collect()
+                };
+                let mut line = format!("{} {text}, {count} places:", case.name);
+                for hour in HOURS {
+                    let right = reference(case.name, scene, &case.points, hour, 1 << 15);
+                    let right: Vec<f32> = right.iter().map(|it| luminance(*it)).collect();
+                    let middle = right.iter().sum::<f32>() / right.len() as f32;
+                    let found = found(hour);
+                    let sum = found.iter().sum::<f32>() / right.len() as f32 / middle;
+                    let close = found.iter().zip(&right).filter(|(a, b)| (**a - **b).abs() <= middle * 0.25);
+                    line += &format!(" {:+.1} {:.1};", (sum - 1.0) * 100.0, close.count() as f32 / right.len() as f32 * 100.0);
+                }
+                if case.name == "window" {
+                    let steps: Vec<Vec<f32>> = (0..=30).map(|minute| found(12.0 + minute as f32 / 60.0)).collect();
+                    let noon = steps[0].iter().sum::<f32>() / steps[0].len() as f32;
+                    let mut most = [0f32; 2];
+                    for two in steps.windows(2) {
+                        let off: Vec<f32> = two[0].iter().zip(&two[1]).map(|(a, b)| b - a).collect();
+                        let mean = off.iter().sum::<f32>() / off.len() as f32 / noon;
+                        most[0] = most[0].max(mean.abs());
+                        most[1] = off.iter().fold(most[1], |most, it| most.max(it.abs() / noon));
+                    }
+                    line += &format!(" a minute: {:.2}% in the mean, {:.1}% at one point", most[0] * 100.0, most[1] * 100.0);
+                }
+                println!("{line}");
+            }
+        }
     }
 }
