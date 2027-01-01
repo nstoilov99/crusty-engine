@@ -6,10 +6,10 @@ use crate::context::Ui;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::text::FontFamily;
 
-/// A line of text in which the letters that a search is for are white over a thin line, and the
-/// others weaker. Every list, tree and panel shows this way what its search found. A ground
-/// behind them would look as if the text were selected. `mark` is what is typed, as it is; with nothing in it, or if
-/// it is not in the text, it is a line as every other.
+/// A line of text in which the letters that a search is for are white on a gray ground, and the
+/// others weaker. Every list, tree and panel shows this way what its search found. `mark` is
+/// what is typed, as it is; with nothing in it, or if it is not in the text, it is a line as
+/// every other.
 pub fn marked_text(ui: &mut Ui, at: Pos2, text: &str, mark: &str, font: f32, color: Color) {
     marked_text_family(ui, at, text, mark, font, color, FontFamily::Ui);
 }

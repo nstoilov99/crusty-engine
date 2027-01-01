@@ -356,7 +356,7 @@ impl<'a> AssetSlot<'a> {
             ReadSlot::new(text)
                 .color(color)
                 .room_before(frame)
-                .note(self.note.unwrap_or_default())
+                .trailing(self.note.unwrap_or_default())
                 .show_in(ui, name_rect);
             if has_frame {
                 let center = name_rect.min + Vec2::new(3.0 + FRAME * 0.5, FIELD_H * 0.5);
