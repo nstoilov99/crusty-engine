@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use crate::at;
 use crate::process::{end_tree, stop, wait};
-use crate::project::{root, target_dir};
+use crate::project::{cargo, root, target_dir};
 
 /// A cold start takes about a second.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -394,6 +394,48 @@ impl Throwaway {
         let server = Server::new(dir.join("server"), port);
         Ok(Self { dir, server })
     }
+
+    /// Runs one test of `game_client_net/tests/<file>.rs` against the server.
+    pub fn live_test(&self, database: &str, file: &str, name: &str) -> Result<bool, String> {
+        self.live_tests(database, file, &[name])
+    }
+
+    /// And several of a file at once.
+    pub fn live_tests(&self, database: &str, file: &str, names: &[&str]) -> Result<bool, String> {
+        let output = cargo()
+            .current_dir(root())
+            .args(["test", "-p", "game_client_net", "--test", file])
+            .args(["--", "--ignored", "--exact"])
+            .args(names)
+            .env("CHECK_SERVER", self.server.url())
+            .env("CHECK_DATABASE", database)
+            .env("CHECK_LOGIN", login(self.server.cli())?)
+            .env("CHECK_HOME", &self.dir)
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|e| format!("cargo: {e}"))?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        print!("{text}");
+        // A name that no test has is a success to cargo.
+        let all = format!(" {} passed;", names.len());
+        Ok(output.status.success() && text.contains(&all))
+    }
+}
+
+/// The login of a `spacetime` command. In memory only, and in no error text.
+pub fn login(mut spacetime: Command) -> Result<String, String> {
+    spacetime.args(["login", "show", "--token"]);
+    let output = spacetime.output().map_err(|e| format!("spacetime: {e}"))?;
+    // Without a login the command succeeds too.
+    token(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "`spacetime login show --token` shows no login: log in first".into())
+}
+
+fn token(shown: &str) -> Option<String> {
+    let line = shown.lines().find(|line| line.contains("auth token"))?;
+    let token = line.split_whitespace().last()?;
+    // Three parts in base64: a changed sentence must not pass for a login.
+    (token.split('.').count() == 3).then(|| token.to_string())
 }
 
 fn free_port() -> Result<u16, String> {
@@ -517,6 +559,16 @@ pub fn identity(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_is_found_and_nothing_else_is_one() {
+        let shown = "You are logged in as c200ab\n\
+                     Your auth token (don't share this!) is aa.bb-b.c_c\n";
+        assert_eq!(token(shown).as_deref(), Some("aa.bb-b.c_c"));
+        let none = "You are not logged in. Run `spacetime login` to log in.";
+        assert_eq!(token(none), None);
+        assert_eq!(token("Your auth token is hidden"), None);
+    }
 
     #[test]
     fn a_server_by_address_name_or_host() {

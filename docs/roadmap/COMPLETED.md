@@ -5944,6 +5944,48 @@ and `benchmarks/baseline-5080.json` holds them.
 - **`net_bots` and `server-gate` know one zone,** until M17.3. Offline players outside it are refused.
 - **`OnlinePlayer` and `active_cast_of`** in `game_client_net` name somebody by the bare `entity_id`. That is enough for one connection; M17.3, which has several, gives them the `NetId`.
 
+### M17.3 Seeing across a seam
+**Status:** ✅ **Complete** (2027-01-01), in [#212](https://github.com/nstoilov99/crusty-engine/pull/212) (what the others need), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) (the links) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (the load tests). Closes CRU-179.
+
+**Goal:** a player near a border sees the other side as if there were none.
+
+**What changed**
+
+- **The client has a connection to each zone near it** (`Link`), and makes one picture of them. Those next to its own only look: no login, no
+  account, no input.
+- **Each connection has its own clock,** used for everything that comes from it.
+- **A neighbour that goes away takes its players with it,** and the player's own session goes on.
+- **All connections of a process share one runtime.** Before, each had a thread of its own, and to drop one stopped the game.
+- **`cargo xtask server-gate seam-250` and `seams-500`** run several zones, and say how old the players beyond the worst border are. `seam-250`, where everybody
+  sees everybody, also says for how long one was out of sight and whether one was there twice; `seams-500`, whether links open and close over each border.
+- **`cargo xtask fill-collision` is `fill-world`.**
+
+**Decisions**
+
+- **A link is a type of its own and not a second `SpacetimeNetClient`,** which would have brought a second login and its files.
+- **A neighbour that does not match stays connected** and shows nothing. The zones of a world are filled one after the other, so it matches a moment later.
+- **It opens at one cell from what the zone holds and closes at two.** Before it is open nobody is seen, a price that ADR 0006 names.
+- **Load tests at a border do not cast.** Whoever dies comes back at a spawn point, far from it.
+
+| Acceptance | |
+|---|---|
+| Two players 10 m apart over a border, one in each zone at the corner, two with one `entity_id`, and one 2 m outside their zone see each other | ✅ Live, `cargo xtask zones-check` |
+| Pacing along a border opens and closes nothing | ✅ Live, the same |
+| A neighbour that goes away or refuses the login, and comes back | ✅ Live, the same, with a proxy between client and server |
+| Two game clients on two sides, by script | ✅ Live on the agent machine, on virtual screens: each shows both characters, and one walks in both windows |
+| 250 bots around one border: age of the others p95 at most 250 ms | ✅ `server-gate seam-250`, 5 minutes on the agent machine: 51 ms over the worst border. At most 204 ms between two sights of somebody (a bot looks five times a second), and nobody was there twice. Server 0.7 cores and 539 MiB, bots 1.7 cores and 1,110 MiB |
+| 500 bots along the borders of four zones: late inputs at most 1% | ✅ `server-gate seams-500`, 5 minutes, the same: 0%. Age over the worst border 53 ms (p95), and over the rarest one links were opened 183 and closed 188 times. A link was usable 51 ms (p95) and at most 88 ms after it was wanted. Server 2.0 cores and 1,297 MiB, bots 4.9 cores and 3,780 MiB. No second computer is needed |
+| `uniform-250` as before | ✅ 3 minutes each, before and after: `move_tick` p95 5.31 ms both times, round trip p95 8.8 and 8.6 ms, server 0.5 cores both times |
+| Over a real network, with real delays | **Not run** |
+
+**Deferred ledger**
+
+- **A server that takes a connection and never answers** keeps that neighbour closed until the program ends. After 15 s the client says so. The SDK's
+  `build()` cannot be stopped.
+- **`NetEvent::Neighbour` is only printed.** The player is not told that a neighbour is gone.
+- **Who dies in the moment in which one goes out of range** is out of sight and not dead.
+- **`dev_new_character`** still makes the characters of tests in the other zones, until M17.4.
+
 ---
 
 ## M18: Editor data model
@@ -6335,7 +6377,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 | Exactly the cells with a changed height are cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names` |
 | Sculpt, fly away, switch tabs, play, stop, save; the player stands on it | ✅ In parts: `a_hill_is_made_undone_and_saved_with_the_mouse`, `unsaved_ground_comes_back_and_is_saved_with_its_scene`, `a_world_that_is_taken_down_keeps_its_new_heights`, `a_character_runs_over_the_hills_of_a_streamed_world` |
 | Stopped at each step of a save: all old or all new | ✅ `a_save_that_is_cut_short_is_ended_or_was_none`, `both_files_of_an_edge_are_saved` |
-| A brush of 50 m on the 8 km world under 8 ms at p99 | **Not run:** needs the owner's PC: CRU-258 |
+| A brush of 50 m on the 8 km world under 8 ms at p99 | ✅ On the owner's RTX 5080, 2027-01-01, three runs of a stroke of 310 frames: p99 6.04, 6.01 and 5.78 ms, no frame over 6.8 ms. An undo and a redo: at most 7.4 ms. The longest single wait in a frame of the stroke was 4.7 ms, in the streaming step, with 0.3 ms of computing |
 | Goldens: the mode with circle and panel, before and after a stroke | ✅ `tests/visual/golden/ground_sculpt` |
 
 **Deferred ledger**
@@ -6369,7 +6411,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 | No collision is cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names`: with the files of a painted sector saved, the cook has nothing to write |
 | Goldens: a painted ground near and far, without a line at sectors or where the far mesh starts | ✅ scenarios `painted_world`, `painted_world_near`; the paint mode in `ground_paint` |
 | No indirect call more, and at most 100 MiB of GPU memory, in every frame of the headless flight | ✅ `fly --headless --painted`: 535 frames, no call more, at most 80 MB |
-| On the RTX 5080 within the limits of `fly` | **Not run:** needs the owner's PC: CRU-258 |
+| On the RTX 5080 within the limits of `fly` | ✅ `cargo xtask fly --painted`, 2027-01-01: within them in 136,821 frames. Streaming on the main thread 0.21 ms at p99, 0.38 ms in the worst frame. The PC's screen was probably locked during the flight; the count of frames is within 4% of M16.16's with the screen on (141,973), so presentation was not held back |
 
 **Deferred ledger**
 
@@ -6431,7 +6473,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 |---|---|
 | A replay finds an entity, an asset and a command, and opens each | ✅ scenario `command_palette` |
 | Goldens: results, chips on, the snapping menu, an F1 page | ✅ scenarios `command_palette`, `asset_filter`, `snapping`, `component_help` |
-| 20,000 names searched in under 5 ms for each letter (owner's PC) | ⏳ 0.8 ms on the build machine; the owner's PC: CRU-258 |
+| 20,000 names searched in under 5 ms for each letter (owner's PC) | ✅ 2027-01-01: 1.2 ms for the slowest letter in three runs; 0.8 ms on the build machine |
 | Killed with unsaved work of each kind, the editor offers it, and the files are untouched | ✅ `game_client/tests/autosave.rs` |
 
 **Deferred ledger**
@@ -6480,7 +6522,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 
 **Deferred ledger**
 
-- **On the owner's RTX 5080:** the brush at 50 m (M18.9), painted ground in `fly` (M18.10) and a letter in the palette (M18.12): CRU-258.
+- **On the owner's RTX 5080:** the brush at 50 m (M18.9), painted ground in `fly` (M18.10) and a letter in the palette (M18.12) were left open (CRU-258). ✅ Measured 2027-01-01, in those tables, at `974d2338`: `main` after [#200](https://github.com/nstoilov99/crusty-engine/pull/200) with the timing code of branch `m18-9-measure`, which is not merged. That branch holds the stroke as a replay (`measure/brush.replay.ron`) and the scripts that sum the times of its frames (`measure/summary.ps1`, `measure/steps.ps1`).
 - **What the demo showed in the editor,** such as the hierarchy's dot on the wrong row: CRU-257.
 - **Ctrl+C leaves the server of a check running:** CRU-259.
 - **A value of the wrong kind in the scene's `editor` part** (a folder without a name, for example) is left out with a message, and not kept.

@@ -700,7 +700,7 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
   A server has its own copy in a table: run `cargo xtask host` again after that.
 - **Client and server compare one number,** `collision_hash` (`game_shared::collision::format`), made from the places
   and the hashes of the cells. A client without the collision of the server's world does not join.
-  A server filled before M16.3 has a number made in another way: fill it again (`cargo xtask host`, `fill-collision`).
+  A server filled before M16.3 has a number made in another way: fill it again (`cargo xtask host`, `fill-world`).
 - **`FLAG_BLOCKING` is ground on which nobody can stand,** also on a flat floor. A test world
   with it shows no error: its players hover there and fall for ever.
 - Bump the version of the rule (`crates/cook/src/collision/mod.rs`) whenever its output changes for identical
@@ -2163,7 +2163,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A server has no collision until it is given some** (M17.1), and until then it lets
   nobody in: the client prints `EntryRefused`. `host`, `server-gate` and `publish.ps1` give it
   some after the publish. After a `spacetime publish` by hand:
-  `cargo xtask fill-collision --server <address or name> --module <name>`, with `--zones` for a world
+  `cargo xtask fill-world --server <address or name> --module <name>`, with `--zones` for a world
   of many, once all of its databases are published. It needs the login that published them. `publish.ps1`
   publishes a world of one zone and refuses one of many.
 - **A server has no abilities either until it is given them** (M18.7), by the same commands and with
@@ -2176,7 +2176,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   one, or gone. What has to stay as it was goes into a row of its own, like the start and end of a cooldown.
 - **A world of four zones:** `cargo xtask host --zones --module <name>` (M17.2). Each zone of
   `content/world/greybox.world.ron` is a database: zone 0, where players start, has the name of the world,
-  the others `<world>-<number>`. The program `fill_collision` reads that manifest, and the server gets
+  the others `<world>-<number>`. The program `fill_world` reads that manifest, and the server gets
   the zones with the collision (`use_world`). Take another name than `rust-engine-dev`, where you have a
   world of one zone: a world may only grow. Before it publishes, `host` refuses to turn one zone into four,
   to drop a zone and to take a cell from one. `cargo xtask zones-check` tries this on a server of its own.
@@ -2336,6 +2336,27 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   `perf-<pid>.map`; libc shows as `[unknown]` as well, so go by the file.
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
+
+## Zone Link Gotchas (M17.3)
+
+- **`DbConnection::build()` blocks until the socket is open, and has no limit.** Only the own zone is opened on the game's
+  thread, as before. A neighbour has one attempt at a time: nothing can stop one that never ends, and more would pile up.
+- **The SDK makes a runtime for each connection, unless it is called inside one.** `Link::open` enters the shared one.
+  To drop a connection does not close it then: `Link` calls `disconnect` and ticks once more.
+- **A call leaves with the next `poll`.** Two clients in one test both have to be polled, or one waits for a call that the other never sent.
+- **Subscriptions are answered one by one.** Rows of two of them are never there together the first time, also when one step of the server wrote
+  them. `abilities()` waits for its own subscription and not only for `config`.
+- **Each link has to read its own pings** (`Link::clock_samples`). One that does not has no clock, and without a clock everybody stands at their newest
+  position: they jump from step to step, and a test that compares positions at rest sees nothing wrong.
+- **The first ping goes before the cells are asked for,** as its answer would wait behind their rows. `NetClock` also begins anew
+  if a later round trip takes less than half as long.
+- **`ping_result` is one row for each login,** so two clients of one login would read each other's. The client takes the answer of
+  its own call (`ping_then`). The row stays for older clients.
+- **From a zone's spawn point other neighbours are open than from where a test wants to be.** To test what is opened, go there, leave, and log in again.
+- **A login is stored for each server address,** port included. Through a proxy one is somebody else.
+- **The greybox's camera stands still** at (−24, 0, 14) and looks along +X. For a picture of players put them in front of it.
+- **`seam-250` and `seams-500` of `server-gate` are not part of the gate,** and are run by name. The first has everybody in sight of everybody, over one
+  border; in the second the bots walk along four borders, so that links open and close.
 
 ## Inter-database Call Gotchas (M17)
 

@@ -638,7 +638,7 @@ folder, with every mistake; `--write` also brings a file that was edited by hand
 checks it with the same code as everybody (`combat::Abilities::read`). All rows and their hash in `config` change in one step, or nothing does.
 
 ```
-abilities.table ──> fill_collision (AbilityFile) ──> publish_abilities ──> ability, config.abilities_hash ──> SpacetimeNetClient::abilities
+abilities.table ──> fill_world (AbilityFile) ──> publish_abilities ──> ability, config.abilities_hash ──> SpacetimeNetClient::abilities
                       host, publish.ps1, publish-data    checks again           cast, end of a cast, hit            one whole set, by its hash
 ```
 
@@ -2152,8 +2152,8 @@ tests/visual/<track>.ron ──► scenario::load_all ──► one build per fe
 | Piece | Where | What it does |
 |---|---|---|
 | Command runner | `tools/xtask` (`cargo xtask`, alias in `.cargo/config.toml`) | One Rust program for Linux and Windows; each command is a module. It depends on no engine crate, so it builds in seconds. |
-| Local server | `xtask::spacetime`, `xtask::world` (the databases of one world); `cargo xtask host`, `cargo xtask publish-data`, `cargo xtask zones-check`, `cargo xtask idc-check` | Starts SpacetimeDB with data, signing keys and CLI config in a directory of its own, publishes, calls, queries, stops. The public key that the server hands out tells it from any other on the port. `host` leaves the server running for clients, with one database or with `--zones` one for each zone of the world manifest (`game_shared::zones`); `publish-data` gives a running world only its abilities. `zones-check` hosts four, runs `game_client_net/tests/zones.rs`, kills the server and hosts them again; `idc-check` runs `server/idc_check` (two modules, one calling the other) on a free port, in a temporary directory, and stops it. |
-| Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). |
+| Local server | `xtask::spacetime`, `xtask::world` (the databases of one world); `cargo xtask host`, `cargo xtask publish-data`, `cargo xtask zones-check`, `cargo xtask idc-check` | Starts SpacetimeDB with data, signing keys and CLI config in a directory of its own, publishes, calls, queries, stops. The public key that the server hands out tells it from any other on the port. `host` leaves the server running for clients, with one database or with `--zones` one for each zone of the world manifest (`game_shared::zones`); `publish-data` gives a running world only its abilities. `zones-check` hosts four, runs `game_client_net/tests/zones.rs`, kills the server, hosts them again and runs `tests/seams.rs`; `idc-check` runs `server/idc_check` (two modules, one calling the other) on a free port, in a temporary directory, and stops it. |
+| Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). `seam-<bots>` and `seams-<bots>`, which are not part of the gate, host the zones of the world manifest instead, one database each, and share the offline players out. Their bots play in the first two or four, and ticks and round trips are told for each zone, ages and links for the worst border. |
 | Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, `golden_of`, another scenario to compare with, `similar_to`, one whose golden it must look like by a least structural similarity, as a whole and, if it says so, at the edges, `trail`, the place where a thing has been and nothing of it may be left, `writes`, the files that the run writes in a copy of the project, `project`, another project that the scene is of, and `server`, what the database of a local game server has to answer afterwards. Those with a server run only with `verify --server`, which `server-gate` begins with, because CI has no SpacetimeDB. |
 | Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
 | Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
@@ -2305,6 +2305,36 @@ cargo xtask bench ──► one release build of the standalone client
 
 `--timings`, `--preset`, `--camera-path`, `--bench-world`, `--bench-lights`, `--every-light`, `--supersample`,
 `--hour` and `--day-minutes` work in the standalone build and with `--headless` only, `--offset` with `--headless` in both.
+
+## Several Zones in the Client (M17.3)
+
+A client plays in one zone and looks into those next to it, so that a border is not seen (ADR 0006, decision 5). Each zone is a
+database, and each has a connection of its own.
+
+```
+                      SpacetimeNetClient (client.rs)
+   login, enter_world, inputs, own rows │ abilities, cooldowns
+                 ┌──────────────────────┴───────┐
+           own: Link                     Neighbours (neighbours.rs)
+        the zone one plays in             zone ──> Link, Link, …
+                 └── one anchor: near ring, far ring ──┘
+                                │ poll
+                                ▼
+       deaths ──> one snapshot of all links ──> samples, each with its zone's clock
+```
+
+| Part | Notes |
+|---|---|
+| `Link` | One connection to one database: its flags, the subscription to `config`, `zone` and `tombstone`, the one to the cells around the anchor, the ping, and its `NetClock`. The own zone and a neighbour are the same type, so that a handoff can swap them |
+| `Neighbours` | Opens a link when a cell of the zone's area is within one cell of the anchor, and closes it when none is within two. `DbConnection::build` blocks, so it runs on another thread. A link that ends is opened again after 1, 2, 4 and then 8 s |
+| What makes a link count | Protocol, world hash and every `zone` row are those of the own zone, and `config` names the zone and the database that were expected. One that does not match stays open, shows nothing, and counts once it matches |
+| The runtime | One for all connections of a process, with four threads (`link::runtime`) |
+| `NetEvent::Neighbour` | Opened, closed or lost. Nothing that happens to a neighbour ends the session, or touches the stored login |
+
+**Time.** What a row says about time is by the clock of its zone: `SpacetimeNetClient::clock(zone)`. The game takes it for the poses of
+others, for bolts, and for the cast bar of a target. The HUD has a clock for each zone that only goes forward.
+
+**Casts.** A cast at somebody in another zone is not sent until M17.6: their number may be somebody else's in one's own zone.
 
 ## Streamed Worlds and Terrain (M16.8)
 

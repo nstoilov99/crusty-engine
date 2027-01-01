@@ -1,6 +1,6 @@
 //! A world on a server: one database, or one for each zone of the world manifest. What
 //! there is of it, whether it can go on, how it is published, and the program
-//! `fill_collision` of `game_client_net`, which gives it its zones, collision and abilities.
+//! `fill_world` of `game_client_net`, which gives it its zones, collision and abilities.
 
 use std::fs;
 use std::io::Write;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::at;
 use crate::process::{stop, wait};
 use crate::project::{build_tool, root};
-use crate::spacetime::Server;
+use crate::spacetime::{Server, login};
 
 const KEEP_OR_WIPE: &str = "To keep its players, publish under another --module name; to delete \
                             them, add --wipe";
@@ -78,7 +78,7 @@ impl Filler {
         only_data_of: Option<&Path>,
     ) -> Result<Self, String> {
         let filler = Self {
-            program: build_tool("game_client_net", "fill_collision", release)?,
+            program: build_tool("game_client_net", "fill_world", release)?,
             division,
             content: only_data_of.map_or_else(|| root().join("content"), Path::to_path_buf),
             world: world.to_string(),
@@ -176,22 +176,6 @@ impl Filler {
             }
         }
     }
-}
-
-/// The login of a `spacetime` command. In memory only, and in no error text.
-pub fn login(mut spacetime: Command) -> Result<String, String> {
-    spacetime.args(["login", "show", "--token"]);
-    let output = spacetime.output().map_err(|e| format!("spacetime: {e}"))?;
-    // Without a login the command succeeds too.
-    token(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| "`spacetime login show --token` shows no login: log in first".into())
-}
-
-fn token(shown: &str) -> Option<String> {
-    let line = shown.lines().find(|line| line.contains("auth token"))?;
-    let token = line.split_whitespace().last()?;
-    // Three parts in base64: a changed sentence must not pass for a login.
-    (token.split('.').count() == 3).then(|| token.to_string())
 }
 
 /// The protocol that clients of this checkout speak. Read from the source:
@@ -591,15 +575,5 @@ mod tests {
                 "{error}"
             );
         }
-    }
-
-    #[test]
-    fn a_login_is_found_and_nothing_else_is_one() {
-        let shown = "You are logged in as c200ab\n\
-                     Your auth token (don't share this!) is aa.bb-b.c_c\n";
-        assert_eq!(token(shown).as_deref(), Some("aa.bb-b.c_c"));
-        let none = "You are not logged in. Run `spacetime login` to log in.";
-        assert_eq!(token(none), None);
-        assert_eq!(token("Your auth token is hidden"), None);
     }
 }

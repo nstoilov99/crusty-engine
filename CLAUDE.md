@@ -54,7 +54,7 @@ picture: build a view with `camera::view_matrix`.
 | `docs/ARCHITECTURE.md` | System architecture and module relationships |
 | `docs/KNOWLEDGE.md` | Conventions, patterns, and gotchas |
 | `docs/DECISIONS.md` | Architectural decision records |
-| `docs/roadmap/ROADMAP.md` | Goal, status board, how work runs, milestones M11–M21 (finished work: `COMPLETED.md`) |
+| `docs/roadmap/ROADMAP.md` | Goal, status board, how work runs, milestones M11–M22 (finished work: `COMPLETED.md`) |
 | `docs/EDITOR-UX.md` | Which editor each surface follows, and the pattern to copy |
 | `docs/CLAW.md` | The scripting language: what works, how it runs, limits (prototype) |
 | `CONTEXT.md` | Domain glossary — canonical terms for graphs and animation |

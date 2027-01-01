@@ -1,16 +1,16 @@
-//! `cargo xtask fill-collision`, which makes published databases a world and gives them
+//! `cargo xtask fill-world`, which makes published databases a world and gives them
 //! its collision and abilities, for a server elsewhere (`server/publish.ps1`). `cargo xtask
 //! collision-check`, which tries that on a server of its own.
 
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::project::{cargo, root};
-use crate::spacetime::{Throwaway, address, check_cli, rows_at};
-use crate::world::{Division, Filler, Found, check_protocol, find_world, login};
+use crate::project::root;
+use crate::spacetime::{Throwaway, address, check_cli, login, rows_at};
+use crate::world::{Division, Filler, Found, check_protocol, find_world};
 
-const USAGE: &str = "usage: cargo xtask fill-collision [--zones] --server <address or name> --module <name>\n       \
-                     cargo xtask fill-collision [--zones] --check [--wipe] --server <address or name> --module <name>  (before a publish)";
+const USAGE: &str = "usage: cargo xtask fill-world [--zones] --server <address or name> --module <name>\n       \
+                     cargo xtask fill-world [--zones] --check [--wipe] --server <address or name> --module <name>  (before a publish)";
 
 /// `--check` finds all that can go wrong before the publish, and sends nothing. With
 /// `--wipe` the publish is to delete the database, so it may be of an older protocol.
@@ -86,7 +86,7 @@ pub fn check(args: &[String]) -> Result<bool, String> {
     if !npcs.is_empty() {
         return Err(format!("NPCs without ground to stand on: {npcs:?}"));
     }
-    let test = |file: &str, name: &str| live_test(&run, DATABASE, file, name);
+    let test = |file: &str, name: &str| run.live_test(DATABASE, file, name);
     if !test("collision", "from_no_collision_to_another_one")? {
         return Ok(false);
     }
@@ -110,25 +110,6 @@ pub fn check(args: &[String]) -> Result<bool, String> {
     test("collision", "after_a_restart")
 }
 
-/// Runs one test of `game_client_net/tests/<file>.rs` against the server of a check.
-pub fn live_test(run: &Throwaway, database: &str, file: &str, name: &str) -> Result<bool, String> {
-    let output = cargo()
-        .current_dir(root())
-        .args(["test", "-p", "game_client_net", "--test", file])
-        .args(["--", "--ignored", "--exact", name])
-        .env("CHECK_SERVER", run.server.url())
-        .env("CHECK_DATABASE", database)
-        .env("CHECK_LOGIN", login(run.server.cli())?)
-        .env("CHECK_HOME", &run.dir)
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|e| format!("cargo: {e}"))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    print!("{text}");
-    // A name that no test has is a success to cargo.
-    Ok(output.status.success() && text.contains(" 1 passed;"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,9 +120,9 @@ mod tests {
         let script = std::fs::read_to_string(root().join("server/publish.ps1"));
         let script = script.expect("the script");
         let find = |line: &str| script.find(&format!("\n{line}")).expect(line);
-        let check = find("    cargo xtask fill-collision --check @checkArgs --server $Server");
+        let check = find("    cargo xtask fill-world --check @checkArgs --server $Server");
         let publish = find("& spacetime @modArgs");
-        let fill = find("    cargo xtask fill-collision --server $Server --module $Module");
+        let fill = find("    cargo xtask fill-world --server $Server --module $Module");
         assert!(check < publish && publish < fill && fill < find("exit 0"));
     }
 }
