@@ -519,6 +519,10 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, project: bool) -> Option<usiz
             let width = ui.painter().measure_text(&found, line, None).x;
             text(ui, row.max.x - 8.0 - width, &found, color);
         } else if let Some(why) = rows.problem_of(at) {
+            if rows.changed[at] > 0 {
+                let dot = Pos2::new(row.max.x - 32.0, row.center().y);
+                ui.painter().circle_filled(dot, 3.0, dot_color);
+            }
             let center = Pos2::new(row.max.x - 14.0, row.center().y);
 
             let icons = ui.ctx().icons;
@@ -781,18 +785,30 @@ pub fn editor_prefs_window(
         let mut rows = Rows::new(&search, &prefs_pages::PAGES, selected, "the default")
             .errors(Vec::new(), state.prefs_goes_to.take());
         let id = Id::new("prefs page").with((!rows.is_searching()).then_some(selected));
+        let mut content = shell.content;
         if state.from_networking {
-            let back = Button::new("Back to Networking").ghost();
+            let back = Button::new("Back to Networking").icon(icons.get("arrow-left").copied());
             let size = back.desired_size(ui);
-            let at = Pos2::new(
-                shell.content.max.x - 16.0 - size.x,
-                shell.content.min.y + 8.0,
-            );
+            let at = content.min + Vec2::new(16.0, PAD);
             opens_project = back.at(Rect::from_min_size(at, size)).show(ui).clicked;
+            let title = Rect::from_min_max(at + Vec2::new(size.x + 12.0, 0.0), content.max);
+            if !rows.is_searching() {
+                ui.run_at(
+                    title,
+                    Direction::TopDown,
+                    id.with("title"),
+                    UiOptions {
+                        padding: Vec2::ZERO,
+                        spacing: 0.0,
+                    },
+                    |ui| page_title(ui, rows.pages()[selected]),
+                );
+            }
+            content.min.y += size.y + PAD;
         }
         let mut wants_reset = false;
-        scrolling(ui, shell.content, id, |ui| {
-            if !rows.is_searching() {
+        scrolling(ui, content, id, |ui| {
+            if !state.from_networking && !rows.is_searching() {
                 page_title(ui, rows.pages()[selected]);
             }
             // A search names them twice: first those that are called so draw.
@@ -837,6 +853,7 @@ pub fn editor_prefs_window(
     }
     if opens_project {
         state.open_project(ProjectPage::Networking);
+        state.goes_to = Some("Play as");
     }
 
     let now = (state.prefs.clone(), keymap.clone(), state.vsync);
@@ -999,7 +1016,9 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
     if let Some(file) = state.input.open_file.take() {
         if let Some(asset) = ctx.assets.registry.get_by_path(std::path::Path::new(&file)) {
             let id = asset.id;
-            ctx.assets.events.push(super::asset_browser::AssetBrowserEvent::AssetOpened { id });
+            ctx.assets
+                .events
+                .push(super::asset_browser::AssetBrowserEvent::AssetOpened { id });
             open = false;
         }
     }
@@ -1034,6 +1053,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 fn state_parts(state: &mut SettingsState) -> project_pages::Parts<'_> {
     project_pages::Parts {
         project: &mut state.project,
+        play_as: state.prefs.play.mode.label(),
         saved: &state.project_saved,
         input: &mut state.input,
         plugins: &mut state.plugins,
@@ -1074,7 +1094,6 @@ fn project_footer(
         let _ = state.save_project();
     }
     let revert = Button::new(if many { "Revert All" } else { "Revert" })
-        .danger_outline()
         .tab_stop()
         .tooltip(format!("Revert {pages} to the saved settings"));
     let revert = revert.blocked((!dirty).then_some("Nothing to revert"));

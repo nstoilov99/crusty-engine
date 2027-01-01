@@ -72,6 +72,10 @@ pub(super) fn show(
     keymap: &mut Keymap,
     state: &mut Rebinding,
 ) -> bool {
+    if rows.is_page_shown() {
+        Note::new("Click a key, then press the new one. Esc keeps the old one.").show(ui);
+        ui.add_space(8.0);
+    }
     let wants_reset = presets(ui, rows, keymap);
     let is_searching = rows.is_searching();
     if !is_searching && !rows.is_page_shown() {
@@ -131,9 +135,6 @@ fn presets(ui: &mut Ui, rows: &mut Rows, keymap: &mut Keymap) -> bool {
     );
     if preset != keymap.preset {
         *keymap = Keymap::from_preset(preset);
-    }
-    if let Some(keys) = keymap.chord_label(Action::COMMENT) {
-        rows.note(ui, &format!("{keys} adds a comment in a graph."));
     }
     if is_own {
         rows.note(
@@ -366,8 +367,8 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool, is_own: bool
     }
     let (text, why) = match action.status() {
         ActionStatus::Live => {
-            if resp.hovered || focused {
-                let hint = "Click, then press the keys";
+            if focused {
+                let hint = "Press Enter to change it";
                 let end =
                     rect.max.x - 8.0 - ui.painter().measure_text(hint, style.fonts.body, None).x;
                 say(
