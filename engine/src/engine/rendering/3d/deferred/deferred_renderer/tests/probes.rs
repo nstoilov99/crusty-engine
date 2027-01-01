@@ -468,15 +468,20 @@ impl<'a> Lit<'a> {
     }
 }
 
+/// Mixed as their roots, so that a bright one beside dark ones counts less.
 fn from(around: &Around, read: &[f32], kept: &[Vec3]) -> Vec3 {
+    static ROOT: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| {
+        std::env::var("ROOT").map_or(1.0, |it| it.parse().expect("a number"))
+    });
     let mut sum = Vec3::ZERO;
     for (site, weight) in around.0 {
         if weight > 0.0 {
             let numbers = &kept[site as usize * read.len()..][..read.len()];
-            sum += numbers.iter().zip(read).map(|(it, share)| *it * *share).sum::<Vec3>() * weight;
+            let one: Vec3 = numbers.iter().zip(read).map(|(it, share)| *it * *share).sum();
+            sum += one.max(Vec3::ZERO).powf(1.0 / *ROOT) * weight;
         }
     }
-    sum.max(Vec3::ZERO)
+    sum.powf(*ROOT)
 }
 
 /// Of a scene at an hour, kept in a file: it takes long.
@@ -967,7 +972,7 @@ fn parts() {
                 .par_iter()
                 .map(|it| (volume.around(&scene.tree, it.position, it.normal), way.keep.read(it.normal)))
                 .collect();
-            for count in [1, 4, 8, 16] {
+            for count in [4, 8] {
                 let places = places(&volume, &scene.tree, count);
                 let found = |hour: f32| -> Vec<f32> {
                     let (_, light) = scene.sky_at(hour);
@@ -1001,6 +1006,80 @@ fn parts() {
                 }
                 println!("{line}");
             }
+        }
+    }
+}
+
+/// Where the light of the window room is off: in what arrives first, or in what goes on.
+/// `LAMP=1` puts a lamp into a closed room instead.
+#[test]
+#[ignore]
+fn bounces() {
+    let way = way(&std::env::var("WAYS").expect("a way"));
+    let case = window();
+    let scene = &case.scene;
+    let volume = Volume::new(scene, way, &case.points, case.low);
+    let lit = Lit::new(&volume, &scene.tree);
+    let hour = 12.0;
+    let (_, light) = scene.sky_at(hour);
+    let to_sun = light.path.to_sun;
+    let places = places(&volume, &scene.tree, 16);
+    let sky: Vec<Vec3> = volume.directions.iter().map(|it| scene.air.onto_surfaces(&light, *it)).collect();
+    let none = vec![Vec3::ZERO; sky.len()];
+    let sun = sun_at(&volume, &scene.tree, &places, to_sun, light.sun);
+    let no_sun = vec![Vec3::ZERO; sun.len()];
+    let first = |point: &Point, with_sky: bool| -> f32 {
+        let fine = spread(8192);
+        let mut sum = 0.0;
+        let mut of = 0.0;
+        for along in fine {
+            let facing = along.dot(point.normal);
+            if facing <= 0.0 {
+                continue;
+            }
+            of += facing;
+            let from = (point.position + point.normal * 1e-3).as_dvec3();
+            let Some(hit) = scene.tree.first_hit(from, along, f64::INFINITY) else {
+                if with_sky {
+                    sum += luminance(scene.air.onto_surfaces(&light, along)) * facing;
+                }
+                continue;
+            };
+            if with_sky {
+                continue;
+            }
+            let triangle = scene.tree.triangles()[hit.triangle as usize];
+            let [a, b, c] = triangle.corners;
+            let normal = (c - a).cross(b - a).normalize();
+            let normal = if hit.front { normal } else { -normal };
+            let at = from + along.as_dvec3() * hit.distance + (normal * 1e-3).as_dvec3();
+            if normal.dot(to_sun) > 0.0 && !scene.tree.is_hit(at, to_sun, f64::INFINITY) {
+                sum += luminance(light.sun * triangle.color) * normal.dot(to_sun) / PI * facing;
+            }
+        }
+        sum / of
+    };
+    for (name, sun, sky, with_sky) in [("sun", &sun, &none, false), ("sky", &no_sun, &sky, true)] {
+        let right: Vec<f32> = case.points.par_iter().map(|it| first(it, with_sky)).collect();
+        let (kept, _) = lit.rounds(sun, sky, 1);
+        let (all, _) = lit.rounds(sun, sky, 30);
+        for side in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z, Vec3::ZERO] {
+            let mut sums = [0.0; 4];
+            for (point, right) in case.points.iter().zip(&right) {
+                if point.normal.dot(side) < 0.9 && side != Vec3::ZERO {
+                    continue;
+                }
+                let around = volume.around(&scene.tree, point.position, point.normal);
+                let read = way.keep.read(point.normal);
+                sums[0] += 1.0;
+                sums[1] += right;
+                sums[2] += luminance(from(&around, &read, &kept));
+                sums[3] += luminance(from(&around, &read, &all));
+            }
+            println!(
+                "{name} facing {side}: {} points, right {:.4}, found {:.4} ({:+.1}%), with all {:.4}",
+                sums[0], sums[1] / sums[0], sums[2] / sums[0], (sums[2] / sums[1] - 1.0) * 100.0, sums[3] / sums[0]
+            );
         }
     }
 }
