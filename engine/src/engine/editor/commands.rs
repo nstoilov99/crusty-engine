@@ -797,6 +797,12 @@ impl ChangeCommand {
         self.changes = parts.iter().flat_map(of_part).collect();
     }
 
+    /// Whether the scene has something that the way back is of.
+    pub(super) fn has_place(&self, doc: &SceneDocument) -> bool {
+        let mut lists = self.lists.iter();
+        !self.entities(doc).is_empty() || lists.any(|list| list.check(doc).is_ok())
+    }
+
     /// The way back leaves out what is not in the scene any more.
     pub(super) fn drop_gone(&mut self, doc: &SceneDocument) {
         let found = self.entities(doc);

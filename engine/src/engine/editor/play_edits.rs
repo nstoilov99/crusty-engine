@@ -87,6 +87,54 @@ impl Asked {
         (self.id, &self.part) == (*id, part) && (own.starts_with(path) || path.starts_with(&own))
     }
 
+    /// Which of the parts that it gives are already so in the scene: the items of a list, the
+    /// angles of a rotation, or the one value.
+    fn slots_as_in(&self, doc: &SceneDocument) -> Vec<usize> {
+        let Part::Component(key) = &self.part else {
+            return Vec::new();
+        };
+        let component = doc.registry.get(key).zip(doc.find(self.id));
+        let value = component.and_then(|(it, entity)| it.read(doc.world, entity));
+        let now = value.as_ref().and_then(|it| it.at(&self.path));
+        let is_so = |slot: &usize| match (&self.given, now) {
+            (Given::Whole(given), now) => given.as_ref() == now,
+            (Given::Items(given), Some(Value::List(now))) => {
+                given.len() == now.len() && given[*slot].as_ref() == Some(&now[*slot])
+            }
+            (Given::Turn(given), Some(now)) => {
+                let now = <[f32; 4]>::from_value(now, &mut Default::default());
+                let now = now.map(|it| quaternion_to_euler_degrees(&Quat::from_array(it)));
+                // In the scene it is no angle, so it is not the same to the last digit.
+                now.zip(given[*slot])
+                    .is_some_and(|(now, given)| (now[*slot] - given).abs() < 1e-3)
+            }
+            _ => false,
+        };
+        let count = match &self.given {
+            Given::Whole(_) => 1,
+            Given::Items(items) => items.len(),
+            Given::Turn(turn) => turn.len(),
+        };
+        (0..count).filter(is_so).collect()
+    }
+
+    /// Without what it gives for `slot`. `None` if that is all.
+    fn without_slot(&self, slot: usize) -> Option<Self> {
+        let mut without = self.clone();
+        let is_left = match &mut without.given {
+            Given::Whole(_) => false,
+            Given::Items(items) => {
+                items.get_mut(slot).map(Option::take);
+                items.iter().any(Option::is_some)
+            }
+            Given::Turn(turn) => {
+                turn[slot] = None;
+                turn.iter().any(Option::is_some)
+            }
+        };
+        is_left.then_some(without)
+    }
+
     /// `later` was given for the same place.
     fn take_in(&mut self, later: Self) {
         fn fill<T>(old: &mut [Option<T>], new: impl IntoIterator<Item = Option<T>>) {
@@ -314,6 +362,9 @@ struct Edit {
     back: ChangeCommand,
     /// What a redo does, and Keep.
     asked: Vec<Asked>,
+    /// The objects whose place or body it changes. The way back does not say it of the parts
+    /// of an instance: there it is a list of overrides.
+    bodies: HashSet<Uuid>,
 }
 
 impl Edit {
@@ -321,6 +372,7 @@ impl Edit {
     fn take_in(&mut self, later: Self, doc: &SceneDocument) {
         self.back.take_in(later.back, doc);
         self.back.narrow(doc);
+        self.bodies.extend(later.bodies);
         for (at, asked) in later.asked.into_iter().enumerate() {
             // The steps of a drag have the same places.
             let same = self.asked.get(at).is_some_and(|it| it.is_at(&asked));
@@ -334,19 +386,6 @@ impl Edit {
             }
         }
     }
-}
-
-/// Of the last of the `edits` with an object that is still there: the others are skipped.
-fn bodies_of_next<'a>(
-    edits: impl DoubleEndedIterator<Item = &'a Edit>,
-    doc: &SceneDocument,
-) -> HashSet<Uuid> {
-    let is_there = |edit: &&Edit| {
-        let ids = edit.back.changes().iter().map(|(id, ..)| *id);
-        !doc.find_all(&ids.collect()).is_empty()
-    };
-    let next = edits.rev().find(is_there);
-    next.map(|edit| edit.back.bodies()).unwrap_or_default()
 }
 
 /// The edits of one game, with an undo that lasts as long. An undo takes back what somebody
@@ -370,13 +409,17 @@ impl PlayEdits {
         if !(self.open.as_ref()).is_some_and(|open| open.back.goes_on_with(&step)) {
             self.finish();
         }
-        let asked = asked_by(&step, doc);
+        let (asked, bodies) = (asked_by(&step, doc), step.bodies());
         step.apply(doc)?;
         if step.did_nothing() {
             return Ok(());
         }
         step.narrow(doc);
-        let edit = Edit { back: step, asked };
+        let edit = Edit {
+            back: step,
+            asked,
+            bodies,
+        };
         match &mut self.open {
             Some(open) => open.take_in(edit, doc),
             None => self.open = Some(edit),
@@ -411,11 +454,19 @@ impl PlayEdits {
 
     /// The objects whose bodies the next undo changes.
     pub fn undo_bodies(&self, doc: &SceneDocument) -> HashSet<Uuid> {
-        bodies_of_next(self.done.iter().chain(&self.open), doc)
+        // The ones that it skips are those that `undo` does.
+        let mut edits = self.done.iter().chain(&self.open).rev();
+        let next = edits.find(|edit| edit.back.has_place(doc));
+        next.map(|edit| edit.bodies.clone()).unwrap_or_default()
     }
 
     pub fn redo_bodies(&self, doc: &SceneDocument) -> HashSet<Uuid> {
-        bodies_of_next(self.undone.iter(), doc)
+        let does_something = |edit: &&Edit| {
+            let asked: Vec<_> = edit.asked.iter().collect();
+            !Outcome::of(doc, &asked).parts.is_empty()
+        };
+        let next = self.undone.iter().rev().find(does_something);
+        next.map(|edit| edit.bodies.clone()).unwrap_or_default()
     }
 
     /// Nothing when there is nothing to undo.
@@ -530,6 +581,7 @@ impl PlayEdits {
             names,
             rows: Vec::new(),
         };
+        changes.forget_taken_back(doc);
         changes.look_again(doc);
         changes
     }
@@ -573,6 +625,11 @@ impl PlayChange {
         };
         (*id, key, path)
     }
+}
+
+/// Whether two rows are about the same, or one is about a part of the other.
+fn is_same_row(a: &Place, b: &Place) -> bool {
+    (a.0, &a.1) == (b.0, &b.1) && (a.2.starts_with(&b.2) || b.2.starts_with(&a.2))
 }
 
 /// What was changed while the game ran, until somebody keeps it or lets it go.
@@ -625,6 +682,41 @@ impl PlayChanges {
             }
         }
         self.rows = rows;
+    }
+
+    /// Forgets the numbers that somebody gave and then took back by hand: the last one is what
+    /// the scene has. The list does not show them, and once the scene has another one there it
+    /// would be lost. One that something else is different for stays.
+    fn forget_taken_back(&mut self, doc: &SceneDocument) {
+        // The last word on each part of a place.
+        let mut last: Vec<Asked> = Vec::new();
+        for asked in &self.asked {
+            match last.iter_mut().find(|it| it.is_at(asked)) {
+                Some(it) => it.take_in(asked.clone()),
+                None => last.push(asked.clone()),
+            }
+        }
+        for of in last {
+            for slot in of.slots_as_in(doc) {
+                let without = self.asked.iter().map(|it| match it.is_at(&of) {
+                    true => it.without_slot(slot),
+                    false => Some(it.clone()),
+                });
+                let without: Vec<Asked> = without.flatten().collect();
+                let rows = |asked: &[Asked]| {
+                    let beside = |it: &&Asked| (it.id, &it.part) == (of.id, &of.part);
+                    let rows = self.rows_of(doc, &asked.iter().filter(beside).collect::<Vec<_>>());
+                    let rows = rows.into_iter().map(|it| (it.place, it.now, it.left_out));
+                    rows.collect::<Vec<_>>()
+                };
+                // Nothing goes along with an angle, and the rest is not the same to the last digit.
+                let is_angle = matches!(of.given, Given::Turn(_));
+                if is_angle || rows(&without) == rows(&self.asked) {
+                    self.asked = without;
+                }
+            }
+        }
+        self.is_dropped = vec![false; self.asked.len()];
     }
 
     /// Those that have their check.
@@ -768,8 +860,26 @@ impl PlayChanges {
     /// The edit of the scene that brings in all that has its check, that it has a place for and
     /// that is different: `None` if nothing is. What each does is as if somebody did it in the
     /// Inspector now, so the values fit together, and what was changed since Stop stays.
+    ///
+    /// It is never more than what was offered when somebody last looked: another value of the
+    /// scene can make a difference of what was none then. That loses its check.
     pub fn keep(&mut self, doc: &SceneDocument) -> Option<ChangeCommand> {
+        let offered = self.iter().filter(|it| it.is_kept);
+        let offered: Vec<Place> = offered.map(|it| it.place.clone()).collect();
         self.look_again(doc);
+        loop {
+            let wanted = self.wanted();
+            // What only goes along with another one fits that to the scene.
+            let is_new = |it: &PlayChange| {
+                it.is_kept
+                    && !offered.iter().any(|place| is_same_row(place, &it.place))
+                    && wanted.iter().any(|asked| asked.is_about(&it.place))
+            };
+            let Some(row) = self.rows.iter().position(is_new) else {
+                break;
+            };
+            self.set_kept(row, false, doc);
+        }
         let mut kept = self.iter().filter(|it| it.is_kept);
         let first = kept.next()?;
         let what = match kept.count() {

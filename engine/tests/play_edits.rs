@@ -124,6 +124,12 @@ impl Scene {
         edits.edit(ChangeCommand::new(vec![change], "Set"), &mut doc!(self))
     }
 
+    fn step(&mut self, step: ChangeCommand) {
+        let (_, edits) = self.game.as_mut().expect("a game");
+        edits.edit(step, &mut doc!(self)).expect("set");
+        edits.finish();
+    }
+
     /// A whole edit.
     fn change(&mut self, id: Uuid, key: &'static str, path: Vec<Step>, value: Value) {
         self.try_step(change(id, key, path, value)).expect("set");
@@ -482,6 +488,47 @@ fn what_a_body_is_made_of_can_be_changed() {
     assert_eq!(scene.stop().len(), 3);
 }
 
+/// The same in an instance of a prefab, whose way back is a list of overrides.
+#[test]
+fn a_body_of_an_instance_is_made_again_for_an_undo() {
+    let body = r#"(type: "Transform"),(type: "RigidBody", body_type: "Dynamic"),"#;
+    let boxes = entity("Box", 1, None, &format!("{body}{}", light(1.0)));
+    let place = link("Left", 20, None, "box.prefab", "");
+    let plain = entity("Other", 2, None, body);
+    let mut scene = Scene::new(
+        "instance_body",
+        &[("box.prefab", &boxes)],
+        &(place + &plain),
+    );
+    let root = id(20);
+    scene.play();
+    let gravity = || field("gravity_scale");
+    scene.change(id(2), "RigidBody", gravity(), 0.5f32.to_value());
+    scene.change(root, "RigidBody", gravity(), 0.0f32.to_value());
+    let bodies = |scene: &mut Scene, back: bool| {
+        let (_, edits) = scene.game.as_ref().expect("a game");
+        match back {
+            true => edits.undo_bodies(&doc!(scene)),
+            false => edits.redo_bodies(&doc!(scene)),
+        }
+    };
+    for (next, value) in [(root, 1.0f32), (id(2), 1.0)] {
+        assert_eq!(bodies(&mut scene, true), [next].into());
+        scene.step_back(true);
+        let now = scene.value(next, "RigidBody", &gravity());
+        assert_eq!(now, Some(value.to_value()));
+    }
+    for (next, value) in [(id(2), 0.5f32), (root, 0.0)] {
+        assert_eq!(bodies(&mut scene, false), [next].into());
+        scene.step_back(false);
+        let now = scene.value(next, "RigidBody", &gravity());
+        assert_eq!(now, Some(value.to_value()));
+    }
+    // Of the light it is no body.
+    scene.shine(root, 5.0);
+    assert!(bodies(&mut scene, true).is_empty());
+}
+
 /// Somebody moves a body that falls, takes that back and does it again. It falls on, and only
 /// the number that was typed can be kept.
 #[test]
@@ -723,6 +770,98 @@ fn an_object_of_the_scene_can_be_kept_until_it_is_gone() {
     assert_eq!(changes.iter().filter(|it| it.left_out.is_some()).count(), 1);
     assert_eq!(scene.value(id(1), "GraphRunner", &target()), None);
     assert_eq!(scene.intensity(id(1)), 9.0);
+}
+
+/// What somebody tried and put back is no change, also once the scene has another value there.
+#[test]
+fn what_was_put_back_in_the_game_never_comes() {
+    let mut scene = two_lights("put_back");
+    scene.play();
+    scene.shine(id(2), 9.0);
+    scene.shine(id(2), 4.0);
+    scene.change(id(2), "PointLight", field("radius"), 33.0f32.to_value());
+    // Of a place, one of the numbers.
+    for to in [[9.0f32, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, 5.0, 3.0]] {
+        scene.set(id(2), "Transform", field("position"), to.to_value());
+    }
+    let mut changes = scene.stop();
+    assert_eq!((changes.kept(), changes.len()), (2, 2));
+    scene.set(id(2), "PointLight", field(INTENSITY), 7.0f32.to_value());
+    let to = [8.0f32, 2.0, 3.0].to_value();
+    scene.set(id(2), "Transform", field("position"), to);
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.intensity(id(2)), 7.0);
+    assert_eq!(scene.position(id(2)), [8.0, 5.0, 3.0]);
+    let radius = scene.value(id(2), "PointLight", &field("radius"));
+    assert_eq!(radius, Some(33.0f32.to_value()));
+    scene.undo();
+    changes.look_again(&doc!(scene));
+    assert_eq!(changes.len(), 2, "the list does not offer it either");
+}
+
+/// The same of the angles of a rotation, which are one value in the scene.
+#[test]
+fn an_angle_that_was_put_back_in_the_game_never_comes() {
+    let turned = |x: f32, y: f32, z: f32| {
+        let about = |axis, angle: f32| Quat::from_axis_angle(axis, angle.to_radians());
+        about(Vec3::Z, z) * about(Vec3::Y, y) * about(Vec3::X, x)
+    };
+    let mut scene = two_lights("angle_back");
+    let turn = |scene: &mut Scene, to: Quat| {
+        let to = to.to_array().to_value();
+        scene.set(id(1), "Transform", field("rotation"), to);
+    };
+    turn(&mut scene, turned(33.0, 21.0, 0.0));
+    scene.play();
+    for (typed, now) in [
+        ([Some(40.0), None, None], turned(40.0, 21.0, 0.0)),
+        ([Some(33.0), None, None], turned(33.0, 21.0, 0.0)),
+        ([None, None, Some(30.0)], turned(33.0, 21.0, 30.0)),
+    ] {
+        let to = now.to_array().to_value();
+        let set = change(id(1), "Transform", field("rotation"), to);
+        let step = ChangeCommand::new(vec![set], "Turn").turned(Some(typed));
+        scene.step(step);
+    }
+    let changes = scene.stop();
+    assert_eq!(changes.len(), 1);
+    turn(&mut scene, turned(70.0, 21.0, 0.0));
+    assert!(scene.keep(&changes));
+    let entity = scene.find(id(1));
+    let now = scene.world.get::<&Transform>(entity).expect("a place");
+    let angle = now.rotation.angle_between(turned(70.0, 21.0, 30.0));
+    assert!(angle < 0.01, "{angle}");
+}
+
+/// The button counts what it does: what the scene had no place for then, or had already, does
+/// not come with the rest.
+#[test]
+fn keep_does_no_more_than_was_offered() {
+    let mut scene = two_lights("offered");
+    scene.play();
+    scene.shine(id(1), 9.0);
+    scene.shine(id(2), 8.0);
+    let mut changes = scene.stop();
+    let right = scene.find(id(2));
+    let delete = DeleteCommand::new(&doc!(scene), &[right], "Delete");
+    let done = scene.history.execute(Box::new(delete), &mut doc!(scene));
+    done.expect("deleted");
+    changes.look_again(&doc!(scene));
+    assert_eq!((changes.kept(), changes.len()), (1, 2));
+    scene.undo();
+    assert!(scene.keep(&changes));
+    assert_eq!((scene.intensity(id(1)), scene.intensity(id(2))), (9.0, 4.0));
+    scene.undo();
+    // Whoever looks again is offered both.
+    changes.look_again(&doc!(scene));
+    assert_eq!(changes.kept(), 2);
+
+    scene.set(id(2), "PointLight", field(INTENSITY), 8.0f32.to_value());
+    changes.look_again(&doc!(scene));
+    assert_eq!((changes.kept(), changes.len()), (1, 1));
+    scene.set(id(2), "PointLight", field(INTENSITY), 5.0f32.to_value());
+    assert!(scene.keep(&changes));
+    assert_eq!((scene.intensity(id(1)), scene.intensity(id(2))), (9.0, 5.0));
 }
 
 /// Near and Far as the Inspector keeps them, also when the Far is another one since Stop.

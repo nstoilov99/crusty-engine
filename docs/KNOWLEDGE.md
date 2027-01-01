@@ -445,7 +445,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   `PlayEdits::edit` takes values alone (`is_of_values`). Physics makes a body only once, so an edit, an undo and a redo
   of a Transform, Rigid Body or Collider go through `physics::BeforeEdit` (`App::with_bodies`). What Keep
   writes is what the user asked for, made once more on the scene from before Play, and not what the world had at Stop:
-  the game writes to the same components.
+  the game writes to the same components. It is never more than the button offered: numbers that were put back while
+  playing are forgotten at Stop, and a row that is only different since then loses its check.
   A test of it has the game change the same component between the edits, and the scene change it between Stop and Keep.
 - **Nothing done while playing enters the history of the scene** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
