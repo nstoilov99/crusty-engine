@@ -1803,9 +1803,10 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   with `0xC0000005` inside `nvoglv64.dll` while it makes the device, with
   `0xC00000FD` (a stack that cannot grow) or `0xC0000409` (Rust's own
   allocation failed), or it waits in vain for its render thread (CRU-235).
-  Start clients through `client()` in `game_client/tests/common`, which waits
-  for a place. It counts within one test program: two gates at the same time
-  need twice the memory.
+  Start clients through `client()` in `game_client/tests/common`: its `output`
+  and `spawn` wait for a place, which a started client has until it is dropped.
+  It counts within one test program: two gates at the same time need twice the
+  memory.
 - **The hosted Windows runner has no GPU.** `scripts/ci_install_vulkan.ps1`
   gives it one: the LunarG SDK (the loader, which the installer puts in
   `System32`, and the validation layer) and Mesa's lavapipe from

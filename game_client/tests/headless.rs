@@ -15,22 +15,28 @@ use common::{
 };
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 const FRAMES: &[&str] = &["frame_00000.png", "frame_00015.png", "frame_00029.png"];
 
-/// Too many at once run a PC out of memory, and then they crash.
+/// Too many at once run a PC out of memory, and then they crash. A started
+/// client keeps its place until the test lets go of it, not until it ends: these
+/// end at their arguments, before they have a device.
 #[test]
 fn only_so_many_clients_run_at_once() {
     let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
     std::thread::scope(|threads| {
         for _ in 0..3 * CLIENTS_AT_ONCE {
             threads.spawn(|| {
-                let _client = client();
+                let mut command = client();
+                command.stdout(Stdio::null()).stderr(Stdio::null());
+                let started = command.args(["--size", "wide"]).spawn();
+                let mut client = started.expect("the client starts");
                 most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
                 std::thread::sleep(Duration::from_millis(20));
+                assert!(!client.wait().expect("the client ends").success());
                 running.fetch_sub(1, SeqCst);
             });
         }
@@ -75,8 +81,7 @@ fn files_of(
     let output = command.output().expect("the client starts");
     assert!(
         output.status.success(),
-        "{:?} failed ({}):\n{}",
-        *command,
+        "{command:?} failed ({}):\n{}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
