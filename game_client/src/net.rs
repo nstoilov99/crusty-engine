@@ -28,6 +28,8 @@ use rust_engine::engine::rendering::rendering_3d::mesh::PRIMITIVE_SPHERE;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
+#[cfg(all(not(feature = "editor"), feature = "hud"))]
+use {game_shared::net::traits::Closed, std::time::Duration};
 
 pub struct NetSession {
     client: SpacetimeNetClient,
@@ -55,12 +57,17 @@ pub struct NetSession {
     /// The time in each zone for the HUD, which hardly ever goes back ([`forward`]).
     #[cfg(all(not(feature = "editor"), feature = "hud"))]
     hud_now: HashMap<u32, u64>,
+    /// Why the session ended, and when, for the HUD.
+    #[cfg(all(not(feature = "editor"), feature = "hud"))]
+    ended: Option<(DisconnectReason, Instant)>,
 }
 
 /// Everything the standalone HUD draws in one frame (M7 D7).
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
 pub struct HudState {
     pub status: String,
+    /// What the player has to know of the world now: see [`border_notice`] and [`end_notice`].
+    pub notice: Option<String>,
     pub server_now_us: u64,
     pub own: Option<game_client_net::OwnCombat>,
     /// Those of the server.
@@ -138,6 +145,8 @@ impl NetSession {
             world_scene: None,
             #[cfg(all(not(feature = "editor"), feature = "hud"))]
             hud_now: HashMap::new(),
+            #[cfg(all(not(feature = "editor"), feature = "hud"))]
+            ended: None,
         })
     }
 
@@ -168,10 +177,10 @@ impl NetSession {
         self.prediction.set_walls(self.client.walls());
         for ev in self.events.drain(..) {
             match ev {
-                NetEvent::Connected => println!(
-                    "net: in world as {}",
-                    self.client.identity_hex().unwrap_or_default()
-                ),
+                NetEvent::Connected => {
+                    let me = self.client.identity_hex().unwrap_or_default();
+                    println!("net: in world as {me}");
+                }
                 NetEvent::Disconnected(reason) => {
                     let mut why = reason.to_string();
                     // Not for a player, who has neither the servers nor the tools.
@@ -184,6 +193,10 @@ impl NetSession {
                     }
                     println!("net: disconnected: {why}");
                     ended = Some(why);
+                    #[cfg(all(not(feature = "editor"), feature = "hud"))]
+                    {
+                        self.ended = Some((reason, now));
+                    }
                 }
                 NetEvent::TombstoneSeen(dead) => self.replication.record_tombstone(dead),
                 NetEvent::Snapshot(snapshot) => self.replication.apply_snapshot(world, &snapshot),
@@ -383,8 +396,14 @@ impl NetSession {
                 now_us,
             })
         });
+        // Of a server that never let the player in only for a while: they play on offline.
+        let over = self.last_ack.is_none();
+        let ended = self.ended.as_ref();
+        let ended = ended.filter(|(_, at)| !over || at.elapsed() < END_NOTICE);
+        let border = self.client.held_back().map(|(_, why)| border_notice(why));
         HudState {
             status: self.status_line(),
+            notice: ended.map(|(why, _)| end_notice(why)).or(border),
             server_now_us,
             // Its times mean nothing before the clock of the server is known.
             own: self.client.own_combat().filter(|_| server_now_us > 0),
@@ -427,9 +446,49 @@ impl NetSession {
             if let Some(clock) = clock.filter(|clock| clock.synced()) {
                 line += &format!(" rtt {}ms", clock.rtt_us() / 1000);
             }
+            // The HUD says it in the middle of the screen.
+            if let Some((zone, why)) = self.client.held_back().filter(|_| cfg!(feature = "editor"))
+            {
+                line += &format!(", the border to zone {zone} is closed: {why:?}");
+            }
             line
         } else {
             format!("Net: {state:?}")
+        }
+    }
+}
+
+/// So long it says why nobody got into the world, in which the game goes on offline.
+#[cfg(all(not(feature = "editor"), feature = "hud"))]
+const END_NOTICE: Duration = Duration::from_secs(10);
+
+/// To a player who walks against a closed border. They know of no zones.
+#[cfg(all(not(feature = "editor"), feature = "hud"))]
+fn border_notice(why: Closed) -> String {
+    match why {
+        Closed::Full => "The area ahead is full. You can go on as soon as there is room.",
+        Closed::Silent => {
+            "The area ahead is not available right now. You can go on as soon as it is back."
+        }
+    }
+    .to_string()
+}
+
+/// Why the login or the session ended. What only helps a developer is in the console.
+#[cfg(all(not(feature = "editor"), feature = "hud"))]
+fn end_notice(why: &DisconnectReason) -> String {
+    match why {
+        DisconnectReason::ConnectionLost(_) => "The connection to the server was lost.".into(),
+        DisconnectReason::NoAnswer => "The server does not answer.".into(),
+        DisconnectReason::EntryRefused(why) => format!("You cannot join now: {why}."),
+        DisconnectReason::SessionReplaced => {
+            "You left the server, because you joined from somewhere else.".into()
+        }
+        DisconnectReason::UserRequested => "You left the server.".into(),
+        DisconnectReason::VersionMismatch { .. }
+        | DisconnectReason::CollisionMismatch { .. }
+        | DisconnectReason::WorldMismatch { .. } => {
+            "This game does not fit the server. Is there an update?".into()
         }
     }
 }

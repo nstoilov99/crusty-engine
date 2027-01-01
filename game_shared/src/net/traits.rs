@@ -34,6 +34,8 @@ pub enum DisconnectReason {
     EntryRefused(String),
     /// Another connection of the same identity took the session (§4.3).
     SessionReplaced,
+    /// The server took longer than a login may.
+    NoAnswer,
     /// Transport-level loss (socket death, server gone).
     ConnectionLost(String),
     /// Local request.
@@ -57,6 +59,7 @@ impl std::fmt::Display for DisconnectReason {
             ),
             Self::EntryRefused(why) => write!(f, "the server refused: {why}"),
             Self::SessionReplaced => f.write_str("the same player joined from somewhere else"),
+            Self::NoAnswer => f.write_str("the server does not answer"),
             Self::ConnectionLost(why) => write!(f, "the connection was lost: {why}"),
             Self::UserRequested => f.write_str("left the server"),
         }

@@ -7,6 +7,7 @@
 //! `poll()`.
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ use glam::{IVec2, Vec2, Vec3};
 use spacetimedb_sdk::{credentials, DbContext, Table};
 
 use crate::clock::NetClock;
-use crate::link::{player_row, take, Interest, Link, HANDSHAKE_TIMEOUT};
+use crate::link::{player_row, runtime, take, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{
     self as rows, cast_ability, connected_to, despawn_npc, dev_damage, dev_teleport, enter_world,
     run_parity_trace, submit_inputs, take_over, AbilityCooldownTableAccess, AbilityTableAccess,
@@ -70,6 +71,14 @@ pub struct ProjectileView {
     pub pos: [f32; 3],
     pub vel: [f32; 3],
     pub server_time_us: u64,
+}
+
+/// A link to the zone to play in, which a thread opens, with what it takes to try again.
+struct Opening {
+    addr: ModuleAddr,
+    key: String,
+    login: Option<String>,
+    answer: Receiver<Result<Link, String>>,
 }
 
 /// See [`SpacetimeNetClient::online_players`].
@@ -165,6 +174,8 @@ type OwnState = (u32, u32, [f32; 3], [f32; 3], f32, bool, bool);
 
 pub struct SpacetimeNetClient {
     state: ConnectionState,
+    /// What becomes `own`.
+    opening: Option<Opening>,
     /// To the zone one plays in.
     own: Option<Link>,
     neighbours: Neighbours,
@@ -238,6 +249,7 @@ impl SpacetimeNetClient {
     pub fn new() -> Self {
         Self {
             state: ConnectionState::Offline,
+            opening: None,
             own: None,
             neighbours: Neighbours::default(),
             host: String::new(),
@@ -695,17 +707,13 @@ impl SpacetimeNetClient {
         }
     }
 
-    /// Connects with a stored login, or as somebody new without one. The login
-    /// the server hands out is stored under `key`.
-    ///
-    /// The server refuses a login in the handshake, so a refusal is an error of
-    /// `build()` and never reaches `on_connect_error`. The login is deleted
-    /// then, and somebody new connects, unless another client has stored a newer
-    /// one meanwhile.
-    fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
+    /// Connects with a stored login, or as somebody new without one, on a thread of its own:
+    /// nobody knows how long the server takes. The login that it hands out is stored under
+    /// `key`.
+    fn connect_as(&mut self, addr: &ModuleAddr, key: String, login: Option<String>) {
         self.pending.clear();
         self.host = addr.host.clone();
-        let (file, stored, refused) = (key.clone(), token.clone(), token.clone());
+        let (file, stored) = (key.clone(), login.clone());
         let on_login = move |login: &str| {
             // Not again when it is the same: another client that reads the
             // file just then would find it empty and be somebody new.
@@ -715,33 +723,67 @@ impl SpacetimeNetClient {
                 }
             }
         };
-        let result = Link::open(&addr.host, &addr.module, token, self.world_events, on_login);
+        let (at, used, world_events) = (addr.clone(), login.clone(), self.world_events);
+        let (sender, answer) = mpsc::channel();
+        let open = move || {
+            let link = Link::open(&at.host, &at.module, used, world_events, on_login);
+            // A link that nobody waits for any more closes here.
+            drop(sender.send(link));
+        };
+        match runtime() {
+            Ok(runtime) => drop(runtime.spawn_blocking(open)),
+            Err(why) => return self.cannot_connect(why),
+        }
+        self.state = ConnectionState::Connecting;
+        self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
+        let addr = addr.clone();
+        self.opening = Some(Opening {
+            addr,
+            key,
+            login,
+            answer,
+        });
+    }
 
+    /// Takes the link once it is open. The server refuses a login in the handshake, so a
+    /// refusal is an error of `build()` and never reaches `on_connect_error`. The login is
+    /// deleted then, unless another client has stored a newer one meanwhile.
+    fn pump_opening(&mut self) {
+        let Some(opening) = &self.opening else {
+            return;
+        };
+        let result = match opening.answer.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("nobody opened it".to_string()),
+        };
+        let Some(Opening {
+            addr, key, login, ..
+        }) = self.opening.take()
+        else {
+            return;
+        };
         match result {
-            Ok(own) => {
-                self.own = Some(own);
-                self.state = ConnectionState::Connecting;
-                self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
-            }
+            Ok(own) => self.own = Some(own),
             // Contract §4.1. An attempt without a token is the last one, even when
             // the file cannot be deleted.
-            Err(e) if refused.is_some() && e.contains("401 Unauthorized") => {
+            Err(e) if login.is_some() && e.contains("401 Unauthorized") => {
                 log::warn!("stored login refused; connecting with a new one");
                 let stored = credentials::File::new(key.clone()).load().ok().flatten();
-                let newer = stored.filter(|stored| Some(stored) != refused.as_ref());
+                let newer = stored.filter(|stored| Some(stored) != login.as_ref());
                 if newer.is_none() {
                     Self::delete_credentials(&key);
                 }
-                self.connect_as(addr, key, newer);
+                self.connect_as(&addr, key, newer);
             }
-            Err(e) => {
-                self.state = ConnectionState::Disconnected;
-                self.pending
-                    .push(NetEvent::Disconnected(DisconnectReason::ConnectionLost(
-                        format!("connect failed: {e}"),
-                    )));
-            }
+            Err(e) => self.cannot_connect(e),
         }
+    }
+
+    fn cannot_connect(&mut self, why: String) {
+        self.teardown();
+        let why = DisconnectReason::ConnectionLost(format!("connect failed: {why}"));
+        self.pending.push(NetEvent::Disconnected(why));
     }
 
     fn teardown(&mut self) {
@@ -760,7 +802,7 @@ impl SpacetimeNetClient {
         (self.handoffs, self.taken_over, self.walls) = (None, 0, None);
         self.sight = Sight::default();
         self.followed = 0;
-        self.own = None;
+        (self.own, self.opening) = (None, None);
         self.state = ConnectionState::Disconnected;
     }
 
@@ -1082,7 +1124,7 @@ impl Default for SpacetimeNetClient {
 
 impl NetClient for SpacetimeNetClient {
     fn connect(&mut self, addr: &ModuleAddr) {
-        if self.own.is_some() {
+        if self.own.is_some() || self.opening.is_some() {
             return;
         }
         let key = self.credentials_key(addr);
@@ -1097,7 +1139,7 @@ impl NetClient for SpacetimeNetClient {
     }
 
     fn disconnect(&mut self) {
-        if self.own.is_none() {
+        if self.own.is_none() && self.opening.is_none() {
             return;
         }
         self.teardown();
@@ -1124,8 +1166,14 @@ impl NetClient for SpacetimeNetClient {
     }
 
     fn poll(&mut self, out: &mut Vec<NetEvent>) {
+        self.pump_opening();
         out.append(&mut self.pending);
 
+        // M9.6: every state before `InWorld` waits for the server, which may never answer.
+        if self.handshake_deadline.is_some_and(|d| Instant::now() > d) {
+            self.fail(out, DisconnectReason::NoAnswer);
+            return;
+        }
         let Some(own) = self.own.as_mut() else {
             return;
         };
@@ -1147,20 +1195,6 @@ impl NetClient for SpacetimeNetClient {
         let Some(own) = self.own.as_mut() else {
             return;
         };
-
-        // M9.6: handshake deadline — every pre-InWorld state waits on some
-        // asynchronous progress (identity, subscription, own row); a host
-        // that stops responding mid-handshake would otherwise hang forever.
-        if self.handshake_deadline.is_some_and(|d| Instant::now() > d) {
-            self.fail(
-                out,
-                DisconnectReason::ConnectionLost(format!(
-                    "handshake timeout after {}s",
-                    HANDSHAKE_TIMEOUT.as_secs()
-                )),
-            );
-            return;
-        }
 
         // Tombstone evidence is drained in every state (contract §3.2):
         // destruction + GC arriving in one pump must still reach the client.
@@ -1395,6 +1429,38 @@ fn remote_server(host: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The game goes on meanwhile, and hears of it in the end.
+    #[test]
+    fn a_server_that_never_answers_stops_nobody() {
+        // It takes the connection, and says nothing.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let addr = ModuleAddr {
+            host: format!("http://{}", server.local_addr().expect("bound")),
+            module: "silent".into(),
+        };
+        let mut client = SpacetimeNetClient::new();
+        let (started, mut events) = (Instant::now(), Vec::new());
+        client.connect(&addr);
+        client.poll(&mut events);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(client.connection_state(), ConnectionState::Connecting);
+        assert_eq!(events, []);
+        let limit = client.handshake_deadline.expect("there is a limit");
+        assert!(limit - started <= HANDSHAKE_TIMEOUT + Duration::from_secs(1));
+
+        client.handshake_deadline = Some(started);
+        client.poll(&mut events);
+        let silent = NetEvent::Disconnected(DisconnectReason::NoAnswer);
+        assert_eq!(events, std::slice::from_ref(&silent));
+        assert_eq!(client.connection_state(), ConnectionState::Disconnected);
+        // And once more, until the player has enough of it.
+        client.connect(&addr);
+        client.disconnect();
+        client.poll(&mut events);
+        let left = NetEvent::Disconnected(DisconnectReason::UserRequested);
+        assert_eq!(events, [silent, left]);
+    }
 
     /// Two servers must not take each other's logins, for a named player
     /// either.

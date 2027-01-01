@@ -429,7 +429,7 @@ fn a_full_zone() {
     let refused = Player::connect(client("full-new"), &database(0)).refused();
     limit(0, 250);
     let why = format!("{refused:?}");
-    assert!(why.contains("zone 0 is full"), "{why}");
+    assert!(why.contains("this part of the world is full"), "{why}");
 }
 
 /// The client is gone before the zone knows how it ended.

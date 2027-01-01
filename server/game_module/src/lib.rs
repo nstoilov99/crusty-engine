@@ -1029,7 +1029,7 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
         return Ok(());
     }
     if !handoff::has_room_for(ctx, player.as_ref().map(|p| p.entity_id)) {
-        return Err(format!("zone {} is full", zone.zone_id));
+        return Err("this part of the world is full".into());
     }
     let account = match ctx.db.account().identity().find(ctx.sender()) {
         Some(account) => account,
