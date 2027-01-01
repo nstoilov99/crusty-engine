@@ -6301,6 +6301,9 @@ impl App {
             ChangesAnswer::Check { row, is_kept } => {
                 after.changes.set_kept(row, is_kept, &self.document());
             }
+            ChangesAnswer::CheckAll(is_kept) => {
+                after.changes.set_all_kept(is_kept, &self.document());
+            }
             ChangesAnswer::Close => after.close(),
             ChangesAnswer::Discard => after.discard(rust_engine::engine::utils::clock::now()),
             ChangesAnswer::BringBack => {
