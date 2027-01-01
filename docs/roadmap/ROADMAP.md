@@ -839,7 +839,7 @@ an NPC follows a path, save, quit, load.
 on a field, and metal reflects nothing but the sun and the lamps. Kept as they are: the sun, the sky, the lamps and their
 clusters, the shadow maps, and ambient occlusion for what is small.
 
-**Demo:** the harness captures a house with a window, and a closed room beside it, from morning to dusk, inside and outside, and a walk through a village of 250 houses.
+**Demo:** the harness captures a house with a window, and a closed room beside it, from morning to dusk, inside and outside, and a walk through a village of 810 houses.
 
 **Decided before the plan:** the technique is irradiance probe volumes. Hardware ray tracing is used only to update probes faster, behind a player
 setting. Image-based lighting from the sky and reflection probes land here too.
@@ -858,7 +858,7 @@ setting. Image-based lighting from the sky and reflection probes land here too.
 - **Update and sampling** is everything that M20 adds to the GPU frame: the sky's light, the relighting, what the lighting pass takes longer, and the reflections. It is the difference of two
   runs over the same frames, with M20's work and with that of before M20.4, the hour moving. p50 and p99 both hold 2.0 ms, in the village with its probes loaded, in the flight and in the closed room. The frames after a cut are
   written down beside it.
-- **The village** is a streamed world of 5 × 5 cells with 10 houses in each, made from a seed by the generator of the big world, with a margin of bare cells around it. It is what the memory is planned for; the flight has 1/8 of its probes.
+- **The village** is a streamed world of 9 × 9 cells with 10 houses in each, made from a seed by the generator of the big world. It is what the memory is planned for; the flight has a sixth of its probes.
 - **Probe memory** is every buffer and image that M20 makes, the reflections and what is being loaded too.
 - **Irradiance** is the light that arrives at a surface, in luminance, before its colour, ambient occlusion, exposure and tone mapping. Inside it is all light, the sun's own too, for in a closed room that is a leak as well. Outside it is the
   indirect light alone, which is the stricter reading.
@@ -1057,7 +1057,6 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 - Each frame lights a part of what the probes see, in turn: with the sun and one look at its shadow, the sky, the probes' light of the frame before, and the lamps near them, from a list for each cell.
 - The turn moves on when the GPU got the work, not with the number of the frame.
 - New cells, and a scene that starts, are lit four times before they show. A cut inside what is loaded needs nothing: probes do not depend on the camera.
-- Where the shadow map does not reach, the place counts as lit only if the capture of the sun's way is free.
 
 **Out of scope:** shadows of lamps: a lamp's bounce goes through a wall where its direct light does.
 
