@@ -81,6 +81,18 @@ impl Stop {
     }
 }
 
+/// Starts a program that goes on by itself. Somebody waits for its end: on Unix it stays in the
+/// list of the processes until then. Returns its number.
+pub fn spawn_apart(command: &mut Command) -> io::Result<u32> {
+    let mut child = command.spawn()?;
+    let id = child.id();
+    // Without the thread it only stays in that list.
+    let _ = std::thread::Builder::new()
+        .name("wait for a program".into())
+        .spawn(move || child.wait());
+    Ok(id)
+}
+
 fn end_with_children(child: u32) {
     #[cfg(unix)]
     let mut command = {
@@ -124,6 +136,20 @@ mod tests {
         let status = stop.wait(&mut child).expect("it ended");
         assert!(!status.success() && stop.is_stopped());
         assert!(stop.spawn(&mut Command::new("true")).is_err(), "no other");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nothing_is_left_of_a_program_that_has_ended() {
+        let id = spawn_apart(&mut Command::new("true")).expect("there");
+        let process = std::path::PathBuf::from(format!("/proc/{id}"));
+        for _ in 0..1000 {
+            if !process.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it is still in the list");
     }
 
     #[test]

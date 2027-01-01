@@ -177,6 +177,16 @@ impl SettingsState {
         }
     }
 
+    /// The scene that the game starts with, chosen outside of the window: one step of its undo.
+    pub fn choose_start_scene(&mut self, scene: String) {
+        let now = |state: &Self| (state.project.clone(), state.input.edited().clone());
+        let before = now(self);
+        self.project_history.begin(&before);
+        self.project.default_scene = scene;
+        let after = now(self);
+        self.project_history.follow(&after, false);
+    }
+
     /// True once after a save: the open scenes do not have the saved values
     /// yet.
     pub fn take_project_saved(&mut self) -> bool {
@@ -1201,6 +1211,30 @@ mod tests {
         assert!(state.project_search.is_empty());
         let page = state.project_page;
         assert_eq!(page, ProjectPage::World as usize, "the page it showed last");
+    }
+
+    #[test]
+    fn a_start_scene_from_the_build_window_is_one_more_step_back() {
+        let mut state = SettingsState::new(
+            EditorPrefs::default(),
+            ProjectConfig::default(),
+            Ok(InputActionSet::new()),
+            VSyncMode::default(),
+        );
+        let now = |state: &SettingsState| (state.project.clone(), state.input.edited().clone());
+        let first = now(&state);
+        // As the window does in a frame with a change, before it closes.
+        state.project_history.begin(&first);
+        state.project.editor_startup_scene = "scenes/edit.scene".into();
+        let second = now(&state);
+        state.project_history.follow(&second, false);
+
+        state.choose_start_scene("scenes/other.scene".into());
+        assert_eq!(state.project.default_scene, "scenes/other.scene");
+        // It opens again.
+        state.project_history.begin(&now(&state));
+        assert!(state.project_history.step(true) == Some(second));
+        assert!(state.project_history.step(true) == Some(first));
     }
 
     /// Nothing of the project is written then: also not `project.ron`, which has no error.
