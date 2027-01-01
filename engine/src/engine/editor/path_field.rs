@@ -85,7 +85,7 @@ impl<'a> PathField<'a> {
         }
     }
 
-    /// Width of the text field, excluding Browse.
+    /// Width of the complete field, including Browse.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
         self
@@ -148,9 +148,8 @@ impl<'a> PathField<'a> {
             })
             .blocked(why);
         let button_w = button.desired_size(ui).x;
-        let width = (ui.available_size().x - button_w - GAP)
-            .max(0.0)
-            .min(self.width.unwrap_or(f32::MAX));
+        let room = ui.available_size().x.min(self.width.unwrap_or(f32::MAX));
+        let width = (room - button_w - GAP).max(0.0);
         let base = self.base.unwrap_or(Path::new(""));
         let whole = std::path::absolute(base.join(&*self.path)).ok();
         ui.horizontal(|ui| {

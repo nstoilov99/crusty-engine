@@ -312,6 +312,7 @@ impl<'a> AssetSlot<'a> {
         };
         let (text, color) = match shown {
             "" if self.mixed => (MIXED, style.palette.text_secondary),
+            "" if self.in_window && self.can_be_none => (self.empty_label, style.palette.text),
             "" => (self.empty_label, style.palette.text_secondary),
             name if missing => (name, status.error),
             name => (name, style.palette.text),
