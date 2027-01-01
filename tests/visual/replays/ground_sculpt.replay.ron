@@ -12,7 +12,7 @@
     (frame: 37, do: MoveTo(At(520, 560))),
     (frame: 38, do: Tap(key: BracketLeft)),
     (frame: 40, do: Tap(key: BracketRight, with: [ShiftLeft])),
-    (frame: 42, do: AssertWidget(widget: "dock/inspector/Landscape/Strength", value: "35 %")),
+    (frame: 42, do: AssertWidget(widget: "dock/inspector/Landscape/Strength", value: "35%")),
     (frame: 44, do: Capture("mode")),
     (frame: 45, do: MouseDown(Left)),
     (frame: 49, do: MoveTo(At(600, 570))),

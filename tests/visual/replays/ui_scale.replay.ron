@@ -8,7 +8,7 @@
     (frame: 18, do: MoveTo(At(1500.0, 420.0))),
     (frame: 21, do: MouseUp(Left)),
     // The value stays, although it is none of the density presets.
-    (frame: 25, do: AssertWidget(widget: "Editor Preferences/UI scale", value: "×1.5")),
+    (frame: 25, do: AssertWidget(widget: "Editor Preferences/UI scale", value: "150%")),
     (frame: 25, do: AssertWidget(widget: "Editor Preferences/Density/Comfortable", checked: false)),
     (frame: 26, do: Click(widget: "Editor Preferences/close")),
     // The panel along the bottom covers the end of the list: hide it for the
