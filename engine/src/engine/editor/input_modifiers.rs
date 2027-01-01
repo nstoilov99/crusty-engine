@@ -218,7 +218,10 @@ fn stick_dead_zone(
         let start = ui.cursor();
         let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
         let row = row.help(modifier_help(&NEW_DEAD_ZONE)).no_reset();
-        let row = row.warning(problem).fix(swaps.then_some("Swap"));
+        let row = row
+            .warning(problem)
+            .blocking(problem.is_some())
+            .fix(swaps.then_some("Swap"));
         let mut focus = None;
         let row = row.show(ui, |ui| {
             ui.name_next("on");
@@ -258,7 +261,11 @@ fn modifier_rows(
     let [label, help] = [modifier_label(it), modifier_help(it)];
     let problem = modifier_problem(it);
     let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
-    let row = row.help(help).no_reset().warning(problem);
+    let row = row
+        .help(help)
+        .no_reset()
+        .warning(problem)
+        .blocking(problem.is_some());
     let row = row.fix(can_swap(it).then_some("Swap"));
     let row = row.show(ui, |ui| match goes_here {
         true => ui.focus_first(|ui| modifier_fields(ui, it, value_type)),
@@ -498,10 +505,10 @@ fn explain_line(
     let palette = style.palette;
     let font = style.fonts.small;
     let mono = crusty_gui::text::FontFamily::Mono;
-    let room = ui.allocate(Vec2::new(ui.available_size().x.min(FIELD_W), 38.0));
+    let room = ui.allocate(Vec2::new(ui.available_size().x.min(FIELD_W), 54.0));
     let bar = Rect::from_min_size(
-        room.min + Vec2::new(4.0, 7.0),
-        Vec2::new(room.width() - 8.0, 12.0),
+        room.min + Vec2::new(8.0, 23.0),
+        Vec2::new(room.width() - 16.0, 12.0),
     );
     let [inner, outer] = numbers.map(|it| it.clamp(0.0, 1.0));
     let (zero, whole, sides) = match shape {
@@ -524,7 +531,7 @@ fn explain_line(
     };
     number(zero, "0");
     for side in sides {
-        number(zero + side * whole, "1");
+        number(zero + side * whole, if *side < 0.0 { "−1" } else { "1" });
     }
     for side in sides {
         let end = zero + side * whole * inner;
@@ -544,9 +551,9 @@ fn explain_line(
         let mark = if focus == Some(1) { 5.0 } else { 3.5 };
         let tip = Pos2::new(x, bar.min.y + 1.0);
         let color = if is_wrong {
-            palette.warning
+            palette.danger_text
         } else {
-            palette.accent_active
+            palette.text_secondary
         };
         painter.convex_polygon_filled(
             vec![
@@ -558,8 +565,23 @@ fn explain_line(
         );
         painter.line_segment(tip, Pos2::new(x, bar.max.y), 1.5, color);
     }
-    if !is_wrong {
-        Note::new("The dark area ignores small movements. The ticks mark full input.").show(ui);
+    let inner_x = zero + inner * whole;
+    let outer_x = zero + outer * whole;
+    // Keep the words apart even for two nearly equal thresholds.
+    let outer_left = (outer_x - 14.0).clamp(room.min.x + 42.0, room.max.x - 34.0);
+    let inner_left = (inner_x - 14.0).clamp(room.min.x, outer_left - 38.0);
+    for (text, x, left, color) in [
+        ("Inner", inner_x, inner_left, palette.text),
+        ("Outer", outer_x, outer_left, palette.text_secondary),
+    ] {
+        let at = Pos2::new(left, room.min.y);
+        painter.text(at, text, font, color, None);
+        painter.line_segment(
+            at + Vec2::new(14.0, 14.0),
+            Pos2::new(x, bar.min.y - 3.0),
+            1.0,
+            color,
+        );
     }
 }
 
@@ -708,7 +730,10 @@ fn trigger_rows(
     let fields = fields_label(it);
     if !fields.is_empty() {
         // What scripts call it stays the kind, whatever its row says.
-        let fields = row(fields).name(label).warning(problem);
+        let fields = row(fields)
+            .name(label)
+            .warning(problem)
+            .blocking(problem.is_some());
         let fields = fields.show(ui, |ui| match goes_here {
             // The field that is wrong, and not the kind above it.
             true => ui.focus_first(|ui| trigger_fields(ui, it, own, actions)),

@@ -1,11 +1,13 @@
 //! The state of Project Settings ▸ Input, which `input_editors_crusty` draws.
 
+mod scene;
 use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext, MappingContextEntry,
 };
 use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::value::InputValueType;
+pub use scene::InputRename;
 
 use super::input_labels::{first_way, pretty_name, ways};
 
@@ -26,6 +28,9 @@ pub struct InputPage {
     /// Reveal a link once, then leave both scroll positions to the user.
     pub(super) reveal: bool,
     pub(super) search: String,
+    pub(super) unbound_only: bool,
+    pub(super) users: Option<scene::InputUsers>,
+    pub(super) rename: Option<InputRename>,
     pub(super) naming: Option<Naming>,
     pub(super) deleting: Option<Selected>,
     pub(super) renamed_to: Option<String>,
@@ -120,6 +125,9 @@ impl InputPage {
             selected: None,
             reveal: false,
             search: String::new(),
+            unbound_only: false,
+            users: None,
+            rename: None,
             naming: None,
             deleting: None,
             renamed_to: None,
@@ -195,6 +203,7 @@ impl InputPage {
     pub(super) fn follow(&mut self, link: InputLink) {
         self.stop_asking();
         self.search.clear();
+        self.unbound_only = false;
         self.selected = link.0;
         self.reveal = true;
     }
@@ -262,6 +271,7 @@ impl InputPage {
             Named::NewAction | Named::NewContext => String::new(),
             Named::Action(name) | Named::Context(name) => pretty_name(name),
         };
+        self.users = None;
         self.naming = Some(Naming {
             what,
             name,
@@ -303,6 +313,21 @@ impl InputPage {
             Named::Action(_) => self.edited.names_action(name),
             Named::NewContext | Named::Context(_) => self.edited.context(name).is_some(),
         }
+    }
+
+    pub(super) fn free_name(&self, naming: &Naming) -> String {
+        let base = naming.saved_as();
+        let mut next = Naming {
+            name: base.clone(),
+            what: naming.what.clone(),
+            just_opened: false,
+        };
+        let mut number = 1;
+        while self.is_taken(&next) {
+            next.name = format!("{base}_{number}");
+            number += 1;
+        }
+        next.name
     }
 
     pub(super) fn give_name(&mut self, naming: Naming) {
@@ -542,6 +567,10 @@ mod tests {
         let mut page = page();
         let bound = MappingContextEntry::new("bound");
         page.edited_mut().contexts[0].entries.push(bound);
+        let duplicate = naming(Named::NewAction, "jump");
+        assert_eq!(page.free_name(&duplicate), "jump_1");
+        page.give_name(naming(Named::NewAction, "jump_1"));
+        assert_eq!(page.free_name(&duplicate), "jump_2");
         for (what, name, taken) in [
             (Named::Action("jump".into()), "bound", true),
             (Named::NewAction, "jump ", true),

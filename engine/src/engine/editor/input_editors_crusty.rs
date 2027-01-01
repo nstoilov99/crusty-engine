@@ -17,7 +17,7 @@ use crusty_gui::widgets::{
     Popup, ScrollArea, SearchField, SectionTitle, SelectableValue, TextEdit,
 };
 
-use super::dialogs_crusty::{confirm_dialog, name_dialog, NameAnswer, NameState};
+use super::dialogs_crusty::{confirm, name_dialog, NameAnswer, NameState};
 use super::icons::{own_colors, paint_icon};
 use super::input_binding::{binding_row, hear_mouse, is_picking};
 use super::input_errors::{errors, modifiers_id, triggers_id};
@@ -27,9 +27,8 @@ use super::input_labels::{
 };
 use super::input_modifiers::{modifier_list, trigger_list, ModifiersOf};
 use super::input_page::{BindingAt, InputPage, Named, Place, Selected, CHANGED_OUTSIDE};
-use super::property_panel::{section, Bar};
 use super::settings_crusty::scrolling;
-use super::settings_rows::{below, choice, label_toggles};
+use super::settings_rows::{below, choice, group_is_open, label_toggles};
 use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet};
 use crate::engine::input::input_file::INPUT_FILE;
 use crate::engine::input::value::InputValueType;
@@ -122,20 +121,19 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
             };
             let id = Id::new("input detail").with((kind, name));
             ui.named(kind, |ui| {
-                let head_h =
-                    style.metrics.control_height + PAD + if page.renaming() { 22.0 } else { 0.0 };
+                let head_h = style.metrics.control_height + PAD;
                 let head = Rect::from_min_size(detail.min, Vec2::new(detail.width(), head_h));
                 let options = UiOptions {
                     padding: Vec2::new(16.0, PAD),
                     spacing: 0.0,
                 };
-                let ([renames, deletes], _) =
+                let ([renames, deletes], used) =
                     ui.run_at(head, Direction::TopDown, id.with("head"), options, |ui| {
                         if page.renaming() {
                             inline_name(ui, page);
                             return [false, false];
                         }
-                        heading(ui, name)
+                        heading(ui, name, icons)
                     });
                 if renames
                     || (!ui.ctx().text_focused()
@@ -148,9 +146,10 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                     });
                 }
                 if deletes {
+                    page.users = None;
                     page.deleting = Some(row.clone());
                 }
-                detail.min.y += head_h;
+                detail.min.y += head_h.max(used.height() + PAD);
                 scrolling(ui, detail, id, |ui| {
                     if reveal && ui.cursor().y < ui.clip_rect().min.y {
                         ui.scroll_to(Rect::from_min_size(ui.cursor(), Vec2::splat(1.0)));
@@ -184,40 +183,97 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
     let Some(mut naming) = page.naming.take() else {
         return;
     };
-    let mut hint = String::new();
-    ui.horizontal(|ui| {
+    let mut submit = false;
+    let mut cancel = false;
+    ui.row(ROW_H, |ui| {
         ui.set_spacing(PAD);
+        Label::new("New name")
+            .wrap(false)
+            .color(ui.style().palette.text_secondary)
+            .show(ui);
         ui.name_next("name");
         let out = TextEdit::new(&mut naming.name)
-            .width(FIELD_W)
+            .width(240.0)
             .request_focus(naming.just_opened)
             .show_full(ui);
-        naming.just_opened = false;
         let problem = if naming.name.trim().is_empty() {
             Some("Enter a name")
         } else if page.is_taken(&naming) {
-            Some("Name already taken")
+            Some("This name is taken")
         } else {
             None
         };
-        let apply = Button::new("Rename").blocked(problem).show(ui).clicked;
-        let cancel = Button::new("Cancel").show(ui).clicked;
-        hint = problem.map_or_else(|| format!("Saved as {}", naming.saved_as()), str::to_owned);
-        if cancel || out.cancelled {
-            return;
-        }
-        if (out.submitted || apply) && problem.is_none() {
-            page.give_name(naming);
-            ui.ctx_mut().clear_focus();
-        } else {
-            naming.just_opened = out.submitted;
-            page.naming = Some(naming);
-        }
+        cancel = Button::new("Cancel").show(ui).clicked || out.cancelled;
+        let apply = Button::new("Rename")
+            .primary()
+            .blocked(problem)
+            .show(ui)
+            .clicked;
+        submit = (out.submitted || apply) && problem.is_none();
+        naming.just_opened = out.submitted && !submit;
     });
-    Label::new(hint)
-        .wrap(false)
-        .color(ui.style().palette.text_secondary)
-        .show(ui);
+    let dim = ui.style().palette.text_secondary;
+    if naming.name.trim().is_empty() {
+        Note::new("Enter a name").warning().show(ui);
+    } else if page.is_taken(&naming) {
+        let next = page.free_name(&naming);
+        if super::dialogs_crusty::taken_name(ui, &next, None).0 {
+            naming.name = next;
+        }
+    } else if naming.name.trim() != naming.saved_as() {
+        Note::new(&format!("Will be saved as {}", naming.saved_as())).show(ui);
+    }
+    let users_line = |ui: &mut Ui, text: String| {
+        let row = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
+        line_at(
+            ui,
+            Pos2::new(row.min.x, row.center().y),
+            &text,
+            dim,
+            row.width(),
+        );
+        show_tooltip_for(ui, row, &text);
+    };
+    if let Some(users) = &mut page.users {
+        if !users.open.is_empty() {
+            users_line(ui, format!("Used by {}", users.open.join(", ")));
+            if users.playing {
+                Note::new("Stop the game to rename in open scenes.").show(ui);
+            } else {
+                ui.row(ROW_H, |ui| {
+                    Checkbox::new(&mut users.rename, "Rename there too").show(ui);
+                });
+            }
+        }
+        if !users.other.is_empty() {
+            users_line(
+                ui,
+                format!("Update separately in {}", users.other.join(", ")),
+            );
+        }
+    }
+    if cancel {
+        return;
+    }
+    if submit {
+        let to = naming.saved_as();
+        if page
+            .users
+            .as_ref()
+            .is_some_and(|users| users.rename && !users.open.is_empty())
+        {
+            let from = match &naming.what {
+                Named::Action(name) => Selected::Action(name.clone()),
+                Named::Context(name) => Selected::Context(name.clone()),
+                _ => return,
+            };
+            page.rename = Some(super::input_page::InputRename { from, to });
+        }
+        page.give_name(naming);
+        ui.ctx_mut().clear_focus();
+    } else {
+        page.naming = Some(naming);
+    }
 }
 
 /// The question which of the two to keep. Returns where it ends.
@@ -235,7 +291,9 @@ fn changed_outside(ui: &mut Ui, area: Rect, page: &mut InputPage) -> f32 {
             let warning = super::theme::Palette::invariant_status().warning;
             let text = Label::new(CHANGED_OUTSIDE).color(warning);
             text.wrap(false).show(ui);
-            let theirs = Button::new("Use the File").tooltip("Your changes on this page go away");
+            let theirs = Button::new("Use the File")
+                .danger_outline()
+                .tooltip("Your changes on this page go away");
             if theirs.show(ui).clicked {
                 page.revert();
             }
@@ -249,7 +307,7 @@ fn changed_outside(ui: &mut Ui, area: Rect, page: &mut InputPage) -> f32 {
 }
 
 /// The dialogs of the page. Before the window, which reads the same keys.
-pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage) {
+pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage, icons: &Icons) {
     if let Some(row) = &page.deleting {
         let (kind, name) = match row {
             Selected::Action(name) => ("Action", name),
@@ -257,7 +315,16 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage) {
         };
         let title = format!("Delete {kind}?");
         let why = format!("Delete “{}” and its keys?", pretty_name(name));
-        if let Some(yes) = confirm_dialog(ui, [&title, &why, "Delete"]) {
+        let more = |ui: &mut Ui| {
+            if let Some(users) = &page.users {
+                let names: Vec<_> = users.open.iter().chain(&users.other).cloned().collect();
+                if !names.is_empty() {
+                    Note::new("These references will stop working.").show(ui);
+                    super::asset_browser_crusty::used_by(ui, &names, &users.pictures, icons);
+                }
+            }
+        };
+        if let Some(yes) = confirm(ui, [&title, &why, "Delete"], None, more) {
             if yes {
                 match row.clone() {
                     Selected::Action(name) => page.edited_mut().remove_action(&name),
@@ -295,9 +362,7 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage) {
         |naming| (&mut naming.name, &mut naming.just_opened),
         |naming| match naming.name.trim() {
             "" => NameState::Incomplete,
-            _ if page.is_taken(naming) => {
-                NameState::Blocked("Another one has this name.".to_string())
-            }
+            _ if page.is_taken(naming) => NameState::Suggest(page.free_name(naming)),
             _ => NameState::Free,
         },
     );
@@ -323,7 +388,7 @@ fn left_side(
     icons: &Icons,
 ) {
     let options = UiOptions {
-        padding: Vec2::splat(PAD),
+        padding: Vec2::new(16.0, PAD),
         spacing: GAP,
     };
     let id = Id::new("input list");
@@ -343,14 +408,19 @@ fn left_side(
         let head_h = ui.style().metrics.control_height;
         let context_h = ROW_H * contexts.len().clamp(1, 3) as f32;
         let height = (ui.available_size().y - context_h - head_h - 2.0 * GAP).max(ROW_H);
-        let empty = if page.search.is_empty() {
+        let empty = if page.unbound_only {
+            "No matching actions without a key"
+        } else if page.search.is_empty() {
             "No actions yet"
         } else {
             "No matching actions or keys"
         };
-        let rows_h = (height / ROW_H).floor() * ROW_H;
+        let rows_h = ((height - GAP) / ROW_H)
+            .floor()
+            .min(actions.len().max(1) as f32)
+            * ROW_H;
         input_list(ui, page, &actions, shown, rows_h, icons, empty);
-        ui.add_space(height - rows_h);
+        ui.add_space(GAP);
         list_heading(ui, page, "Contexts", Named::NewContext);
         input_list(
             ui,
@@ -373,40 +443,43 @@ fn list_heading(ui: &mut Ui, page: &mut InputPage, title: &str, what: Named) {
     let size = add.desired_size(ui);
     let row = ui.allocate(Vec2::new(ui.available_size().x, size.y));
     let button = Rect::from_min_size(Pos2::new(row.max.x - size.x, row.min.y), size);
-    let end = Pos2::new(button.min.x - PAD, row.max.y);
+    let mut end = Pos2::new(button.min.x - PAD, row.max.y);
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    if what == Named::NewAction {
+        let without = page
+            .edited()
+            .actions
+            .keys()
+            .filter(|name| !has_keys(page.edited(), name))
+            .count();
+        if without > 0 || page.unbound_only {
+            let text = format!("{without} without a key");
+            let font = ui.style().fonts.body;
+            let width = ui.painter().measure_text(&text, font, None).x.ceil() + 26.0;
+            let place = Rect::from_min_size(
+                Pos2::new(end.x - width, row.min.y),
+                Vec2::new(width, row.height()),
+            );
+            ui.run_at(
+                place,
+                Direction::LeftToRight,
+                Id::new("unbound"),
+                options,
+                |ui| {
+                    ui.name_next("without a key");
+                    Checkbox::new(&mut page.unbound_only, &text).show(ui);
+                },
+            );
+            end.x = place.min.x - GAP;
+        }
+    }
     let label = Rect::from_min_max(row.min + Vec2::new(0.0, (size.y - 18.0) * 0.5), end);
-    ui.run_at(
-        label,
-        Direction::TopDown,
-        Id::new(title),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| {
-            let head = SectionTitle::new(title).first();
-            let set = page.edited();
-            let without = if what == Named::NewAction {
-                set.actions
-                    .keys()
-                    .filter(|name| {
-                        !set.contexts.iter().any(|context| {
-                            context.entries.iter().any(|entry| {
-                                entry.action_name == **name && !entry.bindings.is_empty()
-                            })
-                        })
-                    })
-                    .count()
-            } else {
-                0
-            };
-            if without > 0 {
-                head.note(&format!("{without} without a key")).show(ui);
-            } else {
-                head.show(ui);
-            }
-        },
-    );
+    ui.run_at(label, Direction::TopDown, Id::new(title), options, |ui| {
+        SectionTitle::new(title).first().show(ui);
+    });
     if what == Named::NewContext {
         show_tooltip_for(
             ui,
@@ -431,7 +504,6 @@ fn input_list(
 ) {
     let mut scroll = ScrollArea::new(height)
         .rows(ROW_H)
-        .keep_gutter()
         .auto_shrink(false)
         .inset(0.0)
         .spacing(0.0);
@@ -487,9 +559,19 @@ fn bindings_of(set: &InputActionSet, action: &str) -> Vec<(usize, usize, Enhance
     all
 }
 
+fn has_keys(set: &InputActionSet, name: &str) -> bool {
+    set.contexts
+        .iter()
+        .enumerate()
+        .any(|(i, _)| !bindings_in(set, i, name).is_empty())
+}
+
 /// Those that the search finds, by their name or by one of their keys.
 fn found_actions(page: &InputPage) -> Vec<String> {
     let mut names = matching_actions(page);
+    if page.unbound_only {
+        names.retain(|name| !has_keys(page.edited(), name));
+    }
     names.sort_by(|a, b| name_order(a, b));
     names
 }
@@ -557,9 +639,9 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
     };
     let rect = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
     let id = Id::new("input row").with((kind, name));
-    let resp = ui.named(kind, |ui| {
+    let (resp, focused) = ui.named(kind, |ui| {
         ui.name_next(name);
-        let resp = ui.interact(id, rect);
+        let resp = ui.interact_focusable(id, rect);
         if let Some(node) = ui.record(id, WidgetKind::Selectable, name, rect) {
             node.checked = Some(is_chosen);
         }
@@ -590,8 +672,14 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
         let center = Pos2::new(right - ICON * 0.5, middle);
         paint_icon(ui, *icon, center, ICON, own_colors(false));
     }
-    // Also without the icon: the keys stay in their column when it comes.
-    right -= ICON + 4.0;
+    if wrong.is_some() {
+        right -= ICON + 4.0;
+    }
+    let text = if wrong.is_some() {
+        palette.danger_text
+    } else {
+        text
+    };
     match row {
         Selected::Context(name) => {
             let priority = page.edited().context(name).map_or(0, |it| it.priority);
@@ -643,7 +731,17 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                 KeyCaps::new(label).paint(ui, Pos2::new(x, middle));
                 x += width;
             }
-            if resp.hovered {
+            if sources.is_empty() {
+                let label = "Unbound";
+                let width = ui
+                    .painter()
+                    .measure_text(label, style.fonts.body, None)
+                    .x
+                    .ceil();
+                right -= width;
+                line_at(ui, Pos2::new(right, middle), label, dim, width);
+            }
+            if resp.hovered || focused {
                 let keys = match sources.is_empty() {
                     true => "No key yet".to_string(),
                     false => keys_by_device(&sources),
@@ -692,7 +790,7 @@ pub(super) fn line_at(ui: &mut Ui, at: Pos2, text: &str, color: Color, room: f32
 
 /// The name as the title of the page, with the buttons for the whole of it. Returns whether
 /// it gets another name, and whether it goes away.
-fn heading(ui: &mut Ui, name: &str) -> [bool; 2] {
+fn heading(ui: &mut Ui, name: &str, icons: &Icons) -> [bool; 2] {
     let title = pretty_name(name);
     let style = ui.style();
     let height = style.metrics.control_height;
@@ -720,7 +818,8 @@ fn heading(ui: &mut Ui, name: &str) -> [bool; 2] {
     let mut deletes = false;
     let menu = id.with("actions");
     ui.name_next("more");
-    let button = Button::new("…")
+    let button = Button::new("")
+        .icon(icons.get("more").copied())
         .tooltip("Rename or delete")
         .ghost()
         .at(place)
@@ -790,15 +889,32 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     ui.add_space(2.0);
     explain(ui, value_type_help(value_type));
     let start = ui.cursor();
-    let label = "Use up the key";
-    let blocks = "Actions in contexts with a lower priority do not get it.";
+    let label = "Block lower contexts";
+    let blocks = "Lower-priority contexts don’t receive this key.";
     row(label, blocks).show(ui, |ui| {
         Checkbox::new(&mut action.consumes_input, "").show(ui);
     });
     label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
     explain(ui, blocks);
 
-    for context in by_priority(page.edited()) {
+    let contexts = by_priority(page.edited());
+    let empty: Vec<_> = contexts
+        .iter()
+        .filter(|&&at| {
+            bindings_in(page.edited(), at, name).is_empty()
+                && page
+                    .listening
+                    .as_ref()
+                    .is_none_or(|it| it.binding.context != at)
+                && page.picking.as_ref().is_none_or(|it| it.context != at)
+        })
+        .map(|&at| pretty_name(&page.edited().contexts[at].name))
+        .collect();
+    if !empty.is_empty() {
+        ui.add_space(PAD);
+        Note::new(&format!("No keys in {}.", empty.join(", "))).show(ui);
+    }
+    for context in contexts {
         let title = page.edited().contexts[context].name.clone();
         ui.named(&title, |ui| {
             context_bindings(ui, page, context, name, value_type, icons);
@@ -842,44 +958,44 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         count => count.to_string(),
     });
     // Folded, with how many there are: most actions have none, and the keys come first.
-    let bar = |title, name, id, state| Bar {
-        name,
-        id: Some(id),
-        is_open: false,
-        state: Some(state),
-        ..Bar::new(None, title)
-    };
-    section(
+    if group_is_open(
         ui,
-        bar("Action triggers", "Triggers", triggers_id(name), &triggers),
-        |ui| {
+        triggers_id(name),
+        "Triggers",
+        &format!("Action triggers · {triggers}"),
+        false,
+    ) {
+        ui.named("Triggers", |ui| {
             ui.add_space(6.0);
             Note::new("Triggers decide when the action starts, such as after a long press.")
                 .show(ui);
-            let triggers = &mut action.triggers;
-            trigger_list(ui, triggers, name, &others, icons, to_trigger);
-        },
-    );
-    section(
+            trigger_list(ui, &mut action.triggers, name, &others, icons, to_trigger);
+        });
+    }
+    if group_is_open(
         ui,
-        bar(
-            "Action modifiers",
-            "Modifiers",
-            modifiers_id(name),
-            &modifiers,
-        ),
-        |ui| {
+        modifiers_id(name),
+        "Modifiers",
+        &format!("Action modifiers · {modifiers}"),
+        false,
+    ) {
+        ui.named("Modifiers", |ui| {
             ui.add_space(6.0);
             Note::new("Modifiers change the value from all keys of this action.").show(ui);
-            let modifiers = &mut action.modifiers;
-            let of = ModifiersOf::Action;
-            modifier_list(ui, modifiers, value_type, icons, to_modifier, of);
-        },
-    );
+            modifier_list(
+                ui,
+                &mut action.modifiers,
+                value_type,
+                icons,
+                to_modifier,
+                ModifiersOf::Action,
+            );
+        });
+    }
 }
 
 /// Of a number, as in all settings.
-const NUMBER_W: f32 = 160.0;
+const NUMBER_W: f32 = FIELD_W;
 
 /// What the row before it does, in line with its field.
 fn explain(ui: &mut Ui, text: &str) {
@@ -904,12 +1020,8 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str) {
             .range_line(false)
             .width(NUMBER_W)
             .show(ui);
-        let dim = ui.style().palette.text_secondary;
-        Label::new("(highest goes first)")
-            .color(dim)
-            .wrap(false)
-            .show(ui);
     });
+    explain(ui, "Highest priority goes first.");
     let mut entries: Vec<_> = context.entries.iter().collect();
     entries.sort_by(|a, b| name_order(&a.action_name, &b.action_name));
     SectionTitle::new("Actions with keys here").show(ui);
@@ -919,7 +1031,22 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str) {
     let mut selected = None;
     for entry in entries {
         let action = &entry.action_name;
-        let rect = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
+        let room = ui.available_size().x;
+        let start = LABEL_W;
+        let mut x = start;
+        let mut y = ROW_H * 0.5;
+        let mut caps = Vec::new();
+        for binding in &entry.bindings {
+            let label = source_label(&binding.source);
+            let width = KeyCaps::new(&label).width(ui);
+            if x > start && x + width > room - PAD {
+                x = start;
+                y += ROW_H;
+            }
+            caps.push((label, Vec2::new(x, y)));
+            x += width + GAP;
+        }
+        let rect = ui.allocate(Vec2::new(room, y + ROW_H * 0.5));
         let id = ui.alloc_id(("context action", action));
         let (resp, focused) = ui.interact_focusable(id, rect);
         ui.named("actions", |ui| {
@@ -932,23 +1059,15 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str) {
         }
         line_at(
             ui,
-            Pos2::new(rect.min.x + PAD, rect.center().y),
+            Pos2::new(rect.min.x + PAD, rect.min.y + ROW_H * 0.5),
             &pretty_name(action),
             style.palette.text,
-            172.0,
+            start - PAD * 2.0,
         );
-        let mut x = rect.min.x + PAD + 180.0;
-        for binding in &entry.bindings {
-            let label = source_label(&binding.source);
-            let cap = KeyCaps::new(&label);
-            let width = cap.width(ui);
-            if x + width > rect.max.x - PAD {
-                break;
-            }
-            cap.paint(ui, Pos2::new(x, rect.center().y));
-            x += width + GAP;
+        for (label, offset) in caps {
+            KeyCaps::new(&label).paint(ui, rect.min + offset);
         }
-        if resp.hovered {
+        if resp.hovered || focused {
             let sources: Vec<_> = entry.bindings.iter().map(|it| it.source.clone()).collect();
             show_tooltip_for(ui, rect, &format!("{action}\n{}", keys_by_device(&sources)));
         }
@@ -1036,11 +1155,7 @@ fn context_bindings(
         ui.ctx_mut().memory.get_or_default(id).bool_state = true;
     }
     ui.add_space(PAD);
-    let bar = Bar {
-        id: Some(id),
-        ..Bar::new(None, &title)
-    };
-    if !bar.show(ui).is_open {
+    if !group_is_open(ui, id, &title, &title, true) {
         return;
     }
     ui.add_space(6.0);
