@@ -6,7 +6,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::PaintCmd;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, show_tooltip_for, Button, ComboBox, FormRow, Note,
@@ -45,6 +45,7 @@ const LINE_HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
     STEP_HINT,
     ("M", "Add marker"),
+    ("F2", "Rename marker"),
     ("Del", "Delete marker"),
     ("F", "Frame"),
     ("", "Drag to move playhead"),
@@ -60,6 +61,14 @@ const FLAG_W: f32 = 140.0;
 const ROW_EDGE: f32 = 2.0;
 const NAME_HINTS: &[(&str, &str)] = &[("Enter", "Rename"), ("Esc", "Cancel")];
 const ADD_TIP: &str = "Add Marker (M)\nAt the playhead";
+/// The frame of a marker in its row: as wide as `129.5`, and the room behind it, so that
+/// the number and its head are told from the name.
+const FRAME_W: f32 = 40.0;
+const FRAME_GAP: f32 = 6.0;
+/// How near to a frame a time is that is at it. A time in a file has three digits.
+const AT_FRAME: f32 = 0.02;
+/// From the edge of a field to what is in it.
+const FIELD_PAD: f32 = 6.0;
 /// How far the pointer goes before a click is a drag.
 const DRAG_FROM: f32 = 3.0;
 
@@ -225,12 +234,19 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
 
 /// `Frame 12`, or `Between frames 12 and 13`: there is no half one.
 fn frame_in_words(time: f32) -> String {
-    /// A time in a file has three digits.
-    const NEAR: f32 = 0.02;
     let frame = time / STEP;
-    match (frame - frame.round()).abs() < NEAR {
+    match (frame - frame.round()).abs() < AT_FRAME {
         true => format!("Frame {}", frame.round()),
         false => format!("Between frames {} and {}", frame.floor(), frame.ceil()),
+    }
+}
+
+/// The frame that a time is in, for a column: there is no half one, and the time is beside it.
+fn frame_number(time: f32) -> String {
+    let frame = time / STEP;
+    match (frame - frame.round()).abs() < AT_FRAME {
+        true => format!("{}", frame.round()),
+        false => format!("{}", frame.floor()),
     }
 }
 
@@ -483,9 +499,17 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
         let head = ui.allocate(Vec2::new(ui.available_size().x, style.fonts.body * 1.5));
         let left = head.min.x;
         line_text(ui, left, head, TIME_W, "Time", secondary);
-        let left = left + TIME_W + 6.0;
+        // Ends where its numbers do.
+        let words = ui.painter().measure_text("Frame", style.fonts.body, None).x;
+        let end = left + TIME_W + 6.0 + FRAME_W;
+        line_text(ui, end - words, head, words + 1.0, "Frame", secondary);
+        let left = end + FRAME_GAP + 6.0;
         let room = (head.max.x - left).max(1.0);
         line_text(ui, left, head, room, "Name", secondary);
+    }
+    // The name of the selected one, as a click on it does.
+    if panel.has_key(ui, Key::F(2)) {
+        doc.to_name = doc.selected();
     }
     let mut delete = None;
     for at in 0..doc.markers().len() {
@@ -537,17 +561,46 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
     let (mut time, mut name) = (marker.time_seconds, marker.name);
     let place = Rect::from_min_max(fields.min, Pos2::new(fields.max.x - END_W, fields.max.y));
     let length = doc.length();
+    // Only the selected row has its fields: the first click on a row selects it and shows
+    // its moment, and starts no typing. The others look as the fields that they become.
+    let is_selected = doc.selected() == Some(at);
     let (moved, field) = in_place(ui, id.with("fields"), place, |ui| {
-        ui.name_next("time");
         let left = ui.cursor();
-        let moved = time_field(&mut time, length).show_full(ui).changed;
-        let area = Rect::from_min_size(left, Vec2::new(TIME_W, height));
+        let moved = match is_selected {
+            true => {
+                ui.name_next("time");
+                time_field(&mut time, length).show_full(ui).changed
+            }
+            false => {
+                let text = format!("{time:.3}");
+                quiet_field(ui, "time", &text, "s", TIME_W);
+                false
+            }
+        };
+        let frame = ui.allocate(Vec2::new(FRAME_W + FRAME_GAP, height));
+        let text = frame_number(marker.time_seconds);
+        let (font, mono) = (ui.style().fonts.mono, FontFamily::Mono);
+        let quiet = ui.style().palette.text_secondary;
+        let mut painter = ui.painter();
+        let size = painter.measure_text_family(&text, font, None, mono);
+        let end = frame.max.x - FRAME_GAP;
+        let at = Pos2::new(end - size.x, frame.center().y - size.y * 0.5);
+        painter.text_family(at, &text, font, quiet, None, mono);
+        let area = Rect::from_min_max(left, frame.max);
         show_tooltip_for(ui, area, &frame_in_words(marker.time_seconds));
-        ui.name_next("name");
         let room = ui.available_size().x.max(1.0);
-        let field = TextEdit::new(&mut name).hint("Name").width(room);
-        let field = field.request_focus(is_named);
-        (moved, field.show_full(ui))
+        let field = match is_selected {
+            true => {
+                ui.name_next("name");
+                let field = TextEdit::new(&mut name).hint("Name").width(room);
+                Some(field.request_focus(is_named).show_full(ui))
+            }
+            false => {
+                quiet_field(ui, "name", &name, "", room);
+                None
+            }
+        };
+        (moved, field)
     });
     // In the column at the end, where every row has its arrow back or its bin.
     let end = Rect::from_min_size(
@@ -571,21 +624,49 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
         let button = button.tooltip("Delete Marker (Del)");
         button.show(ui).clicked
     });
-    if field.focused {
-        leave_field_hints(ui, NAME_HINTS);
-        if doc.selected() != Some(at) {
-            doc.go_to(at);
-        }
-    }
     if moved {
         doc.move_marker(at, time);
         doc.go_to(at);
+    }
+    let Some(field) = field else {
+        return is_deleted;
+    };
+    if field.focused {
+        leave_field_hints(ui, NAME_HINTS);
     }
     match field.cancelled {
         true => doc.cancel_rename(at),
         false => doc.rename_marker(at, name),
     }
     is_deleted
+}
+
+/// A field of a row that is not selected: a number with its unit, or words. The click on
+/// it is that on its row.
+fn quiet_field(ui: &mut Ui, name: &str, text: &str, unit: &str, width: f32) {
+    let style = ui.style();
+    let rect = ui.allocate(Vec2::new(width, style.metrics.control_height));
+    let (font, family) = match unit.is_empty() {
+        true => (style.fonts.body, FontFamily::Ui),
+        false => (style.fonts.mono, FontFamily::Mono),
+    };
+    let mut painter = ui.painter();
+    painter.rect_filled(rect, style.rounding.widget, style.palette.input);
+    let small = style.fonts.small;
+    let of_unit = painter.measure_text_family(unit, small, None, FontFamily::Mono);
+    let end = rect.max.x - FIELD_PAD - of_unit.x;
+    let middle = rect.center().y;
+    let room = (end - rect.min.x - 2.0 * FIELD_PAD).max(1.0);
+    let shown = painter.elide_family(text, font, room, Elide::End, family);
+    let line = painter.measure_text_family(&shown, font, None, family).y;
+    let at = Pos2::new(rect.min.x + FIELD_PAD, middle - line * 0.5);
+    painter.text_family(at, &shown, font, style.palette.text, None, family);
+    let at = Pos2::new(end, middle - of_unit.y * 0.5);
+    let color = style.palette.text_secondary;
+    painter.text_family(at, unit, small, color, None, FontFamily::Mono);
+    ui.name_next(name);
+    let id = ui.alloc_id(("quiet field", name));
+    ui.record(id, WidgetKind::Label, text, rect);
 }
 
 #[cfg(test)]
@@ -598,6 +679,11 @@ mod tests {
         assert_eq!(frame_in_words(0.367), "Frame 11");
         assert_eq!(frame_in_words(0.55), "Between frames 16 and 17");
         assert_eq!(frame_in_words(0.0), "Frame 0");
+        // As a number beside the time.
+        assert_eq!(frame_number(0.367), "11");
+        assert_eq!(frame_number(0.55), "16");
+        assert_eq!(frame_number(0.4), "12");
+        assert_eq!(frame_number(0.0), "0");
     }
 
     #[test]

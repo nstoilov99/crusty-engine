@@ -16,7 +16,9 @@ pub(super) const RULER_H: f32 = 40.0;
 /// Of its upper part, for the chip of the playhead: that covers no number.
 const CHIP_H: f32 = 20.0;
 /// Each frame has a short line in the ruler from this many points between two on.
-const LEAST_FRAME: f32 = 6.0;
+const LEAST_FRAME: f32 = 8.0;
+/// From the edges of the ruler to the time of the playhead.
+const TAG_SIDE: f32 = 4.0;
 /// Room at both sides, so that the first and the last moment can be taken by the pointer.
 const SIDE: f32 = 12.0;
 /// Between two numbers of the ruler.
@@ -195,8 +197,9 @@ impl Timeline {
             // It is a button then, as high as there is room.
             _ => ruler.min.y,
         };
-        let most = (ruler.max.x - width).max(ruler.min.x);
-        let left = (self.x_of(now) - width * 0.5).clamp(ruler.min.x, most);
+        let least_left = ruler.min.x + TAG_SIDE;
+        let most = (ruler.max.x - TAG_SIDE - width).max(least_left);
+        let left = (self.x_of(now) - width * 0.5).clamp(least_left, most);
         let bottom = match side {
             Side::Inside => ruler.min.y + CHIP_H - 1.0,
             _ => ruler.min.y + CHIP_H,
@@ -222,8 +225,9 @@ impl Timeline {
             let from = (first / frame - 1e-3).ceil() as usize;
             for at in from..=(last / frame + 1e-3) as usize {
                 let x = self.x_of(at as f32 * frame);
-                let (top, bottom) = (Pos2::new(x, ruler.max.y - 3.0), Pos2::new(x, ruler.max.y));
-                ui.painter().line_segment(top, bottom, 1.0, line);
+                let (top, bottom) = (Pos2::new(x, ruler.max.y - 4.0), Pos2::new(x, ruler.max.y));
+                ui.painter()
+                    .line_segment(top, bottom, 1.0, style.palette.stroke_strong);
             }
         }
         if self.side_of(now) == Side::Inside {
@@ -425,17 +429,17 @@ mod tests {
     }
 
     #[test]
-    fn frames_have_lines_in_the_ruler_where_they_are_six_points_apart() {
+    fn frames_have_lines_in_the_ruler_where_they_are_eight_points_apart() {
         let frame = Some(1.0 / 30.0);
-        // 800 points for 4 s: a frame is 6.7 of them.
+        // 1000 points for 4 s: a frame is 8.3 of them.
         let wide = Timeline {
             frame,
-            ..of(4.0, 800.0)
+            ..of(4.0, 1000.0)
         };
         assert_eq!(wide.frame_lines(), frame);
         let narrow = Timeline {
             frame,
-            ..of(4.0, 700.0)
+            ..of(4.0, 900.0)
         };
         assert_eq!(narrow.frame_lines(), None);
         // Zoomed in they come back, and a sound has none at any zoom.
