@@ -163,8 +163,13 @@ pub(super) struct Line<'a> {
 
 impl Line<'_> {
     pub fn place(&self) -> String {
+        self.words().join(" / ")
+    }
+
+    /// What it is of, from the outside in, and its own name.
+    pub fn words(&self) -> Vec<&str> {
         let words = self.part_of.iter().chain([&self.name]);
-        words.map(String::as_str).collect::<Vec<_>>().join(" / ")
+        words.map(String::as_str).collect()
     }
 
     pub fn text(&self) -> String {

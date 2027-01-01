@@ -10,13 +10,13 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{show_tooltip_for, Button, Note, Popup};
+use schema::Kind;
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::{asset_name, AssetField};
 use super::edits::Targets;
 use super::icons::{own_colors, paint_icon};
-use super::inspector_crusty::help_row;
 use super::instance_look::{line_of, overrides, Line};
 use super::instances::Target;
 use super::object_values_crusty::SceneObjects;
@@ -24,7 +24,7 @@ use super::pick_list::line_text;
 use super::prefab_apply::{part_there, Applied};
 use super::property_panel::{chevron, section, Bar};
 use super::read_rows::{read_out, slot, word, ReadRows};
-use super::row_layout::{END_W, FIELD_H, GAP};
+use super::row_layout::{END_W, FIELD_H, GAP, LABEL_ABOVE_H};
 use super::theme::Palette;
 use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::asset_type::AssetType;
@@ -32,8 +32,6 @@ use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Override;
 
-/// Between the edge of a button of an override and its word.
-const PAD: f32 = 6.0;
 /// Of the mark that opens the list, before the count.
 const FOLD_W: f32 = 14.0;
 /// What a change says that the prefab has no place for.
@@ -185,11 +183,6 @@ impl Strip<'_> {
             spacing: GAP,
         };
         let across = Direction::LeftToRight;
-        let text = overrides(count);
-        // No button here has the keys after a click: Ctrl+Z must still undo.
-        let revert = Button::new("Revert All").takes_focus(false);
-        let revert = revert.tooltip("Revert All\nMakes this as it is in the prefab again");
-        let revert_w = revert.desired_size(ui).x.ceil();
         // Into the prefab around it, if it is inside one.
         let file = file_name(&self.instance.link.prefab);
         let these = match count {
@@ -202,23 +195,27 @@ impl Strip<'_> {
             part_there(it, is_unused, file).is_ok()
         };
         let can_apply = self.changes.iter().any(can_apply);
-        let font = ui.style().fonts.body;
-        let text_w = FOLD_W + ui.painter().measure_text(&text, font, None).x;
-        let width = ui.available_size().x;
-        // Where it all goes, as far as there is room for that. In a narrow panel the two buttons
-        // are below the count: nothing of them is cut.
-        let room = width - END_W - GAP - revert_w;
-        let whole = format!("Apply All to {}", asset_name(file));
-        let mut width_of = |label: &str| Button::new(label).desired_size(ui).x.ceil();
-        let (whole_w, short_w) = (width_of(&whole), width_of("Apply All"));
-        let is_below = count > 0 && text_w + 2.0 * GAP + short_w > room;
-        let taken = if is_below { 0.0 } else { text_w + 2.0 * GAP };
-        let (label, apply_w) = match taken + whole_w <= room {
-            true => (&*whole, whole_w),
-            false => ("Apply All", short_w),
-        };
-        let apply = Button::new(label).takes_focus(false).enabled(can_apply);
+        // No button here has the keys after a click: Ctrl+Z must still undo.
+        let revert = Button::new("Revert All").takes_focus(false);
+        let revert = revert.tooltip("Revert All\nMakes this as it is in the prefab again");
+        let apply = Button::new("Apply All").takes_focus(false);
+        let apply = apply.enabled(can_apply);
         let apply = apply.tooltip(format!("Apply All\nWrites {these} into {file}"));
+        let width_of = |ui: &mut Ui, button: &Button| button.desired_size(ui).x.ceil();
+        let (revert_w, apply_w) = (width_of(ui, &revert), width_of(ui, &apply));
+        let width = ui.available_size().x;
+        let font = ui.style().fonts.body;
+        let room = width - END_W - revert_w - apply_w - 3.0 * GAP - FOLD_W;
+        let fits = |text: &String| ui.painter().measure_text(text, font, None).x <= room;
+        // The prefab is in the row above, too: the words go before the buttons are below them.
+        let whole = match count {
+            0 => overrides(0),
+            count => format!("{} of {}", overrides(count), asset_name(file)),
+        };
+        let texts = [whole.clone(), overrides(count)];
+        let text = texts.into_iter().find(fits);
+        let is_below = count > 0 && text.is_none();
+        let text = text.unwrap_or(whole);
         let lines = if is_below { 2.0 } else { 1.0 };
         let all = ui.allocate(Vec2::new(width, lines * FIELD_H + (lines - 1.0) * GAP));
         let row = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
@@ -230,21 +227,20 @@ impl Strip<'_> {
         let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
         let apply_at = Pos2::new(revert_at.min.x - GAP - apply_w, buttons_y);
         let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, FIELD_H));
-        let fold = row.min;
         let buttons_x = match count {
             0 => end,
             _ if is_below => end,
             _ => apply_at.min.x,
         };
-        let fold = Rect::from_min_max(fold, Pos2::new(buttons_x - GAP, row.max.y));
+        let fold = Rect::from_min_max(row.min, Pos2::new(buttons_x - GAP, row.max.y));
 
         ui.name_next("changes");
         let fold_id = self.id("changes of");
         let resp = ui.interact(fold_id, fold);
         let style = ui.style();
-        let color = match (count, resp.hovered) {
-            (count, true) if count > 0 => style.palette.text,
-            _ => style.palette.text_secondary,
+        let color = match count {
+            0 => style.palette.text_secondary,
+            _ => style.palette.text,
         };
         let mut text_x = row.min.x;
         if count > 0 {
@@ -253,7 +249,8 @@ impl Strip<'_> {
             text_x += FOLD_W;
         }
         line_text(ui, text_x, fold, fold.max.x - text_x, &text, color);
-        if let Some(node) = ui.record(fold_id, WidgetKind::Header, &text, fold) {
+        // For scripts the same in a wide panel and in a narrow one.
+        if let Some(node) = ui.record(fold_id, WidgetKind::Header, &overrides(count), fold) {
             node.checked = Some(*is_open);
         }
         if resp.clicked {
@@ -356,21 +353,18 @@ impl Strip<'_> {
         self.asked = asked.or(self.asked.take());
     }
 
-    /// What it is about, with the words for what can be done with it, and below that the value in
-    /// a row like those of the components.
+    /// The name of what is changed, with where it is, and below that its value to read, at the end
+    /// of which is what can be done with it.
     fn line(&self, ui: &mut Ui, line: &Line<'_>, of: &Override) -> Option<InstanceEdit> {
         // Not by its place in the list, which another one can have by the end of a click.
         let id = self.id("change").with(&of.at);
         let id = id.with(format!("{:?} {:?}", of.part, of.path));
-        let width = ui.available_size().x;
-        let first = ui.allocate(Vec2::new(width, FIELD_H));
         let prefab = file_name(&self.instance.link.prefab);
         let (back, tip) = match line.is_used {
             true => ("Revert", "Revert\nBack to the prefab"),
             false => ("Remove", "Remove this override"),
         };
-        // Words that are always there and as quiet as the line that they stand in. A click leaves
-        // the keys where they are: Ctrl+Z must still undo.
+        // A click leaves the keys where they are: Ctrl+Z must still undo.
         let quiet = |label: &str, tip: &str| {
             let button = Button::new(label).ghost().tooltip(tip);
             button.takes_focus(false).tab_stop()
@@ -378,49 +372,56 @@ impl Strip<'_> {
         let back = quiet(back, tip);
         let apply = quiet("Apply", &format!("Apply\nWrites it into {prefab}"));
         let can_apply = part_there(of, !line.is_used, prefab).is_ok();
-        let usual = ui.style().spacing.button_padding.x;
-        // The words end where the fields do.
-        let mut end = first.max.x - END_W + PAD;
+
+        let width = ui.available_size().x;
+        let name = ui.allocate(Vec2::new(width, LABEL_ABOVE_H));
+        let style = ui.style();
+        let font = style.fonts.body;
+        let (place, whole) = (line.place(), width - END_W);
+        let shown = match ui.painter().measure_text(&place, font, None).x <= whole {
+            true => place.clone(),
+            false => words_in(&line.words(), ui, font, whole),
+        };
+        let first = name.min.x;
+        line_text(ui, first, name, whole, &shown, style.palette.text);
+        if shown != place && ui.contains_pointer(name) {
+            show_tooltip_for(ui, name, &place);
+        }
+
+        // The buttons end where the fields do.
+        let row = Rect::from_min_size(ui.cursor(), Vec2::new(width, FIELD_H));
+        let mut end = row.max.x - END_W;
         let mut place = |ui: &mut Ui, button: &Button| {
-            let width = button.desired_size(ui).x.ceil() - 2.0 * (usual - PAD);
-            let at = Pos2::new(end - width, first.min.y);
+            let width = button.desired_size(ui).x.ceil();
+            let at = Pos2::new(end - width, row.min.y);
             end = at.x;
             Rect::from_min_size(at, Vec2::new(width, FIELD_H))
         };
         let back_at = place(ui, &back);
         let apply_at = can_apply.then(|| place(ui, &apply));
-
-        let quiet = ui.style().palette.text_secondary;
-        let font = ui.style().fonts.small;
-        let room = end - GAP - first.min.x;
-        let part_of = match &line.part_of[..] {
-            [] => "This entity".to_string(),
-            words => words_in(words, ui, font, room),
+        let value = Rect::from_min_max(row.min, Pos2::new(end - GAP, row.max.y));
+        let options = || UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
         };
-        let height = ui.painter().measure_text(&part_of, font, None).y;
-        let at = Pos2::new(first.min.x, first.center().y - height * 0.5);
-        ui.painter().text(at, &part_of, font, quiet, None);
-
-        self.value(ui, line);
-        let last = Pos2::new(first.max.x, ui.cursor().y);
-        let whole = Rect::from_min_max(first.min, last);
+        ui.allocate(Vec2::new(width, FIELD_H));
+        ui.run_at(
+            value,
+            Direction::TopDown,
+            id.with("value"),
+            options(),
+            |ui| self.value(ui, line),
+        );
         ui.name_next("change");
         let shown = match line.is_used {
             true => &*line.value,
             false => NOT_THERE,
         };
+        let whole = Rect::from_min_max(name.min, row.max);
         ui.record(id, WidgetKind::Label, shown, whole);
-        let name = Rect::from_min_max(first.min, Pos2::new(end, first.max.y));
-        if ui.contains_pointer(name) {
-            show_tooltip_for(ui, name, &line.place());
-        }
 
-        let options = UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        };
         let across = Direction::LeftToRight;
-        let (asked, _) = ui.run_at(first, across, id.with("buttons"), options, |ui| {
+        let (asked, _) = ui.run_at(row, across, id.with("buttons"), options(), |ui| {
             let applies = apply_at.is_some_and(|at| {
                 ui.name_next("apply");
                 apply.at(at).show(ui).clicked
@@ -434,37 +435,43 @@ impl Strip<'_> {
                 _ => None,
             }
         });
+        ui.add_space(GAP);
         asked
     }
 
-    /// The name of what is changed and its value, to read: a colour with its swatch, a vector
-    /// with its axes.
+    /// The value, to read: a colour with its swatch, a vector with its axes, and what has rows of
+    /// its own in words.
     fn value(&self, ui: &mut Ui, line: &Line<'_>) {
-        let mut rows = ReadRows::new(&self.objects, &[]);
-        rows.is_whole = true;
-        match line.field {
-            Some((field, value)) if line.is_used => rows.called(ui, &line.name, field, value),
-            _ => {
-                let palette = ui.style().palette;
-                let (text, color) = match line.is_used {
-                    true => (&*line.value, palette.text),
-                    false => (NOT_THERE, palette.text_secondary),
-                };
-                let help = match line.is_used {
-                    true => "",
-                    false => "The prefab does not have this any more.",
-                };
-                help_row(ui, &line.name, help, |ui| {
-                    let room = slot(ui, ui.available());
-                    read_out(ui, room, &[word(text, color)], text);
-                });
-            }
+        let has_rows = |kind: &Kind| {
+            matches!(
+                kind,
+                Kind::Type(_) | Kind::List(_) | Kind::Array(..) | Kind::Map(_)
+            )
+        };
+        let field = line.field.filter(|(field, _)| !has_rows(&field.kind));
+        if let Some((field, value)) = field.filter(|_| line.is_used) {
+            let mut rows = ReadRows::new(&self.objects, &[]);
+            rows.is_bare = true;
+            rows.called(ui, &line.name, field, value);
+            return;
         }
+        let palette = ui.style().palette;
+        let (text, color) = match line.is_used {
+            true => (&*line.value, palette.text),
+            false => (NOT_THERE, palette.text_secondary),
+        };
+        let room = slot(ui, ui.available());
+        if !line.is_used {
+            show_tooltip_for(ui, room, "The prefab does not have this any more");
+        }
+        ui.named_field(&line.name, |ui| {
+            read_out(ui, room, &[word(text, color)], text);
+        });
     }
 }
 
 /// `Bulb / Point Light`, without the first words where there is no room for them.
-fn words_in(words: &[String], ui: &mut Ui, font: f32, room: f32) -> String {
+fn words_in(words: &[&str], ui: &mut Ui, font: f32, room: f32) -> String {
     for start in 0..words.len() {
         let mut text = words[start..].join(" / ");
         if start > 0 {
