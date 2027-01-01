@@ -1340,7 +1340,7 @@ impl<'a> EmptyState<'a> {
 #[derive(Default)]
 pub struct ButtonBar {
     left: Vec<Button>,
-    note: &'static str,
+    note: String,
     right: Vec<Button>,
 }
 
@@ -1356,8 +1356,8 @@ impl ButtonBar {
     }
 
     /// Gray words right before the buttons at the right: what comes of the first of them.
-    pub fn note(mut self, note: &'static str) -> Self {
-        self.note = note;
+    pub fn note(mut self, note: impl Into<String>) -> Self {
+        self.note = note.into();
         self
     }
 
@@ -1391,7 +1391,7 @@ impl ButtonBar {
             let (font, color) = (style.fonts.body, style.palette.text_secondary);
             let from = lefts.iter().map(|size| size.x + GAP).sum::<f32>();
             let room = row.width() - wide - GAP - from;
-            let shown = ui.painter().elide(self.note, font, room, Elide::End);
+            let shown = ui.painter().elide(&self.note, font, room, Elide::End);
             let size = ui.painter().measure_text(&shown, font, None);
             let at = Pos2::new(
                 row.max.x - wide - GAP - size.x,
@@ -1400,7 +1400,7 @@ impl ButtonBar {
             ui.painter().text(at, &shown, font, color, None);
             ui.name_next("note");
             let area = Rect::from_min_size(at, size);
-            ui.record(id.with("note"), WidgetKind::Label, self.note, area);
+            ui.record(id.with("note"), WidgetKind::Label, &self.note, area);
         }
         let mut clicked = None;
         ui.run_at(row, Direction::LeftToRight, id, NO_ROOM, |ui| {

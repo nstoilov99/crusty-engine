@@ -76,6 +76,7 @@ pub struct DragValue<'a> {
     unit: String,
     /// The unit is in the last field of the row, and not in this one.
     is_unit_elsewhere: bool,
+    keep_unit: bool,
     min_decimals: Option<usize>,
     max_decimals: Option<usize>,
     width: Option<f32>,
@@ -149,6 +150,7 @@ impl<'a> DragValue<'a> {
             range: None,
             unit: String::new(),
             is_unit_elsewhere: false,
+            keep_unit: false,
             min_decimals: None,
             max_decimals: None,
             width: None,
@@ -274,6 +276,12 @@ impl<'a> DragValue<'a> {
     /// after it, it looks like the button that clears a search.
     pub fn unit(mut self, unit: &str) -> Self {
         self.unit = unit.into();
+        self
+    }
+
+    /// Reserve room for the unit even while typing in a wide field.
+    pub fn keep_unit(mut self, keep: bool) -> Self {
+        self.keep_unit = keep;
         self
     }
 
@@ -620,14 +628,41 @@ impl<'a> DragValue<'a> {
         if let Some(mut edit) = ui.ctx_mut().memory.data_remove::<EditState>(id) {
             // By now somebody may have clicked something else.
             let takes_focus = edit.just_opened && !ui.ctx().input.pointer_pressed;
+            let unit = self.keep_unit && !self.is_unit_elsewhere && !self.unit.is_empty();
+            let size = if unit {
+                ui.painter().measure_text_family(
+                    &self.unit,
+                    style.fonts.small,
+                    None,
+                    FontFamily::Mono,
+                )
+            } else {
+                Vec2::ZERO
+            };
+            let room = if unit { size.x + 8.0 } else { 0.0 };
             let out = TextEdit::new(&mut edit.text)
                 .id(id.with("text"))
                 .width(width)
                 .height(height)
                 .fill(self.fill.unwrap_or(style.palette.input))
                 .request_focus(takes_focus)
-                .inert_end(self.inert_end)
+                .inert_end(self.inert_end + room)
                 .show_full(ui);
+            if unit {
+                let rect = out.response.rect;
+                let at = Pos2::new(
+                    rect.max.x - self.inert_end - size.x - 6.0,
+                    rect.center().y - size.y * 0.5,
+                );
+                ui.painter().text_family(
+                    at,
+                    &self.unit,
+                    style.fonts.small,
+                    style.palette.text_secondary,
+                    None,
+                    FontFamily::Mono,
+                );
+            }
             edit.just_opened = false;
             let commit = out.submitted || (!out.focused && !out.cancelled);
             let raw = edit.text.trim();
@@ -855,7 +890,7 @@ impl<'a> DragValue<'a> {
                 let color = palette.text_secondary;
                 let at = at(ui, left, font);
                 ui.painter().text_family(at, TIMES, font, color, None, mono);
-                left += width_of(ui, TIMES, font) + 2.0 * k;
+                left += width_of(ui, TIMES, font);
                 ""
             }
             false => &*self.unit,
