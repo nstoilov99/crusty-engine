@@ -1407,6 +1407,32 @@ fn gpu() {
         if !wanted.contains(case.name) {
             continue;
         }
+        let mut case = case;
+        let angle = number("TURN", 0.0).to_radians();
+        if angle != 0.0 {
+            // Each room around its own middle, so that they stay apart.
+            let turn = |at: Vec3| {
+                let middle = Vec3::new((at.x / 200.0).round() * 200.0, 0.0, 0.0);
+                let is_large = (at - middle).truncate().abs().max_element() > 50.0;
+                if is_large { at } else { middle + glam::Quat::from_rotation_z(angle) * (at - middle) }
+            };
+            let mut triangles = case.scene.tree.triangles().to_vec();
+            for it in &mut triangles {
+                it.corners = it.corners.map(turn);
+            }
+            case.scene.tree = light_trace::Tree::new(triangles);
+            for it in &mut case.points {
+                it.position = turn(it.position);
+                it.normal = glam::Quat::from_rotation_z(angle) * it.normal;
+            }
+        }
+        let close = [Vec2::splat(-1e5), Vec2::splat(1e5)];
+        let none = [Vec2::ZERO; 2];
+        let [near, middle] = match number("APART", 1.0) as i32 {
+            1 => [close, none],
+            2 => [none, close],
+            _ => [none, none],
+        };
         let scene = &case.scene;
         let meshes = scene.meshes(&stage);
         for hour in HOURS {
@@ -1423,7 +1449,7 @@ fn gpu() {
                     (a.max(b).max(c) - a.min(b).min(c)).max_element() < 64.0
                 }).copied().collect(),
             );
-            let made = pool::make(&scene.tree, &small, region, [Vec2::splat(-1e5), Vec2::splat(1e5)], [Vec2::ZERO; 2], to_sun);
+            let made = pool::make(&scene.tree, &small, region, near, middle, to_sun);
             scene.draw(&mut stage, &meshes, hour, Vec3::new(0.0, 0.0, 1.6));
             let sky = stage.sky.clone().expect("a sky");
             stage.renderer.set_hearth(&made, &sky);
