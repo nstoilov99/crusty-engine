@@ -178,6 +178,7 @@ impl BrowserKind {
 pub struct AssetBrowserPanel {
     pub(crate) import_path: Option<String>,
     pub(crate) import_folder: String,
+    pub(super) import_check: Option<super::asset_toolbar_crusty::ImportCheck>,
     /// What the user called the copy, without its ending. `None`: as the source file.
     pub(crate) import_name: Option<String>,
     pub(crate) replace: super::import_name::ReplacePrompt,
@@ -243,6 +244,7 @@ impl AssetBrowserPanel {
         Self {
             import_path: None,
             import_folder: String::new(),
+            import_check: None,
             import_name: None,
             replace: Default::default(),
             wants_to_show: false,

@@ -1,7 +1,7 @@
 //! What an imported file is called in the content folder. Both import windows ask for it with
 //! the same row. Only an explicit confirmation may replace a file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::Pos2;
@@ -19,6 +19,7 @@ pub(crate) struct ReplacePrompt {
     pub pending: Option<Replacement>,
     pub error: Option<String>,
     pub users: ReplacementUsers,
+    preview: Option<NamePreview>,
 }
 
 impl ReplacePrompt {
@@ -35,6 +36,20 @@ impl ReplacePrompt {
             None => false,
         }
     }
+}
+
+/// A preview lasts for this dialog and these inputs. Replacement still reviews the
+/// actual files, and importing a new file requires a free destination at write time.
+#[derive(Debug, Clone)]
+struct NamePreview {
+    folder: PathBuf,
+    source: PathBuf,
+    adopts: bool,
+    usual: String,
+    text: String,
+    problem: Option<&'static str>,
+    free: Option<String>,
+    can_replace: bool,
 }
 
 /// Before the ending and after it.
@@ -62,7 +77,16 @@ impl NameRow<'_> {
             folder: self.folder,
             adopted: self.adopts.then_some(self.source),
         };
-        let usual = place.free_name(&stem, &ending);
+        let preview = &mut self.replace.preview;
+        if preview.as_ref().is_some_and(|last| {
+            last.folder != self.folder || last.source != self.source || last.adopts != self.adopts
+        }) {
+            *preview = None;
+        }
+        let usual = preview.as_ref().map_or_else(
+            || place.free_name(&stem, &ending),
+            |last| last.usual.clone(),
+        );
         let mut text = name.clone().unwrap_or_else(|| usual.clone());
         let field = FormRow::new("File name")
             .name("name")
@@ -76,21 +100,35 @@ impl NameRow<'_> {
             })
             .inner;
         // It can have been typed for another folder.
-        let problem = place.name_problem(&text, &ending);
-        let is_taken = problem == Some(TAKEN);
-        let free = is_taken.then(|| place.free_name(text.trim(), &ending));
         let target = self.folder.join(format!("{}.{ending}", text.trim()));
-        let can_replace = is_taken
-            && target.symlink_metadata().is_ok_and(|it| it.is_file())
-            && target.canonicalize().ok() != self.source.canonicalize().ok();
-        let (use_name, replace) = match &free {
+        if preview.as_ref().is_some_and(|last| last.text != text) {
+            *preview = None;
+        }
+        let checked = preview.get_or_insert_with(|| {
+            let problem = place.name_problem(&text, &ending);
+            let is_taken = problem == Some(TAKEN);
+            NamePreview {
+                folder: self.folder.to_owned(),
+                source: self.source.to_owned(),
+                adopts: self.adopts,
+                usual: usual.clone(),
+                text: text.clone(),
+                problem,
+                free: is_taken.then(|| place.free_name(text.trim(), &ending)),
+                can_replace: is_taken
+                    && target.symlink_metadata().is_ok_and(|it| it.is_file())
+                    && target.canonicalize().ok() != self.source.canonicalize().ok(),
+            }
+        });
+        let mut problem = checked.problem;
+        let (use_name, replace) = match &checked.free {
             Some(next) => below(ui, self.label_w, f32::MAX, |ui| {
                 ui.named("name", |ui| {
                     super::dialogs_crusty::taken_name(
                         ui,
                         field,
                         next,
-                        can_replace.then_some("Replace…"),
+                        checked.can_replace.then_some("Replace…"),
                     )
                 })
             }),
@@ -110,7 +148,7 @@ impl NameRow<'_> {
                 Err(error) => self.replace.error = Some(error.to_string()),
             }
         }
-        if !is_taken {
+        if problem != Some(TAKEN) {
             self.replace.error = None;
         }
         if let Some(error) = &self.replace.error {
@@ -122,10 +160,10 @@ impl NameRow<'_> {
             let there = format!("Will be saved as {usual}.{ending}. The original stays.");
             below(ui, self.label_w, f32::MAX, |ui| Note::new(&there).show(ui));
         }
-        if let Some(free) = free.filter(|_| use_name) {
-            text = free;
+        if let Some(free) = checked.free.as_ref().filter(|_| use_name) {
+            text.clone_from(free);
+            problem = place.name_problem(&text, &ending);
         }
-        let problem = place.name_problem(&text, &ending);
         *name = (text != usual).then(|| text.clone());
         match problem {
             Some(why) => Err(why),
@@ -248,5 +286,59 @@ mod tests {
         std::fs::write(folder.join("tree.fbx.import"), "")?;
         assert!(here.is_taken("tree.fbx"));
         std::fs::remove_dir_all(folder)
+    }
+    #[test]
+    fn import_preview_stays_until_the_input_changes() {
+        use crate::engine::rendering::GpuContext;
+        use crusty_gui::{
+            context::Context,
+            input::{Modifiers, RawInput},
+            math::{Rect, Vec2},
+            text::TextRenderer,
+        };
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut ctx = Context::new();
+        let mut text = TextRenderer::new(gpu.device.clone(), [1024, 1024]);
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        let mut replace = ReplacePrompt::default();
+        let mut preview = |folder: &Path, name: Option<&str>| {
+            let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 300.0));
+            ctx.begin_frame(RawInput {
+                screen_rect,
+                pixels_per_point: 1.0,
+                time: 0.0,
+                predicted_dt: 1.0 / 60.0,
+                modifiers: Modifiers::empty(),
+                events: vec![],
+            });
+            let result = ctx.run_root(&mut text, screen_rect, |ui| {
+                let row = NameRow {
+                    folder,
+                    root: &root,
+                    replace: &mut replace,
+                    source: Path::new("tree.fbx"),
+                    adopts: false,
+                    label_w: 110.0,
+                };
+                row.show(ui, &mut name.map(str::to_owned))
+            });
+            ctx.end_frame();
+            result
+        };
+        let first = preview(&root, None);
+        std::fs::write(root.join("tree.fbx"), "").unwrap();
+        let same = preview(&root, None);
+        let other = preview(&root.join("other"), None);
+        let back = preview(&root, None);
+        let taken = preview(&root, Some("tree"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(first, Ok("tree.fbx".into()));
+        assert_eq!(same, first);
+        assert_eq!(other, first);
+        assert_eq!(back, Ok("tree_1.fbx".into()));
+        assert_eq!(taken, Err(TAKEN));
     }
 }

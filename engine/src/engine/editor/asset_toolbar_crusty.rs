@@ -643,6 +643,40 @@ fn import_folder(root: &Path, text: &str) -> Result<PathBuf, &'static str> {
     Ok(relative.into())
 }
 
+/// Both warnings and the Import button use the same check, even on a frame
+/// where typing changes one of the paths.
+pub(super) struct ImportCheck {
+    source: PathBuf,
+    folder: String,
+    folder_error: Option<&'static str>,
+    result: Result<(PathBuf, PathBuf), &'static str>,
+}
+
+impl ImportCheck {
+    fn check<'a>(last: &'a mut Option<Self>, root: &Path, path: &Path, folder: &str) -> &'a Self {
+        if last
+            .as_ref()
+            .is_some_and(|it| it.source != path || it.folder != folder)
+        {
+            *last = None;
+        }
+        last.get_or_insert_with(|| {
+            let relative = import_folder(root, folder);
+            let folder_error = relative.as_ref().err().copied();
+            let result = relative.and_then(|relative| {
+                let dest = import_destination(path, &root.join(&relative))?;
+                Ok((relative, dest))
+            });
+            Self {
+                source: path.to_owned(),
+                folder: folder.to_owned(),
+                folder_error,
+                result,
+            }
+        })
+    }
+}
+
 /// Reuse the drop handler so model options and collision checks are identical.
 pub(super) fn import_file(
     ui: &mut Ui,
@@ -657,6 +691,7 @@ pub(super) fn import_file(
     if just_opened {
         panel.import_folder = folder_shown(&panel.current_folder.to_string_lossy());
         panel.import_name = None;
+        panel.import_check = None;
         panel.replace = Default::default();
     }
     if panel.replace.pending.is_some() {
@@ -686,13 +721,14 @@ pub(super) fn import_file(
             .concat();
             let source = |text: &str| PathBuf::from(text.trim().trim_matches('"'));
             let path = source(input);
-            let error = if path.as_os_str().is_empty() {
-                None
-            } else {
-                import_folder(root, &panel.import_folder)
-                    .ok()
-                    .and_then(|folder| import_destination(&path, &root.join(folder)).err())
-            };
+            let check =
+                ImportCheck::check(&mut panel.import_check, root, &path, &panel.import_folder);
+            let error = check
+                .result
+                .as_ref()
+                .err()
+                .copied()
+                .filter(|_| check.folder_error.is_none() && !path.as_os_str().is_empty());
             let out = FormRow::new("Source file")
                 .name("file")
                 .label_width(110.0)
@@ -707,7 +743,7 @@ pub(super) fn import_file(
                         .show(ui)
                 })
                 .inner;
-            let error = import_folder(root, &panel.import_folder).err();
+            let error = check.folder_error;
             let folder = FormRow::new("Folder")
                 .name("folder")
                 .label_width(110.0)
@@ -720,10 +756,9 @@ pub(super) fn import_file(
                 })
                 .inner;
             let path = source(input);
-            let mut result = import_folder(root, &panel.import_folder).and_then(|relative| {
-                let dest = import_destination(&path, &root.join(&relative))?;
-                Ok((relative, dest))
-            });
+            let check =
+                ImportCheck::check(&mut panel.import_check, root, &path, &panel.import_folder);
+            let mut result = check.result.clone();
             // A copy can be called something else. A model is named in the next dialog.
             let copy = result.as_ref().ok();
             let copy = copy.filter(|(relative, dest)| dest != &root.join(relative));
@@ -755,9 +790,14 @@ pub(super) fn import_file(
                 || out.cancelled
                 || folder.cancelled
                 || ui.ctx().input.key_pressed(crusty_gui::input::Key::Escape);
-            if !close && (out.submitted || folder.submitted || clicked == Some(1)) {
-                if let Ok((relative, _)) = result {
-                    accepted = Some((relative, path, named));
+            if !close && result.is_ok() && (out.submitted || folder.submitted || clicked == Some(1))
+            {
+                // The folder may have been moved or replaced since the preview.
+                panel.import_check = None;
+                let check =
+                    ImportCheck::check(&mut panel.import_check, root, &path, &panel.import_folder);
+                if let Ok((relative, _)) = &check.result {
+                    accepted = Some((relative.clone(), path, named));
                     close = true;
                 }
             }
@@ -794,5 +834,24 @@ mod tests {
         let target = import_destination(&root.join("textures/sprite.png"), &root.join(folder))
             .expect("destination");
         assert_eq!(target, root.join("textures/sprite_1.png"));
+    }
+    #[test]
+    fn import_paths_are_checked_once_per_choice() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        let file = root.join("image.png");
+        std::fs::write(&file, "").unwrap();
+        let mut last = None;
+        let mut check = |path: &Path, folder| {
+            ImportCheck::check(&mut last, &root, path, folder)
+                .result
+                .clone()
+        };
+        let first = check(&file, "a");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(check(&file, "a"), first);
+        assert_eq!(check(&file, "Content"), Err("File not found"));
+        assert_eq!(check(&root, "Content"), Err("Choose a file, not a folder"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
