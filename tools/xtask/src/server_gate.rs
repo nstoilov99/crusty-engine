@@ -991,6 +991,9 @@ fn measure(
         let players = offline / zones + u32::from(number < offline % zones);
         let seed = [players.to_string(), extent.clone()];
         run.server.call(name, "seed_offline_players", &seed)?;
+        // All bots log in at the start zone, and the scenario says how many there are.
+        let limit = [scenario.bots.to_string()];
+        run.server.call(name, "set_player_limit", &limit)?;
     }
     // The bots of one zone after another, by the zones' numbers.
     let modules: Vec<_> = databases.iter().map(|d| d.name.as_str()).collect();

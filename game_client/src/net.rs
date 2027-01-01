@@ -113,14 +113,10 @@ impl NetSession {
             client.set_world(world.clone());
         }
         // `--net-id <name>`: distinct identity per name for local multi-
-        // instance testing (default: one per world and server). With `--world` it may
-        // begin in any zone, which nobody's own login may (contract § 4.2).
+        // instance testing (default: one per world and server).
         if let Some(id) = given("--net-id") {
             println!("net: using identity slot '{id}'");
-            match world {
-                Some(_) => client.set_test_player(&id),
-                None => client.set_net_id(id),
-            }
+            client.set_net_id(id);
         }
         // M9 D4: advisory build stamp (short git hash from build.rs).
         client.set_expected_build_id(env!("GIT_HASH").to_string());
@@ -218,6 +214,7 @@ impl NetSession {
                     NeighbourEvent::Closed => println!("net: left zone {zone_id} behind"),
                     NeighbourEvent::Lost(why) => println!("net: no sight of zone {zone_id}: {why}"),
                 },
+                NetEvent::ZoneChanged(zone_id) => println!("net: in zone {zone_id} now"),
                 NetEvent::BuildMismatch { server, client } => println!(
                     "net: WARNING: build mismatch (server {server}, client {client}) — \
                      same protocol, different builds; consider republishing/updating"

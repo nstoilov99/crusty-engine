@@ -7,7 +7,7 @@ use super::protocol::{ActorId, ActorRef};
 use uuid::Uuid;
 
 /// v10: M18.7, the numbers of the abilities are rows.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// The scene that the server's module simulates, below `content/`. The server
 /// announces it in its `config` row.

@@ -21,7 +21,7 @@
 //!   meet and back, so that it opens and closes its looks into the two far ones.
 //!
 //! The databases of several zones are given in the order of their bots: the first bot
-//! plays in the first one. In those two nobody casts, so nobody dies and comes back
+//! plays in the first one. It logs in where every player starts, and is handed over. In those two nobody casts, so nobody dies and comes back
 //! somewhere else.
 
 mod report;
@@ -258,7 +258,7 @@ fn age(unix: u64, p: &OnlinePlayer) -> Duration {
 
 struct Bot {
     number: u64,
-    /// The place of its zone in the list.
+    /// The place in the list of the zone that it lives in. Where it is now: `playing_in`.
     zone: usize,
     client: SpacetimeNetClient,
     rng: Rng,
@@ -335,14 +335,12 @@ impl Bot {
         let mut client = SpacetimeNetClient::new().without_world_events();
         let name = format!("bot-{number}");
         if args.addrs.len() > 1 {
-            // It begins in any zone. The first is the start zone, which has the name.
+            // The first is the start zone, which has the name.
             client.set_world(args.addrs[0].module.clone());
-            client.set_test_player(&name);
-        } else {
-            client.set_net_id(name);
         }
+        client.set_net_id(name);
         client.set_expected_collision_hash(args.collision_hash);
-        client.connect(&args.addrs[zone]);
+        client.connect(&args.addrs[0]);
         // Drawn only there: the bots of the other scenarios stay the same ones.
         let outward = args.scenario == Scenario::Seams && rng.next().is_multiple_of(2);
         // Bots must not all act in the same moment.
@@ -384,6 +382,11 @@ impl Bot {
         }
     }
 
+    /// The number of the zone that has it now.
+    fn playing_in(&self) -> u32 {
+        self.client.zone_id().unwrap_or(self.zone as u32)
+    }
+
     fn step(&mut self, args: &Args, windows: &mut Windows, known: &Known) {
         let now = Instant::now();
         // Queued first, so that the poll sends it.
@@ -416,7 +419,7 @@ impl Bot {
         if self.placed.is_none() {
             // Dropped from above the terrain.
             let place = self.place(now, args);
-            self.client.dev_teleport([place[0], place[1], 30.0]);
+            self.client.dev_go([place[0], place[1], 30.0]);
             self.placed = Some(place);
         }
         let peaceful = matches!(args.scenario, Scenario::Seam | Scenario::Seams);
@@ -457,7 +460,7 @@ impl Bot {
     fn poll(&mut self, windows: &mut Windows) {
         let mut events = std::mem::take(&mut self.events);
         self.client.poll(&mut events);
-        let (now, own) = (Instant::now(), self.zone as u32);
+        let (now, own) = (Instant::now(), self.playing_in());
         if self.client.pings_sent() != self.pings_sent {
             self.pings_sent = self.client.pings_sent();
             let unanswered = self.open_ping.replace(now);
@@ -522,6 +525,8 @@ impl Bot {
                         eprintln!("no sight of zone {zone_id}: {why}");
                     }
                 },
+                // The answer to an open ping counts for nobody: that zone is no longer its own.
+                NetEvent::ZoneChanged(_) => self.open_ping = None,
                 NetEvent::Disconnected(reason) => {
                     self.in_world = false;
                     if !matches!(reason, DisconnectReason::UserRequested) {
@@ -551,7 +556,7 @@ impl Bot {
             self.open_ping = None;
             self.next_flip = now + self.rng.seconds(1.0, 3.0);
         } else {
-            self.client.connect(&args.addrs[self.zone]);
+            self.client.connect(&args.addrs[0]);
             self.next_flip = now + self.rng.seconds(10.0, 20.0);
         }
         self.connected = !self.connected;
@@ -585,7 +590,7 @@ impl Bot {
         );
         // `seam` counts them in each look.
         if args.scenario == Scenario::Seams {
-            let own = self.zone as u32;
+            let own = self.playing_in();
             for p in players.iter().filter(|p| p.row.zone_id != own) {
                 window.beyond((own, p.row.zone_id), age(unix, p));
             }
@@ -596,7 +601,7 @@ impl Bot {
     fn look(&mut self, now: Instant, args: &Args, windows: &mut Windows, known: &Known) {
         let players = self.client.online_players();
         let there: Vec<_> = players.iter().map(|p| p.actor).collect();
-        let (me, own) = (self.client.actor(), self.zone as u32);
+        let (me, own) = (self.client.actor(), self.playing_in());
         let known = {
             let mut known = known.lock().expect("no thread panics and goes on");
             // Whom nobody has seen by then is missing in the report.

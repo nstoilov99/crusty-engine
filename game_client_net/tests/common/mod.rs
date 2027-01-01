@@ -3,12 +3,19 @@
 // Each test program uses a part of it.
 #![allow(dead_code)]
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use game_client_net::fill_world::Publisher;
+use game_client_net::module_bindings::{
+    Account, AccountTableAccess, Config, ConfigTableAccess, DbConnection, Zone, ZoneTableAccess,
+};
 use game_client_net::SpacetimeNetClient;
-use game_shared::net::protocol::{ModuleAddr, WorldSnapshot};
+use game_shared::net::protocol::{ClientInput, ModuleAddr, WorldSnapshot};
 use game_shared::net::traits::{DisconnectReason, NeighbourEvent, NetClient, NetEvent};
+use spacetimedb_sdk::{DbContext, Table};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// A player's position is the middle of the body.
@@ -39,8 +46,103 @@ pub fn login(world: &str, name: &str) -> String {
     login.expect("readable").expect("the player's login")
 }
 
+/// The rows that a query of the owner returns, who also sees the private tables.
+pub fn rows(database: &str, query: &str) -> Vec<Vec<serde_json::Value>> {
+    let server = env("CHECK_SERVER");
+    let server = server.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(server).expect("the server");
+    let (login, length) = (env("CHECK_LOGIN"), query.len());
+    // In this version of HTTP the answer comes in one piece and ends the connection.
+    let asked = write!(
+        stream,
+        "POST /v1/database/{database}/sql HTTP/1.0\r\nHost: {server}\r\n\
+         Authorization: Bearer {login}\r\nContent-Length: {length}\r\n\r\n{query}"
+    );
+    asked.expect("sent");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("an answer");
+    let (_, body) = answer.split_once("\r\n\r\n").expect("a body");
+    let results: serde_json::Value = serde_json::from_str(body).expect(body);
+    let rows = results[0]["rows"].as_array().expect(body).iter();
+    rows.map(|row| row.as_array().expect("a row").clone())
+        .collect()
+}
+
 pub fn publisher(database: &str, login: &str) -> Publisher {
     Publisher::connect(&env("CHECK_SERVER"), database, login).expect("connected")
+}
+
+/// A connection that only looks, or calls what the client would not.
+pub struct Raw(pub DbConnection);
+
+impl Raw {
+    pub fn connect(database: &str, login: Option<String>) -> Self {
+        let (ready, answer) = mpsc::channel();
+        let conn = DbConnection::builder()
+            .with_uri(env("CHECK_SERVER"))
+            .with_database_name(database)
+            .with_token(login)
+            .on_connect(move |conn, _, _| {
+                conn.subscription_builder()
+                    .on_applied(move |_| ready.send(()).expect("somebody waits"))
+                    .subscribe([
+                        "SELECT * FROM zone",
+                        "SELECT * FROM config",
+                        "SELECT * FROM border",
+                        "SELECT * FROM account",
+                    ]);
+            })
+            .build()
+            .expect("connected");
+        let raw = Self(conn);
+        raw.wait(&answer);
+        raw
+    }
+
+    pub fn wait<T>(&self, answer: &mpsc::Receiver<T>) -> T {
+        let started = Instant::now();
+        loop {
+            self.0.frame_tick().expect("still connected");
+            if let Ok(answer) = answer.try_recv() {
+                return answer;
+            }
+            assert!(started.elapsed() < Duration::from_secs(15), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub fn zones(&self) -> Vec<Zone> {
+        let mut zones: Vec<Zone> = self.0.db.zone().iter().collect();
+        zones.sort_by_key(|zone| zone.zone_id);
+        zones
+    }
+
+    pub fn config(&self) -> Config {
+        self.0.db.config().iter().next().expect("a config")
+    }
+
+    pub fn accounts(&self) -> Vec<Account> {
+        self.0.db.account().iter().collect()
+    }
+
+    pub fn account(&self) -> Option<Account> {
+        let me = self.0.identity();
+        self.accounts().into_iter().find(|a| a.identity == me)
+    }
+}
+
+/// Calls a reducer and waits for its answer.
+#[macro_export]
+macro_rules! call {
+    ($raw:expr, $reducer:ident $(, $arg:expr)*) => {{
+        let raw = &$raw;
+        let (sender, answer) = std::sync::mpsc::channel();
+        let sent = raw.0.reducers.$reducer($($arg,)* move |_, result| {
+            drop(sender.send(result.expect("an answer")));
+        });
+        sent.expect("sent");
+        raw.wait(&answer)
+    }};
 }
 
 pub struct Player {
@@ -49,6 +151,8 @@ pub struct Player {
     pub left: Option<DisconnectReason>,
     /// The epoch and number of the last input that was used.
     pub ack: (u32, u32),
+    /// The same of the last one that `walk` sent.
+    sent: (u32, u32),
     pub grounded: bool,
     pub pos: Option<[f32; 3]>,
     /// The newest snapshot.
@@ -72,6 +176,7 @@ impl Player {
             in_world: false,
             left: None,
             ack: (0, 0),
+            sent: (0, 0),
             grounded: false,
             pos: None,
             world: None,
@@ -147,6 +252,33 @@ impl Player {
             self.pump();
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// That many steps of 50 ms, sent as the game does it. The client keeps them, and brings
+    /// them along into another zone.
+    pub fn walk(&mut self, move_dir: [f32; 2], steps: u32) {
+        for _ in 0..steps {
+            let (epoch, seq) = self.ack;
+            let seq = match self.sent {
+                (of, sent) if of == epoch => sent.max(seq) + 1,
+                _ => seq + 1,
+            };
+            self.sent = (epoch, seq);
+            self.client.send_input(&ClientInput {
+                epoch,
+                seq,
+                move_dir,
+                yaw: 0.0,
+                sprint: false,
+                jump: false,
+            });
+            self.rest(0.05);
+        }
+    }
+
+    /// Whether the server has used every input of `walk`.
+    pub fn all_used(&self) -> bool {
+        self.ack == self.sent
     }
 
     /// One step of 50 ms.

@@ -7,13 +7,17 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub(super) struct ReportToNeighbourArgs {
-    pub players: u32,
+    pub room: u32,
+    pub oldest_open: u64,
+    pub world: u64,
 }
 
 impl From<ReportToNeighbourArgs> for super::Reducer {
     fn from(args: ReportToNeighbourArgs) -> Self {
         Self::ReportToNeighbour {
-            players: args.players,
+            room: args.room,
+            oldest_open: args.oldest_open,
+            world: args.world,
         }
     }
 }
@@ -33,8 +37,8 @@ pub trait report_to_neighbour {
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
     /// /// Use [`report_to_neighbour:report_to_neighbour_then`] to run a callback after the reducer completes.
-    fn report_to_neighbour(&self, players: u32) -> __sdk::Result<()> {
-        self.report_to_neighbour_then(players, |_, _| {})
+    fn report_to_neighbour(&self, room: u32, oldest_open: u64, world: u64) -> __sdk::Result<()> {
+        self.report_to_neighbour_then(room, oldest_open, world, |_, _| {})
     }
 
     /// Request that the remote module invoke the reducer `report_to_neighbour` to run as soon as possible,
@@ -45,7 +49,9 @@ pub trait report_to_neighbour {
     ///  and its status can be observed with the `callback`.
     fn report_to_neighbour_then(
         &self,
-        players: u32,
+        room: u32,
+        oldest_open: u64,
+        world: u64,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
             + Send
@@ -56,13 +62,21 @@ pub trait report_to_neighbour {
 impl report_to_neighbour for super::RemoteReducers {
     fn report_to_neighbour_then(
         &self,
-        players: u32,
+        room: u32,
+        oldest_open: u64,
+        world: u64,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
             + Send
             + 'static,
     ) -> __sdk::Result<()> {
-        self.imp
-            .invoke_reducer_with_callback(ReportToNeighbourArgs { players }, callback)
+        self.imp.invoke_reducer_with_callback(
+            ReportToNeighbourArgs {
+                room,
+                oldest_open,
+                world,
+            },
+            callback,
+        )
     }
 }
