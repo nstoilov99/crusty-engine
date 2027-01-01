@@ -690,6 +690,17 @@ mod tests {
     }
 
     #[test]
+    fn the_test_scenes_are_measured_in_a_copy() {
+        let out = crate::project::scratch("bench-tests");
+        let folder = Project::Tests.folder("floor", &out).expect("copied");
+        for file in ["presets/floor.ron", "content/scenes/closed_rooms.scene"] {
+            assert!(folder.join(file).is_file(), "{file}");
+        }
+        assert!(!root().join("tests/visual/project/presets").exists());
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
     fn a_scene_without_a_baseline_waits_for_its_name() {
         let mut scenes = [scene(100), scene(100)];
         scenes[1].name = "new".into();
