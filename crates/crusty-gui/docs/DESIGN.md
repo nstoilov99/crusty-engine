@@ -218,7 +218,8 @@ rows share, and 24px at the end for the way back.
   orange bar at the left is only what is chosen, an orange dot only what is not saved.
   While the game runs, its row also says "was 4.0", small and quiet, and always in sight: at the
   right end of the room of the label, or on a line under the label where it has no room there. Never in the
-  field, and without the unit. Then only what was changed in this run has the arrow.
+  field, and without the unit. Then only what was changed in this run has the arrow. The way to the
+  default is in the menu of the row until Stop.
 - **Orange** is what has the keyboard, the mark of what is chosen, and what is not saved.
 - **Words for what differs.** "Change" and "unsaved" are about the file. "Override" is a value that is
   not as in the prefab or the parent. A name that is not used yet: "Will be saved as".
@@ -230,6 +231,10 @@ rows share, and 24px at the end for the way back.
   button ("Show Block 11", "Show 6 more", "Apply"): never bare gray words, which look like a label or like
   something that is off. In running text it is a link in `text` with an underline, never orange.
 - **An underline** is a link, under the pointer; in running text always. What a search found has a gray ground.
+- **The lower edge of a panel** never cuts through the words of a row: a row of which the words have no
+  room is not drawn there at all.
+- **One save.** An editor of a file has no Save of its own beside that of the status bar. If saving does more, its
+  button there says so: "Save and Reimport".
 - **Above or beside** is chosen by the width of a panel and never by its height.
 - **A name that is too long** is cut in the middle, a path at a "/" at the front. Nothing is cut
   without "…". It has one cut and never two, gets the whole free width, and its last
