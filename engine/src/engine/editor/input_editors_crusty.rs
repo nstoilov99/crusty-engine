@@ -358,7 +358,7 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage, row: &Selected) {
     let (cancel, apply) = below(ui, LABEL_W, f32::MAX, |ui| {
         ui.set_spacing(GAP);
         if let Some(why) = problem {
-            Note::new(why).blocking_at(ui, field).show(ui);
+            Note::new(why).blocking_at(field).show(ui);
             if page.is_taken(&naming) {
                 let next = page.free_name(&naming);
                 let label = pretty_name(&next);

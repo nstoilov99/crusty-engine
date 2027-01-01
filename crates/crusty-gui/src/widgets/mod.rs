@@ -25,6 +25,7 @@ mod menu;
 mod note;
 mod popup;
 mod progress;
+mod quantity;
 mod radio;
 mod read_slot;
 mod scroll_area;
@@ -53,10 +54,7 @@ pub use color_field::{ColorField, hex_of};
 pub use color_picker::{ColorPicker, ColorPickerOutput, EyedropperState};
 pub use combo_box::{ComboBox, paint_field_chevron, paint_field_chevron_in};
 pub use context_menu::{context_menu_at, context_menu_for, context_menu_opens};
-pub use drag_value::{
-    DragValue, DragValueOutput, MIXED, clock_text, decimals_of, format_number, group_digits,
-    in_groups, quantity, unit_suffix, with_unit_of,
-};
+pub use drag_value::{DragValue, DragValueOutput, MIXED};
 pub use empty_state::EmptyState;
 pub use form::{
     END_W, FormRow, FormRowOutput, LABEL_ABOVE_H, RESET_BESIDE_W, field_pair, label_width,
@@ -70,6 +68,10 @@ pub use menu::MENU_WIDTH;
 pub use note::{Note, error_sign, warning_sign};
 pub use popup::Popup;
 pub use progress::ProgressBar;
+pub use quantity::{
+    clock_text, decimals_of, format_number, group_digits, in_groups, quantity, unit_suffix,
+    with_unit_of,
+};
 pub use radio::Radio;
 pub use read_slot::ReadSlot;
 pub use scroll_area::ScrollArea;

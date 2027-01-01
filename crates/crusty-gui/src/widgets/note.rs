@@ -22,6 +22,7 @@ pub struct Note<'a> {
     also: Option<&'a str>,
     destructive: bool,
     mark: &'a str,
+    field: Option<Rect>,
 }
 
 impl<'a> Note<'a> {
@@ -34,6 +35,7 @@ impl<'a> Note<'a> {
             also: None,
             destructive: false,
             mark: "",
+            field: None,
         }
     }
 
@@ -71,8 +73,8 @@ impl<'a> Note<'a> {
 
     /// [`blocking`](Self::blocking), and the edge around the field, outside a
     /// [`FormRow`](super::FormRow).
-    pub fn blocking_at(self, ui: &mut Ui, field: Rect) -> Self {
-        error_edge(ui, field);
+    pub fn blocking_at(mut self, field: Rect) -> Self {
+        self.field = Some(field);
         self.blocking(true)
     }
 
@@ -92,6 +94,9 @@ impl<'a> Note<'a> {
     pub fn show_both(self, ui: &mut Ui) -> [bool; 2] {
         const ICON: f32 = 16.0;
         const GAP: f32 = 6.0;
+        if let Some(field) = self.field {
+            error_edge(ui, field);
+        }
         let style = ui.style();
         let palette = style.palette;
         let font = style.fonts.body;
@@ -157,9 +162,9 @@ impl<'a> Note<'a> {
         if find_letters(self.text, self.mark).is_none() {
             ui.painter().text(at, self.text, font, color, Some(room));
         } else {
-            for (line, text) in lines_of(ui, self.text, room).iter().enumerate() {
-                let at = at + Vec2::new(0.0, one_line * line as f32);
-                marked_text(ui, at, text, self.mark, font, color);
+            for line in ui.painter().wrap_text(self.text, font, room) {
+                let at = at + Vec2::new(0.0, line.top);
+                marked_text(ui, at, &line.text, self.mark, font, color);
             }
         }
         let (Some(button), Some(size)) = (button, button_size) else {
@@ -232,23 +237,4 @@ fn sign(ui: &mut Ui, field: Rect, icon: Option<TextureId>) {
     let mut painter = ui.painter();
     painter.rect_filled(ground, style.rounding.widget, style.palette.input);
     painter.image(place, icon, Color::WHITE);
-}
-
-/// The lines of a text that is `room` wide: to draw a line by itself.
-fn lines_of(ui: &mut Ui, text: &str, room: f32) -> Vec<String> {
-    let font = ui.style().fonts.body;
-    let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
-        let last = lines.last().map_or("", String::as_str);
-        let longer = format!("{last} {word}");
-        let longer = longer.trim_start();
-        if last.is_empty() || ui.painter().measure_text(longer, font, None).x <= room {
-            let longer = longer.to_string();
-            lines.pop();
-            lines.push(longer);
-        } else {
-            lines.push(word.to_string());
-        }
-    }
-    lines
 }

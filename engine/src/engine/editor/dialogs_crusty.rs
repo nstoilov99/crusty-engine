@@ -495,7 +495,7 @@ fn question_with_name<D>(
                 }
             }
             NameState::Blocked(text) => {
-                Note::new(text).blocking_at(ui, out.response.rect).show(ui);
+                Note::new(text).blocking_at(out.response.rect).show(ui);
             }
             NameState::Goes(path) => {
                 Label::new(path).color(dim).show(ui);
@@ -527,9 +527,7 @@ pub(super) fn taken_name(
     next: &str,
     replace: Option<&'static str>,
 ) -> (bool, bool) {
-    Note::new("This name is taken")
-        .blocking_at(ui, field)
-        .show(ui);
+    Note::new("This name is taken").blocking_at(field).show(ui);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.set_spacing(8.0);

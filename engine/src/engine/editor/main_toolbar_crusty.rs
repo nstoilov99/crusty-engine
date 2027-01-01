@@ -9,9 +9,9 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, Label, Popup, TextEdit};
+use crusty_gui::widgets::{Button, Label, Popup, ReadSlot, TextEdit};
 
-use super::form_row_crusty::{form_row, form_row_value};
+use super::form_row_crusty::form_row;
 use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::play_mode::PlayView;
@@ -309,7 +309,7 @@ fn play_settings_rows(ui: &mut Ui, settings: &mut PlaySettings, locked: bool) {
         ] {
             form_row(ui, label, |ui, w| {
                 if locked {
-                    form_row_value(ui, value);
+                    ReadSlot::new(value).width(w).show(ui);
                 } else {
                     TextEdit::new(value).width(w).show(ui);
                 }

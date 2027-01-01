@@ -13,7 +13,7 @@
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::style::Style;
-use crate::text::{Elide, TextRenderer};
+use crate::text::{Elide, TextRenderer, WrappedLine};
 
 /// How wide the ring of the keyboard is.
 const FOCUS_W: f32 = 1.5;
@@ -329,6 +329,11 @@ impl<'a> Painter<'a> {
     /// Measure `text` without drawing it.
     pub fn measure_text(&mut self, text: &str, font_size: f32, max_width: Option<f32>) -> Vec2 {
         self.text.measure(text, font_size, max_width)
+    }
+
+    /// The lines of `text` in `max_width`; see [`TextRenderer::wrap`].
+    pub fn wrap_text(&mut self, text: &str, font_size: f32, max_width: f32) -> Vec<WrappedLine> {
+        self.text.wrap(text, font_size, max_width)
     }
 
     /// `text` cut to fit `max_width` with an ellipsis; see

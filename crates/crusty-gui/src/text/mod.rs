@@ -59,6 +59,14 @@ pub enum FontFamily {
     Mono,
 }
 
+/// One of the lines that [`TextRenderer::wrap`] makes of a text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrappedLine {
+    pub text: String,
+    /// How far it is below the top of the whole text, in points.
+    pub top: f32,
+}
+
 /// Where [`TextRenderer::elide`] takes characters from a string too wide for
 /// its room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,6 +342,24 @@ impl TextRenderer {
     ) -> Vec2 {
         let hash = self.ensure_shaped(text, font_size, max_width, family);
         self.shape_cache[&hash].size
+    }
+
+    /// The lines that `text` has in `max_width`, in the UI family: to draw each by itself,
+    /// where [`add_text`](Self::add_text) would have drawn it.
+    pub fn wrap(&mut self, text: &str, font_size: f32, max_width: f32) -> Vec<WrappedLine> {
+        let hash = self.ensure_shaped(text, font_size, Some(max_width), FontFamily::Ui);
+        let k = self.pixels_per_point;
+        let runs = self.shape_cache[&hash].buffer.layout_runs();
+        runs.map(|run| {
+            let start = run.glyphs.iter().map(|glyph| glyph.start).min();
+            let end = run.glyphs.iter().map(|glyph| glyph.end).max();
+            let text = &run.text[start.unwrap_or(0)..end.unwrap_or(0)];
+            WrappedLine {
+                text: text.trim_end().into(),
+                top: run.line_top / k,
+            }
+        })
+        .collect()
     }
 
     /// Shape `text` at `font_size` and append a [`PaintCmd::Glyph`] for

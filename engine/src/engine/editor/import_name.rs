@@ -165,7 +165,7 @@ impl NameRow<'_> {
             None => {
                 if let Some(why) = problem {
                     below(ui, self.label_w, f32::MAX, |ui| {
-                        Note::new(why).blocking_at(ui, field).show(ui)
+                        Note::new(why).blocking_at(field).show(ui)
                     });
                 }
                 (false, false)
