@@ -58,6 +58,7 @@ pub struct TextEdit<'a> {
     fill: Option<Color>,
     request_focus: bool,
     inert_end: f32,
+    at_end: bool,
 }
 
 impl<'a> TextEdit<'a> {
@@ -89,7 +90,15 @@ impl<'a> TextEdit<'a> {
             fill: None,
             request_focus: false,
             inert_end: 0.0,
+            at_end: false,
         }
+    }
+
+    /// The text ends at the right edge, as the numbers of a column do: what is typed stays
+    /// where the value was.
+    pub fn at_end(mut self) -> Self {
+        self.at_end = true;
+        self
     }
 
     /// For a field that is there only now and then: the widgets after it keep
@@ -351,6 +360,9 @@ impl<'a> TextEdit<'a> {
             ui.ctx_mut().memory.focused_widget = None;
             focused = false;
         }
+        if focused {
+            ui.ctx_mut().memory.typed_now = Some(self.value.clone());
+        }
 
         if pointer_released && active == Some(id) {
             ui.ctx_mut().memory.active_widget = None;
@@ -436,10 +448,11 @@ impl<'a> TextEdit<'a> {
             self.family,
             self.value.len(),
         );
-        let scroll = if focused {
-            (caret_off - inner_w).max(0.0)
-        } else {
-            0.0
+        // Less than nothing: a short text that ends at the right edge begins after the left.
+        let scroll = match (focused, self.at_end && full_w < inner_w) {
+            (_, true) => full_w - inner_w,
+            (true, _) => (caret_off - inner_w).max(0.0),
+            (false, _) => 0.0,
         };
         if let Some(s) = ui.ctx_mut().memory.data_get_mut::<TextEditState>(id) {
             s.scroll = scroll;

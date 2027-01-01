@@ -277,6 +277,50 @@ fn a_number_typed_in_the_details_belongs_to_the_row_that_they_showed() {
 }
 
 #[test]
+fn what_is_typed_in_the_grid_or_in_the_details_is_in_the_other_at_once() {
+    let mut s = screen!("ui_typed", &three());
+    let text_of =
+        |s: &Screen, widget: &str| s.ctx.ui_tree().unwrap().find(widget).unwrap().text.clone();
+    s.click("rows/eel/weight");
+    s.click("rows/eel/weight");
+    s.write("2.5");
+    // The details, drawn after the grid, have it to read in the same frame, and not the
+    // number that the row still has.
+    assert_eq!(text_of(&s, "details/Weight"), "2.5");
+    assert_eq!(s.value("eel", "weight"), "0.0");
+    // Dropped, it is gone from both.
+    s.tap(Key::Escape);
+    assert_eq!(s.state.typed, None);
+    assert_eq!(s.value("eel", "weight"), "0.0");
+
+    // The other way round: the cell shows what is typed in the details.
+    s.click("details/Weight");
+    s.write("7");
+    let typed = s.state.typed.clone().expect("typed in the details");
+    assert_eq!((typed.row.as_str(), typed.text.as_str()), ("eel", "7"));
+    assert!(!typed.in_grid);
+    assert_eq!(text_of(&s, "rows/eel/weight"), "7");
+    s.tap(Key::Enter);
+    assert_eq!(s.state.typed, None);
+    assert_eq!(s.value("eel", "weight"), "7.0");
+}
+
+#[test]
+fn numbers_of_the_grid_have_the_digits_that_they_have() {
+    let mut s = screen!("ui_digits", &three());
+    s.click("rows/eel/weight");
+    s.click("rows/eel/weight");
+    s.write("2.5");
+    s.tap(Key::Enter);
+    s.click("rows/wolf/name");
+    let text_of =
+        |s: &Screen, widget: &str| s.ctx.ui_tree().unwrap().find(widget).unwrap().text.clone();
+    // At least one digit, and no zeros behind the last one that says something.
+    assert_eq!(text_of(&s, "rows/eel/weight"), "2.5");
+    assert_eq!(text_of(&s, "rows/crab/weight"), "0.0");
+}
+
+#[test]
 fn delete_empties_a_cell_and_never_takes_the_row() {
     let mut s = screen!("ui_delete", &three());
     s.click("rows/wolf/loot");
@@ -314,6 +358,24 @@ fn rows_come_and_go_with_the_menu() {
     s.click("Row");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("eel"));
+}
+
+#[test]
+fn the_menu_of_a_row_says_which_row_it_is_about() {
+    let mut s = screen!("ui_menu_name", &three());
+    s.click("rows/eel/name");
+    s.click("Row");
+    let text_of = |widget: &str| s.ctx.ui_tree().unwrap().find(widget).unwrap().text.clone();
+    assert!(
+        text_of("Duplicate").starts_with("Duplicate Eel"),
+        "{}",
+        text_of("Duplicate")
+    );
+    assert!(
+        text_of("Delete").starts_with("Delete Eel"),
+        "{}",
+        text_of("Delete")
+    );
 }
 
 #[test]

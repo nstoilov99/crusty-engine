@@ -17,8 +17,6 @@ use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::document_frame::{section, DocumentFrame};
 use crate::engine::editor::file_menu::FileMenu;
-use crate::engine::editor::icons::{own_colors, paint_icon};
-use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::row_layout::label_width;
 use crate::engine::editor::theme::tokens::asset_color;
@@ -31,9 +29,17 @@ const HINTS: &[(&str, &str)] = &[
     ("Shift", "Scroll to pan"),
     ("F", "Fit"),
 ];
-/// Without the key that would play it.
-const MUTE_HINTS: &[(&str, &str)] = &[HINTS[1], HINTS[2], HINTS[3], HINTS[4], HINTS[5]];
-const NO_DEVICE: &str = "No audio device was found, so nothing can be heard";
+/// Without the key that would play it: first why, and what to do about it.
+const MUTE_HINTS: &[(&str, &str)] = &[
+    ("", NO_DEVICE),
+    HINTS[1],
+    HINTS[2],
+    HINTS[3],
+    HINTS[4],
+    HINTS[5],
+];
+/// In the status bar, and under the pointer on Play, which is off.
+const NO_DEVICE: &str = "No audio output. Check your system's sound settings.";
 /// A sound has no frames: short enough to find where a beat begins.
 const STEP: Step = Step {
     seconds: 0.01,
@@ -174,7 +180,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         length: doc.length,
         blocked: (!doc.has_device).then_some(NO_DEVICE),
     };
-    let (wish, left) = transport.with_step(ui, bar, panel, STEP);
+    let (wish, _) = transport.with_step(ui, bar, panel, STEP);
     match wish {
         Some(Wish::PlayOrPause) => doc.play_or_pause(),
         Some(Wish::ToStart) => doc.stop(),
@@ -182,8 +188,8 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         Some(Wish::Loop(is_looped)) => doc.is_looped = is_looped,
         None => {}
     }
-    let style = ui.style();
-    let pad = style.spacing.padding;
+    // Without a device Play is off and says why: nothing else in the bar does.
+    let pad = ui.style().spacing.padding;
     let fit = Button::new("Fit")
         .tooltip("Fit (F)")
         .takes_focus(false)
@@ -194,42 +200,6 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
     let all = fit.at(Rect::from_min_size(at, size)).show(ui);
     if all.clicked || panel.has_key(ui, Key::Char('f')) {
         doc.seen = Seen::default();
-    }
-    if !doc.has_device {
-        let room = Rect::from_min_max(
-            Pos2::new(left, bar.min.y),
-            Pos2::new(button - pad, bar.max.y),
-        );
-        cannot_hear(ui, room, panel);
-    }
-}
-
-/// In the bar, beside the buttons that do nothing for that reason.
-fn cannot_hear(ui: &mut Ui, room: Rect, panel: &Panel) {
-    const SIGN: f32 = 16.0;
-    const TEXT: &str = "No audio device: nothing can be heard";
-    if room.width() < SIGN {
-        return;
-    }
-    let style = ui.style();
-    let left = room.min.x + SIGN + 6.0;
-    let words = ui.painter().measure_text(TEXT, style.fonts.body, None).x;
-    let end = (left + words).min(room.max.x);
-    if let Some(icon) = panel.icon("warning") {
-        let at = Pos2::new(room.min.x + SIGN * 0.5, room.center().y);
-        paint_icon(ui, icon, at, SIGN, own_colors(false));
-    }
-    let width = room.max.x - left;
-    // In a narrow tab the sign is left, and says it under the pointer.
-    if width > words * 0.5 {
-        line_text(ui, left, room, width, TEXT, style.palette.text);
-    }
-    let room = Rect::from_min_max(room.min, Pos2::new(end, room.max.y));
-    ui.name_next("no device");
-    let id = Id::new("no audio device");
-    ui.record_named(id, WidgetKind::Label, NO_DEVICE, room);
-    if ui.contains_pointer(room) {
-        show_tooltip_for(ui, room, NO_DEVICE);
     }
 }
 

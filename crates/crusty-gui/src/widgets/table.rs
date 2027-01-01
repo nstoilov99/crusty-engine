@@ -133,7 +133,6 @@ pub struct Table {
     reveal_row: Option<usize>,
     reveal_column: Option<usize>,
     whole_columns: bool,
-    bar_at_foot: bool,
 }
 
 /// Result of [`Table::show`] — the active sort, also handed to the body
@@ -156,7 +155,6 @@ impl Table {
             reveal_row: None,
             reveal_column: None,
             whole_columns: false,
-            bar_at_foot: false,
         }
     }
 
@@ -209,15 +207,10 @@ impl Table {
     }
 
     /// Sideways the columns come whole: none is seen half beside the first one, which stays.
+    /// How many there are beyond an edge is a small button in the head there, which goes to
+    /// the next one.
     pub fn whole_columns(mut self) -> Self {
         self.whole_columns = true;
-        self
-    }
-
-    /// The bar of the sideways scroll is at the foot of [`max_height`](Self::max_height), the
-    /// edge of the panel, and not under the last row of a table that is shorter.
-    pub fn bar_at_foot(mut self) -> Self {
-        self.bar_at_foot = true;
         self
     }
 
@@ -310,11 +303,45 @@ impl Table {
         // A dragged bar, or columns that became wider, leave it between two.
         state.offset.x = stop_near(&stops, state.offset.x).unwrap_or(state.offset.x);
 
-        // Whole columns at the right edge too: one that is cut there is not drawn.
-        let seen_w = match self.whole_columns {
-            true => whole_end(&widths, state.offset.x, view_w),
-            false => view_w,
+        // Whole columns at the right edge too: one that is cut there is not drawn. The
+        // button that says how many are beyond it has its room in the head first.
+        let font = style.fonts.body;
+        let more_w = |ui: &mut Ui, count: usize| {
+            ui.painter().measure_text(&more_text(count), font, None).x + 2.0 * MORE_PAD
         };
+        let mut seen_w = view_w;
+        let mut after = 0;
+        if self.whole_columns {
+            seen_w = whole_end(&widths, state.offset.x, view_w);
+            after = beyond(&widths, state.offset.x, view_w);
+        }
+        let mut more_after = None;
+        if after > 0 {
+            // One more can give way to the button.
+            let width = more_w(ui, after + 1);
+            seen_w = whole_end(&widths, state.offset.x, view_w - width - MORE_GAP);
+            after = beyond(&widths, state.offset.x, seen_w);
+            let left = origin.x + view_w - width - MORE_GAP;
+            more_after = Some(more_rect(left, width, origin.y, header_h));
+        }
+        // Those before the first one that is seen: their button is at the end of the heading
+        // that stays, where that leaves room.
+        let before = stops.iter().filter(|stop| **stop < state.offset.x - 0.5);
+        let before = before.count();
+        let mut more_before = None;
+        if let (true, Some(first)) = (before > 0, self.columns.first()) {
+            let width = more_w(ui, before);
+            let heading = ui.painter().measure_text(&first.header, font, None).x;
+            let taken = 6.0 + first.indent + heading + 16.0 + MORE_GAP;
+            let left = origin.x + pinned_w - width - MORE_GAP;
+            if left >= origin.x + taken {
+                more_before = Some(more_rect(left, width, origin.y, header_h));
+            }
+        }
+        let on_more = [more_before, more_after]
+            .iter()
+            .flatten()
+            .any(|rect| ui.contains_pointer(*rect));
         let mut columns = Columns {
             left: Vec::with_capacity(self.columns.len()),
             widths: widths.clone(),
@@ -361,12 +388,13 @@ impl Table {
                 Pos2::new(cell.max.x - 8.0, cell.min.y),
                 Pos2::new(cell.max.x, cell.max.y),
             );
-            let on_handle = col.resizable && ui.contains_pointer(handle.intersect(seen));
+            let on_handle =
+                col.resizable && !on_more && ui.contains_pointer(handle.intersect(seen));
             if on_handle && pointer_pressed {
                 ui.ctx_mut().memory.active_widget = Some(handle_id(i));
             }
             // Sort click (ignore the click if we were dragging a border).
-            let is_click = pointer_released && resizing.is_none() && !on_handle;
+            let is_click = pointer_released && resizing.is_none() && !on_handle && !on_more;
             if col.sortable && is_click && ui.contains_pointer(seen) {
                 state.sort = match state.sort {
                     Some((by, SortDir::Ascending)) if by == i => Some((i, SortDir::Descending)),
@@ -376,7 +404,7 @@ impl Table {
             }
 
             ui.ctx_mut().paint.push(PaintCmd::PushClip(seen));
-            let is_pointed = col.sortable && resizing.is_none() && !on_handle;
+            let is_pointed = col.sortable && resizing.is_none() && !on_handle && !on_more;
             if is_pointed && ui.contains_pointer(seen) {
                 ui.ctx_mut().paint.push(PaintCmd::Rect {
                     rect: seen,
@@ -386,7 +414,6 @@ impl Table {
             let sorted = state.sort.is_some_and(|(by, _)| by == i);
             let mark = if sorted { 16.0 } else { 0.0 };
             let room = (cell.width() - 12.0 - col.indent - mark).max(0.0);
-            let font = style.fonts.body;
             let shown = ui
                 .painter()
                 .elide(&col.header, font, room, crate::text::Elide::End);
@@ -401,7 +428,7 @@ impl Table {
             let text_pos = Pos2::new(x, cell.center().y - size.y * 0.5);
             ui.painter()
                 .text(text_pos, &shown, font, style.palette.text_secondary, None);
-            if ui.contains_pointer(seen) {
+            if ui.contains_pointer(seen) && !on_more {
                 if on_handle {
                     super::show_tooltip_for(ui, handle, "Drag to resize column");
                 } else if !col.help.is_empty() {
@@ -448,12 +475,17 @@ impl Table {
                     color,
                 });
             }
-            // Only the edge that the pointer can pull is lit: all of them at once would be
-            // louder than the headings.
+            // Only the edge that the pointer can pull shows: all of them at once would be
+            // louder than the headings. It has the accent while it is pulled, as every
+            // line that divides.
             if on_handle || resizing == Some(i) {
+                let color = match resizing == Some(i) {
+                    true => style.palette.accent_active,
+                    false => style.palette.stroke_strong,
+                };
                 ui.ctx_mut().paint.push(PaintCmd::Rect {
                     rect: Rect::from_min_max(Pos2::new(cell.max.x - 2.0, cell.min.y), cell.max),
-                    color: style.palette.accent_active,
+                    color,
                 });
             }
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
@@ -465,6 +497,26 @@ impl Table {
             1.0,
             style.palette.stroke_strong,
         );
+        // Over the headings: where it stands no column is.
+        let mut goes_to = None;
+        let mores = [
+            (more_before, before, "earlier columns", "Earlier Columns"),
+            (more_after, after, "more columns", "More Columns"),
+        ];
+        for (rect, count, name, tip) in mores {
+            let Some(rect) = rect else { continue };
+            ui.name_next(name);
+            let tip = format!("{tip}\nShows the next one. Shift and the wheel scroll too");
+            let button = super::Button::new(more_text(count)).tooltip(tip);
+            if !button.at(rect).show(ui).clicked {
+                continue;
+            }
+            goes_to = match name {
+                "more columns" => stops.iter().find(|stop| **stop > state.offset.x + 0.5),
+                _ => stops.iter().rfind(|stop| **stop < state.offset.x - 0.5),
+            };
+        }
+        let goes_to = goes_to.copied();
         // --- Virtualized body. ---
         let mut body = TableBody {
             ui,
@@ -477,7 +529,6 @@ impl Table {
             row_height: self.row_height,
             max_height: self.max_height,
             header_h,
-            bar_at_foot: self.bar_at_foot,
             striped: self.striped,
             stripe_color: {
                 let mut c = style.palette.hover;
@@ -491,6 +542,8 @@ impl Table {
         };
         add_body(&mut body);
         state.offset = body.offset;
+        // From the next frame on: the headings of this one are drawn.
+        state.offset.x = goes_to.unwrap_or(state.offset.x);
 
         let sort = state.sort;
         ui.ctx_mut()
@@ -500,9 +553,22 @@ impl Table {
     }
 }
 
-/// The shade at an edge beyond which there are more columns: how wide, and how dark at the edge.
-const SHADE_W: f32 = 12.0;
-const SHADE_ALPHA: f32 = 0.4;
+/// What goes on beyond an edge fades into the ground there, over this width.
+const FADE_W: f32 = 16.0;
+/// The button that says how many columns are beyond an edge: how high it is, what it has
+/// beside its words, and how far it is from what is next to it.
+const MORE_H: f32 = 22.0;
+const MORE_PAD: f32 = 8.0;
+const MORE_GAP: f32 = 4.0;
+
+fn more_text(count: usize) -> String {
+    format!("{count} more")
+}
+
+fn more_rect(left: f32, width: f32, top: f32, header_h: f32) -> Rect {
+    let min = Pos2::new(left, top + (header_h - MORE_H) * 0.5);
+    Rect::from_min_size(min, Vec2::new(width, MORE_H))
+}
 
 /// Where the columns are, with the sideways scroll in it.
 struct Columns {
@@ -558,6 +624,20 @@ fn whole_end(widths: &[f32], offset: f32, view: f32) -> f32 {
     end.unwrap_or(view)
 }
 
+/// How many of the columns after the first one end beyond a view of `view` width, scrolled
+/// by `offset`.
+fn beyond(widths: &[f32], offset: f32, view: f32) -> usize {
+    let Some((pinned, others)) = widths.split_first() else {
+        return 0;
+    };
+    let mut right = pinned - offset;
+    let ends_beyond = |width: &&f32| {
+        right += **width;
+        right > view + 0.5
+    };
+    others.iter().filter(ends_beyond).count()
+}
+
 /// The first stop that shows all of what `x` shows at the right. `None` without stops.
 fn stop_from(stops: &[f32], x: f32) -> Option<f32> {
     let from = stops.iter().find(|stop| **stop >= x - 0.5);
@@ -587,7 +667,6 @@ pub struct TableBody<'ui, 'p> {
     row_height: f32,
     max_height: f32,
     header_h: f32,
-    bar_at_foot: bool,
     striped: bool,
     stripe_color: Color,
     sort: Sort,
@@ -631,12 +710,8 @@ impl TableBody<'_, '_> {
         };
         let body_h = total_h.min((self.max_height - bar_h).max(0.0));
         let body = Rect::from_min_size(self.origin, Vec2::new(self.view_w, body_h));
-        // Down to the bar, which can be far under a short table.
-        let outer_h = match self.bar_at_foot && bar_h > 0.0 {
-            true => self.max_height.max(body_h + bar_h),
-            false => body_h + bar_h,
-        };
-        let outer = Rect::from_min_size(self.origin, Vec2::new(self.outer_w, outer_h));
+        // The bar is right below the rows: it is theirs.
+        let outer = Rect::from_min_size(self.origin, Vec2::new(self.outer_w, body_h + bar_h));
         let _ = self.ui.allocate(outer.size());
 
         // Scroll handling.
@@ -717,26 +792,42 @@ impl TableBody<'_, '_> {
 
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);
 
-        // A shade at each edge beyond which there are more columns, over the head too and
-        // down to the bar: under a short table the columns go on as well.
+        // At an edge beyond which there are more columns, what is seen fades into the
+        // ground: the rows to where their ground ends, and the head where its words are
+        // cut. Whole columns begin at the first one: nothing is cut there, the line says
+        // that they go on below it, and the head has its button for those beyond.
         let top = body.min.y - self.header_h;
         let foot = outer.max.y - bar_h;
-        let dark = Color::BLACK.with_alpha(SHADE_ALPHA);
-        let clear = Color::BLACK.with_alpha(0.0);
+        let grounds = [
+            (top, style.palette.header),
+            (body.min.y, style.palette.panel),
+        ];
+        let ends = [body.min.y, foot];
+        let cuts = self.stops.is_empty();
+        let fade = |ui: &mut Ui, from: f32, to: f32| {
+            let parts = grounds.into_iter().zip(ends);
+            for ((top, ground), foot) in parts.skip(usize::from(!cuts)) {
+                let part =
+                    Rect::from_min_max(Pos2::new(from.min(to), top), Pos2::new(from.max(to), foot));
+                let clear = ground.with_alpha(0.0);
+                match from < to {
+                    true => ui.painter().gradient_h(part, ground, clear),
+                    false => ui.painter().gradient_h(part, clear, ground),
+                }
+            }
+        };
         if self.offset.x > 0.0 {
-            // The other columns go on below the first one.
             let x = self.columns.pinned.max.x;
             self.ui.ctx_mut().paint.push(PaintCmd::Rect {
                 rect: Rect::from_min_max(Pos2::new(x - 1.0, body.min.y), Pos2::new(x, foot)),
                 color: style.palette.stroke_strong,
             });
-            let shade = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + SHADE_W, foot));
-            self.ui.painter().gradient_h(shade, dark, clear);
+            if cuts {
+                fade(self.ui, x, x + FADE_W);
+            }
         }
         if self.offset.x < self.max_x - 0.5 {
-            let x = body.max.x;
-            let shade = Rect::from_min_max(Pos2::new(x - SHADE_W, top), Pos2::new(x, foot));
-            self.ui.painter().gradient_h(shade, clear, dark);
+            fade(self.ui, rows.max.x, rows.max.x - FADE_W);
         }
 
         if self.outer_w > self.view_w {
@@ -810,7 +901,7 @@ impl TableRow<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{stop_from, stop_near, stops, whole_end};
+    use super::{beyond, stop_from, stop_near, stops, whole_end};
 
     #[test]
     fn whole_columns_stop_where_a_column_begins() {
@@ -830,6 +921,10 @@ mod tests {
         assert_eq!(whole_end(&widths, 0.0, 290.0), 290.0);
         // One that is wider than the room is shown as far as it goes.
         assert_eq!(whole_end(&widths, 0.0, 120.0), 120.0);
+        // What ends beyond the view is counted for the button in the head.
+        assert_eq!(beyond(&widths, 0.0, 250.0), 1);
+        assert_eq!(beyond(&widths, 0.0, 180.0), 2);
+        assert_eq!(beyond(&widths, 50.0, 250.0), 0);
         // Without them the table scrolls as it always did.
         assert_eq!(stop_from(&[], 40.0), None);
         assert_eq!(stop_near(&[], 40.0), None);

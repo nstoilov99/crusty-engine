@@ -111,6 +111,18 @@ pub struct OpenCell {
     pub has_keys: bool,
 }
 
+/// What somebody types in a field of a row, before it is taken. The grid and the details
+/// show it in each other, so that one value is not there twice with two numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Typed {
+    pub row: String,
+    /// `None`: the key of the row.
+    pub field: Option<Name>,
+    pub text: String,
+    /// In the grid, and not in the details.
+    pub in_grid: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SortBy {
     Key,
@@ -228,6 +240,8 @@ pub struct TableEditorState {
     pub list: Option<Id>,
     /// A key closed the open cell in the last frame: the next one is for the grid.
     pub keys_are_back: bool,
+    /// See [`Typed`]. Who draws the field says it in each frame.
+    pub typed: Option<Typed>,
     /// The text that was last read or written. `None`: the file is gone.
     on_disk: Option<String>,
     /// The file is not what the editor last read, and the user wants to keep the rows.
@@ -281,6 +295,7 @@ impl TableEditorState {
             is_pressed: false,
             list: None,
             keys_are_back: false,
+            typed: None,
             publish: None,
             wants_publish: false,
             on_disk: Some(text),

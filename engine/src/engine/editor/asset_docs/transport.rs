@@ -6,7 +6,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::widgets::{Button, DragValue};
+use crusty_gui::widgets::{Button, ButtonVariant, DragValue};
 use std::collections::HashMap;
 
 use super::timeline::time_in_words;
@@ -110,7 +110,9 @@ impl Transport {
             false => ("caret-right", format!("Play {} (Space)", self.what)),
         };
         let play = bar_button(ui, bar, left, "Play", icon_for(icon), &tip);
-        // As loud as the loop beside it while that is on: it is what most come for.
+        // The one that has a ground of its own while nothing is on: it is what most come
+        // for, and its small arrow alone is lost beside the others.
+        let play = play.variant(ButtonVariant::Standard);
         let play = play.icon_tint(match self.blocked {
             None => style.palette.text,
             Some(_) => style.palette.text_disabled,

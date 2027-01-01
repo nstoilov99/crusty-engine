@@ -146,6 +146,11 @@ pub struct Memory {
     /// that asks for each field clears it, too.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub took_typed: bool,
+    /// What the text field with the keyboard holds in this frame, before it is taken: its
+    /// owner can show it elsewhere, and asks right after the field is drawn. Cleared at the
+    /// start of every frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub typed_now: Option<String>,
     /// This text field lets go of the keyboard once it has taken this frame's input:
     /// [`Context::leave_text_first`](super::Context::leave_text_first).
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -648,6 +653,7 @@ impl Memory {
         self.tab_group_open = None;
         self.text_focus_before = std::mem::take(&mut self.text_focus);
         self.took_typed = false;
+        self.typed_now = None;
         for entry in self.widgets.values_mut() {
             entry.seen_this_frame = false;
         }

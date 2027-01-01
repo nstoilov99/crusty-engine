@@ -123,7 +123,7 @@ impl AssetType {
             AssetType::Texture => "Texture",
             AssetType::Model => "Model",
             AssetType::Mesh => "Mesh",
-            AssetType::Animation => "Animation",
+            AssetType::Animation => "Animation Clip",
             AssetType::Scene => "Scene",
             AssetType::Material => "Material",
             AssetType::Audio => "Sound",
