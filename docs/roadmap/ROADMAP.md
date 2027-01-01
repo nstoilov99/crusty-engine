@@ -860,12 +860,12 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 
 | One thread of the build server, a cell of the village | The spike | Since M20.5, until it shows | The sun at all places after that |
 |---|---|---|---|
-| 1 m apart | 15 s, or 4.9 s with the sun at one place | 0.92 s, 22,957 probes | 1.64 s |
-| 2 m | 2.9 s | 0.17 s, 3,828 | 0.27 s |
-| 4 m | 0.6 s | 0.03 s, 504 | 0.04 s |
+| 1 m apart | 15 s, or 4.9 s with the sun at one place | 1.22 s, 22,959 probes | 1.61 s |
+| 2 m | 2.9 s | 0.25 s, 4,162 | 0.30 s |
+| 4 m | 0.6 s | 0.08 s, 986 | 0.08 s |
 
-Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third. That is 4.7 s of work until they show and another 7.9 s for the sun at all places, for three threads,
-without the reading of the cells. The village has 191,764 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
+Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third. That is 6.9 s of work until they show and another 8.6 s for the sun at all places, for three threads,
+without the reading of the cells. The village has 210,386 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
 
 **Open, for the owner, before M20.6:** the room with a window does not hold "95% of its points off by at most 25% of the reference's mean", with no density that fits. Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
 and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. Proposed: 75% of the points and the sum within 15% from 9 to 15 h; half of the points and the sum within 50% at 7, at 17:30 and under the sky alone; and the line as it was for M22, with ray tracing. Until the owner has said yes, the old line stands.
@@ -886,7 +886,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 
 **Scope:**
 - The pool on the GPU, with a fixed size and in parts that lavapipe can bind, and how a place finds its probes: a table of blocks of 4 m. The lighting pass has all four descriptor sets that Vulkan guarantees, so the pool goes into the frame's own.
-- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over a metre, as the spike jumped by up to 17% there, and as the last closer cubes of a cell can miss corners beside one that is less dense. The light of M20.4 is only for what lies outside
+- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over a metre, as the spike jumped by up to 17% there. The light of M20.4 is only for what lies outside
   of all loaded cells or above all probes, with a soft passage.
 - The sky's reflection is held back by how much sky the probes see in that direction, so metal and gloss in the closed room do not show it.
 - M20.4's table of the sky becomes pictures that the GPU filters. It costs 0.25 ms in the lighting pass, which reads up to 12 entries for a pixel and mixes them by hand.

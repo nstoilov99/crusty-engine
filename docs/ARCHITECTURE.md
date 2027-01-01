@@ -2462,12 +2462,12 @@ Hearth, the indirect light of M20, is held against a path tracer on the CPU. Not
 | Step | Where | What it does |
 |---|---|---|
 | The tree | `tree.rs` | Four boxes and four triangles at a time, in `f32`, watertight: 4 to 5 million rays each second on one thread. `light_trace::Tree` is the exact one that it is held against |
-| What is around | `scene.rs` | A `Part` is what one cell has of entities, or of ground and props, measured from the cell's corner. `Scene::around(cell, FAR)` gives the parts that a cell's rays can reach |
+| What is around | `scene.rs` | A `Part` is what one cell has of entities, or of ground and props, measured from the cell's corner. `Scene::around(cell, FAR)` gives the parts within 192 m of a cell, which is all that its result depends on. What is closed is known by its edges: a probe inside of it goes |
 | Where probes stand | `places.rs` | `Columns` has the ground and the top of what is built for each square metre; `Sites` the probes, in blocks of 4 × 4 × 4 m, and which cubes of 1, 2 or 4 m they are the corners of |
-| What they see | `capture.rs` | `Probes::new`: 64 directions, 8 bytes each. Given what the cell had before, it only looks for new places. `sun` at one place for each direction, or at eight; `seen_by` says which of the eight probes around a place see it, and `look_again` does it once more where probes changed |
+| What they see | `capture.rs` | `Probes::new`: 64 directions, 8 bytes each. Given what the cell had before, it only looks for new places. `sun` at one place for each direction, or at about eight; `seen_by` says by a ray which of the eight probes around a place see it, and `look_again` does it once more where probes changed |
 | How dense | `Apart::of`, `pool.rs` | By the distance to the camera. `share_out` takes probes from the farthest cells when the pool is short |
 
-A probe belongs to the cell that it stands in. So the last cubes of a cell have corners in the next one, and where that is less dense, some of them are missing.
+A probe belongs to the cell that it stands in. The probes at its first two sides are also the corners of the last cubes of the cell before, which can be closer. So they are always 1 m apart around what is built, and no cell has to know how dense another one is.
 
 ### What a cell can carry (M16)
 
