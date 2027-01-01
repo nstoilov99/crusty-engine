@@ -223,11 +223,8 @@ M7 (death effects) and M8 (scope churn at scale) need it already correct.
   into. In any other zone `enter_world` without an account is refused, with the start zone's
   database in the error's text. The account's row travels with the player (M17.4): the new zone gets
   it, so that they can log in again there, and the old one deletes it with the player's.
-- Until M17.4, `dev_new_character`, for tests, makes the caller an account in the zone
-  it is called in, with a number of that zone's own (§ 1.3). The start zone refuses it, because
-  `enter_world` does that there. It changes nothing for whoever has an account there. A client calls
-  it only when told to, and with a login for tests (`--net-id`): such a login has a character in
-  each zone it tried, so M17.4, which removes the reducer, starts with wiped databases.
+- Whoever wants to play in another zone, a bot too, begins in the start zone and is handed over.
+  `dev_teleport` into a neighbour's cell is a handoff, for tests.
 - `name` defaults to
   `"Player-" + short hash of identity`; `enter_world` MAY carry an optional
   name claim (no uniqueness enforcement in M5; polish deferred to M9).
@@ -293,12 +290,15 @@ way (§ 6) like all others.
   zone that has the player then: the new one, or after a rollback the old one.
   - When the handoff starts, the old zone empties `session` and the input queue, and remembers the
     connection only to notice that it ends. The client still has every input without an answer.
+    The player's other rows stay as they were before the step that took them over the border: after
+    a rollback they are there, and the client sends the inputs since then again.
   - The admission, or the rollback, gives the player's row the **right** to one `take_over`, for this
     transfer id, this `epoch` and this Identity. Until it is used nobody steps the player, in the old
     zone after a rollback either. A `take_over` that works uses it up. It ends without one 2 s after
     the admission or the rollback, when the player goes offline, and when `enter_world` installs a
     session: whoever logged in later keeps the player. Without the right, `take_over` is refused and
-    changes nothing.
+    changes nothing. The right is a row of the public table `arrival`, which the client asks for like
+    its `own_player`: by it, it knows which zone has its player.
   - It installs `session` and leaves `epoch` as it is, so that the numbers of the inputs go on.
   - It brings the inputs without an answer (§ 5).
   - From the start of the handoff to `take_over` no row of the player has a `session`, so an ordinary
@@ -326,7 +326,7 @@ way (§ 6) like all others.
   is dropped silently — never an error, never a disconnect, and without
   effect on the other inputs of the same call.
 - `take_over` (M17.4) brings every input that has no answer, at most the 40 that the client keeps
-  (`MAX_RECORDS`, which moves to `game_shared` then, so that the server refuses more).
+  (`MAX_UNANSWERED` in `game_shared`, so that the server refuses more).
   Those above the `last_applied_seq` that came along are queued, past the queue's usual limit of 8,
   and `submit_inputs` after it must not push them out. From the admission on, the client ignores what
   the old zone still answers.
@@ -359,6 +359,10 @@ way (§ 6) like all others.
   hash change is no longer connected to that neighbour for its own zone. Questions about a transfer
   that is already under way are answered whatever the hash.
 - **Only to a neighbour** (§ 9.1). A test that wants a player further away goes in several steps.
+- **The client takes the row that was handed over most often** for its player: as long as the old
+  zone has not got its result, both zones have one. It plays in the zone of that row, and asks there
+  for the player back with `take_over`. If the old zone's row stays the only one and has an
+  `arrival`, that was a rollback.
 - **No system may assume that an `entity_id` is stable over a handoff** (§ 1.3).
 
 ## 7. Recorded layout decisions (plan Open Questions)
@@ -449,10 +453,11 @@ A zone holds the listed cells that lie in its **area**: its own cells, and the *
 place that touches one of them, a corner included. `area` in `game_shared` is the one function that
 says so, for the server and for its clients.
 
-**No collision is a hole, not a wall:** whoever walks out of the area falls. That the margin's outer
-edge is a wall (ADR decision 5) is built in M17.4, with the wall of ADR decision 3, in the movement
-code that server and client share. The world's own edge is the level's affair, as before there were
-zones.
+**No collision is a hole, not a wall,** so the movement code that server and client share has the
+walls (`border::Place` in `game_shared`, used by `motion::step_within`): one a metre before the margin's
+outer edge, always, and that of ADR decision 3, 3 m outside the zone, where a border is closed. Cells
+that are nobody's are no border: the world's own edge is the level's affair, as before there were
+zones, and a world of one zone has no walls.
 
 ### 9.3 How it names its part of the world
 

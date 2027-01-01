@@ -2329,6 +2329,35 @@ others, for bolts, and for the cast bar of a target. The HUD has a clock for eac
 
 **Casts.** A cast at somebody in another zone is not sent until M17.6: their number may be somebody else's in one's own zone.
 
+## Handing a Player Over (M17.4)
+
+`server/game_module/src/handoff.rs` has the server's side, `game_shared/src/border.rs` the walls, and `client.rs` and
+`neighbours.rs` in `game_client_net` the client's. Why it is so is in ADR 0006, decisions 1 to 6; who may do what, in the identity
+contract, §§ 4.5, 5 and 6.
+
+```
+      old zone                          new zone                       client
+ move_tick: 4 m outside
+   transit row, no session
+   admit_outbox ───── admit_player ──> all rows, `handoffs` + 1
+                                       admitted, arrival ────────────> the row with the most handoffs
+   on_admit_result <───── result ─────                                 is in the new zone: links swap
+     committed: rows go, moved_to                       <── take_over ─ with the inputs without an answer
+     refused: transit goes, arrival    ──────────────────────────────> take_over in the old zone
+```
+
+| Part | Notes |
+|---|---|
+| `Place` (`game_shared`) | Where a position is for one zone: own cells, margin, whose cell. `hold` keeps a horizontal move behind a wall, `crossing` says to which zone it leads. `motion::step_within` asks it inside the step; a world of one zone has no `Place` |
+| `border`, `neighbour_state`, `report_outbox` | Each second a zone tells its neighbours for how many players it has room, and its oldest open transfer. Silent for 2 s, full, or of another world: closed |
+| `crossing` | Which neighbours the player's client is connected to (`connected_to`). To others the border is closed for them |
+| `transit` and `go_offline` | Whoever is let go is not in `held_intent`, so no loop about players meets them, and a restart does not list them again |
+| `Traveller` | Goes as bytes with a version, so a new field changes neither the call nor the outbox. A zone that does not know the version refuses, and the player stays |
+| `ask_outbox` | For a `transit` row without a call, because the reducer for its result failed. Only the answer "unknown transfer" rolls back |
+| `handoff_log` | What happened to each transfer, in both zones, for the audit. Kept for an hour of ticks |
+| `src/neighbour/` | Generated: the module's bindings to another copy of itself |
+| `NetEvent::ZoneChanged` | The client plays in another zone now. The game gives its player the new `NetId` and goes on |
+
 ## Streamed Worlds and Terrain (M16.8)
 
 A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. ADR 0007 has the reasons.

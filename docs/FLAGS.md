@@ -50,7 +50,7 @@ cargo run -p game_client --features asset-disk -- --smoke --validate # one run b
 - With `--connect`: the database is a zone of this world, and gets the world's login. Not needed for the zone where players start, whose database has the world's name
 
 `--net-id <name>`
-- With `--connect`: plays as somebody else, with a login of this name. Together with `--world` it may begin in any zone, for tests
+- With `--connect`: plays as somebody else, with a login of this name
 
 ## The flight over the big world
 
