@@ -511,6 +511,10 @@ pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::rendering::GpuContext;
+    use crusty_gui::context::Context;
+    use crusty_gui::input::{Event, Modifiers, RawInput};
+    use crusty_gui::text::TextRenderer;
 
     #[test]
     fn only_the_edge_of_a_row_is_no_part_of_the_panel() {
@@ -533,5 +537,70 @@ mod tests {
         // What is in a row that began further up.
         let inner = [field(80.0, 44.0), field(95.0, 8.0)];
         assert_eq!(sliver_top(&inner, bottom), None);
+    }
+
+    /// It is at the top while one of its rows is in sight, and no row is half under it. Then the
+    /// bar that comes next takes its place.
+    #[test]
+    fn a_bar_that_stays_is_pushed_out_by_the_next() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let (mut ctx, mut text) = (
+            Context::new(),
+            TextRenderer::new(gpu.device.clone(), [512, 512]),
+        );
+        ctx.record_ui_tree(true);
+        let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 200.0));
+        let mut drawn = Vec::new();
+        let (mut stood, mut pushed) = (false, false);
+        for i in 0..60 {
+            let mut events = vec![Event::PointerMoved(Pos2::new(100.0, 100.0))];
+            if i > 2 {
+                events.push(Event::Scroll(Vec2::new(0.0, -0.3)));
+            }
+            ctx.begin_frame(RawInput {
+                screen_rect,
+                pixels_per_point: 1.0,
+                time: f64::from(i) / 60.0,
+                predicted_dt: 1.0 / 60.0,
+                modifiers: Modifiers::empty(),
+                events,
+            });
+            drawn.clear();
+            ctx.run_root(&mut text, screen_rect, |ui| {
+                rows_area(ui, None, |ui| {
+                    let bar = Bar {
+                        stays: true,
+                        ..Bar::new(None, "Live")
+                    };
+                    section(ui, bar, |ui| {
+                        for _ in 0..5 {
+                            let top = ui.cursor().y;
+                            whole_row(ui, |ui| {
+                                ui.allocate(Vec2::new(100.0, FIELD_H));
+                                drawn.push((top, ui.clip_rect()));
+                            });
+                        }
+                    });
+                    section(ui, Bar::new(None, "Next"), |ui| {
+                        ui.allocate(Vec2::new(100.0, 400.0));
+                    });
+                });
+            });
+            ctx.end_frame();
+            let tree = ctx.ui_tree().expect("recorded");
+            let of = |name: &str| tree.find(name).expect("a bar");
+            let (live_seen, next_seen) = (of("Live").visible(), of("Next").visible());
+            let (live, next) = (of("Live").rect, of("Next").rect);
+            assert!(live.max.y <= next.min.y + 0.1, "{live:?} {next:?}");
+            for (top, clip) in &drawn {
+                let is_there = clip.height() > 0.0;
+                assert!(!is_there || *top >= live.max.y - 0.1, "{top} {live:?}");
+            }
+            stood |= live.height() == BAR_H && drawn[0].0 < live.min.y;
+            pushed |= !live_seen && next_seen;
+        }
+        assert!(stood && pushed);
     }
 }
