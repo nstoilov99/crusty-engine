@@ -2,6 +2,7 @@
 // WILL NOT BE SAVED. MODIFY TABLES IN YOUR MODULE SOURCE CODE INSTEAD.
 
 #![allow(unused, clippy::all)]
+use super::border_state_type::BorderState;
 use super::border_type::Border;
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 

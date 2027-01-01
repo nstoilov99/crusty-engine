@@ -2,6 +2,7 @@
 //! decisions 3 and 5). The server and the client's prediction use the same code.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use glam::{IVec2, Vec2, Vec3};
 
@@ -105,6 +106,33 @@ impl Place {
     }
 }
 
+/// A zone's borders as they are for one player.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Walls {
+    place: Arc<Place>,
+    /// The zones that they may go to.
+    open: Vec<u32>,
+}
+
+impl Walls {
+    pub fn new(place: Arc<Place>, open: Vec<u32>) -> Self {
+        Self { place, open }
+    }
+
+    /// See [`Place::hold`].
+    pub fn hold(&self, from: Vec3, to: Vec3) -> Vec3 {
+        self.place.hold(from, to, |zone| self.open.contains(&zone))
+    }
+
+    /// Whose closed border keeps somebody from walking on, who is at most `within` metres
+    /// before its wall, or beyond it.
+    pub fn closed_near(&self, at: Vec3, within: f32) -> Option<u32> {
+        let zone = self.place.neighbour(at)?;
+        let near = self.place.outside(at) >= CLOSED_AT_M - within;
+        (near && !self.open.contains(&zone)).then_some(zone)
+    }
+}
+
 /// The end of the way from `from` to `to`, or the last wall on it that is allowed. All walls
 /// are `limit` or [`EDGE_M`] beside the line between two cells. A step is far shorter than a
 /// cell.
@@ -179,6 +207,19 @@ mod tests {
         assert_eq!(place.crossing(at(0.5, -4.1)), Some(2));
         // The world's own edge belongs to nobody.
         assert_eq!(place.crossing(at(260.0, 100.0)), None);
+    }
+
+    #[test]
+    fn who_is_held_back_by_which_border() {
+        let walls = Walls::new(Arc::new(corner()), vec![2]);
+        assert_eq!(walls.closed_near(at(-2.5, 100.0), 0.5), Some(1));
+        assert_eq!(walls.closed_near(at(-2.4, 100.0), 0.5), None);
+        // Zone 2 is open.
+        assert_eq!(walls.closed_near(at(100.0, -3.0), 0.5), None);
+        assert_eq!(walls.closed_near(at(-3.0, -3.0), 0.5), Some(3));
+        assert_eq!(walls.closed_near(at(1.0, 100.0), 0.5), None);
+        // The world's own edge is nobody's border.
+        assert_eq!(walls.closed_near(at(258.0, 100.0), 0.5), None);
     }
 
     #[test]

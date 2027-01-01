@@ -10,13 +10,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use game_shared::border::Walls;
 use game_shared::combat::{self, Abilities, Ability, AbilityId, NO_ABILITIES};
 use game_shared::net::local::local_port;
 use game_shared::net::protocol::{
     ActorId, ClientInput, EntityState, ModuleAddr, NetId, WorldSnapshot,
 };
 use game_shared::net::schema::{version_compatible, MAX_UNANSWERED, PROTOCOL_VERSION};
-use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
+use game_shared::net::traits::{Closed, ConnectionState, DisconnectReason, NetClient, NetEvent};
 use game_shared::world_grid::{
     cell_coord, cell_id_from_position, chunk_coord, chunk_origin, re_anchor, CHUNK_SIZE,
 };
@@ -29,8 +30,8 @@ use crate::link::{player_row, take, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{
     self as rows, cast_ability, connected_to, despawn_npc, dev_damage, dev_teleport, enter_world,
     run_parity_trace, submit_inputs, take_over, AbilityCooldownTableAccess, AbilityTableAccess,
-    ActiveCastTableAccess, ArrivalTableAccess, BorderTableAccess, Config, DbConnection,
-    InputSample, OwnPlayer, ParityResultTableAccess, Player, ProjectileTableAccess,
+    ActiveCastTableAccess, ArrivalTableAccess, BorderState, BorderTableAccess, Config,
+    DbConnection, InputSample, OwnPlayer, ParityResultTableAccess, Player, ProjectileTableAccess,
     TransitTableAccess,
 };
 use crate::neighbours::{Neighbours, Opener};
@@ -44,6 +45,9 @@ const LOST_BETWEEN_ZONES: Duration = Duration::from_secs(30);
 /// How long a player who was let go may take to be in the next zone, if the connection to the
 /// old one has ended. It admits nobody later than 2 s.
 const ON_THE_WAY: Duration = Duration::from_secs(4);
+
+/// So near a closed border somebody is held back by it.
+const AT_THE_WALL_M: f32 = 0.5;
 
 /// Monotonic local timeline in microseconds. The backend stamps ping
 /// round-trips on it and `ClockSample.offset_us` is relative to it, so the
@@ -187,6 +191,9 @@ pub struct SpacetimeNetClient {
     taken_over: u64,
     /// The neighbours that the own zone was told of.
     told_zones: Option<Vec<u32>>,
+    /// The borders as the zone has them for the player, and of which zone they are. While the
+    /// player is under way they stay: nobody knows yet how that ends.
+    walls: Option<(u32, Walls)>,
     /// How many handoffs the player had when a zone last had them.
     handoffs: Option<u32>,
     /// How many zones sent this login on.
@@ -242,6 +249,7 @@ impl SpacetimeNetClient {
             between: None,
             taken_over: 0,
             told_zones: None,
+            walls: None,
             handoffs: None,
             followed: 0,
             me: None,
@@ -363,10 +371,45 @@ impl SpacetimeNetClient {
     /// Whether the player would be handed over to this zone now.
     pub fn crosses_to(&self, zone: u32) -> bool {
         let told = self.told_zones.as_ref().is_some_and(|z| z.contains(&zone));
-        let border = self
-            .conn()
-            .and_then(|c| c.db.border().zone_id().find(&zone));
-        told && border.is_some_and(|border| border.open)
+        told && self.border(zone) == Some(BorderState::Open)
+    }
+
+    fn border(&self, zone: u32) -> Option<BorderState> {
+        let border = self.conn()?.db.border().zone_id().find(&zone)?;
+        Some(border.state)
+    }
+
+    /// For the prediction, which has to stop where the server does. `None` if the zone has no
+    /// neighbour.
+    pub fn walls(&self) -> Option<&Walls> {
+        self.walls.as_ref().map(|(_, walls)| walls)
+    }
+
+    /// The zone whose closed border keeps the player from walking on, and why.
+    pub fn held_back(&self) -> Option<(u32, Closed)> {
+        let [x, y] = self.interest_hint?;
+        let zone = self
+            .walls()?
+            .closed_near(Vec3::new(x, y, 0.0), AT_THE_WALL_M)?;
+        let why = match self.border(zone) {
+            Some(BorderState::Full) => Closed::Full,
+            _ => Closed::Silent,
+        };
+        Some((zone, why))
+    }
+
+    fn pump_walls(&mut self, in_play: bool) {
+        let Some(zone) = self.zone_id() else {
+            return;
+        };
+        if !in_play && self.walls.as_ref().is_some_and(|(of, _)| *of == zone) {
+            return;
+        }
+        // As the server has it: it hears of these in the next moment.
+        let mut open = self.neighbours.zones();
+        open.retain(|zone| self.border(*zone) == Some(BorderState::Open));
+        let place = self.neighbours.place(zone);
+        self.walls = place.map(|place| (zone, Walls::new(place, open)));
     }
 
     /// Dev/test hook for the unauthenticated `despawn_npc` reducer
@@ -708,7 +751,7 @@ impl SpacetimeNetClient {
         self.input_epoch = 0;
         self.last_own_state = None;
         (self.between, self.told_zones, self.me) = (None, None, None);
-        (self.handoffs, self.taken_over) = (None, 0);
+        (self.handoffs, self.taken_over, self.walls) = (None, 0, None);
         self.followed = 0;
         self.own = None;
         self.state = ConnectionState::Disconnected;
@@ -858,6 +901,13 @@ impl SpacetimeNetClient {
         Ok(())
     }
 
+    /// Whether `take_over` is under way.
+    fn takes_over(&self, p: &Player) -> bool {
+        let arrival = |c: &DbConnection| c.db.arrival().player().find(&p.owner_identity);
+        let arrival = self.conn().and_then(arrival);
+        arrival.is_some_and(|arrival| arrival.transfer == self.taken_over)
+    }
+
     /// Everything of `poll` that is about a client in the world.
     fn play(&mut self, out: &mut Vec<NetEvent>) {
         self.pump_neighbours(out);
@@ -874,6 +924,7 @@ impl SpacetimeNetClient {
             return;
         }
         let in_play = session.is_some();
+        self.pump_walls(in_play);
         if in_play {
             self.between = None;
         } else {
@@ -903,6 +954,10 @@ impl SpacetimeNetClient {
             self.tell_zones();
             self.send_inputs(p.epoch);
             self.pump_goal([own.x, own.y, own.z]);
+        } else if self.takes_over(&p) {
+            // Right behind it. With a slow connection its answer would come so late that the
+            // inputs until then are more than the zone queues.
+            self.send_inputs(p.epoch);
         }
         self.pump_interest([own.x, own.y]);
     }

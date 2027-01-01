@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -129,6 +129,51 @@ impl Raw {
         let me = self.0.identity();
         self.accounts().into_iter().find(|a| a.identity == me)
     }
+}
+
+/// A way to the server that takes as long as a far one, and its address. Everything arrives
+/// half of `round_trip` after it was sent, however much else is under way.
+pub fn slow_way(round_trip: Duration) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let port = listener.local_addr().expect("bound").port();
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let server = TcpStream::connect(env("CHECK_SERVER").trim_start_matches("http://"));
+            // Whoever connects sees that there is no server.
+            let (Ok(client), Ok(server)) = (client, server) else {
+                continue;
+            };
+            let both = || Some((client.try_clone().ok()?, server.try_clone().ok()?));
+            if let Some((client, server)) = both() {
+                carry(client, server, round_trip / 2);
+            }
+            carry(server, client, round_trip / 2);
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+fn carry(mut from: TcpStream, mut to: TcpStream, takes: Duration) {
+    drop(to.set_nodelay(true));
+    let (under_way, arrives) = mpsc::channel::<(Instant, Vec<u8>)>();
+    std::thread::spawn(move || {
+        let mut piece = vec![0; 1 << 16];
+        while let Ok(size @ 1..) = from.read(&mut piece) {
+            let sent = under_way.send((Instant::now() + takes, piece[..size].to_vec()));
+            if sent.is_err() {
+                break;
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        for (at, piece) in arrives {
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            if to.write_all(&piece).is_err() {
+                break;
+            }
+        }
+        drop(to.shutdown(Shutdown::Both));
+    });
 }
 
 /// Calls a reducer and waits for its answer.

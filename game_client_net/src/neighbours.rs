@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use game_shared::border::Place;
 use game_shared::net::traits::{NeighbourEvent, NetEvent};
 use game_shared::world_grid::cell_coord;
 use game_shared::zones::area;
@@ -22,12 +23,19 @@ pub(crate) struct World {
     zones: Vec<Zone>,
     /// The places whose collision a zone has: where its players can be.
     areas: BTreeMap<u32, Arc<Cells>>,
+    /// Worked out when somebody asks for them.
+    places: BTreeMap<u32, Option<Arc<Place>>>,
 }
 
 impl World {
-    fn of(own: &Link) -> Option<Self> {
+    /// `before` lends what it has, if the zones are the same: a player who goes from one to
+    /// the next has no time for a large world.
+    fn of(own: &Link, before: Option<Self>) -> Option<Self> {
         let config = own.config()?;
         let zones = own.zones();
+        if let Some(before) = before.filter(|before| before.zones == zones) {
+            return Some(Self { config, ..before });
+        }
         let area_of = |zone: &Zone| {
             let cells: Vec<_> = zone.cells.iter().map(|cell| cell_coord(*cell)).collect();
             (zone.zone_id, Arc::new(area(&cells)))
@@ -37,7 +45,16 @@ impl World {
             config,
             zones,
             areas,
+            places: BTreeMap::new(),
         })
+    }
+
+    /// Where a zone's borders are. `None` if it has no neighbour.
+    fn place(&mut self, zone: u32) -> Option<Arc<Place>> {
+        let cells = |zone: &Zone| zone.cells.iter().map(|cell| cell_coord(*cell)).collect();
+        let all = self.zones.iter().map(|zone| (zone.zone_id, cells(zone)));
+        let new = || Place::new(zone, all).map(Arc::new);
+        self.places.entry(zone).or_insert_with(new).clone()
     }
 
     /// Of a world of several zones, where the players of one can be.
@@ -295,7 +312,7 @@ pub(crate) struct Neighbours {
 impl Neighbours {
     /// The own zone's world is another, or new: every neighbour is compared with it again.
     pub fn set_world(&mut self, own: &Link) {
-        self.world = World::of(own);
+        self.world = World::of(own, self.world.take());
         for neighbour in self.links.values() {
             if let State::Open { link, .. } = &neighbour.state {
                 link.flags.mark_world_changed();
@@ -347,6 +364,11 @@ impl Neighbours {
             (neighbour.state, neighbour.used) = (state, true);
             self.links.insert(left, neighbour);
         }
+    }
+
+    /// See [`World::place`].
+    pub fn place(&mut self, zone: u32) -> Option<Arc<Place>> {
+        self.world.as_mut()?.place(zone)
     }
 
     pub fn area(&self, zone: u32) -> Option<Arc<Cells>> {
@@ -442,6 +464,7 @@ mod tests {
             },
             zones: Vec::new(),
             areas: areas.collect(),
+            places: BTreeMap::new(),
         }
     }
 

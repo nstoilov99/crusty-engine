@@ -69,7 +69,17 @@ pub struct Border {
     /// The neighbour's.
     #[primary_key]
     zone_id: u32,
-    open: bool,
+    state: BorderState,
+}
+
+/// Why one is closed, for the player who stands at it.
+#[derive(SpacetimeType, Clone, Copy, PartialEq)]
+pub enum BorderState {
+    Open,
+    /// The neighbour has no room.
+    Full,
+    /// It does not answer, or is of another world.
+    Silent,
 }
 
 /// What this zone knows of a neighbour.
@@ -395,7 +405,7 @@ impl Borders {
     pub fn now(ctx: &ReducerContext) -> Option<Self> {
         let here = this_zone(ctx)?.zone_id;
         let (zones, borders) = (ctx.db.zone(), ctx.db.border());
-        let open = borders.iter().filter(|border| border.open);
+        let open = borders.iter().filter(|border| border.state == BorderState::Open);
         Some(Self {
             place: Place::new(here, zones.iter().map(|z| (z.zone_id, z.places())))?,
             open: open.map(|border| border.zone_id).collect(),
@@ -541,9 +551,12 @@ pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
             ctx,
             Border {
                 zone_id: zone.zone_id,
-                open: state.room > 0
-                    && state.world == world
-                    && now - state.answered_at_micros <= SILENT_MICROS,
+                state: match now - state.answered_at_micros <= SILENT_MICROS {
+                    true if state.world != world => BorderState::Silent,
+                    true if state.room == 0 => BorderState::Full,
+                    true => BorderState::Open,
+                    false => BorderState::Silent,
+                },
             },
         );
         if let Some(room) = room.filter(|_| state.call == 0) {
@@ -570,7 +583,7 @@ fn set_border(ctx: &ReducerContext, border: Border) {
     match table.zone_id().find(border.zone_id) {
         None => _ = table.insert(border),
         // Every client of the zone gets a change.
-        Some(was) if was.open != border.open => _ = table.zone_id().update(border),
+        Some(was) if was.state != border.state => _ = table.zone_id().update(border),
         Some(_) => {}
     }
 }

@@ -1,7 +1,8 @@
 //! `cargo xtask zones-check`: a world of four zones is hosted as `cargo xtask host
 //! --zones` does it, people play in each zone, the server is killed, and the world is
 //! hosted again. Then they look over the borders and cross them. The checks of what players
-//! see are the live tests in `zones.rs`, `seams.rs` and `handoff.rs` of `game_client_net/tests`.
+//! see are the live tests in `zones.rs`, `seams.rs`, `handoff.rs` and
+//! `crossing.rs` of `game_client_net/tests`.
 
 use std::fs;
 use std::time::Duration;
@@ -161,6 +162,19 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         "casting_and_dying_on_the_way",
     ];
     if !run.live_tests(WORLD, "handoff", &handoff)? {
+        return Ok(false);
+    }
+    let crossing = [
+        "at_a_walk",
+        "at_a_sprint",
+        "in_a_jump",
+        "while_stopping",
+        "stopping_or_jumping_on_arrival",
+        "around_the_corner",
+        "a_full_zone_is_a_wall",
+        "a_border_that_closes_on_the_way",
+    ];
+    if !run.live_tests(WORLD, "crossing", &crossing)? {
         return Ok(false);
     }
 

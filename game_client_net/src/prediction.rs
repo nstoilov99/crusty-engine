@@ -6,6 +6,7 @@
 //! record buffer; mispredictions reset to server state and replay unacked
 //! inputs, with the positional jump absorbed by a decaying visual offset.
 
+use game_shared::border::Walls;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent, MOVE_DT};
 use game_shared::net::protocol::ClientInput;
@@ -37,6 +38,8 @@ pub struct AckCheck {
     /// moved the player on without one, or is more than `MAX_UNANSWERED` behind,
     /// and the newest state is compared.
     pub on_record: bool,
+    /// How far beside the answer the prediction for that input was, in metres.
+    pub error: f32,
     /// How far the newest predicted position moved, if it was corrected.
     pub jump: Option<f32>,
 }
@@ -46,6 +49,8 @@ pub struct Prediction {
     /// Prediction's own collision store (independent of the render/streaming
     /// `CollisionWorld`), with the cooked greybox content.
     store: Arc<ChunkStore>,
+    /// Of the zone that one plays in, if it has borders.
+    walls: Option<Walls>,
     /// Sequence-space epoch from the server; `None` until the first ack.
     epoch: Option<u32>,
     next_seq: u32,
@@ -73,6 +78,7 @@ impl Prediction {
         Self {
             cfg: MotionConfig::default(),
             store,
+            walls: None,
             epoch: None,
             next_seq: 1,
             state: None,
@@ -84,6 +90,22 @@ impl Prediction {
             stop_pending: false,
             alive: true,
         }
+    }
+
+    /// Those that the server has for this player now, to be given before its answers are.
+    pub fn set_walls(&mut self, walls: Option<&Walls>) {
+        if self.walls.as_ref() != walls {
+            self.walls = walls.cloned();
+        }
+    }
+
+    /// One step as the server takes it.
+    fn step(&self, state: &MotionState, intent: &MoveIntent) -> MotionState {
+        let hold = |from, to| match &self.walls {
+            Some(walls) => walls.hold(from, to),
+            None => to,
+        };
+        motion::step_within(&self.cfg, state, intent, &self.store, hold)
     }
 
     /// Predicted pose for the local player entity: `(pos, yaw)` with the
@@ -193,6 +215,7 @@ impl Prediction {
         if pos_err <= POS_EPSILON && yaw_err <= YAW_EPSILON {
             return Some(AckCheck {
                 on_record,
+                error: pos_err,
                 jump: None,
             });
         }
@@ -201,15 +224,18 @@ impl Prediction {
         // move the visual discontinuity into the decaying error offset.
         let old_visual = self.lerped_pose(&state).0 + self.error_offset;
         let mut new_state = server;
-        for rec in self.records.iter_mut() {
-            new_state = motion::step(&self.cfg, &new_state, &rec.intent, &self.store);
+        let mut records = std::mem::take(&mut self.records);
+        for rec in &mut records {
+            new_state = self.step(&new_state, &rec.intent);
             rec.state = new_state;
         }
+        self.records = records;
         self.error_offset = old_visual - new_state.pos;
         self.state = Some(new_state);
         self.prev_state = None;
         Some(AckCheck {
             on_record,
+            error: pos_err,
             jump: Some((new_state.pos - state.pos).length()),
         })
     }
@@ -262,7 +288,7 @@ impl Prediction {
                 sprint,
                 jump: std::mem::take(&mut self.pending_jump),
             };
-            state = motion::step(&self.cfg, &state, &intent, &self.store);
+            state = self.step(&state, &intent);
             if !moving && state.grounded {
                 self.stop_pending = false;
             }
@@ -305,6 +331,9 @@ fn angle_diff(a: f32, b: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::border::{Place, CLOSED_AT_M, HANDOFF_AT_M};
+    use game_shared::net::schema::PLAYER_SPEED_MPS;
+    use glam::IVec2;
 
     fn greybox() -> Arc<ChunkStore> {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/collision/greybox");
@@ -339,16 +368,114 @@ mod tests {
         };
         assert_eq!(ack(&mut prediction, 0, &start, 0.0), None, "a new epoch");
         let states = walk(&mut prediction, 4);
-        let check = |on_record, jump| Some(AckCheck { on_record, jump });
-        assert_eq!(ack(&mut prediction, 1, &states[0], 0.0), check(true, None));
+        let right = AckCheck {
+            on_record: true,
+            error: 0.0,
+            jump: None,
+        };
+        assert_eq!(ack(&mut prediction, 1, &states[0], 0.0), Some(right));
 
         // Half a metre off at input 2: the two inputs after it run again.
         let found = ack(&mut prediction, 2, &states[1], 0.5).unwrap();
         assert!(found.on_record);
         assert!((found.jump.unwrap() - 0.5).abs() < 0.01, "{found:?}");
+        assert!((found.error - 0.5).abs() < 0.01, "{found:?}");
 
         // The answer to input 2 once more, of which nothing is known by now.
         let again = ack(&mut prediction, 2, &states[1], 0.5).unwrap();
         assert!(!again.on_record);
+    }
+
+    /// Of zone 0, with zone 1 beyond x = 0.
+    fn walls(open: &[u32]) -> Walls {
+        let column = |x| (0..2).map(move |y| IVec2::new(x, y)).collect();
+        let place = Place::new(0, [(0, column(0)), (1, column(-1))]).expect("a border");
+        Walls::new(Arc::new(place), open.to_vec())
+    }
+
+    fn intent(move_dir: [f32; 2]) -> MoveIntent {
+        MoveIntent {
+            move_dir,
+            yaw: 0.0,
+            sprint: false,
+            jump: false,
+        }
+    }
+
+    /// A server that answers each input with `its` walls, and `late` inputs later: how far
+    /// the prediction was off at most, and where the player is in the end.
+    fn against(
+        walls_of: impl Fn(usize) -> (Walls, Walls),
+        steps: usize,
+        late: usize,
+    ) -> (f32, f32) {
+        let mut prediction = Prediction::new(greybox());
+        let mut server = MotionState {
+            pos: Vec3::new(2.0, 40.0, 30.0),
+            vel: Vec3::ZERO,
+            yaw: 0.0,
+            grounded: false,
+            ground_ref: None,
+        };
+        for _ in 0..100 {
+            let stand = intent([0.0; 2]);
+            server = motion::step(&MotionConfig::default(), &server, &stand, &greybox());
+        }
+        assert!(server.grounded);
+        prediction.on_ack(1, 0, server.pos.to_array(), [0.0; 3], 0.0, true, true);
+        let (mut inputs, mut answers, mut worst) = (Vec::new(), VecDeque::new(), 0f32);
+        let store = greybox();
+        for step in 0..steps {
+            let (client, its) = walls_of(step);
+            prediction.set_walls(Some(&client));
+            prediction.update(MOVE_DT, [-1.0, 0.0], 0.0, false, false, &mut inputs);
+            for input in inputs.drain(..) {
+                let intent = intent(input.move_dir);
+                let hold = |from, to| its.hold(from, to);
+                let cfg = MotionConfig::default();
+                server = motion::step_within(&cfg, &server, &intent, &store, hold);
+                answers.push_back((input.seq, server));
+            }
+            if answers.len() > late {
+                let (seq, state) = answers.pop_front().expect("just counted");
+                let check = ack(&mut prediction, seq, &state, 0.0).expect("no new epoch");
+                worst = worst.max(check.error).max(check.jump.unwrap_or(0.0));
+            }
+        }
+        (worst, prediction.state.expect("seeded").pos.x)
+    }
+
+    #[test]
+    fn a_closed_border_stops_the_prediction_where_it_stops_the_server() {
+        let (off, x) = against(|_| (walls(&[]), walls(&[])), 200, 9);
+        assert!(
+            off <= POS_EPSILON && (x + CLOSED_AT_M).abs() < 0.01,
+            "{off} at {x}"
+        );
+    }
+
+    #[test]
+    fn an_open_border_lets_the_prediction_through() {
+        let (off, x) = against(|_| (walls(&[1]), walls(&[1])), 40, 9);
+        assert!(off <= POS_EPSILON && x < -5.0, "{off} at {x}");
+    }
+
+    /// The client hears of it three steps later, and of what became of an input nine later.
+    /// When it opens, that is all. When it closes behind somebody, the prediction walks on to
+    /// the end of the strip between the two walls, as the server lets those who are in it.
+    #[test]
+    fn a_border_that_changes_costs_a_metre_at_most() {
+        for (opens, change, most) in [
+            (true, 100, PLAYER_SPEED_MPS * MOVE_DT * 3.0),
+            (false, 24, HANDOFF_AT_M - CLOSED_AT_M),
+        ] {
+            let at = |step| walls(if (step >= change) == opens { &[1] } else { &[] });
+            let (off, x) = against(|step| (at(step.saturating_sub(3)), at(step)), 130, 9);
+            assert!(off <= most + 0.01, "{off} at {x}, {opens}");
+            match opens {
+                true => assert!(x < -HANDOFF_AT_M, "{x}"),
+                false => assert!((x + CLOSED_AT_M).abs() < 0.01, "{x}"),
+            }
+        }
     }
 }

@@ -51,6 +51,8 @@ const EXTENT: f32 = 200.0;
 /// again, in a minute. On its way it does so about 0.6 times; without it the run would say
 /// nothing about that.
 const OPENED_PER_MINUTE: f64 = 0.3;
+/// `seams`: no player's prediction may be further off around a handoff.
+const HANDOFF_OFF_M: f64 = 0.5;
 /// Not `cargo xtask host`'s, and always the same one: a run that was killed
 /// leaves its server behind, and the next run ends it.
 const PORT: u16 = 3190;
@@ -221,6 +223,7 @@ struct Window {
     acks: u64,
     corrections: Counts,
     acks_off_record: u64,
+    crossings: Counts,
     zone_trips: BTreeMap<u32, Counts>,
     beyond: Borders<Counts>,
     longest_gap: u64,
@@ -241,6 +244,7 @@ impl Window {
         self.acks += other.acks;
         self.corrections.add(&other.corrections);
         self.acks_off_record += other.acks_off_record;
+        self.crossings.add(&other.crossings);
         for (zone, trips) in &other.zone_trips {
             self.zone_trips.entry(*zone).or_default().add(trips);
         }
@@ -547,11 +551,12 @@ impl Handoffs {
         })
     }
 
-    fn lines(&self, scenario: &Scenario) -> Vec<Line> {
+    fn lines(&self, scenario: &Scenario, off: &Counts) -> Vec<Line> {
         let count = self.times.len() as f64;
         // A bot walks for about 40 s from one turn to the next.
         let least = f64::from(scenario.bots) * scenario.minutes as f64 / 2.0;
         let of = |part| percentile(self.times.clone(), part);
+        let off_by = |part| off.percentile(part).map(|mm| mm as f64 / 1000.0);
         let wrong = self.wrong.first().cloned().unwrap_or_default();
         vec![
             held("players handed over", Some(count), "", Bar::AtLeast(least)),
@@ -563,6 +568,19 @@ impl Handoffs {
                 Bar::AtMost(HANDOFF_MS),
             ),
             measured("handoff to the first input, longest", of(1.0), "ms"),
+            held(
+                "handoffs with a known position error",
+                Some(off.len() as f64),
+                "",
+                Bar::AtLeast(least),
+            ),
+            measured("position error around a handoff, p95", off_by(0.95), "m"),
+            held(
+                "position error around a handoff, worst",
+                off_by(1.0),
+                "m",
+                Bar::AtMost(HANDOFF_OFF_M),
+            ),
             shown("handoffs rolled back", self.rolled_back),
             Line {
                 value: format!("{} {wrong}", self.wrong.len())
@@ -803,7 +821,12 @@ fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
             rolled_back: 0,
             wrong: vec!["the logs were not read".into()],
         };
-        lines.extend(run.handoffs.as_ref().unwrap_or(&none).lines(scenario));
+        lines.extend(
+            run.handoffs
+                .as_ref()
+                .unwrap_or(&none)
+                .lines(scenario, &main.crossings),
+        );
     }
     let lost = Some(run.report.neighbours_lost as f64);
     lines.push(held("links lost", lost, "", Bar::AtMost(0.0)));
@@ -1456,6 +1479,7 @@ mod tests {
             acks: 100,
             corrections: Counts::default(),
             acks_off_record: 0,
+            crossings: Counts([(500, 125)].into()),
             zone_trips: BTreeMap::new(),
             beyond: everywhere(Counts([(250, 10)].into())),
             longest_gap: 1000,
@@ -1512,7 +1536,7 @@ mod tests {
     #[test]
     fn every_bar_fails_beyond_its_limit() {
         type Change = fn(&mut Measured);
-        let cases: [(&str, &str, Change); 30] = [
+        let cases: [(&str, &str, Change); 32] = [
             ("uniform-250", "ticks, worst minute", |run| {
                 run.ticks.rates[0] = 19.49;
             }),
@@ -1610,6 +1634,16 @@ mod tests {
             ("seams-250", "handoff to the first input, p95", |run| {
                 run.handoffs.as_mut().expect("read").times.fill(500_100);
             }),
+            ("seams-250", "handoffs with a known position error", |run| {
+                run.report.main.crossings = Counts([(500, 124)].into());
+            }),
+            (
+                "seams-250",
+                "position error around a handoff, worst",
+                |run| {
+                    run.report.main.crossings = Counts([(1, 999), (501, 1)].into());
+                },
+            ),
             ("seams-250", "players missing or twice", |run| {
                 let wrong = vec!["a is in 2 zones".into()];
                 run.handoffs.as_mut().expect("read").wrong = wrong;

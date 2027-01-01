@@ -165,6 +165,7 @@ impl NetSession {
         let mut is_elsewhere = false;
         let world = game_world.hecs_mut();
         self.client.poll(&mut self.events);
+        self.prediction.set_walls(self.client.walls());
         for ev in self.events.drain(..) {
             match ev {
                 NetEvent::Connected => println!(

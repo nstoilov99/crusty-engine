@@ -128,6 +128,15 @@ pub enum NeighbourEvent {
     Lost(String),
 }
 
+/// Why a border does not let the player through who stands at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// There is no room for them beyond it.
+    Full,
+    /// That zone does not answer, or not this client.
+    Silent,
+}
+
 /// Backend-neutral client. The SpacetimeDB implementation lives in
 /// `game_client_net`; a renet/QUIC fallback would implement the same trait.
 ///
