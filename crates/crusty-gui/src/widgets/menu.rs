@@ -339,12 +339,6 @@ impl Ui<'_> {
         self.ctx_mut().memory.skip_on_entry.push(id);
         let (focused, _) = super::focus_interact(self, id, false);
         self.row_keys(focused);
-        // The row that the reason is about.
-        if self.contains_pointer(rect) {
-            let style = self.style();
-            self.painter()
-                .hovered_row(rect, style.rounding.small, &style);
-        }
         let clicked = self.menu_row_marked(label, shortcut, false, None, color);
         // Beside the menu: the key of the command stays in its place.
         super::show_tooltip_for(self, rect, why);

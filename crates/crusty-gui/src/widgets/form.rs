@@ -4,6 +4,7 @@
 //! fields by hand.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use super::{Button, TextEdit, paint_cross, show_tooltip_for};
 use crate::context::{Direction, Ui, UiOptions};
@@ -448,28 +449,59 @@ pub fn marked_text_family(
     color: Color,
     family: FontFamily,
 ) {
+    let found = find_letters(text, mark);
+    marked_parts(ui, at, text, found.as_slice(), font, color, family);
+}
+
+/// The same for a search that finds more than one part. `parts` are in order, and apart from
+/// each other.
+pub fn marked_parts(
+    ui: &mut Ui,
+    at: Pos2,
+    text: &str,
+    parts: &[Range<usize>],
+    font: f32,
+    color: Color,
+    family: FontFamily,
+) {
     let palette = ui.style().palette;
     let mut painter = ui.painter();
-    let Some(found) = find_letters(text, mark) else {
-        painter.text_family(at, text, font, color, None, family);
-        return;
+    let size = painter.measure_text_family(text, font, None, family);
+    let mut x_of = |end: usize| {
+        let size = painter.measure_text_family(&text[..end], font, None, family);
+        size.x
     };
-    let mut width = |text: &str| painter.measure_text_family(text, font, None, family).x;
-    let (from, to) = (width(&text[..found.start]), width(&text[..found.end]));
-    let height = painter.measure_text_family(text, font, None, family).y;
-    let ground = Rect::from_min_size(
-        at + Vec2::new(from - 1.0, 0.0),
-        Vec2::new(to - from + 2.0, height),
-    );
-    painter.rect_filled(ground, 2.0, palette.text_secondary.with_alpha(0.3));
-    let color = color.lerp(palette.text_secondary, 0.6);
-    for (x, part, color) in [
-        (0.0, &text[..found.start], color),
-        (from, &text[found.clone()], Color::WHITE),
-        (to, &text[found.end..], color),
-    ] {
-        painter.text_family(at + Vec2::new(x, 0.0), part, font, color, None, family);
+    let places: Vec<(f32, f32)> = parts
+        .iter()
+        .map(|part| (x_of(part.start), x_of(part.end)))
+        .collect();
+    let rest = match parts {
+        [] => color,
+        _ => color.lerp(palette.text_secondary, 0.6),
+    };
+    let mut begin = (0.0, 0);
+    for (part, (from, to)) in parts.iter().zip(places) {
+        let before = &text[begin.1..part.start];
+        painter.text_family(
+            at + Vec2::new(begin.0, 0.0),
+            before,
+            font,
+            rest,
+            None,
+            family,
+        );
+        let ground = Rect::from_min_size(
+            at + Vec2::new(from - 1.0, 0.0),
+            Vec2::new(to - from + 2.0, size.y),
+        );
+        painter.rect_filled(ground, 2.0, palette.text_secondary.with_alpha(0.3));
+        let marked = &text[part.clone()];
+        let place = at + Vec2::new(from, 0.0);
+        painter.text_family(place, marked, font, Color::WHITE, None, family);
+        begin = (to, part.end);
     }
+    let after = at + Vec2::new(begin.0, 0.0);
+    painter.text_family(after, &text[begin.1..], font, rest, None, family);
 }
 
 fn error_edge(ui: &mut Ui, field: Rect) {
