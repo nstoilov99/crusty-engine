@@ -299,9 +299,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             // Beside the tree, which has the folders, there are the files alone.
             if let Some(folder) = folder.filter(|_| !shows_folders) {
                 let folders = folder.children.iter();
-                let folders: Vec<_> = folders
-                    .map(|it| folder_row(it, panel.registry.root_path(), this_year))
-                    .collect();
+                let folders: Vec<_> = folders.map(|it| folder_row(it, this_year)).collect();
                 rows.splice(0..0, folders);
             }
             let below = folder.map_or(0, |it| it.total_asset_count - it.asset_count);
@@ -529,15 +527,13 @@ fn handle_keyboard(
         }
     }
 
-    if ui.ctx().input.key_pressed(Key::F(5)) {
-        panel.request_rescan();
-    }
-
-    if ui
-        .ctx_mut()
-        .input
-        .consume_shortcut(Shortcut::ctrl(Key::Char('d')))
-    {
+    let input = &mut ui.ctx_mut().input;
+    let copy = Shortcut::ctrl(Key::Char('d'));
+    let first = input
+        .key_presses
+        .iter()
+        .any(|press| press.key == copy.key && press.modifiers == copy.modifiers && !press.repeat);
+    if input.consume_shortcut(copy) && first {
         if let Some(id) = panel.selection.primary() {
             duplicate(ui, panel, id);
         }
@@ -649,9 +645,8 @@ fn folder_id(path: &Path) -> AssetId {
     AssetId::from_path(&with_slashes(path))
 }
 
-fn folder_row(folder: &FolderNode, root: &Path, this_year: i32) -> AssetRow {
-    let modified = root.join(&folder.path).metadata();
-    let modified = modified.and_then(|it| it.modified()).ok();
+fn folder_row(folder: &FolderNode, this_year: i32) -> AssetRow {
+    let modified = folder.modified;
     AssetRow {
         id: folder_id(&folder.path),
         name: folder.name.clone(),
@@ -1058,7 +1053,7 @@ fn render_folder_node(
             if ui.menu_item(REVEAL_LABEL) {
                 reveal = true;
             }
-            refresh = ui.menu_item_shortcut("Refresh", "F5", true);
+            refresh = ui.menu_item("Refresh");
             if !is_root {
                 ui.separator();
                 if ui.menu_item_danger("Delete", Some("Del"), None) {
@@ -1206,7 +1201,7 @@ fn background_context_menu(
         if ui.menu_item(REVEAL_LABEL) {
             reveal = true;
         }
-        refresh = ui.menu_item_shortcut("Refresh", "F5", true);
+        refresh = ui.menu_item("Refresh");
     });
     if refresh {
         panel.request_rescan();
@@ -2745,5 +2740,67 @@ mod tests {
         }
         assert_eq!(list_columns(200.0, true)[1..], [0.0; 4]);
         assert_eq!(list_columns(492.0, true)[2], 0.0);
+    }
+
+    #[test]
+    fn folder_dates_come_from_the_scan() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        let registry = super::super::asset_browser::AssetRegistry::new(root.clone());
+        let tree = registry.folder_tree();
+        let when = root.join("a").metadata().unwrap().modified().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(folder_row(&tree.children[0], 2026).modified, when);
+    }
+
+    #[test]
+    fn f5_is_for_play_and_duplicate_ignores_repeats() {
+        use crate::engine::rendering::GpuContext;
+        use crusty_gui::context::Context;
+        use crusty_gui::input::{Event, RawInput};
+        use crusty_gui::text::TextRenderer;
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut ctx = Context::new();
+        let mut text = TextRenderer::new(gpu.device.clone(), [1024, 1024]);
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("a.scene"), "").unwrap();
+        let mut panel = AssetBrowserPanel::new(root.clone(), None);
+        let id = panel.registry.all().next().unwrap().id;
+        panel.selection.select(id);
+        let mut press = |key, modifiers, repeat| {
+            let screen_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 300.0));
+            ctx.begin_frame(RawInput {
+                screen_rect,
+                pixels_per_point: 1.0,
+                time: 0.0,
+                predicted_dt: 1.0 / 60.0,
+                modifiers,
+                events: vec![Event::Key {
+                    key,
+                    modifiers,
+                    repeat,
+                    pressed: true,
+                }],
+            });
+            ctx.run_root(&mut text, screen_rect, |ui| {
+                let visible = Visible {
+                    files: &[id],
+                    all: &[id],
+                };
+                handle_keyboard(ui, &mut panel, &[], visible, true);
+            });
+            ctx.end_frame();
+            panel.process_rescan();
+            panel.registry.len()
+        };
+        std::fs::write(root.join("b.scene"), "").unwrap();
+        let f5 = press(Key::F(5), Modifiers::empty(), false);
+        let first = press(Key::Char('d'), Modifiers::CTRL, false);
+        let held = press(Key::Char('d'), Modifiers::CTRL, true);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!((f5, first, held), (1, 3, 3));
     }
 }

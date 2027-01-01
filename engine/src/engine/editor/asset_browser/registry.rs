@@ -60,6 +60,8 @@ pub struct FolderNode {
     pub name: String,
     /// Full path relative to assets root
     pub path: PathBuf,
+    /// Last modified when this tree was read.
+    pub modified: Option<std::time::SystemTime>,
     /// Child folders
     pub children: Vec<FolderNode>,
     /// Number of assets directly in this folder
@@ -90,6 +92,7 @@ impl FolderNode {
         Self {
             name,
             path,
+            modified: None,
             children: Vec::new(),
             asset_count: 0,
             other_count: 0,
@@ -587,6 +590,12 @@ impl AssetRegistry {
                 current = &mut current.children[idx];
             } else {
                 let mut node = FolderNode::new(name, path.clone());
+                node.modified = self
+                    .root_path
+                    .join(&path)
+                    .metadata()
+                    .and_then(|it| it.modified())
+                    .ok();
                 node.asset_count = counts.get(&path).copied().unwrap_or(0);
                 current.children.push(node);
                 let idx = current.children.len() - 1;
