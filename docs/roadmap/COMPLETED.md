@@ -5780,7 +5780,7 @@ camera and four cascades. Triangles are read back from the commands that the cul
 | Culling at most 0.2 ms | ✅ 0.091 |
 | The resolve of anti-aliasing at most 0.3 ms | ✅ 0.122 |
 | The resolve of upsampling at most 0.4 ms, with a scene at 67% | ✅ 0.130 |
-| The whole GPU frame at most 3 ms | ✅ 0.752, and 0.690 with a scene at 67%. No frame takes more than 0.943 |
+| The whole GPU frame at most 3 ms | ✅ 0.752, and 0.690 with a scene at 67%. No measured frame takes more than 0.943 |
 | Fine geometry 16 km away is the shot at the origin | ✅ `verify`, `reference_16km` |
 | Terrain collision passes the parity suite of client and server | ✅ On a live server, native and in WASM, in M16.8 and with props in M16.12; its native half runs in every test run |
 | A touched texture cooks again only what depends on it; no pak is wholly in memory | ✅ `crates/cook/tests/content.rs`; `reading_an_entry_reads_only_its_bytes` |
@@ -5790,7 +5790,7 @@ camera and four cascades. Triangles are read back from the commands that the cul
 | Anti-aliasing: still pictures at least 0.95 like the reference, and nothing left of what has passed after one second | ✅ At least 0.9989, and 0 pixels |
 | Upsampling at 67%: at least 0.92 like the native picture | ✅ At least 0.9949 |
 
-Times are p50 in ms on the RTX 5080, at 1080p and the floor preset, over the whole flight in steps of 0.48 m (the slower of two runs). `bench` times only the 460 m with the most triangles,
+Times are p50 in ms on the RTX 5080, at 1080p and the floor preset, over the whole flight: 16,666 frames of 0.008 s, without the first 60, the slower of two release runs. `bench` times only the 460 m with the most triangles,
 `big_world` in the baseline: 0.870 ms for the GPU frame. `verify` (114 of 114) and `smoke` (3 of 3) passed there and on Linux, without a validation error.
 
 **What earlier tasks left for the owner's PC:** the flight in a window (M16.9, M16.10, M16.12) is in the table. Props cost the main thread 0.06 ms and the recording 0.03 ms (M16.12 allows 0.1):
@@ -5819,7 +5819,7 @@ The old scenes there, p50 and p99 in ms, before M16 → now:
 and `benchmarks/baseline-5080.json` holds them.
 
 **The demo** is the flight seen from six places. The command gives the last frame of 36 at 60 in a second, after the pictures of the frames before it have gone into it:
-`game --headless --flight <s> --frames 36 --dt 0.0166667 --preset floor --capture-frames 35 --capture <folder>`, in `big-world/128/game` of the target folder, with 10, 32.5, 55, 72.5, 95 and 117.5 for `<s>`.
+`game --headless --flight <s> --frames 36 --dt 0.0166667 --preset floor --capture-frames 35 --capture <folder>`, in `big-world/128/game` of the target folder, where `cargo xtask fly --headless` has put the pak and the preset before, into another folder for each, with 10, 32.5, 55, 72.5, 95 and 117.5 for `<s>`.
 
 **Deferred ledger**
 
