@@ -350,7 +350,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             ui.painter().text_family(at, &id, font, dim, None, mono);
             if read_only {
                 let small = Rect::from_min_max(small.min, Pos2::new(end - 6.0, small.max.y));
-                say_playing(ui, small, shown.fixed, shown.was.len());
+                say_playing(ui, small, shown.fixed, shown.changed_values());
                 return;
             }
             let registry = shown.targets.registry.iter();
@@ -362,7 +362,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             }
         }
         _ if read_only => {
-            say_playing(ui, small, shown.fixed, shown.was.len());
+            say_playing(ui, small, shown.fixed, shown.changed_values());
             return;
         }
         // More than there is room for.
@@ -1015,6 +1015,22 @@ impl Shown<'_> {
             some if some == self.parts.len() => Back::ToPrefab(prefabs.into()),
             _ => Back::Nowhere,
         }
+    }
+
+    /// How many values somebody changed while the game runs. The axes of a position and the parts
+    /// of a color are one.
+    fn changed_values(&self) -> usize {
+        let mut all = Vec::new();
+        for it in &self.was {
+            let parts = it.path.iter().rev();
+            let parts = parts.take_while(|step| matches!(step, Step::Index(_)));
+            let whole = &it.path[..it.path.len() - parts.count()];
+            let value = (it.id, &it.component, whole);
+            if !all.contains(&value) {
+                all.push(value);
+            }
+        }
+        all.len()
     }
 
     /// What was in the component `key` before somebody changed it while the game runs.
@@ -4248,8 +4264,11 @@ mod tests {
         let one = "1 changed \u{b7} Stop asks what to keep";
         assert_eq!(screen.says("playing"), one);
         set(&mut screen, "radius", Value::F32(3.0));
-        let two = "2 changed \u{b7} Stop asks what to keep";
-        assert_eq!(screen.says("playing"), two);
+        // Of its parts, two are others.
+        let tint = [1.0, 0.5, 0.25].map(Value::F32).to_vec();
+        set(&mut screen, "color", Value::List(tint));
+        let three = "3 changed \u{b7} Stop asks what to keep";
+        assert_eq!(screen.says("playing"), three);
     }
 
     /// Two walks go through a value, one for fields and one for texts. A row of the one is
