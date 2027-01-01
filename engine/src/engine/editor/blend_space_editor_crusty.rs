@@ -1283,6 +1283,8 @@ pub fn table_room(
     let of = |rows: usize| row * (1 + rows) as f32 + pad;
     let least = of(rows.min(TABLE_ROWS_LEAST));
     let most = body.height() - bar - above_least(doc, body.width(), s);
+    // Whole rows: what is left of one goes to the picture, and no row is cut.
+    let most = ((most - pad) / row).floor() * row + pad;
     let most = most.min(of(rows)).max(least);
     let spare = body.height() - bar - of(rows.min(TABLE_ROWS)) - ABOVE_WISH * s;
     let own = of(rows.min(TABLE_ROWS)) + (spare / row).floor().max(0.0) * row;

@@ -381,29 +381,24 @@ fn a_typed_key_or_number_is_unsaved_and_a_save_takes_it() {
     open.state.types(&typed(None, "nova"));
     open.state.types(&typed(Some("cooldown_secs"), "8"));
     assert!(!open.state.is_editing());
-    // From the first letter on it is one, before the field is left.
-    open.state.types(&typed(None, "novax"));
+    // From the first letter on it is one, before the field is left. A save takes it.
+    open.state.types(&typed(Some("cooldown_secs"), "2.5"));
     assert!(open.state.is_editing() && !open.state.is_dirty());
     let file = open.file.clone();
     open.state.save(&file).unwrap();
-    assert!(open.state.row("nova").is_none() && open.state.row("novax").is_some());
+    assert_eq!(open.number("nova", "cooldown_secs"), 2.5);
     assert!(!open.state.is_editing() && !open.state.is_dirty());
-    let typed = Typed {
-        row: "novax".into(),
-        ..typed(Some("cooldown_secs"), "2.5")
-    };
-    open.state.types(&typed);
-    assert!(open.state.is_editing());
-    open.state.save(&file).unwrap();
-    assert_eq!(open.number("novax", "cooldown_secs"), 2.5);
     // A key that another row has stops the save, and says so.
-    open.state.types(&Typed {
-        field: None,
-        text: "heal".into(),
-        ..typed
-    });
+    open.state.types(&typed(None, "heal"));
+    assert!(open.state.is_editing());
     let wrong = open.state.save(&file).unwrap_err();
-    assert!(wrong.starts_with("novax, key: there is a row"), "{wrong}");
+    assert!(wrong.starts_with("nova, key: there is a row"), "{wrong}");
+    // One that is free is the key of the row before the table is looked at: what the
+    // game says about it is about the new key.
+    open.state.types(&typed(None, "novax"));
+    let wrong = open.state.save(&file).unwrap_err();
+    assert!(open.state.row("nova").is_none() && open.state.row("novax").is_some());
+    assert!(wrong.starts_with("novax: "), "{wrong}");
 }
 
 #[test]

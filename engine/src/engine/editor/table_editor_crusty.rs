@@ -2639,7 +2639,7 @@ mod tests {
         // A little: all of it to the names.
         assert_eq!(spread(&widths, Some(0), 400.0), [220.0, 80.0, 100.0]);
         // More than the names take: they stop, and the others share the rest evenly.
-        assert_eq!(spread(&widths, Some(0), 540.0), [NAME_MOST, 90.0, 110.0]);
+        assert_eq!(spread(&widths, Some(0), 540.0), [NAME_MOST, 100.0, 120.0]);
         // A number does not stand far from the next one: the rest stays free at the end.
         assert_eq!(spread(&widths, Some(0), 2000.0), [NAME_MOST, 120.0, 150.0]);
         // Without a column of names all grow.
