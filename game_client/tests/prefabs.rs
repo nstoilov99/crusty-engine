@@ -324,11 +324,9 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
         r#"Tap(key: Enter)"#,
     ];
     // With nothing unsaved the status bar does not say so.
-    let says = |unsaved: &str| match unsaved {
-        "0" => r#"AssertWidget(widget: "status/unsaved", exists: false)"#.to_string(),
-        _ => format!(r#"AssertWidget(widget: "status/unsaved", text: "{unsaved} unsaved")"#),
-    };
-    let [none, one, two] = ["0", "1", "2"].map(says);
+    let none = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
+    let one = r#"AssertWidget(widget: "status/unsaved", text: "graph_cube unsaved")"#;
+    let two = r#"AssertWidget(widget: "status/unsaved", text: "2 unsaved")"#;
     let in_front = r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#;
     run(&dir, &[&ADD_THE_CUBE[..], &[SAVE]].concat());
     let scene = content(&dir, SCENE);
@@ -351,11 +349,11 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "toasts/1", text: "Duplicate GraphCube could not be done: everything in a prefab stays below its root entity")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube")"#,
-            &none,
+            none,
         ][..],
         &size,
         &[
-            &one,
+            one,
             r#"Click(widget: "dock/tabs/viewport:1/close")"#,
             r#"Click(widget: "Save Changes?/Cancel")"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
@@ -363,10 +361,10 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
             r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
             r#"MoveTo(At(640, 300))"#,
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
-            &two,
+            two,
             r#"Click(widget: "status/unsaved")"#,
             r#"Click(widget: "status/unsaved/Save All")"#,
-            &none,
+            none,
             r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
             gone,
             r#"AssertWidget(widget: "dock/inspector/Transform/Scale/x", value: "0.25")"#,
@@ -500,6 +498,8 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
     // With nothing unsaved the status bar does not say so.
     let unsaved = |count: u32| match count {
         0 => r#"AssertWidget(widget: "status/unsaved", exists: false)"#.to_string(),
+        // One is told by its name.
+        1 => r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#.to_string(),
         _ => format!(r#"AssertWidget(widget: "status/unsaved", text: "{count} unsaved")"#),
     };
     let apply = r#"Click(widget: "dock/inspector/Instance/Transform | Scale/apply")"#;
