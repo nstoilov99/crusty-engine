@@ -90,7 +90,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 to M17.3 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2), [#212](https://github.com/nstoilov99/crusty-engine/pull/212), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (M17.3) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | ✅ | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#194](https://github.com/nstoilov99/crusty-engine/pull/194), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (M18.10), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12), [#200](https://github.com/nstoilov99/crusty-engine/pull/200) (M18.13) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
-| M20 | Global illumination | Render/World | M16 | in Linear | |
+| M20 | Global illumination | Render/World | M16 | in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan) |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 | M22 | Traced light: what moves, glows and mirrors, for cards with ray tracing | Render/World | M20 | in Linear | |
 
@@ -125,7 +125,7 @@ agent, Render/World takes those paths.
    manifests and APIs every crate uses.
 2. After M12: M13, M14 and M18 together.
 3. Then M17, M15 → M16, and M18 → M19 together.
-4. M20 beside M17 and M19, after M16.
+4. M20 beside M17 and M19, after M16. Then M22.
 5. M21.1, the Claw prototype, beside anything; the rest of M21 after M18.2.
 
 Waits across tracks: M19 needs M16 and M18. Terrain brushes in M18 need the
@@ -1152,9 +1152,7 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 
 ### M20.11 Eyes that get used to the dark
 
-No line of the gate needs it. It is here because a room with the right light is nearly black beside a field in the sun.
-
-**Goal:** one can see in a room with a window, and the field outside is not white.
+**Goal:** one can see in a room with a window, and the field outside is not white. No line of the gate needs it. It is here because a room with the right light is nearly black beside a field in the sun.
 
 **Scope:** the automatic exposure moves slowly from one brightness to the next, faster towards the light than towards the dark, within two limits; a cut sets it at once. It is on in the demo's scenes and a setting everywhere else.
 
@@ -1234,8 +1232,8 @@ outline; it is expanded before M21.2 starts.
 
 **Goal:** the effects of Unreal's Lumen, at a cost like Lumen's: light that answers at once to all that moves, glows or opens, and reflections of the real scene.
 
-**Decided by the owner on 2027-01-01:** it needs a card with ray tracing and is a player setting. Cards without it have M20's light and rays over what is on the screen. A tracer in software, as Lumen has with distance fields, is not built. This changes
-decision 5 of [ADR 0003](../adr/0003-2026-11-audit-settled-decisions.md) in one point: ray tracing stays optional, but it is more than a faster way to the same picture.
+**Decided by the owner on 2027-01-01:** it needs a card with ray tracing and is a player setting. Cards without it have M20's light and rays over what is on the screen. A tracer in software, as Lumen has with distance fields, is not built. Decision 5
+of [ADR 0003](../adr/0003-2026-11-audit-settled-decisions.md) holds: ray tracing is a player setting and never required.
 
 **How it stands on M20:** a ray that hits something gets the sun and the lamps there, and everything after that bounce from M20's probes. So one bounce is traced, and the rest is there. Lumen does it alike, with a cache of light on surfaces and probes in the world.
 
