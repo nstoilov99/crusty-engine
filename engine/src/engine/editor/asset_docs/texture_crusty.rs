@@ -44,6 +44,9 @@ const LEAST_MEANING: f32 = 100.0;
 const CORNERS_FROM: f32 = 4.0;
 /// What a texture leaves to the material that uses it.
 const NOT_HERE: &str = "How it is filtered and repeated is set by the material.";
+/// What Dark, Light and Black are of, and the gap behind that word.
+const GROUND: &str = "Background";
+const NAME_GAP: f32 = 8.0;
 /// One square of the pattern behind what can be seen through.
 const SQUARE: f32 = 12.0;
 
@@ -253,6 +256,20 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
         let now = Ground::ALL.iter().position(|it| *it == doc.ground);
         let tip = "Background\nAround it and behind its transparent parts";
         let labels = &Ground::LABELS;
+        // Its name before it, where both have room: the three could be a filter of the picture.
+        let style = ui.style();
+        let name = ui.painter().measure_text(GROUND, style.fonts.body, None).x;
+        if left + name + NAME_GAP + segmented_width(ui, labels) <= bar.max.x {
+            line_text(
+                ui,
+                left,
+                bar,
+                name + 1.0,
+                GROUND,
+                style.palette.text_secondary,
+            );
+            left += name + NAME_GAP;
+        }
         let clicked = choice(ui, bar, &mut left, "ground", labels, now, true, tip);
         if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
             doc.ground = *chosen;
@@ -513,11 +530,10 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
         top_note(ui, Note::new(why).warning());
     }
-    // There is nothing to set here: it says where that is done.
-    top_note(ui, Note::new(NOT_HERE));
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);
-    facts::about(ui, &doc.facts);
+    // There is nothing to set here: the last line says where that is done.
+    facts::about_with(ui, &doc.facts, Some(NOT_HERE));
 }
 
 #[cfg(test)]
