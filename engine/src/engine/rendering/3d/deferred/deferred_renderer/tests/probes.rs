@@ -1331,6 +1331,11 @@ fn rest() {
         });
     }
 
+}
+
+#[test]
+#[ignore]
+fn density() {
     // Closer against wider probes, and a step of 10 cm along the ground.
     let case = houses();
     let scene = &case.scene;
@@ -1356,6 +1361,14 @@ fn rest() {
             let outside = luminance(light.above);
             let step = along.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
             println!("{near} m at {hour}: a step of 10 cm at most {:.1}% of outside", step / outside * 100.0);
+            let mut order: Vec<usize> = (0..along.len() - 1).collect();
+            order.sort_by(|a, b| (along[b + 1] - along[*b]).abs().total_cmp(&(along[a + 1] - along[*a]).abs()));
+            for i in order.into_iter().take(6) {
+                let around = volume.around(&scene.tree, line[i].position, line[i].normal);
+                let next = volume.around(&scene.tree, line[i + 1].position, line[i + 1].normal);
+                let all = |it: Around| it.0.iter().filter(|it| it.1 > 0.0).map(|it| (volume.sites[it.0 as usize].place.to_array(), it.1)).collect::<Vec<_>>();
+                println!("  {:.1} at {} {:?}\n      {:.1} at {} {:?}", along[i] / outside * 100.0, line[i].position, all(around), along[i + 1] / outside * 100.0, line[i + 1].position, all(next));
+            }
             all.push(case.points.iter().map(read).collect());
         }
     }
