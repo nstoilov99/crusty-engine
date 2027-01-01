@@ -153,6 +153,14 @@ impl AssetUses {
         all.filter(|file| !file.is_empty()).collect()
     }
 
+    /// Several entities in one open scene still refer to the same file.
+    pub(crate) fn file_count(&self) -> usize {
+        self.scenes
+            .union(&self.documents)
+            .filter(|path| !path.is_empty())
+            .count()
+    }
+
     pub fn names(self) -> Vec<String> {
         self.objects.into_keys().chain(self.documents).collect()
     }
