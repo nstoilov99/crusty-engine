@@ -6,13 +6,14 @@ use super::asset_browser_crusty::type_color;
 use super::file_menu::{self, FileMenu};
 use super::hints::leave_hints;
 use super::property_panel::{self, header, rows_area, Bar, Tile};
+use super::row_layout::icon_button;
 use crate::engine::assets::asset_source::{folder_shown, with_slashes};
 use crate::engine::assets::import::asset_label;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::{show_tooltip_for, Button, Popup, Splitter};
+use crusty_gui::widgets::{show_tooltip_for, Popup, Splitter};
 
 pub struct DocumentFrame<'a> {
     pub path: &'a str,
@@ -39,10 +40,10 @@ pub struct Part<'a> {
     pub menu: Option<PartMenu<'a>>,
 }
 
-/// The menu of a part of a document. Its button has a word, so that nobody takes it for the
-/// menu of the file, which is three dots.
+/// The menu of a part of a document: three dots at the end of its header, as the menu of a
+/// file has where the header is that of the file.
 pub struct PartMenu<'a> {
-    /// On the button, and its name for a script: `Row`.
+    /// Its name for a script: `Row`.
     pub word: &'a str,
     pub tip: &'a str,
     /// The rows of the menu.
@@ -166,11 +167,10 @@ impl DocumentFrame<'_> {
         let top = ui.cursor();
         let mut header = header(ui, tile);
         let menu = self.part.as_ref().and_then(|part| part.menu.as_ref());
-        let caret = menu.map(|menu| Button::new(menu.word).caret().tooltip(menu.tip));
-        let size = match &caret {
-            Some(caret) => Vec2::new(caret.desired_size(ui).x, file_menu::SIZE.y),
+        let dots = menu.map(|menu| icon_button(ui, icon("more"), menu.tip).tab_stop());
+        let size = match &dots {
             None if self.file.is_elsewhere() => Vec2::ZERO,
-            None => file_menu::SIZE,
+            _ => file_menu::SIZE,
         };
         let middle = (header.line.min.y + header.small.max.y) * 0.5;
         let button = Pos2::new(header.line.max.x - size.x, middle - size.y * 0.5);
@@ -181,11 +181,11 @@ impl DocumentFrame<'_> {
         // A menu opens under the header, and not over its second line.
         let below = ui.cursor().y;
         let place = Rect::from_min_size(button, size);
-        match (menu, caret) {
-            (Some(menu), Some(caret)) => {
+        match (menu, dots) {
+            (Some(menu), Some(dots)) => {
                 let list = Id::new(("part actions", self.path));
                 ui.name_next(menu.word);
-                let caret = caret.open(Popup::is_open(ui, list)).at(place).show(ui);
+                let caret = dots.open(Popup::is_open(ui, list)).at(place).show(ui);
                 if caret.clicked {
                     Popup::toggle(ui, list);
                 }
