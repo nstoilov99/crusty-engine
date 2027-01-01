@@ -1042,7 +1042,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   row `i` is body row `i` and config row `i` is body row `rows + i`. The first
   pins of all nodes are at one height and a chain in one line has straight
   wires. Everything measured off a node goes through `band_y`/`node_h`.
-  Zoomed out (L2, below 50 %) the band is not drawn and the node ends above it.
+  Zoomed out (L2, from 35 % to below 80 %) the band is not drawn and the node ends above it.
   From there down a node is a block of its color with its name in 11 px
   (`far_names`), which does not shrink with the zoom.
 - **A list to pick from needs the host**: `GraphLists` (`graph_pickers.rs`)
@@ -1680,8 +1680,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   it is shown where that fits at 60% zoom or more, else its first event near
   the upper left at 80%, so a node further on is out of view. Select one and
   `Tap(key: KeyF)` to frame it (the pointer must be over the canvas, which a
-  click on the node ensures); `Home` fits the whole graph. Below 35% zoom
-  there are no pins in the tree and no text on the canvas. The first frame
+  click on the node ensures); `Home` fits the whole graph. Below 80% zoom the fields give way to a block with the node name.
+  Below 35% the pin rows disappear. The first frame
   after a tab opens still has the unframed view: leave two frames.
 - **Keep the pointer off a node for a capture.** A hovered header shows a
   tooltip after a moment. `MoveTo` a toolbar button first.

@@ -1518,8 +1518,11 @@ const STRAIGHT_KNEE_EPS: f32 = 0.01;
 ///
 /// - `Offset` goals land on the pre-pelvis animated tip recorded above.
 /// - A locked foot uses its held point unless that lies beyond
+///   [`LOCK_REACH`] of the leg length. Then the offset target stands in
+///   (or the chain skips) and the lock asks to be released.
 /// - A releasing foot lerps from the held point to the offset target.
 /// - A missing pole comes from the chain's own knee ([`ik::bend_direction`]),
+///   stabilised across near-straight frames via `pole_dir`, model up last.
 fn two_bone_goal(
     chain: &mut ArmedIkChain,
     model_space: &[glam::Mat4],
