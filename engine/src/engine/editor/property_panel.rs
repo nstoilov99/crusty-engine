@@ -334,6 +334,15 @@ impl Section<'_> {
 
     /// Its rows, if it is open.
     pub fn body(self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+        self.body_from(ui, BODY_X, ROW_GAP, body);
+    }
+
+    /// The rows of a list, which are as wide as the panel: the selection goes from edge to edge.
+    pub fn list(self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+        self.body_from(ui, 0.0, 0.0, body);
+    }
+
+    fn body_from(self, ui: &mut Ui, left: f32, spacing: f32, body: impl FnOnce(&mut Ui)) {
         // Folding one section must not change the ids of all that comes after it.
         let id = ui.alloc_id(("section", self.name));
         if !self.is_open {
@@ -343,17 +352,17 @@ impl Section<'_> {
         }
         let room = ui.available_size();
         let place = Rect::from_min_size(
-            ui.cursor() + Vec2::new(BODY_X, 0.0),
-            Vec2::new((room.x - BODY_X).max(1.0), room.y),
+            ui.cursor() + Vec2::new(left, 0.0),
+            Vec2::new((room.x - left).max(1.0), room.y),
         );
         let options = UiOptions {
             padding: Vec2::ZERO,
-            spacing: ROW_GAP,
+            spacing,
         };
         let (_, used) = ui.named(self.name, |ui| {
             ui.run_at(place, Direction::TopDown, id, options, body)
         });
-        ui.allocate(Vec2::new(BODY_X + used.width(), used.height()));
+        ui.allocate(Vec2::new(left + used.width(), used.height()));
         ui.add_space(2.0);
     }
 }
