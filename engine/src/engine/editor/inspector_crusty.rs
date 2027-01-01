@@ -727,12 +727,11 @@ fn render_world_info(
                 help_row(ui, label, help, |ui| match unit {
                     "" => {
                         let room = slot(ui, ui.available());
-                        read_out(
-                            ui,
-                            room,
-                            &[Piece::new(&value, FontFamily::Mono, text)],
-                            &value,
-                        );
+                        let family = match value.contains(char::is_alphabetic) {
+                            true => FontFamily::Ui,
+                            false => FontFamily::Mono,
+                        };
+                        read_out(ui, room, &[Piece::new(&value, family, text)], &value);
                     }
                     unit => number_slot(ui, ui.available(), &value, unit),
                 });
