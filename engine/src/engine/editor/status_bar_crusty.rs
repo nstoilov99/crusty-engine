@@ -1,17 +1,16 @@
 //! Status bar rendered with crusty-gui (Crusty Design System).
 //!
-//! 28px strip: on the left the tabs of the bottom panel while that panel is
-//! folded, then what the mouse and the keys do in
-//! the canvas under the pointer ([`hints`](super::hints)); on the right what runs in the
-//! background, the errors and warnings of the Console, whether the game runs, and how much
-//! is unsaved with Save beside it.
+//! 28px strip: on the left what the mouse and the keys do in the canvas under the
+//! pointer ([`hints`](super::hints)); on the right what runs in the background, the
+//! tabs of the bottom panel while that panel is folded, the errors and warnings of the
+//! Console, whether the game runs, and how much is unsaved with Save beside it.
 
 use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::id::Id;
 
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::response::Response;
-use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     paint_chevron, show_tooltip_for, ChevronDirection, Label, Popup, MENU_WIDTH,
@@ -71,11 +70,9 @@ const CHIP_H: f32 = 22.0;
 const TAB_PAD: f32 = 12.0;
 /// The arrow after those tabs.
 const UNFOLD_W: f32 = 28.0;
-const MONO_SIZE: f32 = 11.0;
-/// Words, where a number beside them is in `MONO_SIZE`.
 const WORD_SIZE: f32 = 12.0;
 /// Save, which is there always: nothing beside it moves when there is something to save.
-const SAVE_SIZE: Vec2 = Vec2::new(64.0, 24.0);
+const SAVE_SIZE: Vec2 = Vec2::new(72.0, 24.0);
 /// Across the ring that turns while something runs.
 const RING: f32 = 10.0;
 /// Between what stands beside each other at the right.
@@ -86,6 +83,8 @@ const COUNT_PAD: f32 = 6.0;
 const UNSAVED_DOT: f32 = 6.0;
 /// Unsaved items in the list before it only counts the rest.
 const LISTED: usize = 12;
+/// And in the tooltip of Save All.
+const NAMED: usize = 6;
 /// The most that the reason why Save is off takes.
 const REASON_MAX_W: f32 = 260.0;
 /// The least room the running task needs.
@@ -115,15 +114,10 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
 
     let chip_y = rect.min.y + (rect.height() - CHIP_H) * 0.5;
     let cy = rect.center().y;
+    let hints_x = rect.min.x + HINTS_GAP;
 
-    // ── the tabs of the bottom panel, while it is folded away: the same three names twice
-    // would only take room.
-    let hints_x = match ctx.dock_state.is_bottom_panel_showing() {
-        true => rect.min.x + HINTS_GAP,
-        false => folded_tabs(ui, &mut ctx, rect) + HINTS_GAP,
-    };
-
-    // ── right clusters (right-to-left): Save · unsaved · state · what runs
+    // ── right clusters (right-to-left): Save · unsaved · state · messages · folded tabs · what
+    // runs
     let right = rect.max.x - 6.0;
     let (left, mut action) = save_button(ui, right, cy, &ctx);
     let left = save_reason(ui, left - 8.0, cy, &ctx);
@@ -131,11 +125,15 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let mut left = left - PART_GAP + 4.0;
 
     // The bar does not say that all is ready beside a build that runs, whose words are those
-    // of the task. A game that is played is told too: that has the mouse.
+    // of the task.
     if ctx.play.mode != PlayMode::Edit || !ctx.builds {
-        left = state_text(ui, left, cy, ctx.play, has_play_chip(&ctx)) - PART_GAP;
+        left = state_text(ui, left, cy, ctx.play) - PART_GAP;
     }
     left = message_counts(ui, &mut ctx, left, cy);
+    // While the panel is there, the same three names twice would only take room.
+    if !ctx.dock_state.is_bottom_panel_showing() {
+        left = folded_tabs(ui, &mut ctx, rect, left) - PART_GAP;
+    }
     if let Some(task) = ctx.task {
         // A build is ended here as in its window, which may be hidden. The button is
         // behind the words, which get the room that it leaves.
@@ -166,12 +164,20 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
 }
 
 /// The strip of the bottom panel with nothing below it: its tabs, and the arrow that folds it
-/// open again. Returns where it ends.
-fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect) -> f32 {
+/// open again, which ends at `right`. Returns where it begins.
+fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect, right: f32) -> f32 {
     let style = ui.style();
     let font = style.fonts.body;
     let tabs = BOTTOM_PANELS.into_iter();
+    // One that is docked elsewhere is not folded here. Without any docked here, the arrow
+    // makes a panel with all of them.
+    let has_any = !ctx.dock_state.bottom_tabs().is_empty();
+    let is_here = |tab: &EditorTab| match has_any {
+        true => ctx.dock_state.is_bottom_tab(tab),
+        false => !ctx.dock_state.is_tab_open(tab),
+    };
     let tabs: Vec<_> = tabs
+        .filter(is_here)
         .filter_map(|tab| chip_label(&tab).map(|label| (tab, label)))
         .collect();
     let widths: Vec<f32> = tabs
@@ -181,11 +187,11 @@ fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect) -> f32 {
     let top = bar.min.y + style.metrics.border;
     let height = bar.max.y - top;
     let at = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, height));
-    let end = bar.min.x + widths.iter().sum::<f32>() + UNFOLD_W;
+    let begin = (right - widths.iter().sum::<f32>() - UNFOLD_W).floor();
     // The ground of a panel, which tells it from what the bar only says.
-    let strip = at(bar.min.x, end - bar.min.x);
+    let strip = at(begin, right - begin);
     ui.painter().rect_filled(strip, 0.0, style.palette.panel);
-    let mut x = bar.min.x;
+    let mut x = begin;
     for ((tab, label), width) in tabs.into_iter().zip(widths) {
         folded_tab(ui, ctx, at(x, width), tab, label);
         x += width;
@@ -214,30 +220,18 @@ fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect) -> f32 {
     if resp.clicked {
         ctx.dock_state.toggle_bottom_panel();
     }
-    let (from, to) = (Pos2::new(end, top), Pos2::new(end, bar.max.y));
-    ui.painter()
-        .line_segment(from, to, 1.0, style.palette.stroke);
-    end
-}
-
-/// Whether a picture of the game is in sight: the chip in it says how the game runs.
-fn has_play_chip(ctx: &StatusBarCtx) -> bool {
-    ctx.play.mode != PlayMode::Edit && ctx.dock_state.is_viewport_showing()
+    begin
 }
 
 /// Whether the game runs, with its end at `right` and a dot before it. Returns its left edge.
-/// `is_said`: it is told elsewhere, and here only a script reads it.
-fn state_text(ui: &mut Ui, right: f32, cy: f32, play: PlayView, is_said: bool) -> f32 {
+fn state_text(ui: &mut Ui, right: f32, cy: f32, play: PlayView) -> f32 {
     let state = state_label(play);
-    let width = if is_said { 0.0 } else { word_width(ui, state) };
+    let width = word_width(ui, state);
     let at = Pos2::new((right - width).floor(), cy - WORD_SIZE * 1.25 * 0.5);
     let place = Rect::from_min_max(at, Pos2::new(right, cy + WORD_SIZE));
     ui.name_next("state");
     let id = Id::new("status_state");
     ui.record(id, WidgetKind::Label, state, place);
-    if is_said {
-        return right + PART_GAP;
-    }
     let color = ui.style().palette.text;
     ui.painter().text(at, state, WORD_SIZE, color, None);
     let dot = PLAY_DOT * 0.5;
@@ -302,11 +296,9 @@ fn unsaved_button(
         return right;
     }
     let text = format!("{count} unsaved");
-    // With the dot of the tabs. The number in the font of numbers, the word in that of words.
-    let (number, word) = (count.to_string(), "unsaved");
-    let number_w = mono_width(ui, &number);
+    // With the dot of the tabs.
     let words_from = 6.0 + UNSAVED_DOT + 6.0;
-    let width = words_from + number_w + 5.0 + word_width(ui, word) + 6.0;
+    let width = words_from + word_width(ui, &text) + 6.0;
     let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
     let resp = ui.interact(id, rect);
     ui.name_next("unsaved");
@@ -325,10 +317,8 @@ fn unsaved_button(
     let at = Pos2::new(rect.min.x + 6.0 + dot, mid);
     let accent = style.palette.accent_active;
     ui.painter().circle_filled(at, dot, accent);
-    let at = Pos2::new(rect.min.x + words_from, mid - MONO_SIZE * 1.25 * 0.5);
-    mono_text(ui, at, &number, color);
-    let at = Pos2::new(at.x + number_w + 5.0, mid - WORD_SIZE * 1.25 * 0.5);
-    ui.painter().text(at, word, WORD_SIZE, color, None);
+    let at = Pos2::new(rect.min.x + words_from, mid - WORD_SIZE * 1.25 * 0.5);
+    ui.painter().text(at, &text, WORD_SIZE, color, None);
     if resp.hovered && !is_open {
         let files = ctx
             .unsaved
@@ -412,31 +402,81 @@ pub fn reason_shows_where(ui: &mut Ui) -> bool {
     std::mem::take(&mut link.is_clicked)
 }
 
+/// Why nothing of the scene can be saved while the game runs.
+pub const STOP_TO_SAVE: &str = "Stop the game to save";
+
+/// What the button does: it has work as soon as something is unsaved anywhere.
+struct SaveOffer<'a> {
+    /// All, since what is in front has nothing to save.
+    is_all: bool,
+    blocked: Option<&'a str>,
+}
+
+impl<'a> SaveOffer<'a> {
+    fn new(save: &SaveTarget<'a>, unsaved: &[UnsavedItem], play: PlayMode) -> Self {
+        let is_all = !save.unsaved && !unsaved.is_empty();
+        let is_playing = play != PlayMode::Edit;
+        Self {
+            is_all,
+            blocked: match is_all {
+                true => is_playing.then_some(STOP_TO_SAVE),
+                false => save.blocked,
+            },
+        }
+    }
+
+    /// It names what it writes.
+    fn tooltip(&self, save: &SaveTarget, unsaved: &[UnsavedItem]) -> String {
+        let key = save.key.map(|key| format!(" ({key})")).unwrap_or_default();
+        let mut tooltip = match self.is_all {
+            true => {
+                let mut lines = vec!["Save All".to_string()];
+                lines.extend(unsaved.iter().take(NAMED).map(|it| it.text.clone()));
+                if unsaved.len() > NAMED {
+                    lines.push(format!("and {} more", unsaved.len() - NAMED));
+                }
+                lines.join("\n")
+            }
+            false => format!("Save {}{key}", save.name),
+        };
+        let note = match self.blocked {
+            Some(reason) => Some(reason),
+            None if unsaved.is_empty() && !save.unsaved => Some("Nothing to save"),
+            None => None,
+        };
+        if let Some(note) = note {
+            tooltip.push('\n');
+            tooltip.push_str(note);
+        }
+        tooltip
+    }
+}
+
 /// Save, with its right edge at `right`. Returns its left edge and what a
 /// click asks for.
 fn save_button(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> (f32, MenuAction) {
     let save = &ctx.save;
-    let key = save.key.map(|key| format!(" ({key})")).unwrap_or_default();
-    let tooltip = match (save.blocked, save.unsaved) {
-        (Some(reason), _) => format!("Save {}{key}\n{reason}", save.name),
-        (None, true) => format!("Save {}{key}", save.name),
-        (None, false) => format!("Save {}{key}\nNothing to save.", save.name),
+    let offer = SaveOffer::new(save, ctx.unsaved, ctx.play.mode);
+    let tooltip = offer.tooltip(save, ctx.unsaved);
+    let (word, does) = match offer.is_all {
+        true => ("Save All", MenuAction::SaveAll),
+        false => ("Save", MenuAction::Save),
     };
-    let mut button = bar_button(None, "Save")
-        .enabled(save.blocked.is_none())
+    let mut button = bar_button(None, word)
+        .enabled(offer.blocked.is_none())
         .tooltip(tooltip);
-    if !save.unsaved {
+    if !save.unsaved && !offer.is_all {
         // As something that cannot be used, since there is nothing to save. A click still
         // saves: a scene without a file gets its name that way.
         button = button.text_color(ui.style().palette.text_disabled);
-    } else if save.blocked.is_none() {
+    } else if offer.blocked.is_none() {
         button = button.text_color(ui.style().palette.text);
     }
     let at = Pos2::new(right - SAVE_SIZE.x, (cy - SAVE_SIZE.y * 0.5).round());
     let rect = Rect::from_min_size(at, SAVE_SIZE);
     ui.name_next("save");
     let action = match button.at(rect).show(ui).clicked {
-        true => MenuAction::Save,
+        true => does,
         false => MenuAction::None,
     };
     (rect.min.x, action)
@@ -500,7 +540,9 @@ fn folded_tab(ui: &mut Ui, ctx: &mut StatusBarCtx, rect: Rect, tab: EditorTab, l
         let does = if is_showing { "Close" } else { "Show" };
         show_tooltip_for(ui, rect, &format!("{does} {label}"));
     }
-    let at = Pos2::new(rect.min.x + TAB_PAD, rect.center().y - font * 1.25 * 0.5);
+    // On the line of the other words of the bar, whose line on top it stands below.
+    let middle = rect.center().y - style.metrics.border * 0.5;
+    let at = Pos2::new(rect.min.x + TAB_PAD, middle - font * 1.25 * 0.5);
     ui.painter().text(at, label, font, style.palette.text, None);
     if resp.clicked {
         ctx.dock_state.toggle_panel(tab);
@@ -542,19 +584,8 @@ fn message_count(
     resp
 }
 
-fn mono_text(ui: &mut Ui, pos: Pos2, s: &str, color: Color) {
-    ui.painter()
-        .text_family(pos, s, MONO_SIZE, color, None, FontFamily::Mono);
-}
-
 fn word_width(ui: &mut Ui, s: &str) -> f32 {
     ui.painter().measure_text(s, WORD_SIZE, None).x
-}
-
-fn mono_width(ui: &mut Ui, s: &str) -> f32 {
-    ui.painter()
-        .measure_text_family(s, MONO_SIZE, None, FontFamily::Mono)
-        .x
 }
 
 /// Everything `state_label` can say.
@@ -580,6 +611,34 @@ pub(super) fn state_label(play: PlayView) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_has_work_whenever_something_is_unsaved() {
+        let scene = |unsaved, blocked| SaveTarget {
+            name: "Lobby",
+            unsaved,
+            blocked,
+            key: Some("Ctrl+S"),
+        };
+        let graph = [UnsavedItem {
+            text: "Graph: door".into(),
+            show: None,
+        }];
+        let told = |save: SaveTarget, unsaved: &[UnsavedItem], play| {
+            let offer = SaveOffer::new(&save, unsaved, play);
+            (offer.is_all, offer.tooltip(&save, unsaved))
+        };
+        let edit = PlayMode::Edit;
+        let none = (false, "Save Lobby (Ctrl+S)\nNothing to save".to_string());
+        assert_eq!(told(scene(false, None), &[], edit), none);
+        // What is in front goes first.
+        let own = (false, "Save Lobby (Ctrl+S)".to_string());
+        assert_eq!(told(scene(true, None), &graph, edit), own);
+        let all = (true, "Save All\nGraph: door".to_string());
+        assert_eq!(told(scene(false, None), &graph, edit), all);
+        let (_, playing) = told(scene(false, Some(STOP_TO_SAVE)), &graph, PlayMode::Playing);
+        assert!(playing.ends_with(STOP_TO_SAVE));
+    }
 
     #[test]
     fn every_bottom_panel_has_a_chip() {

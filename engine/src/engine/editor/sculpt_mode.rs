@@ -322,8 +322,16 @@ impl Ground<'_> {
         if !self.mode.is_on() {
             return None;
         }
+        let work = self.work(shift);
+        if matches!(work, Work::Paint(_)) && self.paint.materials().len() < 2 {
+            return Some(BrushSummary {
+                what: "Add a second material to paint".to_string(),
+                with_shift: None,
+                has_stroke: self.has_stroke(),
+            });
+        }
         Some(BrushSummary {
-            what: summary(self.work(shift), self.paint),
+            what: summary(work, self.paint),
             with_shift: self.mode.with_shift(),
             has_stroke: self.has_stroke(),
         })

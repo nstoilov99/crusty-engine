@@ -632,15 +632,23 @@ impl CrustyDockLayout {
     /// front of the strip. The live tree is stored back into the outgoing
     /// profile with its strip reduced to the marker; the incoming tree
     /// (stored, or its layout's) gets every document tab — gathered from
-    /// wherever they were docked — in its marker leaf. No-op if already active.
+    /// wherever they were docked — in its marker leaf. Documents that are side
+    /// by side stay so: only the panels around them change with the one in
+    /// work. No-op if already active.
     pub fn swap_profile(&mut self, to: LayoutProfile, focus: &str) {
         if to == self.active {
             return;
         }
         let from = std::mem::replace(&mut self.active, to);
         let incoming = self.profiles.remove(&to);
+        let side_by_side = documents_node(&self.tree)
+            .filter(|node| matches!(node, DockNode::Split(_)))
+            .cloned();
         let outgoing = self.exchange_tree(incoming, Some(focus.to_string()));
         self.profiles.insert(from, outgoing);
+        if let Some(documents) = side_by_side {
+            put_side_by_side(&mut self.tree, documents, focus);
+        }
     }
 
     /// Put `incoming`, or else the current layout as it was made, in the place
@@ -1178,6 +1186,49 @@ fn attach_documents(tree: &mut DockNode, docs: &[String], focus: Option<&str>) -
     true
 }
 
+/// The largest part of the tree with the strip in it and no side panel: the strip alone, or
+/// the documents that are side by side.
+fn documents_node(node: &DockNode) -> Option<&DockNode> {
+    let mut leaves = Vec::new();
+    collect_leaves(node, &mut leaves);
+    strip_leaf_index(&leaves)?;
+    let has_panel = |leaf: &&Leaf| leaf.tabs.iter().any(|tab| !is_document_id(tab));
+    match node {
+        DockNode::Split(split) if leaves.iter().any(has_panel) => {
+            documents_node(&split.first).or_else(|| documents_node(&split.second))
+        }
+        _ => Some(node),
+    }
+}
+
+/// Put `documents`, a part of another tree, in the place of the strip, which has all of them.
+/// Those that are in no part of it stay in the strip. `focus` comes to the front.
+fn put_side_by_side(tree: &mut DockNode, mut documents: DockNode, focus: &str) {
+    let Some(strip) = tree.strip_leaf_mut() else {
+        return;
+    };
+    let others = strip.tabs.iter().filter(|tab| !documents.contains_tab(tab));
+    let others: Vec<_> = others.cloned().collect();
+    if let Some(leaf) = documents.strip_leaf_mut() {
+        leaf.tabs.extend(others);
+    }
+    fn replace(node: &mut DockNode, documents: DockNode) -> Option<DockNode> {
+        match node {
+            DockNode::Leaf(leaf) if leaf.strip => {
+                *node = documents;
+                None
+            }
+            DockNode::Leaf(_) => Some(documents),
+            DockNode::Split(split) => {
+                let left = replace(&mut split.first, documents)?;
+                replace(&mut split.second, left)
+            }
+        }
+    }
+    replace(tree, documents);
+    tree.activate_tab(focus);
+}
+
 /// The leaf containing `tab`.
 fn tab_leaf_mut<'a>(node: &'a mut DockNode, tab: &str) -> Option<&'a mut Leaf> {
     match node {
@@ -1372,8 +1423,7 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
 
 /// Button at the right end of `slot`'s tab bar — hides the leaf's tab strip
 /// (restored via the corner triangle). A chevron, since the eye means an
-/// entity is visible, in the Hierarchy. Few people want it, so it is only to be seen
-/// while the pointer or the keyboard is in that bar. Returns true on click.
+/// entity is visible, in the Hierarchy. Returns true on click.
 pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
     let bar = slot.bar_rect;
     let size = Vec2::new(26.0, 24.0);
@@ -1396,9 +1446,6 @@ pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
             ui.interact(Id::ROOT.with(("dock_hide_tabs", anchor)), rect)
         })
     });
-    if !slot.has_keys && !ui.contains_pointer(bar) {
-        return resp.clicked;
-    }
     let style = ui.style();
     if resp.hovered {
         ui.painter()
@@ -2615,6 +2662,50 @@ mod tests {
         assert_eq!(leaf_tabs(scene, "inspector").unwrap().0, ["inspector"]);
         assert_eq!(leaf_tabs(scene, "hierarchy").unwrap().0, ["hierarchy"]);
         assert_eq!(leaf_tabs(scene, DOCUMENTS_TAB).unwrap().0, [DOCUMENTS_TAB]);
+    }
+
+    #[test]
+    fn documents_side_by_side_stay_so_when_the_panels_change() {
+        let mut layout = scene_with_graph();
+        let graph = "graph:graphs/a.animgraph";
+        layout.swap_profile(LayoutProfile::AnimGraph, graph);
+        // The graph beside the scene, and a curve among the side panels.
+        layout.tree.close_tab(graph);
+        let strip = layout.tree.strip_leaf_mut().unwrap();
+        let mut beside = DockNode::Leaf(strip.clone());
+        if let DockNode::Leaf(leaf) = &mut beside {
+            leaf.tabs.push("material:a.material".into());
+        }
+        put_side_by_side(
+            &mut layout.tree,
+            DockNode::split_h(0.4, beside, DockNode::leaf(graph)),
+            graph,
+        );
+        tab_leaf_mut(&mut layout.tree, "graph_details")
+            .unwrap()
+            .tabs
+            .push("curve:c.curve".into());
+
+        layout.swap_profile(LayoutProfile::Scene, "viewport:0");
+        let (tabs, front) = leaf_tabs(&layout.tree, "viewport:0").unwrap();
+        assert_eq!(
+            tabs,
+            ["viewport:0", "material:a.material", "curve:c.curve"],
+            "the curve was in no part of it"
+        );
+        assert_eq!(front, 0);
+        assert_eq!(leaf_tabs(&layout.tree, graph).unwrap().0, [graph]);
+        assert!(layout.is_tab_open(&EditorTab::Hierarchy));
+        let Some(DockNode::Split(split)) = documents_node(&layout.tree) else {
+            panic!("they are not side by side");
+        };
+        assert_eq!(split.ratio, 0.4);
+
+        // And back, with each of them in the tree once.
+        layout.swap_profile(LayoutProfile::AnimGraph, graph);
+        assert_eq!(document_tabs(&layout.tree).len(), 4);
+        assert_eq!(leaf_tabs(&layout.tree, graph).unwrap().0, [graph]);
+        assert!(layout.is_tab_open(&EditorTab::GraphDetails));
     }
 
     #[test]

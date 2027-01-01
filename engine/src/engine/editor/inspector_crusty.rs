@@ -44,7 +44,7 @@ use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::play_edits::{PlayEdits, WasBefore};
 use super::prefab_apply::Applied;
-use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BODY_X};
+use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BAR_H, BODY_X};
 use super::read_rows::{
     number_slot, path_text, read_out, slot, summary, word, Pictures, Piece, ReadRows, SLOT_PAD,
 };
@@ -256,6 +256,11 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     }
                 },
             };
+            // A link in the help leads to a field: nothing may hide it.
+            panel.goes_to = panel.help.shows_in_panel.take();
+            if panel.goes_to.is_some() {
+                panel.search_filter.clear();
+            }
             render_header(ui, panel, &shown, *play_mode);
             render_tools(ui, panel, &shown, read_only);
 
@@ -772,6 +777,17 @@ enum Chosen {
     Paste,
 }
 
+/// A link leads to a field of this component, or to all of it: its section opens, and comes
+/// into view.
+fn open_if_asked(ui: &mut Ui, panel: &InspectorPanel, key: &str, title: &str) {
+    let asked = panel.goes_to.as_ref();
+    if asked.is_some_and(|(component, _)| &**component == key) {
+        Bar::open(ui, title);
+        let size = Vec2::new(ui.available().width(), 4.0 * BAR_H);
+        ui.scroll_to(Rect::from_min_size(ui.cursor(), size));
+    }
+}
+
 /// The section of a component: its bar has a menu.
 fn component_section(
     ui: &mut Ui,
@@ -1112,6 +1128,7 @@ fn render_components(
             values: Some(values_menu(panel, ty, &values, &back)),
         };
         let top = ui.cursor();
+        open_if_asked(ui, panel, key, &title);
         let chosen = component_section(ui, bar, menu, |ui| {
             if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
                 panel.request = Some(InspectorRequest::Select(entity));
@@ -1346,6 +1363,7 @@ fn running_components(
             ..Default::default()
         };
         let top = ui.cursor();
+        open_if_asked(ui, panel, key, &title);
         let chosen = component_section(ui, bar, menu, |ui| {
             // What the rows say while the game does not run is true now, too.
             if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
@@ -1862,6 +1880,8 @@ fn component_rows(
     rows.others = Cow::Borrowed(others);
     rows.back = back.clone();
     rows.was = shown.was_of(key);
+    let goes_to = panel.goes_to.take_if(|(component, _)| component == key);
+    rows.goes_to = goes_to.map(|(_, path)| path);
     let mut pointed = None;
     let mut requests = Vec::new();
     // Those of the fields that took what somebody typed.

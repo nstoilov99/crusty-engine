@@ -52,6 +52,9 @@ pub struct InspectorPanel {
     /// The component below the pointer, and where in it.
     #[cfg(feature = "editor")]
     pub(crate) pointed: Option<(schema::Name, Vec<schema::Step>)>,
+    /// The field that a link leads to, in the frame that shows it.
+    #[cfg(feature = "editor")]
+    pub(crate) goes_to: Option<(schema::Name, Vec<schema::Step>)>,
     /// The values of a component that its menu copied, for another one of its kind.
     #[cfg(feature = "editor")]
     pub(crate) copied: Option<(schema::Name, schema::Value)>,
@@ -116,6 +119,8 @@ impl InspectorPanel {
             help: Default::default(),
             #[cfg(feature = "editor")]
             pointed: None,
+            #[cfg(feature = "editor")]
+            goes_to: None,
             #[cfg(feature = "editor")]
             copied: None,
             request: None,

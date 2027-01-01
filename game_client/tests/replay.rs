@@ -198,7 +198,7 @@ mod editor {
             [
                 step(0, &format!("MoveTo({from})")),
                 step(1, "MouseDown(Right)"),
-                step(3, "MoveTo(At(600.0, 300.0))"),
+                step(3, "MoveTo(At(850.0, 300.0))"),
                 step(4, "KeyDown(KeyD)"),
                 step(8, "KeyUp(KeyD)"),
                 step(9, "MouseUp(Right)"),
@@ -208,7 +208,8 @@ mod editor {
         let menu = |frame: u64| {
             format!("(frame: {frame}, do: Click(widget: \"dock/viewport:0/view menu\")),")
         };
-        let picture = "At(500.0, 300.0)";
+        // Beside the menu.
+        let picture = "At(750.0, 300.0)";
         let run = |name: &str, steps: &str| {
             let text = format!("(steps: [{steps} (frame: 40, do: MoveTo(At(500.0, 400.0))),])");
             let replay = write(&dir, &format!("{name}.replay.ron"), &text);
@@ -437,7 +438,7 @@ mod editor {
             "dock/hierarchy/entities/Floor/visible",
             "dock/viewport:0/view",
             "dock/viewport:0/translate",
-            "dock/viewport:0/grid snap/value",
+            "dock/viewport:0/snap menu",
             "dock/hide tabs/viewport:0",
             "dock/hide bottom panel",
         ] {
@@ -1136,6 +1137,56 @@ mod editor {
             (frame: 43, do: AssertWidget(widget: \"dock/hierarchy/entities/Floor\", exists: false)),
         ])";
         dump("one-palette", "45", Some(steps));
+    }
+
+    /// What has no mesh has a mark in the 3D view that selects it. One that is locked keeps its
+    /// mark and is not picked, one that is hidden has none, and a game that runs draws none.
+    #[test]
+    fn marks_are_picked_and_a_game_has_none() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const MARK: &str = "dock/viewport:0/marks/Camera";
+        const ROW: &str = "dock/hierarchy/entities/Camera";
+        let click = |widget: &str| format!("Click(widget: \"{widget}\")");
+        let tap = |key: &str| format!("Tap(key: {key})");
+        let has_mark = |yes: bool| format!("AssertWidget(widget: \"{MARK}\", exists: {yes})");
+        let is =
+            |widget: &str, on: bool| format!("AssertWidget(widget: \"{widget}\", checked: {on})");
+        let (eye, lock) = (format!("{ROW}/visible"), format!("{ROW}/locked"));
+        let steps = [
+            click("dock/hierarchy/search"),
+            "Type(\"Camera\")".into(),
+            is(ROW, false),
+            click(MARK),
+            is(ROW, true),
+            is(MARK, true),
+            tap("Escape"),
+            is(ROW, false),
+            click(&lock),
+            click(MARK),
+            is(ROW, false),
+            has_mark(true),
+            click(&lock),
+            click(&eye),
+            has_mark(false),
+            click(&eye),
+            has_mark(true),
+            tap("F5"),
+            has_mark(false),
+            tap("F8"),
+            has_mark(false),
+            tap("F5"),
+            has_mark(true),
+            click("dock/viewport:0/view menu"),
+            click("dock/viewport:0/view menu/Icons"),
+            has_mark(false),
+        ];
+        let frames = 3 + 7 * steps.len();
+        let steps = steps.iter().enumerate();
+        let steps = steps.map(|(at, step)| format!("(frame: {}, do: {step}),", 3 + 7 * at));
+        let text = format!("(steps: [{}])", steps.collect::<Vec<_>>().join("\n"));
+        dump("marks", &frames.to_string(), Some(&text));
     }
 
     /// What is changed in the Inspector while the game runs is back at Stop. Keep makes it one

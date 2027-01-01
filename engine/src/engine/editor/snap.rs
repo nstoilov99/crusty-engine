@@ -129,6 +129,24 @@ impl SnapTool {
         checkbox_lead(&ui.style()) + word.ceil() + WORD_GAP
     }
 
+    /// That of the list of its steps alone.
+    pub fn list_width(&self, ui: &mut Ui, step: f32) -> f32 {
+        self.width(ui, step) - self.switch_width(ui)
+    }
+
+    /// In a menu, over the whole of `row`, with a list `list_w` wide at its right end.
+    pub fn show_row(
+        &self,
+        ui: &mut Ui,
+        row: Rect,
+        list_w: f32,
+        icons: &HashMap<String, TextureId>,
+        on: &mut bool,
+        step: &mut f32,
+    ) {
+        self.show_in(ui, row, row.width() - list_w, icons, on, step, None);
+    }
+
     /// Draws it with its top left at `at`, and says how wide it is. `off`: why it cannot be
     /// used now.
     #[allow(clippy::too_many_arguments)]
@@ -141,9 +159,25 @@ impl SnapTool {
         step: &mut f32,
         off: Option<&str>,
     ) -> f32 {
-        let id = self.id;
         let width = self.width(ui, *step);
         let switch_w = self.switch_width(ui);
+        let rect = Rect::from_min_size(at, Vec2::new(width, TOOL_H));
+        self.show_in(ui, rect, switch_w, icons, on, step, off);
+        width
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_in(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        switch_w: f32,
+        icons: &HashMap<String, TextureId>,
+        on: &mut bool,
+        step: &mut f32,
+        off: Option<&str>,
+    ) {
+        let id = self.id;
         // The state in words too: the colour alone must not say it.
         let (state, turn, hint) = match *on {
             true => ("on", "off", "Snapping is on."),
@@ -156,7 +190,7 @@ impl SnapTool {
         let steps = format!("{} step: {}\n{hint}", self.tooltip, self.text(*step));
         let split = split_button_chrome(
             ui,
-            Rect::from_min_size(at, Vec2::new(width, TOOL_H)),
+            rect,
             match self.icon {
                 "" => Face::Checkbox(self.word),
                 icon => Face::Icon(icons.get(icon).copied(), "\u{2022}"),
@@ -212,7 +246,6 @@ impl SnapTool {
         if *step != before {
             *on = true;
         }
-        width
     }
 
     /// The step with its unit, short enough for the button. The field in the menu has all
@@ -335,7 +368,10 @@ pub(super) fn split_button_chrome(
         true => style.palette.input,
         false => style.palette.header,
     };
-    ui.painter().rect_filled(ground, rounding, fill);
+    // Off it has no ground, as every tool that is off.
+    if is_box || on != Some(false) {
+        ui.painter().rect_filled(ground, rounding, fill);
+    }
     if is_box {
         let (width, edge) = (style.metrics.border, style.palette.stroke);
         ui.painter().rect_stroke(ground, rounding, width, edge);

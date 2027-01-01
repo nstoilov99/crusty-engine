@@ -13,13 +13,14 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    format_number, paint_chevron, with_unit_of, Button, ChevronDirection, DragValue, HintStrip,
-    Label, Tooltip,
+    format_number, paint_chevron, show_tooltip_for, with_unit_of, Button, ChevronDirection,
+    DragValue, HintStrip, Label, Tooltip,
 };
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::hints::leave_hints;
-use super::icons::row_colors;
+use super::icons::{paint_icon, row_colors, MARK_PREFIX};
+use super::menu_bar::MenuAction;
 use super::play_changes_crusty::{keep_button, ChangesAnswer, DISCARD};
 use super::play_edits::AfterPlay;
 use super::play_mode::PlayView;
@@ -29,9 +30,10 @@ use super::snap::{
     Opens, SnapTool, SNAP_GAP, TOOL_H,
 };
 use super::viewport::{
-    CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
-    Shading, ToolMode, ViewportSettings, GRID_SNAP_RANGE, GRID_SNAP_VALUES, ROTATION_SNAP_RANGE,
-    ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
+    mark_at, marks, reach_of, seen_parts, CameraControlMode, EditorCamera, GizmoHandler,
+    GizmoInteractionResult, GizmoOrientation, Mark, Shading, ToolMode, ViewportSettings,
+    GRID_SNAP_RANGE, GRID_SNAP_VALUES, MARK_HIT, ROTATION_SNAP_RANGE, ROTATION_SNAP_VALUES,
+    SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::{bar_button, play_color, play_dot, PLAY_DOT};
@@ -50,6 +52,9 @@ const GROUP_GAP: f32 = 6.0;
 /// Around the buttons of a group.
 pub(super) const GROUP_PAD: f32 = 3.0;
 const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
+/// In a picture narrower than this the three kinds of snapping are one button: the picture is
+/// what one came for, and a chip has room beside the tools.
+const SNAP_MENU_UNDER: f32 = 760.0;
 /// The menu that has all three kinds of snapping, where there is no room for them side by side.
 const SNAP_MENU_W: f32 = 168.0;
 const BUTTON_GAP: f32 = 2.0;
@@ -138,27 +143,36 @@ pub struct ViewportAction {
     pub boxed: Option<PictureBox>,
     /// While the mouse button is down in the Landscape mode.
     pub brush: Option<BrushInput>,
-    /// Where the pointer is while an object is being picked, as
-    /// [`PictureClick::at`].
-    pub picks_at: Option<glam::Vec2>,
-    /// A prefab, by its path, was dropped on the picture, at a place as [`PictureClick::at`].
+    /// Where the pointer is while an object is being picked.
+    pub picks_at: Option<PicturePoint>,
+    /// A prefab, by its path, was dropped on the picture, at a place as [`PicturePoint::at`].
     pub dropped: Option<(String, glam::Vec2)>,
     /// Bring what is selected into view, as Frame Selection does.
     pub frame_selection: bool,
     /// What is to become of what was changed while the game ran.
     pub changes: Option<ChangesAnswer>,
+    /// A key of the chip that says how the game runs was clicked.
+    pub play: Option<MenuAction>,
 }
 
-/// A click on the picture itself, not on a tool or a handle.
+/// A place on the picture itself, not on a tool or a handle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PicturePoint {
+    /// From (0, 0) at the top left of the picture to (1, 1).
+    pub at: glam::Vec2,
+    /// What has its mark there, which is in front of all that the scene draws.
+    pub mark: Option<Entity>,
+}
+
+/// A click on the picture itself.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PictureClick {
-    /// Where, from (0, 0) at the top left of the picture to (1, 1).
-    pub at: glam::Vec2,
+    pub on: PicturePoint,
     /// Ctrl is down: add to the selection, or take out of it.
     pub toggle: bool,
 }
 
-/// A box on the picture, its corners as [`PictureClick::at`].
+/// A box on the picture, its corners as [`PicturePoint::at`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PictureBox {
     pub area: [glam::Vec2; 2],
@@ -206,6 +220,8 @@ struct Overlay {
     arrow: Option<(Rect, Vec2)>,
     /// The chip about what was changed while the game ran.
     changes: Option<Rect>,
+    /// The chip that says how the game runs.
+    play: Option<Rect>,
 }
 
 /// How wide the groups are whose width comes from their text.
@@ -250,7 +266,7 @@ impl Overlay {
             yes
         };
         let view_fits = fits(view_w);
-        let snap_fits = fits(snap_w);
+        let snap_fits = image.width() >= SNAP_MENU_UNDER && fits(snap_w);
         let snap_menu_fits = !snap_fits && fits(snap_menu_w);
         let speed_fits = fits(speed_w);
 
@@ -283,6 +299,7 @@ impl Overlay {
             show_tabs,
             arrow: None,
             changes: None,
+            play: None,
         }
     }
 
@@ -301,6 +318,12 @@ impl Overlay {
             return self.chip_below(image, width);
         }
         let at = Pos2::new(middle.clamp(from, to - width).round(), self.tools.min.y);
+        self.chip_at(image, at, width)
+    }
+
+    /// Under the tools, at their left edge: for what is there as long as a tool is.
+    fn chip_under_tools(&self, image: Rect, width: f32) -> Option<Rect> {
+        let at = Pos2::new(self.tools.min.x, self.tools.max.y + GROUP_GAP);
         self.chip_at(image, at, width)
     }
 
@@ -327,6 +350,7 @@ impl Overlay {
             self.show_tabs,
             arrow,
             self.changes,
+            self.play,
         ];
         let on_compass = self
             .compass
@@ -395,6 +419,10 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         let away = middle.and_then(|at| out_of_view(ctx.camera, at));
         overlay.arrow = away.and_then(|away| Some((arrow_rect(image_rect, away)?, away)));
     }
+    if ctx.play.mode != PlayMode::Edit {
+        let width = play_chip(ctx.play).width(ui);
+        overlay.play = overlay.chip(image_rect, width);
+    }
     let changes = ctx.changes.filter(|_| ctx.play.mode == PlayMode::Edit);
     if let Some(changes) = changes {
         let width = changes_width(ui, changes);
@@ -448,6 +476,34 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
             ctx.settings.collision_visible = !ctx.settings.collision_visible;
         }
     }
+
+    // ── the marks of what has no mesh, and how far the selected ones reach. A game that runs
+    // has its picture for itself.
+    let is_edited = ctx.play.mode == PlayMode::Edit;
+    if is_edited && ctx.settings.gizmos_visible {
+        draw_reach(ui, image_rect, ctx.camera, ctx.scene.world(), ctx.selection);
+    }
+    let shows_marks = is_edited && ctx.settings.icons_visible && !sculpts;
+    let marks = match shows_marks {
+        true => {
+            let world = ctx.scene.world();
+            marks(world, &ctx.camera.view(), &ctx.selection.outlined(world))
+        }
+        false => Vec::new(),
+    };
+    let on_picture = |at: Pos2, with_locked: bool| {
+        let at = at - image_rect.min;
+        let at = glam::Vec2::new(at.x / w, at.y / h);
+        let mark = mark_at(&marks, at, glam::Vec2::new(w, h), with_locked);
+        PicturePoint {
+            at,
+            mark: mark.map(|it| it.entity),
+        }
+    };
+    let on_handle = pointer.is_some_and(|at| ctx.gizmo.has_handle_at(at.x, at.y));
+    let pointed = pointer.filter(|_| *ctx.viewport_hovered && !dragging && !on_handle);
+    let pointed = pointed.and_then(|at| on_picture(at, ctx.picks.is_some()).mark);
+    draw_marks(ui, image_rect, &marks, pointed, ctx.scene, ctx.icons);
 
     // ── gizmo (sync + result handling)
     ctx.gizmo.mode = ctx.settings.tool_mode;
@@ -520,9 +576,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
     if released {
         if let Some(GestureEnd::Click(at)) = gesture.release() {
-            let at = at - image_rect.min;
             action.click = Some(PictureClick {
-                at: glam::Vec2::new(at.x / w, at.y / h),
+                on: on_picture(at, false),
                 toggle: ctrl,
             });
         }
@@ -556,12 +611,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         ui.painter()
             .rect_stroke(area, 0.0, style.metrics.border, accent);
         if released {
-            let on_picture = |at: Pos2| {
-                let at = at - image_rect.min;
-                glam::Vec2::new(at.x / w, at.y / h)
-            };
             action.boxed = Some(PictureBox {
-                area: [on_picture(area.min), on_picture(area.max)],
+                area: [area.min, area.max].map(|at| on_picture(at, false).at),
                 adds: ui.ctx().input.modifiers.contains(Modifiers::SHIFT),
             });
         }
@@ -582,11 +633,9 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         ui.painter()
             .rect_stroke(edge, 0.0, style.metrics.border, accent);
         let dropped = ui.dnd_drop_target::<DragAsset>(image_rect);
-        action.dropped = dropped.zip(pointer).map(|(asset, at)| {
-            let at = at - image_rect.min;
-            let at = glam::Vec2::new(at.x / w, at.y / h);
-            (with_slashes(&asset.path), at)
-        });
+        action.dropped = dropped
+            .zip(pointer)
+            .map(|(asset, at)| (with_slashes(&asset.path), on_picture(at, false).at));
     }
 
     if let Some(pick) = ctx.picks.filter(|_| hovered && !camera_dragging) {
@@ -594,18 +643,20 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         if let Some(name) = &pick.under_pointer {
             Tooltip::new(name.as_str()).show_now(ui);
         }
-        let at = pointer.map(|at| at - image_rect.min);
-        action.picks_at = at.map(|at| glam::Vec2::new(at.x / w, at.y / h));
+        // The eyedropper takes what is locked too.
+        action.picks_at = pointer.map(|at| on_picture(at, true));
     }
 
     // ── stat fps overlay (Unreal style)
     if ctx.show_stat_fps {
         let padding = 8.0;
         let line_height = 18.0;
+        // The chip of the brush is there.
+        let top = overlay.tools.max.y + if sculpts { GROUP_H + GROUP_GAP } else { 0.0 };
         let extra_lines = if ctx.streaming.is_some() { 2.0 } else { 0.0 }
             + if ctx.net_status.is_some() { 1.0 } else { 0.0 };
         let wide = ctx.streaming.is_some() || ctx.net_status.is_some();
-        let pos = Pos2::new(image_rect.min.x + padding, overlay.tools.max.y + padding);
+        let pos = Pos2::new(image_rect.min.x + padding, top + padding);
         let bg = Rect::from_min_size(
             pos,
             Vec2::new(
@@ -684,7 +735,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         action.frame_selection = selection_arrow(ui, rect, away, &tooltip);
     }
 
-    play_frame(ui, image_rect, &overlay, ctx.play);
+    action.play = play_frame(ui, image_rect, &overlay, ctx.play);
     if let Some((changes, rect)) = changes.zip(overlay.changes) {
         action.changes = changes_chip(ui, rect, changes);
     }
@@ -694,6 +745,84 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
     ui.tab_group("viewport tools", |ui| {
         draw_overlay(ui, image_rect, &overlay, (view_button, &speed), ctx, action)
+    });
+}
+
+/// Across the icon of a mark.
+const MARK_ICON: f32 = 16.0;
+/// How dark the round ground of a mark is, at rest and under the pointer.
+const MARK_GROUND: [f32; 2] = [0.55, 0.9];
+/// The lines that show how far the selected light, camera or sound reaches.
+const REACH_LINE: f32 = 1.5;
+
+fn draw_reach(
+    ui: &mut Ui,
+    image: Rect,
+    camera: &EditorCamera,
+    world: &hecs::World,
+    selection: &Selection,
+) {
+    let view = camera.view();
+    let color = super::theme::Palette::invariant_selection().outline;
+    let size = image.size();
+    for &entity in selection.all() {
+        if !is_editor_visible(world, entity) {
+            continue;
+        }
+        for line in reach_of(world, entity, view.position) {
+            for part in seen_parts(&line, &view) {
+                let to_picture =
+                    |at: glam::Vec2| image.min + Vec2::new(at.x * size.x, at.y * size.y);
+                let part: Vec<Pos2> = part.into_iter().map(to_picture).collect();
+                ui.painter().polyline(&part, REACH_LINE, color);
+            }
+        }
+    }
+}
+
+/// Quiet on a soft dark ground, and in the colour of the selection when it is selected. `pointed`
+/// is the one that a click would take.
+fn draw_marks(
+    ui: &mut Ui,
+    image: Rect,
+    marks: &[Mark],
+    pointed: Option<Entity>,
+    scene: SceneView<'_>,
+    icons: &HashMap<String, TextureId>,
+) {
+    let palette = ui.style().palette;
+    let yellow = super::theme::Palette::invariant_selection().outline;
+    let size = image.size();
+    ui.named("marks", |ui| {
+        for mark in marks {
+            let at = image.min + Vec2::new(mark.at.x * size.x, mark.at.y * size.y);
+            let rect = Rect::from_center_size(at, Vec2::splat(MARK_HIT));
+            let name = scene.name_of(mark.entity);
+            let id = Id::new(("vp_mark", mark.entity));
+            ui.name_next(&name);
+            let kind = crusty_gui::ui_tree::WidgetKind::Button;
+            if let Some(node) = ui.record(id, kind, &name, rect) {
+                node.checked = Some(mark.is_selected);
+                node.enabled = !mark.is_locked;
+            }
+            let is_pointed = pointed == Some(mark.entity);
+            let [rest, lit] = MARK_GROUND;
+            let ground = if is_pointed { lit } else { rest };
+            let ground = palette.window.with_alpha(ground * mark.alpha);
+            ui.painter().circle_filled(at, MARK_HIT * 0.5, ground);
+            let color = match mark.is_selected {
+                true => yellow,
+                false if is_pointed => palette.text,
+                false if mark.is_locked => palette.text_disabled,
+                false => palette.text_secondary,
+            };
+            if let Some(&icon) = icons.get(&format!("{MARK_PREFIX}{}", mark.icon)) {
+                paint_icon(ui, icon, at, MARK_ICON, color.with_alpha(mark.alpha));
+            }
+            if is_pointed {
+                show_tooltip_for(ui, rect, &name);
+            }
+        }
     });
 }
 
@@ -772,10 +901,10 @@ const ARROW_INSET: f32 = 26.0;
 const ARROW: f32 = 28.0;
 
 /// While the game runs: a green line around the picture, gray dashes while it is paused, and a chip
-/// that names the state and the keys that leave it.
-fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
+/// that names the state and the keys that leave it. Returns what a click on one of those asks for.
+fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) -> Option<MenuAction> {
     if play.mode == PlayMode::Edit {
-        return;
+        return None;
     }
     let color = play_color(ui, play.mode);
     let inside = image.shrink(PLAY_FRAME * 0.5);
@@ -784,7 +913,14 @@ fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
         _ => ui.painter().rect_stroke(inside, 0.0, PLAY_FRAME, color),
     }
 
-    play_chip(play).show(ui, image, overlay);
+    let clicked = play_chip(play).show_at(ui, overlay.play?)?;
+    let pause = match play.mode {
+        PlayMode::Paused => MenuAction::Resume,
+        _ => MenuAction::Pause,
+    };
+    [MenuAction::Stop, pause, MenuAction::ToggleEject]
+        .into_iter()
+        .nth(clicked)
 }
 
 /// What goes on in the picture, in one box of the look of the tools: the state in words with a
@@ -796,6 +932,8 @@ struct Chip<'a> {
     state: Slot<'a>,
     /// The keys, and what each of them does now.
     keys: Vec<(&'a str, Slot<'a>)>,
+    /// Each key is a button, too.
+    is_clickable: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -827,16 +965,6 @@ const CHIP_PAD: f32 = 8.0;
 const CHIP_PART: f32 = 14.0;
 
 impl Chip<'_> {
-    /// Under or beside the tools, wherever it is not in their way. Returns whether there was
-    /// room for it.
-    fn show(self, ui: &mut Ui, image: Rect, overlay: &Overlay) -> bool {
-        let place = overlay.chip(image, self.width(ui));
-        if let Some(rect) = place {
-            self.show_at(ui, rect);
-        }
-        place.is_some()
-    }
-
     fn width(&self, ui: &mut Ui) -> f32 {
         let dot = self.dot.map_or(0.0, |_| PLAY_DOT + CHIP_GAP);
         let mut width = CHIP_PAD + dot + self.state.width(ui, FontFamily::Medium);
@@ -846,13 +974,15 @@ impl Chip<'_> {
         (width + CHIP_PAD).ceil()
     }
 
-    fn show_at(&self, ui: &mut Ui, rect: Rect) {
+    /// Returns which of its keys was clicked.
+    fn show_at(&self, ui: &mut Ui, rect: Rect) -> Option<usize> {
         let style = ui.style();
         let id = ui.alloc_id(("vp_chip", self.name));
         ui.name_next(self.name);
         let kind = crusty_gui::ui_tree::WidgetKind::Label;
         ui.record(id, kind, self.state.now, rect);
         group(ui, rect);
+        let mut clicked = None;
         let mid = rect.center().y;
         let mut x = rect.min.x + CHIP_PAD;
         if let Some(dot) = self.dot {
@@ -872,12 +1002,39 @@ impl Chip<'_> {
         ui.painter()
             .text_family(at, self.state.now, font, color, None, medium);
         x += self.state.width(ui, medium) + CHIP_PART;
-        for (key, does) in &self.keys {
+        for (i, (key, does)) in self.keys.iter().enumerate() {
+            let width = cap_width(ui, key) + does.width(ui, FontFamily::Ui);
+            if self.is_clickable {
+                let size = Vec2::new(width + CHIP_PART - 2.0, BUTTON_H);
+                let middle = Pos2::new(x + width * 0.5, mid);
+                if chip_key(ui, Rect::from_center_size(middle, size), key, does.now) {
+                    clicked = Some(i);
+                }
+            }
             let from = Pos2::new(x, rect.min.y);
             HintStrip::new(&[(key, does.now)]).show_in(ui, Rect::from_min_max(from, rect.max));
-            x += cap_width(ui, key) + does.width(ui, FontFamily::Ui) + CHIP_PART;
+            x += width + CHIP_PART;
         }
+        clicked
     }
+}
+
+/// The ground of a key of a [`Chip`] that can be clicked. Returns whether it was.
+fn chip_key(ui: &mut Ui, rect: Rect, key: &str, does: &str) -> bool {
+    let style = ui.style();
+    let id = ui.alloc_id(("vp_chip_key", key));
+    ui.name_next(key);
+    let (resp, focused) = ui.interact_tab_stop(id, rect);
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, does, rect);
+    let rounding = style.rounding.small;
+    if resp.hovered {
+        ui.painter()
+            .rect_filled(rect, rounding, style.palette.hover);
+    }
+    if focused {
+        focus_ring(ui, rect, rounding);
+    }
+    resp.clicked
 }
 
 /// The state while the game runs. It is as wide while it is paused, and each key has one place.
@@ -906,6 +1063,7 @@ fn play_chip(play: PlayView) -> Chip<'static> {
             ("F6", slot(pause, &["Pause", "Resume"])),
             ("F8", slot(eject, &["Eject", "Return"])),
         ],
+        is_clickable: true,
     }
 }
 
@@ -1024,8 +1182,14 @@ fn brush_chip(ui: &mut Ui, image: Rect, overlay: &Overlay, brush: &BrushSummary)
             others: &[],
         },
         keys: keys.collect(),
+        is_clickable: false,
     };
-    chip.show(ui, image, overlay)
+    let width = chip.width(ui);
+    let place = overlay.chip_under_tools(image, width);
+    if let Some(rect) = place {
+        chip.show_at(ui, rect);
+    }
+    place.is_some()
 }
 
 /// What the mouse does with the brush, and the keys where the chip does not name them.
@@ -1098,7 +1262,13 @@ fn draw_overlay(
         snap_menu(ui, rect, settings, icons, off);
     }
     if let Some(rect) = overlay.view {
-        view_menu(ui, rect, view_button, settings, ctx.can_show_wireframe);
+        // What has no place of its own is in this menu.
+        let has = ViewMenuHas {
+            wireframe: ctx.can_show_wireframe,
+            snap: overlay.snap.or(overlay.snap_menu).is_none() && off.is_none(),
+            speed: overlay.speed.is_none(),
+        };
+        view_menu(ui, rect, view_button, settings, icons, has);
     }
     if let Some(rect) = overlay.speed {
         let icon = icons.get("camera-speed").copied();
@@ -1251,6 +1421,10 @@ fn transform_tools(
         ),
     };
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(space_width(ui), BUTTON_H));
+    // The ground of the values beside it: what is only a word does not look as if it could be
+    // pressed.
+    let (round, ground) = (ui.style().rounding.small, ui.style().palette.header);
+    ui.painter().rect_filled(r, round, ground);
     // One name for both states of the toggle.
     ui.name_next("space");
     let button = space_button(now).tooltip(tooltip).blocked(off);
@@ -1296,7 +1470,7 @@ fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut
         name: "grid snap",
         tooltip: "Grid snapping",
         icon: "snap-grid",
-        word: "Grid",
+        word: "Move",
         unit: "m",
         steps: GRID_SNAP_VALUES,
         range: GRID_SNAP_RANGE,
@@ -1307,7 +1481,7 @@ fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut
         name: "rotation snap",
         tooltip: "Rotation snapping",
         icon: "snap-angle",
-        word: "Rotation",
+        word: "Rotate",
         unit: "\u{b0}",
         steps: ROTATION_SNAP_VALUES,
         range: ROTATION_SNAP_RANGE,
@@ -1376,23 +1550,30 @@ fn snap_menu(
         SNAP_MENU_W,
         opens,
         |ui, _| {
-            ui.named("snap menu", |ui| {
-                let widths = snap_tools_of(settings).map(|(tool, _, step)| tool.width(ui, *step));
-                let widest = widths.into_iter().fold(0.0, f32::max);
-                for (tool, on, step) in snap_tools_of(settings) {
-                    let row = ui.allocate(Vec2::new(ui.available().width(), BUTTON_H + 4.0));
-                    let style = ui.style();
-                    let font = style.fonts.body;
-                    let y = (row.center().y - font * 1.25 * 0.5).round();
-                    let name = Pos2::new(row.min.x + 8.0, y);
-                    ui.painter()
-                        .text(name, tool.word, font, style.palette.text, None);
-                    let at = Pos2::new(row.max.x - widest - 4.0, row.min.y + 2.0);
-                    tool.show(ui, at, icons, on, step, None);
-                }
-            });
+            ui.named("snap menu", |ui| snap_rows(ui, settings, icons, 4.0));
         },
     );
+}
+
+/// Each kind of snapping as a checkbox with its word, and its step at the right. `left`: free
+/// before the boxes, which are in line with those of the menu that they stand in.
+fn snap_rows(
+    ui: &mut Ui,
+    settings: &mut ViewportSettings,
+    icons: &HashMap<String, TextureId>,
+    left: f32,
+) {
+    let widths = snap_tools_of(settings).map(|(tool, _, step)| tool.list_width(ui, *step));
+    let list_w = widths.into_iter().fold(0.0, f32::max);
+    for (tool, on, step) in snap_tools_of(settings) {
+        let tool = SnapTool { icon: "", ..tool };
+        let row = ui.allocate(Vec2::new(ui.available().width(), BUTTON_H + 4.0));
+        let row = Rect::from_min_max(
+            row.min + Vec2::new(left, 2.0),
+            row.max - Vec2::new(4.0, 2.0),
+        );
+        tool.show_row(ui, row, list_w, icons, on, step);
+    }
 }
 
 /// Its tooltip says how the scene is drawn now: the menu has more than the
@@ -1407,6 +1588,14 @@ fn view_button(shading: Shading) -> Button {
     ))
 }
 
+#[derive(Clone, Copy)]
+struct ViewMenuHas {
+    /// The device can draw meshes as lines.
+    wireframe: bool,
+    snap: bool,
+    speed: bool,
+}
+
 /// The View button and its menu: how the scene is drawn, and what is drawn
 /// with it.
 fn view_menu(
@@ -1414,7 +1603,8 @@ fn view_menu(
     rect: Rect,
     button: Button,
     settings: &mut ViewportSettings,
-    can_show_wireframe: bool,
+    icons: &HashMap<String, TextureId>,
+    has: ViewMenuHas,
 ) {
     let at = group(ui, rect);
     let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
@@ -1422,17 +1612,30 @@ fn view_menu(
     ui.name_next("view menu");
     let button = button.at(Rect::from_min_size(at, size)).show(ui);
     let opens = Opens::by(ui, button.clicked);
-    popup(ui, id, &button, 150.0, opens, |ui, _| {
+    let width = match has.snap || has.speed {
+        true => SNAP_MENU_W,
+        false => 150.0,
+    };
+    popup(ui, id, &button, width, opens, |ui, _| {
         ui.named("view menu", |ui| {
             ui.menu_group_header("Shading");
             ui.menu_radio("Lit", &mut settings.shading, Shading::Lit);
-            if can_show_wireframe {
+            if has.wireframe {
                 ui.menu_radio("Wireframe", &mut settings.shading, Shading::Wireframe);
             }
             ui.menu_group_header("Show");
             ui.menu_check("Grid", Some("G"), &mut settings.grid_visible);
             ui.menu_check("Gizmos", Some("Shift+G"), &mut settings.gizmos_visible);
+            ui.menu_check("Icons", None, &mut settings.icons_visible);
             ui.menu_check("Collision", Some("Alt+C"), &mut settings.collision_visible);
+            if has.snap {
+                ui.menu_group_header("Snap");
+                snap_rows(ui, settings, icons, 10.0);
+            }
+            if has.speed {
+                ui.menu_group_header("Camera speed");
+                speed_rows(ui, settings);
+            }
         });
     });
 }
@@ -1459,6 +1662,7 @@ fn camera_mode_chip(ui: &mut Ui, above: Rect, mode: CameraControlMode, speed: f3
             others: &[],
         },
         keys: Vec::new(),
+        is_clickable: false,
     };
     // Below the row of the other chips, so that it is on none of them.
     let y = above.max.y + 2.0 * GROUP_GAP + GROUP_H;
@@ -1565,70 +1769,75 @@ fn camera_speed_button(
         None,
     );
 
-    let camera_speed = &mut settings.camera_speed;
-    let camera_speed_scalar = &mut settings.camera_speed_scalar;
     popup(ui, id, &split.list, 180.0, split.opens, |ui, _| {
         ui.named("camera speed", |ui| {
-            let style = ui.style();
             ui.menu_group_header("Camera speed");
-            speed_row(ui, "Speed", |ui| {
-                ui.name_next("speed");
-                DragValue::new(camera_speed)
-                    .range(SPEED_RANGE)
-                    .speed(0.01)
-                    .unit("\u{d7}")
-                    .width(SPEED_FIELD_W)
-                    .show(ui);
-            });
-
-            // Logarithmic slider. With the keyboard: Left and Right.
-            let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0));
-            ui.name_next("slider");
-            let slider = Id::new("vp_camera_speed_slider");
-            let (resp, focused) = ui.interact_focusable(slider, slider_rect);
-            let track = Rect::from_min_max(
-                Pos2::new(slider_rect.min.x + 4.0, slider_rect.center().y - 2.0),
-                Pos2::new(slider_rect.max.x - 4.0, slider_rect.center().y + 2.0),
-            );
-            let (least, most) = (*SPEED_RANGE.start(), *SPEED_RANGE.end());
-            let (log_min, log_max) = (least.ln(), most.ln());
-            if resp.pressed {
-                if let Some(p) = ui.ctx().input.pointer_pos {
-                    let t = ((p.x - track.min.x) / track.width()).clamp(0.0, 1.0);
-                    *camera_speed = (log_min + t * (log_max - log_min)).exp();
-                }
-            }
-            let key = |key| focused && ui.ctx().input.key_pressed(key);
-            let step = f32::from(key(Key::ArrowRight)) - f32::from(key(Key::ArrowLeft));
-            if step != 0.0 {
-                let to = camera_speed.ln() + step * (log_max - log_min) / SPEED_STEPS;
-                *camera_speed = to.exp().clamp(least, most);
-            }
-            ui.painter().rect_filled(track, 2.0, style.palette.header);
-            let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
-            let handle_color = if resp.pressed {
-                style.palette.accent_active
-            } else if resp.hovered || focused {
-                style.palette.text
-            } else {
-                style.palette.text_secondary
-            };
-            let knob = Pos2::new(track.min.x + t * track.width(), slider_rect.center().y);
-            ui.painter().circle_filled(knob, 6.0, handle_color);
-            if focused {
-                focus_ring(ui, slider_rect, style.rounding.small);
-            }
-
-            speed_row(ui, "Multiplier", |ui| {
-                ui.name_next("scalar");
-                DragValue::new(camera_speed_scalar)
-                    .range(0.1..=10.0)
-                    .speed(0.1)
-                    .unit("\u{d7}")
-                    .width(SPEED_FIELD_W)
-                    .show(ui);
-            });
+            speed_rows(ui, settings);
         });
+    });
+}
+
+/// A line to drag, and the numbers.
+fn speed_rows(ui: &mut Ui, settings: &mut ViewportSettings) {
+    let camera_speed = &mut settings.camera_speed;
+    let camera_speed_scalar = &mut settings.camera_speed_scalar;
+    let style = ui.style();
+    speed_row(ui, "Speed", |ui| {
+        ui.name_next("speed");
+        DragValue::new(camera_speed)
+            .range(SPEED_RANGE)
+            .speed(0.01)
+            .unit("\u{d7}")
+            .width(SPEED_FIELD_W)
+            .show(ui);
+    });
+
+    // Logarithmic slider. With the keyboard: Left and Right.
+    let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0));
+    ui.name_next("slider");
+    let slider = Id::new("vp_camera_speed_slider");
+    let (resp, focused) = ui.interact_focusable(slider, slider_rect);
+    let track = Rect::from_min_max(
+        Pos2::new(slider_rect.min.x + 4.0, slider_rect.center().y - 2.0),
+        Pos2::new(slider_rect.max.x - 4.0, slider_rect.center().y + 2.0),
+    );
+    let (least, most) = (*SPEED_RANGE.start(), *SPEED_RANGE.end());
+    let (log_min, log_max) = (least.ln(), most.ln());
+    if resp.pressed {
+        if let Some(p) = ui.ctx().input.pointer_pos {
+            let t = ((p.x - track.min.x) / track.width()).clamp(0.0, 1.0);
+            *camera_speed = (log_min + t * (log_max - log_min)).exp();
+        }
+    }
+    let key = |key| focused && ui.ctx().input.key_pressed(key);
+    let step = f32::from(key(Key::ArrowRight)) - f32::from(key(Key::ArrowLeft));
+    if step != 0.0 {
+        let to = camera_speed.ln() + step * (log_max - log_min) / SPEED_STEPS;
+        *camera_speed = to.exp().clamp(least, most);
+    }
+    ui.painter().rect_filled(track, 2.0, style.palette.header);
+    let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
+    let handle_color = if resp.pressed {
+        style.palette.accent_active
+    } else if resp.hovered || focused {
+        style.palette.text
+    } else {
+        style.palette.text_secondary
+    };
+    let knob = Pos2::new(track.min.x + t * track.width(), slider_rect.center().y);
+    ui.painter().circle_filled(knob, 6.0, handle_color);
+    if focused {
+        focus_ring(ui, slider_rect, style.rounding.small);
+    }
+
+    speed_row(ui, "Multiplier", |ui| {
+        ui.name_next("scalar");
+        DragValue::new(camera_speed_scalar)
+            .range(0.1..=10.0)
+            .speed(0.1)
+            .unit("\u{d7}")
+            .width(SPEED_FIELD_W)
+            .show(ui);
     });
 }
 
@@ -1644,7 +1853,8 @@ const SPEED_STEPS: f32 = 24.0;
 fn speed_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
     let height = ui.style().metrics.control_height;
     ui.row(height, |ui| {
-        ui.add_space(6.0);
+        // Where the heading over it starts.
+        ui.add_space(10.0);
         let dim = ui.style().palette.text_secondary;
         let used = Label::new(label).color(dim).show(ui).rect.width();
         let room = ui.available().width() - SPEED_FIELD_W - 6.0;
@@ -1695,6 +1905,8 @@ mod tests {
             }
             assert!(overlay.full_size.max.x <= image.max.x);
             assert!(width < 624 + extra || groups.len() == 5, "at {width}");
+            let has_all = overlay.snap.is_some();
+            assert_eq!(has_all, width as f32 >= SNAP_MENU_UNDER, "at {width}");
         }
     }
 

@@ -21,7 +21,7 @@ use super::anim_graph_preview::AnimGraphPreview;
 use super::hints::leave_hints;
 use super::mesh_editor::MeshPreviewState;
 use super::mesh_editor_crusty::{orbit_controls, ORBIT_HINTS};
-use super::preview_stage::{stage, view_menu, PREVIEW_BG, VIEW_W};
+use super::preview_stage::{floor_button, stage, PREVIEW_BG};
 use crate::engine::assets::import::asset_label;
 
 /// The preview pane's bottom control bar (play/pause, clock, hint).
@@ -117,13 +117,13 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         orbit_controls(ui, view, id.with("orbit"), g);
     }
 
-    // Chip, top-left, bounded by the pane: one or two mono lines.
+    // Chip, top-left, bounded by the pane: one or two lines.
     if let Some(text) = chip {
         let mut p = ui.painter();
-        let line_h = st.fonts.small * 1.5;
-        let mut size = p.measure_text_family(&text, st.fonts.small, Some(msg_w), FontFamily::Mono);
+        let line_h = st.fonts.body * 1.5;
+        let mut size = p.measure_text(&text, st.fonts.body, Some(msg_w));
         if let Some(sub) = &chip_sub {
-            let sw = p.measure_text_family(sub, st.fonts.small, Some(msg_w), FontFamily::Mono);
+            let sw = p.measure_text(sub, st.fonts.body, Some(msg_w));
             size.x = size.x.max(sw.x);
             size.y += line_h;
         }
@@ -131,22 +131,14 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         let r = Rect::from_min_size(rect.min + Vec2::splat(pad), size);
         p.rect_filled(r, st.rounding.small, st.palette.elevated.with_alpha(0.85));
         let at = r.min + Vec2::splat(pad * 0.6);
-        p.text_family(
-            at,
-            &text,
-            st.fonts.small,
-            st.palette.text,
-            Some(msg_w),
-            FontFamily::Mono,
-        );
+        p.text(at, &text, st.fonts.body, st.palette.text, Some(msg_w));
         if let Some(sub) = &chip_sub {
-            p.text_family(
+            p.text(
                 Pos2::new(at.x, at.y + line_h),
                 sub,
-                st.fonts.small,
+                st.fonts.body,
                 st.palette.accent_active,
                 Some(msg_w),
-                FontFamily::Mono,
             );
         }
     }
@@ -202,10 +194,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     ui.painter()
         .text_family(at, &clock, small, color, None, mono);
     if camera_hints {
-        let button_h = st.metrics.control_height;
-        let at = Pos2::new(bar.max.x - pad - VIEW_W, bar.center().y - button_h * 0.5);
-        let (menu, tip) = (id.with("view menu"), "What the preview shows");
-        view_menu(ui, menu, at, tip, |_| ());
+        floor_button(ui, bar, clock_x, bar.max.x - pad);
     }
 }
 

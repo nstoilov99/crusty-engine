@@ -76,7 +76,9 @@ use rust_engine::engine::editor::start_screen_crusty::{
 use rust_engine::engine::editor::table_editor::TableEditorState;
 use rust_engine::engine::editor::table_editor_crusty::{table_editor_panel, TableEditorPanelCtx};
 use rust_engine::engine::editor::viewport::CameraPose;
-use rust_engine::engine::editor::viewport_crusty::{PictureBox, PictureClick, ViewportAction};
+use rust_engine::engine::editor::viewport_crusty::{
+    PictureBox, PictureClick, PicturePoint, ViewportAction,
+};
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, AssetDocKind, BuildDialog, ChangeCommand, CommandHistory,
     ConsoleCommandSystem, ConsoleLog, DeleteCommand, DormantScene, EditorAction, EditorCamera,
@@ -3372,8 +3374,9 @@ impl App {
             // Bones and IK effectors, for skeletons with debug_draw_visible.
             animation::debug_draw::submit_skeleton_debug_draws(world, lines, tc);
             animation::debug_draw::submit_ik_debug_draws(world, lines, tc);
-            // Spatial audio emitters only.
-            audio::debug_draw::submit_audio_debug_draws(world, lines, !is_editing);
+            if !is_editing {
+                audio::debug_draw::submit_audio_debug_draws(world, lines);
+            }
             ecs::plankton_debug_draw::submit_plankton_debug_draws(world, lines);
         }
 
@@ -3514,7 +3517,9 @@ impl App {
             _ => (
                 current_scene_name.clone(),
                 active_dirty,
-                (self.play_mode() != PlayMode::Edit).then(|| "stop play mode first".to_string()),
+                (self.play_mode() != PlayMode::Edit).then(|| {
+                    rust_engine::engine::editor::status_bar_crusty::STOP_TO_SAVE.to_string()
+                }),
             ),
         };
 
@@ -4684,6 +4689,7 @@ impl App {
                         .strip(crusty_strip_rect)
                         .strip_tab_place(strip_tab_place)
                         .menu_tab(tab_ctx_target.as_deref())
+                        .work_tab(focused_document.as_deref())
                         .can_join(&dock_crusty::can_join)
                         .dirty_tabs(&dirty_tabs, ui.style().palette.accent_active)
                         .min_panel_width(&dock_crusty::min_panel_width)
@@ -4879,7 +4885,9 @@ impl App {
                                                         .get(&key)
                                                         .map(Vec::as_slice)
                                                         .unwrap_or(&[]),
-                                                    vars_docked,
+                                                    // The list is with the document in work.
+                                                    vars_docked: vars_docked
+                                                        || focused_document.as_deref() != Some(tab),
                                                 },
                                             )
                                         }),
@@ -5182,6 +5190,9 @@ impl App {
                         play_changes_window(ui, changes, scene_view, components, icons)
                     });
                     changes_answer = changes_answer.or(answer).or(viewport_action.changes);
+                }
+                if let Some(asked) = viewport_action.play.take() {
+                    crusty_menu_action = asked;
                 }
                 if let Some(dialog) = save_layout_dialog.as_mut() {
                     use rust_engine::engine::editor::layout_menu_crusty::save_layout_panel;
@@ -5729,9 +5740,7 @@ impl App {
     fn select_at(&mut self, click: PictureClick) {
         use rust_engine::engine::world::StreamedGround;
 
-        let hit = self
-            .entity_at(click.at, Locked::Skip)
-            .map(|(entity, _)| entity);
+        let hit = self.entity_pointed(click.on, Locked::Skip);
         let world = self.core.game_world.hecs();
         let selection = &mut self.editor.scene.selection;
         match hit {
@@ -5794,10 +5803,15 @@ impl App {
         crate::viewport_pick::entity_on(ray, world, assets, transforms, read, locked, ground)
     }
 
+    /// The entity whose mark is there, or else the one that is drawn there.
+    fn entity_pointed(&self, on: PicturePoint, locked: Locked) -> Option<hecs::Entity> {
+        on.mark.or_else(|| Some(self.entity_at(on.at, locked)?.0))
+    }
+
     /// A click on the picture of the scene selects. While the eyedropper of the
     /// inspector is out, it is the answer instead, as is one in the hierarchy.
     /// `at` is where the pointer is then.
-    fn click_on_scene(&mut self, click: Option<PictureClick>, at: Option<glam::Vec2>) {
+    fn click_on_scene(&mut self, click: Option<PictureClick>, at: Option<PicturePoint>) {
         use rust_engine::engine::ecs::components::name_of;
         use rust_engine::engine::world::StreamedGround;
 
@@ -5813,7 +5827,7 @@ impl App {
             self.editor.viewport.pick_models.clear();
             return;
         }
-        if let Some(target) = row.or_else(|| Some(self.entity_at(click?.at, Locked::Hit)?.0)) {
+        if let Some(target) = row.or_else(|| self.entity_pointed(click?.on, Locked::Hit)) {
             let world = self.core.game_world.hecs();
             let scene = &mut self.editor.scene;
             let inspector = &mut scene.inspector_panel;
@@ -5823,7 +5837,7 @@ impl App {
         }
         let world = self.core.game_world.hecs();
         let object = at
-            .and_then(|at| Some(self.entity_at(at, Locked::Hit)?.0))
+            .and_then(|at| self.entity_pointed(at, Locked::Hit))
             .filter(|e| world.get::<&StreamedGround>(*e).is_err());
         let name = object.map(|e| name_of(world, e));
         if let Some(pick) = &mut self.editor.scene.inspector_panel.object_pick {

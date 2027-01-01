@@ -233,7 +233,14 @@ rows share, and 24px at the end for the way back.
 - **A pop-up** is as wide as its words. It starts at the left edge of its button; if it would leave
   the panel, the right edges meet. The current value, or what Enter takes, has the gray fill and the
   orange mark; the row under the pointer has the fill of `hover` alone. Why a row is off is its
-  tooltip: the key of a command stays in its place.
+  tooltip: the key of a command stays in its place. Checks come before actions. A menu of one row is
+  a button instead. What only names a group of rows stands at their right end.
+- **A tab.** The one in front has the gray fill. The orange line on top is for the document in work,
+  and for a panel while it has the keyboard. In a full bar the longest names are cut first, and the
+  tooltip has the whole one. The arrow that folds a dock is always there, at its right end.
+- **What has no mesh** (a light, a camera, a sound, an effect, an empty entity) has a 16 px mark in the
+  3D view, in `text_secondary` on a dark round ground of 24 px. Selected it is yellow, and shows
+  how far it reaches as a yellow line of 1.5 px. A game that runs has neither.
 - **A search field** has the magnifier and says "Search assets", without dots.
 - **A picture slot** (mesh, material, character, parent) has one shape, also when it is empty or
   mixed: label above, 44 px picture, list. A map, a clip or a curve is always one row.
@@ -282,7 +289,8 @@ Where a canvas has two parts, the hints are those of the part under the pointer,
 does there: "Frame" for the 3D picture, "Fit" for the timeline.
 
 Every 3D picture stands on the same ground: `stage(ui, view, preview, joints)` paints the background and
-the floor, whose squares are 0.1, 1 or 10 m wide. "Floor" in View turns it off for all of them.
+the floor, whose squares are 0.1, 1 or 10 m wide. "Floor" turns it off for all of them: a button in the
+bar (`floor_button`), or a row where there is a View menu anyway.
 
 A playhead is a 1px line in `text`, with its value on a chip: `ValueChip`, dark mono digits on near
 white, a time as `moment(seconds)`: `0.333 s`. Yellow stays for what is selected, and

@@ -267,6 +267,16 @@ impl Memory {
         self.focusable.len()
     }
 
+    /// Gives the keyboard to the first widget that registered at or after `place`, a
+    /// [`tab_place`](Self::tab_place) of this frame. For a link that leads to a field: where the
+    /// keyboard is shows, as after Tab.
+    pub fn focus_from(&mut self, place: usize) {
+        if let Some(&(id, _)) = self.focusable.get(place) {
+            self.move_focus(id);
+            self.focus_by_mouse = false;
+        }
+    }
+
     /// [`Self::register_focusable`] at a `place` that was taken earlier in the frame, for
     /// what is drawn late and is further up on the screen. What registered since then
     /// comes after it.

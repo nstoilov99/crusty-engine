@@ -23,7 +23,7 @@ use crate::engine::editor::instance_look::overrides;
 use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::pick_list::line_text;
-use crate::engine::editor::preview_stage::{frame_button, stage, view_menu, VIEW_W};
+use crate::engine::editor::preview_stage::{floor_button, frame_button, stage};
 use crate::engine::editor::property_panel::{self, beside_bars, Bar};
 use crate::engine::editor::row_layout::{label_width, End, END_W, FIELD_H, GAP};
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
@@ -73,21 +73,23 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     let height = style.metrics.control_height;
     let left = bar.min + Vec2::new(pad, (bar.height() - height) * 0.5);
     let frame = frame_button(ui, bar, "Frame", None);
-    let button = frame.rect.min.x - pad - VIEW_W;
+    let end = frame.rect.min.x - pad;
     let labels = &PreviewShape::LABELS;
     let mut resets = false;
-    let has_room = left.x <= button;
-    if has_room {
+    let mut free = end;
+    if let Some(floor) = floor_button(ui, bar, left.x, end) {
+        free = floor.min.x - pad;
+        // Only while there is something to take back: Ctrl and a drag turn the light.
         let is_turned = doc.preview.as_ref();
         let is_turned = is_turned.is_some_and(|(_, target)| target.light != Quat::IDENTITY);
-        let why = (!is_turned).then_some("Hold Ctrl and drag in the preview to turn the light");
-        let id = Id::new(("material view menu", &doc.path));
-        let at = Pos2::new(button, left.y);
-        view_menu(ui, id, at, "What the preview shows", |ui| {
-            resets = ui.menu_item_blocked("Reset Light", None, why);
-        });
+        let reset = Button::new("Reset Light").takes_focus(false).tab_stop();
+        let size = reset.desired_size(ui);
+        let at = Pos2::new(free - size.x, left.y);
+        if is_turned && at.x - pad >= left.x + segmented_width(ui, labels) {
+            resets = reset.at(Rect::from_min_size(at, size)).show(ui).clicked;
+        }
     }
-    let width = segmented_width(ui, labels).min((button - pad - left.x).max(1.0));
+    let width = segmented_width(ui, labels).min((free - left.x).max(1.0));
     let shapes = Rect::from_min_size(left, Vec2::new(width, height));
     let now = PreviewShape::ALL.iter().position(|it| *it == doc.shape);
     let now = now.unwrap_or_default();

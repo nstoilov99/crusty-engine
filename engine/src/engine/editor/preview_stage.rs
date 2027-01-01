@@ -63,6 +63,28 @@ pub(super) fn view_menu(ui: &mut Ui, id: Id, at: Pos2, tip: &str, body: impl FnO
         });
 }
 
+/// The switch of the floor in the bar of a preview that has nothing else to choose: a menu of
+/// one row would be one click more. Its right edge is at `end`; `None` if it would begin
+/// before `start`.
+pub(super) fn floor_button(ui: &mut Ui, bar: Rect, start: f32, end: f32) -> Option<Rect> {
+    let is_on = has_floor();
+    let button = Button::new("Floor")
+        .toggled(is_on)
+        .tooltip("Show the floor in all previews")
+        .takes_focus(false)
+        .tab_stop();
+    let size = button.desired_size(ui);
+    let at = Pos2::new(end - size.x, bar.center().y - size.y * 0.5);
+    if at.x < start {
+        return None;
+    }
+    let rect = Rect::from_min_size(at, size);
+    if button.at(rect).show(ui).clicked {
+        HAS_FLOOR.store(!is_on, Ordering::Relaxed);
+    }
+    Some(rect)
+}
+
 fn has_floor() -> bool {
     HAS_FLOOR.load(Ordering::Relaxed)
 }
