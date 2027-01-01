@@ -3844,7 +3844,9 @@ impl GraphEditorState {
         self.plays = Some((node, source));
         if !edits.is_empty() {
             let label = format!("Play {}", source.label());
-            self.commit(GraphEdit::Composite { label, edits }, registry);
+            let edit = GraphEdit::Composite { label, edits };
+            edit.apply(&mut self.doc);
+            self.commit(edit, registry);
         }
     }
 
