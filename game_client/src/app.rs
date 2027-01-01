@@ -6,6 +6,7 @@
 mod asset_docs;
 mod autosave;
 mod background;
+mod input_rename;
 mod palette;
 mod prefab_apply;
 mod prefabs;
@@ -3464,6 +3465,7 @@ impl App {
         scene.hierarchy_panel.in_prefab = in_prefab;
         scene.hierarchy_panel.can_paste = !scene.clipboard.is_empty();
         self.look_for_prefabs();
+        self.look_for_input_users();
         self.look_for_uses();
         let can_show_wireframe = self.core.can_show_wireframe();
 
@@ -3502,7 +3504,7 @@ impl App {
             }
             _ => (
                 current_scene_name.clone(),
-                active_dirty || self.editor.ui.settings.project_dirty(),
+                active_dirty,
                 (self.play_mode() != PlayMode::Edit).then(|| "stop play mode first".to_string()),
             ),
         };
@@ -4278,7 +4280,7 @@ impl App {
             // graph document (per-document layouts ticket 02).
             let focused_graph_key = self.focused_graph_key();
             let cooked_collision = self.cooked_collision();
-            let unsaved = self.unsaved_work();
+            let mut unsaved = self.unsaved_work();
             let running_task = self.running_task();
             let build = &self.editor.play.build_dialog;
             let builds = build.running().is_some();
@@ -4615,7 +4617,9 @@ impl App {
                         graph_in_front,
                         save_name: save_row,
                         any_unsaved: !unsaved.is_empty(),
-                        save_blocked: match save_unsaved {
+                        save_blocked: match save_unsaved
+                            || (scene_in_front && settings.project_dirty())
+                        {
                             true => save_blocked.as_deref(),
                             false => Some("Nothing to save"),
                         },
@@ -5134,33 +5138,6 @@ impl App {
                 crusty_docked = resp.docked;
                 crusty_close_tab = resp.close_requested;
 
-                // After the panels, so that Tab reaches it after them.
-                let status_action = status_bar_panel(
-                    ui,
-                    crusty_status_bar_rect,
-                    StatusBarCtx {
-                        dock_state: crusty_dock,
-                        theme: &theme,
-                        messages: &console.messages,
-                        log_filter: &mut console.log_filter,
-                        task: running_task.as_deref(),
-                        builds,
-                        stops_build,
-                        unsaved: &unsaved,
-                        bottom_panel_key: bottom_panel_key.as_deref(),
-                        play: play_view,
-                        save: SaveTarget {
-                            name: &save_name,
-                            unsaved: save_unsaved,
-                            blocked: save_blocked.as_deref(),
-                            key: save_key.as_deref(),
-                        },
-                    },
-                );
-                if status_action != MenuAction::None {
-                    crusty_menu_action = status_action;
-                }
-
                 // Last so they draw above the panels (menus/tooltips live in
                 // the overlay list and stay on top regardless).
                 toasts_panel(ui, crusty_screen_rect, toasts, &theme);
@@ -5181,10 +5158,10 @@ impl App {
                     chosen => crusty_menu_action = chosen,
                 }
                 if let Some(state) = import_dialog.as_mut() {
-                    crusty_import_action = dialogs_crusty::import_dialog_panel(ui, state);
+                    crusty_import_action = dialogs_crusty::import_dialog_panel(ui, state, icons);
                 }
                 if let Some(dlg) = save_as_dialog.as_mut() {
-                    save_as_cancel = dialogs_crusty::save_as_dialog_panel(ui, dlg);
+                    save_as_cancel = dialogs_crusty::save_as_dialog_panel(ui, dlg, icons);
                 }
                 if let Some(dialog) = new_prefab.as_mut() {
                     new_prefab_cancel = dialogs_crusty::new_prefab_panel(ui, dialog);
@@ -5202,7 +5179,11 @@ impl App {
                 }
                 // After the other dialogs, so that a question about closing the
                 // editor is not hidden behind the one that is open.
-                crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
+                crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(
+                    ui,
+                    dialog_stack,
+                    icons,
+                ));
                 {
                     use rust_engine::engine::editor::component_help_crusty;
                     let place = component_help_crusty::HelpPlace {
@@ -5242,6 +5223,57 @@ impl App {
                     };
                     settings_crusty::project_settings_window(ui, settings, ctx);
                 }
+                // Project Settings can change both files in the window above.
+                unsaved.retain(|item| !matches!(item.show, Some(MenuAction::OpenProjectSettings)));
+                unsaved.extend(unsaved::settings_files(settings));
+                let saves_settings =
+                    settings.project_open || (scene_in_front && settings.project_dirty());
+                let files = settings.unsaved_files().collect::<Vec<_>>().join(", ");
+                let name = match (settings.project_open, saves_settings) {
+                    (true, _) if files.is_empty() => "Project Settings".to_string(),
+                    (true, _) => files,
+                    (_, true) => format!("{save_name} and {files}"),
+                    _ => save_name.clone(),
+                };
+                let dirty = if settings.project_open {
+                    settings.project_dirty()
+                } else {
+                    save_unsaved || saves_settings
+                };
+                let blocked = if settings.project_open {
+                    settings.save_blocked()
+                } else {
+                    save_blocked
+                        .clone()
+                        .or_else(|| saves_settings.then(|| settings.save_blocked()).flatten())
+                };
+                // After the panels, so that Tab reaches it after them.
+                let status_action = status_bar_panel(
+                    ui,
+                    crusty_status_bar_rect,
+                    StatusBarCtx {
+                        dock_state: crusty_dock,
+                        theme: &theme,
+                        messages: &console.messages,
+                        log_filter: &mut console.log_filter,
+                        task: running_task.as_deref(),
+                        builds,
+                        stops_build,
+                        unsaved: &unsaved,
+                        bottom_panel_key: bottom_panel_key.as_deref(),
+                        play: play_view,
+                        save: SaveTarget {
+                            name: &name,
+                            unsaved: dirty,
+                            blocked: blocked.as_deref(),
+                            key: save_key.as_deref(),
+                        },
+                    },
+                );
+                if status_action != MenuAction::None {
+                    crusty_menu_action = status_action;
+                }
+
                 if is_hovering_files {
                     dialogs_crusty::file_drop_overlay(ui, crusty_screen_rect);
                 }
@@ -5405,6 +5437,7 @@ impl App {
         }
 
         self.handle_import_dialog_action(crusty_import_action);
+        self.rename_in_open_scenes();
         for action in crusty_dialog_actions {
             self.handle_editor_action(action);
         }
@@ -10302,7 +10335,7 @@ impl App {
                 delta_time,
                 viewport_available,
                 gizmo_active,
-                self.editor.viewport.settings.camera_speed,
+                &self.editor.viewport.settings,
                 self.editor.viewport.sculpt.is_on(),
             );
 
