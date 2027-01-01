@@ -86,7 +86,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
-| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.15 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157), [#158](https://github.com/nstoilov99/crusty-engine/pull/158) and [#159](https://github.com/nstoilov99/crusty-engine/pull/159) (M16.8), [#172](https://github.com/nstoilov99/crusty-engine/pull/172), [#173](https://github.com/nstoilov99/crusty-engine/pull/173), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (M16.9), [#177](https://github.com/nstoilov99/crusty-engine/pull/177), [#178](https://github.com/nstoilov99/crusty-engine/pull/178), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (M16.10), [#181](https://github.com/nstoilov99/crusty-engine/pull/181) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (M16.11), [#191](https://github.com/nstoilov99/crusty-engine/pull/191), [#192](https://github.com/nstoilov99/crusty-engine/pull/192) and [#193](https://github.com/nstoilov99/crusty-engine/pull/193) (M16.12), [#199](https://github.com/nstoilov99/crusty-engine/pull/199) (M16.13) |
+| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | ✅ | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157), [#158](https://github.com/nstoilov99/crusty-engine/pull/158) and [#159](https://github.com/nstoilov99/crusty-engine/pull/159) (M16.8), [#172](https://github.com/nstoilov99/crusty-engine/pull/172), [#173](https://github.com/nstoilov99/crusty-engine/pull/173), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (M16.9), [#177](https://github.com/nstoilov99/crusty-engine/pull/177), [#178](https://github.com/nstoilov99/crusty-engine/pull/178), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (M16.10), [#181](https://github.com/nstoilov99/crusty-engine/pull/181) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (M16.11), [#191](https://github.com/nstoilov99/crusty-engine/pull/191), [#192](https://github.com/nstoilov99/crusty-engine/pull/192) and [#193](https://github.com/nstoilov99/crusty-engine/pull/193) (M16.12), [#199](https://github.com/nstoilov99/crusty-engine/pull/199) (M16.13), [#202](https://github.com/nstoilov99/crusty-engine/pull/202), [#203](https://github.com/nstoilov99/crusty-engine/pull/203), [#205](https://github.com/nstoilov99/crusty-engine/pull/205) and [#206](https://github.com/nstoilov99/crusty-engine/pull/206) (M16.14), [#209](https://github.com/nstoilov99/crusty-engine/pull/209) (M16.15), [#217](https://github.com/nstoilov99/crusty-engine/pull/217) (M16.16) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 and M17.2 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | ✅ but for speeds on the owner's PC | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#194](https://github.com/nstoilov99/crusty-engine/pull/194), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (M18.10), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12), [#200](https://github.com/nstoilov99/crusty-engine/pull/200) (M18.13) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
@@ -427,137 +427,36 @@ scene with 1,024 lights.
 
 ## M16: World
 
-**Track:** Render/World, with world tooling for the optional fifth agent.
-**Depends on:** M15. Carries old Tasks 44 and 46.
+**Track:** Render/World. **Depends on:** M15.
 
 **Goal:** an 8×8 km world that streams, holds its detail budget at any view
 distance, and has terrain; then the image is stabilised and upscaled.
 
-**What it replaces:** the one ring of 5 × 5 cells, with nothing behind it, becomes detail near the
-camera and coarse sectors to the horizon. Ground made of triangles becomes a heightfield, for
-the picture and for collision. The pak that is read whole and lacks half of the content becomes one
-that is read by range and has all of it. Kept as they are: the 64 m cells that streaming, interest and
-collision share, the G-buffer, the culling passes, and the movement code.
-
 **Demo:** a scripted fly-through of a generated 8×8 km world, captured by
 the harness.
 
-**Gate:**
-- Fly-through on the fixed path, in the harness: process memory at most
-  6 GB; GPU memory at most 3 GB at the floor preset; at most 64 indirect
-  draw calls and 3 million triangles submitted per frame at the floor
-  preset.
-- The same fly-through in real time at 60 m/s on the RTX 5080 runner: no
-  frame is missing a cell inside the detail radius. (A fixed-step run on
-  lavapipe would pass this trivially.)
-- Precision: a close-up of fine geometry placed 16 km from the origin on
-  both axes, the far corner of the design limit, matches the same shot at
-  the origin within the golden tolerance.
-- Terrain collision passes the client and server parity suite.
-- Touching one texture re-cooks only what depends on it; the world streams
-  from a pak with no pak fully in memory.
-- A packaged game starts and shows its scene, with its materials and playing
-  animations, from a pak that holds no model source file and no RON content.
-- A fresh checkout without an import cache passes `cargo xtask verify` on Linux
-  and Windows.
-- Anti-aliasing: with a static camera, the converged image has a structural
-  similarity of at least 0.95 with a 16× supersampled reference. One second
-  after a moving object has passed, the pixels it covered are within the
-  golden tolerance of the static background.
-- Upsampling at 67% render scale: structural similarity of at least 0.92
-  against native-resolution output on the static goldens.
-- Tier 2 on the RTX 5080 at 1080p, floor preset, p50 on the fly-through: culling
-  at most 0.2 ms, the resolve of anti-aliasing at most 0.3 ms, of upsampling at
-  most 0.4 ms, the whole GPU frame at most 3 ms. Streaming on the main thread at most 2 ms
-  in the worst frame and 1 ms at p99. The fly-through's baseline is committed.
+**Gate:** met; the numbers are in the
+[close-out of M16.16](COMPLETED.md#m1616-the-whole-gate). The reasons are in
+[ADR 0007](../adr/0007-large-world.md) for the world and
+[ADR 0005](../adr/0005-assets-source-cache-and-package.md) for the assets.
 
-**What the gate's words mean:**
-- **The world:** 128 × 128 cells around the origin, made from a seed by
-  `cargo xtask big-world` into `target/`, never committed. At least 200 m between its lowest and highest
-  point, and slopes up to 45° in every square kilometre, but smooth: heights 8 m apart are nowhere more than 0.27 m off the ground, which is half a pixel 512 m away.
-  Each cell has terrain, 16 large props of 2 to 12 m and 64 small ones of 0.3 to 1 m, sizes spread evenly on a logarithmic scale, of
-  eight meshes each. A large prop has 1,000 to 1,200 triangles and collision, a small one 100 to 300 and none. Eight materials
-  with textures. A test checks these numbers and pins the hash of what the generator makes, one for both systems: it uses no `sin`, `cos`, `acos` or `powf` of
-  the system, as `greybox_gen` does not.
-- **The fixed path** runs 8 km along the diagonal, 4 km to each side of the origin, at 60 m/s, 2 to 80 m over the
-  ground, and turns to look back once. The camera sees 60° from top to bottom at 1920 × 1080; the sun stands at 30°. The harness, `fly` and the
-  benchmark take the camera from the same function. The path is 8,000 m, 133.33 s. In the harness a step is 0.25 s, so 533 steps of 15 m and a last one of 5 m, 535 frames with both ends; the numbers of every
-  frame count, not only those of the captured ones.
-- **Indirect calls** are the calls recorded in all five views, the camera and four cascades, also those that draw nothing. **Triangles** are the
-  sum over the commands that the cull wrote for them, read back. That is stricter than the opaque pass alone.
-- **Process memory** is the highest resident memory of the client from start to end, as the
-  system reports it.
-- Words such as sector, geometry block and prop are in `CONTEXT.md`.
-- **Detail radius** (called near radius in the outline; M17 uses that word for 3 × 3 cells) is 5 × 5 cells around the submitted camera. A cell counts as **missing** until its own ground (not its sector's, at the level that the cull chose), its
-  props, their textures and its collision are all in use in that frame. The list of cells comes from the camera and the
-  world's edges, not from what the streamer believes, and a cell behind the camera counts.
-- **Level tolerance:** at most 0.5% of the pixels differ by more than 8 of 255.
-- **No pak fully in memory:** the client may hold the contents table and what it has loaded.
-- **Golden tolerance** at 16 km is that of `reference_ssao_4km`.
-- **Supersampled reference:** the average, before bloom and tone mapping, of 16 frames of one frozen instant, at the centres of a 4 × 4 grid inside the pixel, without history,
-  with pose, exposure and levels of detail held.
-- **Tier 2** runs on the owner's RTX 5080 by hand, as for M14 and M15. So does every item marked "(owner's PC)". The limit for upsampling is that of `floor_67`.
-
-**What was found in the code** and shapes the tasks (checked 2026-12-29):
-- **Collision decides the order.** A cell's collision is a triangle mesh with a tree, about 260 KB in
-  memory. 16,384 cells are 4 GiB, the whole address space of a WASM module; the client loads all of
-  it too, when it connects. The same ground as heights is about 68 MiB.
-- `PackedPose` holds 8 km from the origin, so a world around the origin has room.
-- One indirect call covers one geometry block in one view, also when the view sees
-  nothing. 64 calls are 12 geometry blocks of 28 MiB with five views. The ground of the big world needs 7.
-- Triangles are decided by the props. M16.9's count, by the rules of M16.10 to M16.12: up to 190,000 large ones are in the camera's view, and 35,500 props are large enough to draw. With about the best
-  levels that a rock can have, that is at most 0.94 million triangles for the camera and 0.96 for the cascades. Levels that only leave out every second line of a rock are off by ten times as
-  much, and come to 1.9 and 4.2 million. Shadows with M15's third of a texel would draw 2.2 to 4.5 million. All of it holds only on ground as smooth as the
-  world's definition says: where a sector is 2 m off, both limits break.
-- The client compares the hash of the collision manifest's bytes with the server's, and skips the check when the file is missing.
-- The server's tests and tools, and those of prediction, read `content/collision/greybox` from the checkout.
-- The level of a mesh is chosen for each view, not for each instance. The camera draws only the ground in levels, and all
-  else whole (`gpu_cull.rs`). All instances are written anew in each frame.
-- A material's textures are read on the main thread when the first mesh with it arrives: 157 ms for the first eight of the big world. Those of the ground are there from the first frame on.
-- The scene format has types that a compact binary format such as postcard cannot read
-  (internally tagged enums, `ron::Value`). MessagePack with field names can: tried on 2026-12-29, all 19 scenes, prefabs, graphs,
-  curves and blend spaces in `content/` came back the same, in less than half the size. `greybox.scene` was read in 0.10 ms instead of 0.48.
-- All models in `content/` are in version 2 of their format, and none needs the correction
-  `was_converted_twice`.
-- Textures have one mip, no compression, and load as sRGB whatever they hold.
-- Grid, particles, debug lines and the gizmo use absolute positions, and the camera's direction comes
-  from a point 1 m ahead: at 16 km that is a pixel off.
-- The grid and the debug lines share a framebuffer with the G-buffer's depth, which fixes the
-  render size to the output size.
-- `vulkano-shaders` 0.35 is the newest release and brings `shaderc` along, whatever the engine does.
-
-**Decisions:** [ADR 0007](../adr/0007-large-world.md) for the world, and
-[ADR 0005](../adr/0005-assets-source-cache-and-package.md) for the assets. A "decision" by
-number below is one of ADR 0007's.
-
-**Order:** two strands may run side by side: M16.1 to M16.5, the assets, and M16.6 to M16.12, the world, except that
-M16.8 needs M16.3 and M16.12 needs M16.5. M16.13 fits anywhere, and M16.14 to M16.16 come last. One agent takes them by number.
-
-**Hot paths:** `engine/src/engine/assets` (M16.1, M16.2, M16.3, M16.5) and the editor (M16.1, M16.2, M16.4, M16.6), both reviewed by the Editor/Data track, `Cargo.lock` (M16.3, M16.5, M16.13), the ECS components with the scene format (M16.12),
-`FramePacket` (M16.6, M16.11, M16.12, M16.14, M16.15), `game_shared` (M16.3, M16.7, M16.9), `game_client_net` and `server/` (M16.3, M16.8), all three reviewed by the Server track, which is
-at work on M17; `tools/xtask` and `game_client/` (most). Each goes first, in a small PR.
-
-**Out of scope of the milestone:** caves and overhangs; blending ground materials by painted weights, and brushes
-(M18.9, M18.10); placing props by hand in the editor; grass that covers the ground; water; roads; occlusion culling;
-virtual texturing; hosting the 8 km world on a server, and with it collision that streams to a networked client.
-
-### M16.16 The whole gate
-
-**Goal:** M16 is measured.
-
-**Scope:**
-- The demo: the path at the floor preset, with captures at six places.
-- Every line of the gate, on Linux in the harness and on the owner's RTX 5080: `fly` from the pak, `bench` with `big_world`, `verify --packaged`.
-- The old scenes' times before and after, for the owner to accept, and the new baseline.
-- What M18.9, M18.10, M19 and M20 build on, in `ARCHITECTURE.md`: the terrain asset, the cook's rules, and what a cell can carry.
-
-**Out of scope:** new features; a line that fails goes back to its task.
-
-**Depends on:** all of the above.
-
-**Acceptance:** the gate.
-
-**Verify:** all commands above.
+**Done:** M16.1 A packaged game that works
+([close-out](COMPLETED.md#m161-a-packaged-game-that-works)); M16.2 Sources in the project, imports
+in a cache ([close-out](COMPLETED.md#m162-sources-in-the-project-imports-in-a-cache)); M16.3 The
+cook ([close-out](COMPLETED.md#m163-the-cook)); M16.4 One file for input
+([close-out](COMPLETED.md#m164-one-file-for-input)); M16.5 Textures
+([close-out](COMPLETED.md#m165-textures)); M16.6 Precision to 16 km
+([close-out](COMPLETED.md#m166-precision-to-16-km)); M16.7 Heights in the shared collision
+([close-out](COMPLETED.md#m167-heights-in-the-shared-collision)); M16.8 Terrain
+([close-out](COMPLETED.md#m168-terrain)); M16.9 A world of 16,384 cells, and its measures
+([close-out](COMPLETED.md#m169-a-world-of-16384-cells-and-its-measures)); M16.10 Sectors to the
+horizon ([close-out](COMPLETED.md#m1610-sectors-to-the-horizon)); M16.11 Levels of detail
+([close-out](COMPLETED.md#m1611-levels-of-detail)); M16.12 Props and foliage
+([close-out](COMPLETED.md#m1612-props-and-foliage)); M16.13 Shaders ahead of time
+([close-out](COMPLETED.md#m1613-shaders-ahead-of-time)); M16.14 Temporal anti-aliasing
+([close-out](COMPLETED.md#m1614-temporal-anti-aliasing)); M16.15 Upsampling
+([close-out](COMPLETED.md#m1615-upsampling)); M16.16 The whole gate
+([close-out](COMPLETED.md#m1616-the-whole-gate)).
 
 ## M17: Server scale II
 
