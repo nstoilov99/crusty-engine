@@ -22,8 +22,9 @@ pub struct ClipPreview {
     rest: Vec<LocalBoneTransform>,
     /// Their channels are for the bones of this character.
     clips: Vec<RawAnimationClip>,
-    /// What it was chosen from. `None`: it has to be chosen again.
-    meshes: Option<Vec<String>>,
+    /// The registry revision it was chosen from. None forces a new choice.
+    revision: Option<u64>,
+    meshes: Vec<String>,
     /// The names of the bones in each mesh.
     known: HashMap<String, Vec<String>>,
     /// The render target of the host, and the mesh that it was made for.
@@ -34,7 +35,7 @@ pub struct ClipPreview {
 impl ClipPreview {
     pub fn choose(&mut self, mesh: String) {
         self.chosen = mesh;
-        self.meshes = None;
+        self.revision = None;
     }
 
     /// Files changed: all is read again.
@@ -52,17 +53,23 @@ impl ClipPreview {
         path: &str,
         bones: &[String],
         clips: &[RawAnimationClip],
-        meshes: Vec<String>,
+        (revision, list): (u64, impl FnOnce() -> Vec<String>),
         loader: &dyn AnimAssetLoader,
     ) {
-        if self.meshes.as_ref() == Some(&meshes) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        let meshes = list();
+        let unchanged = self.revision.is_some() && self.meshes == meshes;
+        self.revision = Some(revision);
+        if unchanged {
             return;
         }
         self.mesh = match self.chosen.is_empty() {
             true => self.best(path, bones, &meshes, loader),
             false => Some(self.chosen.clone()),
         };
-        self.meshes = Some(meshes);
+        self.meshes = meshes;
         self.skeleton = None;
         self.status = None;
         let Some(mesh) = &self.mesh else {
@@ -134,6 +141,33 @@ fn count_shared(mesh: &[String], clip: &[String]) -> usize {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn mesh_revision() {
+        let mut p = ClipPreview::default();
+        let meshes = Meshes(vec![]);
+        p.update("a.anim", &[], &[], (0, Vec::new), &meshes);
+        p.update(
+            "a.anim",
+            &[],
+            &[],
+            (0, || panic!("already listed")),
+            &meshes,
+        );
+        let mut changed = false;
+        p.update(
+            "a.anim",
+            &[],
+            &[],
+            (1, || {
+                changed = true;
+                Vec::new()
+            }),
+            &meshes,
+        );
+        assert!(changed);
+    }
+
     use super::*;
     use crate::engine::assets::model_loader::{AnimationChannel, BoneData};
     use glam::{Mat4, Vec3};
@@ -181,7 +215,7 @@ mod tests {
             events: vec![],
         };
         let bones = ["hip".to_string(), "foot".to_string()];
-        preview.update(path, &bones, &[clip], all(meshes), meshes);
+        preview.update(path, &bones, &[clip], (0, || all(meshes)), meshes);
         preview
     }
 

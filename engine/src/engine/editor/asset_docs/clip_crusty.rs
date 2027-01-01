@@ -81,11 +81,12 @@ const DRAG_FROM: f32 = 3.0;
 pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel) {
     let input = &ui.ctx().input;
     let is_up = !input.pointer_down && !input.pointer_released;
-    if is_up && !ui.ctx().text_was_focused() {
+    if is_up && !ui.ctx().text_has_keys() {
         doc.end_step();
     }
     doc.is_drawn = true;
-    doc.tick(panel.assets.registry.mesh_names());
+    let registry = &panel.assets.registry;
+    doc.tick((registry.revision(), || registry.mesh_names()));
     // Not in the frame of the key that made it: that one is no part of the name.
     let to_name = doc.to_name.take();
     let path = doc.path.clone();
@@ -638,7 +639,7 @@ fn marker_row(
     });
     let end = Rect::from_min_size(Pos2::new(bin, place.min.y), Vec2::new(END_W, height));
     // While somebody types, only the row of the caret has it: the pointer rests anywhere.
-    let is_typing = ui.ctx().text_was_focused();
+    let is_typing = ui.ctx().text_has_keys();
     let is_shown = doc.selected() == Some(at) || (!is_typing && ui.contains_pointer(row));
     let is_deleted = in_place(ui, id.with("end"), end, |ui| {
         ui.name_next("delete");
