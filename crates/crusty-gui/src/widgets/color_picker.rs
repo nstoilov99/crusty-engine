@@ -65,10 +65,10 @@ const GRIP_H: f32 = 16.0;
 const TITLE_H: f32 = 24.0;
 const ROW_GAP: f32 = 6.0;
 /// The color from before and the one of now, side by side.
-const COMPARE_W: f32 = 52.0;
+const COMPARE_W: f32 = 2.0 * COMPARE + COMPARE_GAP;
 const COMPARE_GAP: f32 = 4.0;
-/// The color from before is smaller than the one of now: that says which one is which.
-const BEFORE: f32 = 18.0;
+/// Of each of the two.
+const COMPARE: f32 = 24.0;
 /// The letter before a number.
 const LETTER_W: f32 = 12.0;
 /// Its height until it was drawn once.
@@ -758,8 +758,12 @@ impl<'a> ColorPicker<'a> {
             ui.painter().rect_filled(place, 0.0, color);
         };
         let edge = |ui: &mut Ui, place: Rect| {
-            ui.painter()
-                .rect_stroke(place, style.rounding.small, 1.0, style.palette.stroke);
+            ui.painter().rect_stroke(
+                place,
+                style.rounding.small,
+                1.0,
+                style.palette.stroke_strong,
+            );
         };
         let Some(before) = before else {
             swatch(ui, rect, *self.color);
@@ -767,10 +771,9 @@ impl<'a> ColorPicker<'a> {
             return;
         };
         // Apart, so that one sees two also where they are the same.
-        let at = Pos2::new(rect.min.x, rect.center().y - BEFORE * 0.5);
-        let left = Rect::from_min_size(at, Vec2::splat(BEFORE));
-        let right = Pos2::new(left.max.x + COMPARE_GAP, rect.min.y);
-        let right = Rect::from_min_max(right, rect.max);
+        let at = Pos2::new(rect.min.x, rect.center().y - COMPARE * 0.5);
+        let left = Rect::from_min_size(at, Vec2::splat(COMPARE));
+        let right = left.translate(Vec2::new(COMPARE + COMPARE_GAP, 0.0));
         for (place, color) in [(left, before), (right, *self.color)] {
             swatch(ui, place, color);
             edge(ui, place);
@@ -778,7 +781,7 @@ impl<'a> ColorPicker<'a> {
         ui.name_next("before");
         let (back, focused) = ui.interact_tab_stop(id.with("before"), left);
         let hex = format_hex(before.to_srgb_u8(), self.alpha);
-        let tip = Tooltip::new(format!("Before\n{hex}. Click to go back to it"));
+        let tip = Tooltip::new(format!("Before \u{b7} click to go back\n{hex}"));
         if focused {
             ui.painter().focus_ring(left, style.rounding.small, &style);
             tip.show_focused(ui, left);
