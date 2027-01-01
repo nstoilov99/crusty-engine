@@ -2384,7 +2384,7 @@ mod tests {
         screen.frame(vec![]);
         assert!(!screen.has("Base damage/reset"));
         screen.press("Base damage", MouseButton::Secondary);
-        screen.click("Reset to Default");
+        screen.click("context/Reset to Default");
         assert_eq!(screen.value.field("base_damage"), Some(&Value::F32(5.0)));
         screen.value.set("base_damage", Value::F32(4.0));
         screen.is_playing = false;

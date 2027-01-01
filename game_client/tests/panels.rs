@@ -327,7 +327,7 @@ fn a_key_that_was_typed_is_none_of_the_game() {
     let dir = project("panels-typed-key", &[scene]);
     let stands =
         r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "0.0 m/s")"#;
-    let away = r#"Click(widget: "dock/inspector/playing")"#;
+    let away = r#"Click(widget: "dock/inspector/Live/Character Movement/Grounded")"#;
     let steps = [
         r#"Click(widget: "dock/hierarchy/search")"#,
         r#"Type("Player")"#,

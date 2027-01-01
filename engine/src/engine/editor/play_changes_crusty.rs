@@ -9,7 +9,7 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, ButtonBar, Checkbox, ScrollArea, SectionTitle, Tooltip,
+    show_tooltip_for, Button, ButtonBar, Checkbox, ScrollArea, SectionTitle,
 };
 use schema::{Field, Kind, Value};
 
@@ -196,8 +196,7 @@ fn heads(ui: &mut Ui, changes: &PlayChanges, title: &str) -> Option<bool> {
         all.show(ui).clicked
     });
     if ui.contains_pointer(place) {
-        let tip = Tooltip::new("Keep all of them, or none");
-        tip.under(place).show_for(ui, place);
+        show_tooltip_for(ui, place, "Keep all of them, or none");
     }
     clicked.then_some(is_kept)
 }
