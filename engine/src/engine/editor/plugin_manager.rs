@@ -20,7 +20,7 @@ use crusty_gui::widgets::{
     Button, Checkbox, EmptyState, FormRow, Label, ReadSlot, ScrollArea, SectionTitle,
 };
 
-use super::dialogs_crusty::confirm_dialog;
+use super::dialogs_crusty::confirm_switch;
 use super::icons::{own_colors, paint_icon};
 use super::project_config::ProjectConfig;
 use super::widgets::segmented_control_named;
@@ -473,7 +473,7 @@ pub(super) fn plugin_dialog(
         return;
     };
     let title = format!("Turn Off {}?", prompt.name);
-    let Some(yes) = confirm_dialog(ui, [&title, &prompt.message(), "Turn Off"]) else {
+    let Some(yes) = confirm_switch(ui, [&title, &prompt.message(), "Turn Off"]) else {
         return;
     };
     if yes {

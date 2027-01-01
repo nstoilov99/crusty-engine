@@ -260,6 +260,22 @@ pub(super) fn confirm(
     deletion: Option<&HashMap<String, TextureId>>,
     more: impl FnOnce(&mut Ui),
 ) -> Option<bool> {
+    confirmation(ui, title, message, Button::new(does).danger(), deletion, more)
+}
+
+/// A reversible switch can affect other settings without deleting anything.
+pub(super) fn confirm_switch(ui: &mut Ui, [title, message, does]: [&str; 3]) -> Option<bool> {
+    confirmation(ui, title, message, Button::new(does).danger_outline(), None, |_| {})
+}
+
+fn confirmation(
+    ui: &mut Ui,
+    title: &str,
+    message: &str,
+    button: Button,
+    deletion: Option<&HashMap<String, TextureId>>,
+    more: impl FnOnce(&mut Ui),
+) -> Option<bool> {
     let mut open = true;
     let mut answer = None;
     dialog_window(title, 400.0).open(&mut open).show(ui, |ui| {
@@ -279,12 +295,6 @@ pub(super) fn confirm(
         }
         ui.add_space(12.0);
         let bar = ButtonBar::new().right(Button::new("Cancel"));
-        let button = Button::new(does);
-        let button = if deletion.is_some() {
-            button.danger()
-        } else {
-            button.danger_outline()
-        };
         let clicked = bar.right(button).show(ui);
         answer = clicked.map(|at| at == 1);
     });
@@ -828,4 +838,26 @@ pub fn file_drop_overlay(ui: &mut Ui, screen: Rect) {
         palette.text,
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::command_palette::SaveFile;
+
+    #[test]
+    fn the_notice_names_one_skipped_file_and_counts_several() {
+        let choice = |name: &str, file| SaveChoice {
+            name: name.into(),
+            path: String::new(),
+            file,
+            checked: true,
+        };
+        let mut files = [choice("Project Settings", SaveFile::Project), choice("Input", SaveFile::Input)];
+        assert_eq!(unsaved_notice(&files), None);
+        files[1].checked = false;
+        assert_eq!(unsaved_notice(&files).as_deref(), Some("Input will close without saving"));
+        files[0].checked = false;
+        assert_eq!(unsaved_notice(&files).as_deref(), Some("2 files will close without saving"));
+    }
 }
