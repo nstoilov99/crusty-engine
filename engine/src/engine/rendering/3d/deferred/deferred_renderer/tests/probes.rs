@@ -52,6 +52,8 @@ const FAR: f64 = 192.0;
 struct Site {
     place: Vec3,
     is_solid: bool,
+    /// Its directions are turned by this.
+    turn: glam::Quat,
 }
 
 #[derive(Clone, Copy)]
@@ -163,6 +165,7 @@ impl Volume {
             .map(|place| Site {
                 place,
                 is_solid: is_solid(tree, place),
+                turn: turn(place),
             })
             .collect();
         let directions = match way.octa {
@@ -178,6 +181,7 @@ impl Volume {
             .par_iter()
             .flat_map_iter(|site| {
                 directions.iter().map(|along| {
+                    let along = &(site.turn * *along);
                     if site.is_solid {
                         return None;
                     }
@@ -254,7 +258,7 @@ impl Volume {
         let from = self.sites[site as usize].place;
         let seen = &self.seen[site as usize * self.way.directions..][..self.way.directions];
         let way = at - from;
-        let along = way.normalize_or_zero();
+        let along = self.sites[site as usize].turn.inverse() * way.normalize_or_zero();
         match self.way.see {
             See::All => true,
             See::Ray => !tree.is_hit(from.as_dvec3(), way, 1.0),
@@ -287,6 +291,24 @@ impl Volume {
         }
         best.map(|it| it.1)
     }
+}
+
+/// One of many, by the place.
+fn turn(place: Vec3) -> glam::Quat {
+    let turns = number("TURNS", 0.0) as u32;
+    if turns == 0 {
+        return glam::Quat::IDENTITY;
+    }
+    let at = place.round().as_ivec3().as_uvec3();
+    let mut mixed = at.x.wrapping_mul(0x8da6_b343) ^ at.y.wrapping_mul(0xd816_3841) ^ at.z.wrapping_mul(0xcb1a_b31f);
+    mixed = (mixed ^ mixed >> 15).wrapping_mul(0x2c1b_3c6d);
+    mixed = (mixed ^ mixed >> 12).wrapping_mul(0x297a_2d39);
+    let it = ((mixed ^ mixed >> 15) % turns) as f32 + 0.5;
+    // Spread evenly over all turns (Alexa, "Super-Fibonacci spirals").
+    let share = it / turns as f32;
+    let (r, big) = (share.sqrt(), (1.0 - share).sqrt());
+    let (a, b) = ((2.0 * PI * it / 2f32.sqrt()).sin_cos(), (2.0 * PI * it / 1.533_751_2).sin_cos());
+    glam::Quat::from_xyzw(r * a.0, r * a.1, big * b.0, big * b.1).normalize()
 }
 
 /// A texel of an octahedron, also one beyond its edge, which folds over.
@@ -414,9 +436,11 @@ impl Keep {
 /// All that does not depend on the hour.
 struct Lit<'a> {
     volume: &'a Volume,
-    gather: Vec<Vec<f32>>,
+    /// Of each site, or of all at once.
+    gather: Vec<Vec<Vec<f32>>>,
     /// For each of `seen`.
     around: Vec<(Around, Vec<f32>)>,
+    openings: Vec<Option<(f32, Vec3)>>,
 }
 
 impl<'a> Lit<'a> {
@@ -428,19 +452,41 @@ impl<'a> Lit<'a> {
         });
         Self {
             volume,
-            gather: keep.gather(&volume.directions, &angles(volume)),
+            gather: {
+                let angles = angles(volume);
+                let of = |site: &Site| {
+                    let all: Vec<Vec3> = volume.directions.iter().map(|it| site.turn * *it).collect();
+                    keep.gather(&all, &angles)
+                };
+                match number("TURNS", 0.0) > 0.0 {
+                    true => volume.sites.par_iter().map(of).collect(),
+                    false => vec![keep.gather(&volume.directions, &angles)],
+                }
+            },
             around: around.collect(),
+            openings: openings(volume),
         }
     }
 
     /// Adds what arrives at a surface at the probe that faces along each axis, and at one that
     /// lies `SHIFT` behind it.
     fn shifted(&self, this: usize, light: f32, before: &mut [f32; 6], after: &mut [f32; 6]) {
-        let along = self.volume.directions[this % self.volume.directions.len()];
+        let count = self.volume.directions.len();
+        let along = self.volume.sites[this / count].turn * self.volume.directions[this % count];
         for i in 0..6 {
             let axis = if i % 2 == 0 { Vec3::AXES[i / 2] } else { -Vec3::AXES[i / 2] };
             let facing = along.dot(axis);
             before[i] += light * facing.max(0.0);
+            if let Some((distance, normal)) = self.openings[this] {
+                // Through a window, whose frame is there.
+                let way = along * distance + axis * SHIFT;
+                let far = way.length();
+                let turned = (-way.dot(normal) / far).max(0.0);
+                let was = (-along.dot(normal)).max(0.1);
+                let wide = ((distance / far).powi(2) * turned / was).min(4.0);
+                after[i] += light * way.dot(axis).max(0.0) / far * wide;
+                continue;
+            }
             let Some(it) = &self.volume.seen[this] else {
                 after[i] += light * facing.max(0.0);
                 continue;
@@ -464,6 +510,7 @@ impl<'a> Lit<'a> {
             slopes: vec![[0.0; 6]; self.volume.sites.len()],
         };
         let mut change = 0.0;
+        let most = number("MOST", 4.0);
         for _ in 0..rounds {
             let sites = self.volume.sites.par_iter().enumerate();
             let new: Vec<(Vec<Vec3>, [f32; 6])> = sites
@@ -472,23 +519,24 @@ impl<'a> Lit<'a> {
                     let mut after = [0.0; 6];
                     let mut sum = vec![Vec3::ZERO; count];
                     if !site.is_solid {
+                        let gather = &self.gather[number * usize::from(self.gather.len() > 1)];
                         for i in 0..directions {
                             let this = number * directions + i;
                             let light = match &self.volume.seen[this] {
-                                None => sky[i],
+                                None => sky[this],
                                 Some(it) => {
                                     let (around, read) = &self.around[this];
                                     it.color * (sun[this] + from(around, read, &kept))
                                 }
                             };
                             self.shifted(this, luminance(light), &mut before, &mut after);
-                            for (sum, share) in sum.iter_mut().zip(&self.gather[i]) {
+                            for (sum, share) in sum.iter_mut().zip(&gather[i]) {
                                 *sum += light * *share;
                             }
                         }
                     }
                     let slope = |i: usize| match before[i] > 1e-9 {
-                        true => (after[i] / before[i]).clamp(0.1, 4.0).ln() / SHIFT,
+                        true => (after[i] / before[i]).clamp(0.1, most).ln() / SHIFT,
                         false => 0.0,
                     };
                     (sum, std::array::from_fn(slope))
@@ -504,6 +552,68 @@ impl<'a> Lit<'a> {
         }
         (kept, change)
     }
+}
+
+/// For each of `seen` the distance of the opening that it was seen through: what lies farther
+/// than that and hangs together is at most a part of all directions.
+fn openings(volume: &Volume) -> Vec<Option<(f32, Vec3)>> {
+    let count = volume.directions.len();
+    let most = count / std::env::var("OPEN").map_or(6, |it| it.parse().expect("a number"));
+    let beside: Vec<[usize; 7]> = volume.directions.iter().map(|it| volume.nearest::<7>(*it)).collect();
+    let of_site = |(site, seen): (usize, &[Option<Seen>])| -> Vec<Option<(f32, Vec3)>> {
+        let turn = volume.sites[site].turn;
+        let far = |i: usize| seen[i].map_or(f32::INFINITY, |it| it.distance);
+        let mut steps: Vec<f32> = (0..count).map(far).filter(|it| it.is_finite()).collect();
+        steps.sort_by(f32::total_cmp);
+        let mut found = vec![None; count];
+        for step in steps {
+            let mut done = vec![false; count];
+            for first in 0..count {
+                if done[first] || far(first) <= step || found[first].is_some() {
+                    continue;
+                }
+                let mut all = vec![first];
+                done[first] = true;
+                let mut at = 0;
+                let mut frame: Vec<(f32, Vec3)> = Vec::new();
+                while at < all.len() {
+                    for other in beside[all[at]] {
+                        if !done[other] && far(other) > step {
+                            done[other] = true;
+                            all.push(other);
+                        }
+                        if let Some(it) = seen[other].filter(|it| it.distance <= step) {
+                            frame.push((it.distance, it.normal));
+                        }
+                    }
+                    at += 1;
+                }
+                if all.len() <= most {
+                    // A wall that only lies farther than the one beside it is no opening.
+                    // The wall that most of the frame is in.
+                    let like = |of: Vec3| frame.iter().filter(|it| it.1.dot(of) > 0.9).count();
+                    let Some(wall) = frame.iter().map(|it| it.1).max_by_key(|it| like(*it)) else {
+                        continue;
+                    };
+                    for i in all {
+                        // Where the ray crosses that wall.
+                        let (distance, _) =
+                            *frame.iter().find(|it| it.1 == wall).expect("one of them");
+                        let facing = -(turn * volume.directions[i]).dot(wall);
+                        if far(i) > step * 1.5 && facing > 0.05 {
+                            found[i] = Some((distance, wall));
+                        }
+                    }
+                }
+            }
+        }
+        found
+    };
+    volume.seen.par_chunks(count).enumerate().flat_map_iter(of_site).collect()
+}
+
+fn number(name: &str, otherwise: f32) -> f32 {
+    std::env::var(name).map_or(otherwise, |it| it.parse().expect("a number"))
 }
 
 const SHIFT: f32 = 0.5;
@@ -619,7 +729,7 @@ fn try_it(case: &Case, way: Way) {
     for hour in HOURS {
         let (_, light) = scene.sky_at(hour);
         let to_sun = light.path.to_sun;
-        let sky: Vec<Vec3> = volume.directions.iter().map(|it| scene.air.onto_surfaces(&light, *it)).collect();
+        let sky = sky_of(&volume, |it| scene.air.onto_surfaces(&light, it));
         let sun: Vec<Vec3> = volume
             .seen
             .par_iter()
@@ -758,11 +868,7 @@ fn shadow_map() {
             for hour in HOURS {
                 let (_, light) = scene.sky_at(hour);
                 let to_sun = light.path.to_sun;
-                let sky: Vec<Vec3> = volume
-                    .directions
-                    .iter()
-                    .map(|it| scene.air.onto_surfaces(&light, *it))
-                    .collect();
+                let sky = sky_of(&volume, |it| scene.air.onto_surfaces(&light, it));
                 let exact: Vec<f32> = places
                     .par_iter()
                     .map(|it| {
@@ -833,11 +939,7 @@ fn old_sun() {
         with_first(&case, |volume, lit, at_points| {
             for hour in HOURS {
                 let (_, light) = scene.sky_at(hour);
-                let sky: Vec<Vec3> = volume
-                    .directions
-                    .iter()
-                    .map(|it| scene.air.onto_surfaces(&light, *it))
-                    .collect();
+                let sky = sky_of(&volume, |it| scene.air.onto_surfaces(&light, it));
                 let mut line = format!("{} {hour}:", case.name);
                 let mut right: Vec<f32> = Vec::new();
                 for degrees in [0.0, 0.5, 1.0, 2.0, 4.0] {
@@ -902,11 +1004,7 @@ fn rounds() {
         let scene = &case.scene;
         with_first(&case, |volume, lit, at_points| {
             let (_, light) = scene.sky_at(12.0);
-            let sky: Vec<Vec3> = volume
-                .directions
-                .iter()
-                .map(|it| scene.air.onto_surfaces(&light, *it))
-                .collect();
+            let sky = sky_of(&volume, |it| scene.air.onto_surfaces(&light, it));
             let to_sun = light.path.to_sun;
             let sun: Vec<Vec3> = volume
                 .seen
@@ -978,7 +1076,9 @@ fn places(volume: &Volume, tree: &Tree, count: usize) -> Vec<Vec<Vec3>> {
                 return vec![it.place];
             }
             let from = volume.sites[i / each].place;
+            let turn = volume.sites[i / each].turn;
             let on = |along: &Vec3| {
+                let along = &(turn * *along);
                 let far = it.normal.dot(it.place - from) / it.normal.dot(*along);
                 let hit = tree.first_hit(from.as_dvec3(), *along, FAR)?;
                 // Only what is on the same plane, as the normal is the same then.
@@ -1028,8 +1128,7 @@ fn parts() {
                 let places = places(&volume, &scene.tree, count);
                 let found = |hour: f32| -> Vec<f32> {
                     let (_, light) = scene.sky_at(hour);
-                    let sky: Vec<Vec3> =
-                        volume.directions.iter().map(|it| scene.air.onto_surfaces(&light, *it)).collect();
+                    let sky = sky_of(&volume, |it| scene.air.onto_surfaces(&light, it));
                     let sun = sun_at(&volume, &scene.tree, &places, light.path.to_sun, light.sun);
                     let (kept, _) = lit.rounds(&sun, &sky, 30);
                     at_points.iter().map(|(a, r)| luminance(from(a, r, &kept))).collect()
@@ -1072,11 +1171,11 @@ fn bounces() {
     let scene = &case.scene;
     let volume = Volume::new(scene, way, &case.points, case.low);
     let lit = Lit::new(&volume, &scene.tree);
-    let hour = 12.0;
+    let hour = std::env::var("HOUR").map_or(12.0, |it| it.parse().expect("an hour"));
     let (_, light) = scene.sky_at(hour);
     let to_sun = light.path.to_sun;
     let places = places(&volume, &scene.tree, 16);
-    let sky: Vec<Vec3> = volume.directions.iter().map(|it| scene.air.onto_surfaces(&light, *it)).collect();
+    let sky = sky_of(&volume, |it| scene.air.onto_surfaces(&light, it));
     let none = vec![Vec3::ZERO; sky.len()];
     let sun = sun_at(&volume, &scene.tree, &places, to_sun, light.sun);
     let no_sun = vec![Vec3::ZERO; sun.len()];
@@ -1134,4 +1233,16 @@ fn bounces() {
             );
         }
     }
+}
+
+/// From each of `seen`, as if nothing were there.
+fn sky_of(volume: &Volume, sky: impl Fn(Vec3) -> Vec3 + Sync) -> Vec<Vec3> {
+    let count = volume.directions.len();
+    (0..volume.seen.len())
+        .into_par_iter()
+        .map(|i| match volume.seen[i] {
+            Some(_) => Vec3::ZERO,
+            None => sky(volume.sites[i / count].turn * volume.directions[i % count]),
+        })
+        .collect()
 }
