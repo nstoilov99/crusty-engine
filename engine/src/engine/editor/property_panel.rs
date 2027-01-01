@@ -150,7 +150,9 @@ fn sliver_top(drawn: &[PaintCmd], bottom: f32) -> Option<f32> {
     /// Higher ones are the ground of several rows.
     const ROW: f32 = 60.0;
     let shapes = drawn.iter().filter_map(|it| match it {
-        PaintCmd::Rect { rect, .. } | PaintCmd::Image { rect, .. } => Some(*rect),
+        PaintCmd::Rect { rect, .. }
+        | PaintCmd::Image { rect, .. }
+        | PaintCmd::Glyph { rect, .. } => Some(*rect),
         PaintCmd::Rrect(shape) => Some(shape.rect),
         PaintCmd::Line { from, to, .. } if from.y == to.y => Some(Rect::from_min_max(*from, *to)),
         _ => None,
@@ -160,10 +162,14 @@ fn sliver_top(drawn: &[PaintCmd], bottom: f32) -> Option<f32> {
     let top = tops
         .filter(|top| *top > bottom - LEAST)
         .fold(bottom, f32::min);
+    // What ends before the edge is whole.
+    let goes_on = shapes
+        .clone()
+        .any(|it| it.min.y >= top && it.max.y > bottom);
     // Part of a row that began further up.
     let mut all = shapes;
     let is_cut = all.any(|it| it.min.y < top && it.max.y > top + 1.0);
-    (top < bottom && !is_cut).then_some(top)
+    (top < bottom && goes_on && !is_cut).then_some(top)
 }
 
 /// Where the fields begin and end in a panel from `left` to `right`. For the one panel that
@@ -483,6 +489,11 @@ mod tests {
         assert_eq!(sliver_top(&[above.clone()], bottom), None);
         let rows = [above.clone(), field(96.0, 24.0)];
         assert_eq!(sliver_top(&rows, bottom), Some(96.0));
+        // The line under the last bar is no row.
+        assert_eq!(
+            sliver_top(&[field(64.0, 24.0), field(95.0, 1.0)], bottom),
+            None
+        );
         // With its text in sight a row says that there is more.
         assert_eq!(sliver_top(&[above, field(82.0, 24.0)], bottom), None);
         // What is in a row that began further up.
