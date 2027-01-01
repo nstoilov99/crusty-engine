@@ -53,6 +53,8 @@ pub struct ColorPickerOutput {
 const SV_W: f32 = 216.0;
 const SV_H: f32 = 140.0;
 const BAR_H: f32 = 12.0;
+/// Of the strip of the hues, which are told apart by looking.
+const HUE_H: f32 = 18.0;
 const CHIP: f32 = 22.0;
 const CHIP_GAP: f32 = 4.0;
 const MAX_SWATCHES: usize = 22;
@@ -522,7 +524,7 @@ impl<'a> ColorPicker<'a> {
         push_ring(&mut ui.ctx_mut().paint, cursor, 5.0);
 
         // ── Hue bar.
-        let hue = ui.allocate(Vec2::new(SV_W, BAR_H));
+        let hue = ui.allocate(Vec2::new(SV_W, HUE_H));
         ui.name_next("hue");
         let hue_resp = ui.interact(id.with("hue"), hue);
         if hue_resp.pressed
@@ -742,7 +744,7 @@ impl<'a> ColorPicker<'a> {
         ui.name_next("before");
         let (back, focused) = ui.interact_tab_stop(id.with("before"), left);
         let hex = format_hex(before.to_srgb_u8(), self.alpha);
-        let tip = Tooltip::new(format!("Before  {hex}\nRevert to this color"));
+        let tip = Tooltip::new(format!("Before\n{hex}. Click to go back to it"));
         if focused {
             ui.painter().focus_ring(left, style.rounding.small, &style);
             tip.show_focused(ui, left);
@@ -755,7 +757,7 @@ impl<'a> ColorPicker<'a> {
             ui.painter()
                 .rect_stroke(left, style.rounding.small, 1.0, style.palette.text);
         }
-        show_tooltip_for(ui, right, "Current");
+        show_tooltip_for(ui, right, "Now");
         if back.clicked {
             self.apply(before, hsv);
         }
@@ -1155,15 +1157,16 @@ fn push_bar_cursor(paint: &mut Vec<PaintCmd>, bar: Rect, t: f32) {
     let x = (bar.min.x + t * bar.width()).clamp(bar.min.x + 2.0, bar.max.x - 2.0);
     let rect = Rect::from_center_size(
         Pos2::new(x, bar.center().y),
-        Vec2::new(4.0, bar.height() + 4.0),
+        Vec2::new(5.0, bar.height() + 4.0),
     );
     paint.push(PaintCmd::Rrect(RectShape {
         rect,
         rounding: Rounding::same(2.0),
         fill: Some(Color::WHITE),
+        // Dark, so that it is seen on yellow and cyan, too.
         stroke: Some(crate::paint::Stroke {
-            width: 1.0,
-            color: Color::rgba(0.0, 0.0, 0.0, 0.8),
+            width: 1.5,
+            color: Color::rgba(0.0, 0.0, 0.0, 0.9),
         }),
         shadow: None,
         glow: None,

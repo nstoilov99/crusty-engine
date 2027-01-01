@@ -43,6 +43,7 @@ pub struct Tooltip {
     meta: Option<String>,
     path: Option<String>,
     under: Option<Rect>,
+    above: Option<f32>,
 }
 
 impl Tooltip {
@@ -52,7 +53,14 @@ impl Tooltip {
             meta: None,
             path: None,
             under: None,
+            above: None,
         }
+    }
+
+    /// Above all of `view`, which has other things like this one that are not to be covered.
+    pub fn above(mut self, view: Rect) -> Self {
+        self.above = Some(view.min.y);
+        self
     }
 
     pub fn meta(mut self, meta: impl Into<String>) -> Self {
@@ -172,6 +180,10 @@ impl Tooltip {
         let screen = ui.ctx().screen_rect().shrink(MARGIN);
         let across = |x: f32| x.round().min(screen.max.x - size.x).max(screen.min.x);
         let down = |y: f32| y.min(screen.max.y - size.y).max(screen.min.y);
+        if let Some((above, about)) = self.above.zip(about) {
+            let x = about.center().x - size.x * 0.5;
+            return Pos2::new(across(x), down(above - UNDER_GAP - size.y));
+        }
         // The menu or the list that the thing is in, and the panel that it is a row of.
         let of_menu = ui.area().and_then(|id| ui.ctx().memory.area(id));
         let of_menu = of_menu.filter(|area| area.order == Order::Tooltip);
