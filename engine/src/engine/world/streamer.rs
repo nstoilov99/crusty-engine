@@ -9,7 +9,7 @@
 use super::ground::{Ground, Piece};
 use super::paint::{read_list, GroundPaint};
 use super::props;
-use crate::engine::assets::asset_source;
+use crate::engine::assets::asset_source::{self, AssetFiles};
 use crate::engine::assets::Model;
 use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
@@ -217,7 +217,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
         asset_source::read_bytes(path).map_err(|e| e.to_string())
     });
-    let paint = read_list(&name, &manifest).unwrap_or_else(|e| {
+    let paint = read_list(&AssetFiles::game(), &name, &manifest).unwrap_or_else(|e| {
         warnings.push(format!("{e} — no paint"));
         None
     });

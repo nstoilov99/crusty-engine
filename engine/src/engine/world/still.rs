@@ -1,0 +1,596 @@
+//! What stands still and is drawn, as triangles with a colour each: what light meets on its
+//! way. Collision is something else: most props have none, and a collider may have no picture.
+//!
+//! A colour is the share of light that a surface sends back in all directions, as the lighting
+//! pass counts it: the mean of the material's texture, and none of it where that is metal.
+
+use super::paint::read_list;
+use crate::engine::assets::asset_source::{clean, AssetFiles};
+use crate::engine::assets::import::ImportFile;
+use crate::engine::assets::model_loader::{read_model, Model};
+use crate::engine::assets::texture::{self, Holds};
+use crate::engine::collision::{scene_name, world_manifest_rel};
+use crate::engine::ecs::components::{EntityGuid, MeshRenderer, Transform};
+use crate::engine::ecs::hierarchy::{get_world_transform, is_editor_visible};
+use crate::engine::ecs::ComponentRegistry;
+use crate::engine::physics::{RigidBody, RigidBodyType, StaticCollision};
+use crate::engine::rendering::rendering_3d::material::MISSING_COLOR;
+use crate::engine::rendering::rendering_3d::mesh::create_primitive;
+use crate::engine::rendering::rendering_3d::read_material;
+use crate::engine::scene::{read_scene_with, scene_serializer::spawn_scene};
+use crate::engine::world::StreamedGround;
+use game_shared::collision::heights::{corners, SPACING, SQUARES, TRIANGLES};
+use game_shared::paint::{Paint, PaintList, Texel, LAYERS};
+use game_shared::props::{self, Prop, PropKind};
+use game_shared::terrain::{sector_of, Terrain};
+use game_shared::world_grid::chunk_coord;
+use game_shared::world_manifest::WorldManifest;
+use glam::{IVec2, Mat4, Vec3};
+use light_trace::Triangle;
+use std::collections::{BTreeSet, HashMap};
+use std::error::Error;
+use std::sync::Arc;
+
+/// What stands still in a scene, or in a part of it.
+#[derive(Default)]
+pub struct Still {
+    pub triangles: Vec<Triangle>,
+    /// What could not be read, and why.
+    pub missing: BTreeSet<String>,
+}
+
+/// All of a scene's file that stands still. Of the world that it streams, if it has one, the
+/// ground and the props of these cells.
+pub fn read(files: &AssetFiles, scene: &str, cells: &[IVec2]) -> Result<Still, String> {
+    let scene = clean(scene);
+    let file = files.read_bytes(&scene).map_err(|e| e.to_string())?;
+    let registry = ComponentRegistry::engine();
+    let file = read_scene_with(&registry, file, &scene, &mut |path| files.read_bytes(path))?;
+    let mut surfaces = Surfaces::new(files);
+    surfaces.still.missing.extend(file.missing.iter().cloned());
+    let mut world = hecs::World::new();
+    spawn_scene(&registry, &mut world, file);
+    surfaces.add_entities(&world);
+
+    let manifest = world_manifest_rel(&scene).filter(|path| files.exists(path));
+    if let Some(path) = manifest.filter(|_| !cells.is_empty()) {
+        let manifest: WorldManifest = files.read_content(&path)?;
+        manifest.check(&scene)?;
+        let name = scene_name(&scene).unwrap_or_default();
+        let paint = read_list(files, &name, &manifest)?;
+        surfaces.add_cells(&manifest, paint.as_ref(), cells);
+    }
+    Ok(surfaces.still)
+}
+
+/// Whether light takes this entity for something that never moves.
+fn stands_still(world: &hecs::World, entity: hecs::Entity) -> bool {
+    let body = world.get::<&RigidBody>(entity);
+    world.satisfies::<&StaticCollision>(entity).unwrap_or(false)
+        || body.is_ok_and(|body| body.body_type == RigidBodyType::Static)
+}
+
+/// Gathers them. What several have, a mesh or a material, is read once.
+struct Surfaces<'a> {
+    files: &'a AssetFiles,
+    models: HashMap<String, Option<Arc<Model>>>,
+    colors: HashMap<String, Vec3>,
+    still: Still,
+}
+
+impl<'a> Surfaces<'a> {
+    fn new(files: &'a AssetFiles) -> Self {
+        Self {
+            files,
+            models: HashMap::new(),
+            colors: HashMap::new(),
+            still: Still::default(),
+        }
+    }
+
+    /// Those that `prepare_mesh_data` of the game draws and that stand still, in the order of
+    /// their ids.
+    fn add_entities(&mut self, world: &hecs::World) {
+        let mut renderers = world
+            .query::<(Option<&EntityGuid>, &MeshRenderer)>()
+            .with::<&Transform>()
+            .without::<&StreamedGround>();
+        let mut drawn: Vec<_> = renderers
+            .iter()
+            .filter(|(entity, (_, renderer))| {
+                renderer.visible
+                    && !renderer.mesh_path.is_empty()
+                    && stands_still(world, *entity)
+                    && is_editor_visible(world, *entity)
+            })
+            .collect();
+        drawn.sort_by_key(|(entity, (id, _))| (id.map(|id| id.0), *entity));
+        for (entity, (_, renderer)) in drawn {
+            let materials = self.materials(renderer);
+            let place = get_world_transform(world, entity);
+            if let Some((vertices, indices)) = create_primitive(&renderer.mesh_path) {
+                let color = self.color(materials.first());
+                let at = |i: u32| Vec3::from(vertices[i as usize].position);
+                self.add_mesh(&indices, at, place, color);
+                continue;
+            }
+            let Some(model) = self.model(&renderer.mesh_path) else {
+                continue;
+            };
+            for (i, mesh) in model.meshes.iter().enumerate() {
+                // One that bends is not where its vertices say.
+                if mesh.skinning.is_none() {
+                    let color = self.color(materials.get(i));
+                    let at = |i: u32| Vec3::from(mesh.vertices[i as usize].position);
+                    self.add_mesh(&mesh.indices, at, place, color);
+                }
+            }
+        }
+    }
+
+    /// Those that it is drawn with, one for each part of its mesh.
+    fn materials(&mut self, renderer: &MeshRenderer) -> Vec<String> {
+        let mesh = &renderer.mesh_path;
+        let is_known = renderer.own_materials().is_some() || mesh.starts_with("__primitive__/");
+        if !renderer.names_no_material() || is_known {
+            return renderer.materials().to_vec();
+        }
+        match ImportFile::read(self.files, mesh) {
+            Ok(import) => {
+                let slots = import.materials.into_iter();
+                slots.map(|slot| slot.material_path).collect()
+            }
+            Err(e) => {
+                let missing = format!("the materials of '{mesh}': {e}");
+                self.still.missing.insert(missing);
+                Vec::new()
+            }
+        }
+    }
+
+    fn model(&mut self, path: &str) -> Option<Arc<Model>> {
+        if let Some(known) = self.models.get(path) {
+            return known.clone();
+        }
+        let model = read_model(self.files, path)
+            .map_err(|e| self.still.missing.insert(format!("'{path}': {e}")));
+        let model = model.ok().map(Arc::new);
+        self.models.insert(path.to_string(), model.clone());
+        model
+    }
+
+    /// Of a material, or of a surface without one.
+    fn color(&mut self, material: Option<&String>) -> Vec3 {
+        let Some(path) = material.filter(|path| !path.is_empty()) else {
+            return Vec3::ONE;
+        };
+        if let Some(known) = self.colors.get(path) {
+            return *known;
+        }
+        let color = color_of(self.files, path).unwrap_or_else(|e| {
+            self.still.missing.insert(format!("'{path}': {e}"));
+            // It is drawn so, too.
+            Vec3::from_slice(&MISSING_COLOR)
+        });
+        self.colors.insert(path.clone(), color);
+        color
+    }
+
+    fn add_mesh(&mut self, indices: &[u32], at: impl Fn(u32) -> Vec3, place: Mat4, color: Vec3) {
+        let is_mirrored = place.determinant() < 0.0;
+        let triangles = indices.as_chunks::<3>().0.iter().map(|corners| {
+            let mut corners = corners.map(|corner| place.transform_point3(at(corner)));
+            if is_mirrored {
+                corners.swap(1, 2);
+            }
+            Triangle { corners, color }
+        });
+        self.still.triangles.extend(triangles);
+    }
+
+    fn add_cells(&mut self, world: &WorldManifest, paint: Option<&PaintList>, cells: &[IVec2]) {
+        let sectors: BTreeSet<[i32; 2]> = cells.iter().map(|it| sector_of(*it).into()).collect();
+        let near = world.sectors.iter();
+        let near: Vec<_> = near.filter(|it| sectors.contains(&it.coord)).collect();
+        let files = self.files;
+        let read = |path: &str| files.read_bytes(path).map_err(|e| format!("'{path}': {e}"));
+
+        let entries: Vec<_> = near.iter().map(|it| (*it).clone()).collect();
+        let (terrain, missing) = Terrain::read(&entries, read);
+        self.still.missing.extend(missing);
+        let painted = paint.map(|list| {
+            let mut paint = Paint::new(near.iter().map(|it| it.coord.into()));
+            for sector in list.sectors.iter().filter(|it| sectors.contains(&it.coord)) {
+                let weights = read(&sector.weights);
+                match weights.and_then(|file| list.weights(sector, &file)) {
+                    Ok(weights) => {
+                        paint.insert(sector.coord.into(), weights);
+                    }
+                    Err(e) => {
+                        paint.set_unread(sector.coord.into());
+                        self.still.missing.insert(e);
+                    }
+                }
+            }
+            let mut colors = [Vec3::ZERO; LAYERS];
+            for (color, it) in colors.iter_mut().zip(&list.materials) {
+                *color = self.color(Some(&it.material));
+            }
+            (paint, colors)
+        });
+        for cell in cells {
+            self.add_ground(&terrain, *cell, painted.as_ref());
+        }
+
+        let lists = near.iter().filter_map(|it| it.props.as_ref());
+        for list in lists.chain(&world.large_props) {
+            let read = read(&list.path).and_then(|file| props::read(&file, &list.counts));
+            match read {
+                Ok(props) => {
+                    let near = props.iter();
+                    for prop in near.filter(|it| cells.contains(&chunk_coord(it.place))) {
+                        self.add_prop(prop, &world.prop_kinds);
+                    }
+                }
+                Err(e) => {
+                    self.still.missing.insert(format!("'{}': {e}", list.path));
+                }
+            }
+        }
+    }
+
+    fn add_prop(&mut self, prop: &Prop, kinds: &[PropKind]) {
+        let Some(kind) = kinds.get(prop.kind as usize) else {
+            return;
+        };
+        let color = self.color(Some(&kind.material));
+        // It has one part.
+        let Some(model) = self.model(&kind.mesh) else {
+            return;
+        };
+        if let Some(mesh) = model.meshes.first() {
+            let at = |i: u32| Vec3::from(mesh.vertices[i as usize].position);
+            self.add_mesh(&mesh.indices, at, prop.matrix(), color);
+        }
+    }
+
+    /// The triangles of a cell that are drawn close by, which are those that one walks on.
+    fn add_ground(&mut self, terrain: &Terrain, cell: IVec2, paint: Option<&(Paint, [Vec3; 4])>) {
+        let sector = terrain.sector(sector_of(cell));
+        let Some(material) = sector.map(|it| it.material().to_string()) else {
+            return;
+        };
+        let plain = match paint {
+            Some((_, colors)) => colors[0],
+            None => self.color(Some(&material)),
+        };
+        let from = cell * SQUARES as i32;
+        for triangle in 0..TRIANGLES {
+            let places = corners(triangle).map(|(x, y)| from + IVec2::new(x as i32, y as i32));
+            let [Some(a), Some(b), Some(c)] = places.map(|place| {
+                let height = terrain.height(place)?;
+                Some((place.as_vec2() * SPACING).extend(height))
+            }) else {
+                continue;
+            };
+            let color = paint.and_then(|(paint, colors)| painted(paint, colors, places));
+            self.still.triangles.push(Triangle {
+                corners: [a, b, c],
+                color: color.unwrap_or(plain),
+            });
+        }
+    }
+}
+
+/// The mean colour of a triangle of painted ground, which has a texel at each corner and one in
+/// the middle of each side. `None` where nothing is painted, or what is cannot be read.
+fn painted(paint: &Paint, colors: &[Vec3; LAYERS], [a, b, c]: [IVec2; 3]) -> Option<Vec3> {
+    const _: () = assert!(SPACING == 2.0);
+    let color = |at: IVec2| {
+        let weights: Texel = paint.texel(at)?;
+        let parts = weights.iter().zip(colors);
+        Some(
+            parts
+                .map(|(part, color)| *color * (f32::from(*part) / 255.0))
+                .sum::<Vec3>(),
+        )
+    };
+    // The texels are blended in between, so over the four triangles that the six make the sides
+    // count three times and the corners once.
+    let corners = color(a * 2)? + color(b * 2)? + color(c * 2)?;
+    let sides = color(a + b)? + color(b + c)? + color(c + a)?;
+    Some((corners + sides * 3.0) / 12.0)
+}
+
+fn color_of(files: &AssetFiles, path: &str) -> Result<Vec3, Box<dyn Error>> {
+    let (material, beside) = read_material(files, path, &mut Vec::new())?;
+    let textures = material.textures(&beside);
+    let mean = |slot: Option<(String, Holds)>| {
+        let read = slot.map(|(file, holds)| texture::read(files, &clean(&file), holds));
+        let mean = read
+            .transpose()
+            .map(|read| read.map(|it| Vec3::from(it.mean)));
+        mean
+    };
+    let all = mean(textures.albedo)?.unwrap_or(Vec3::ONE);
+    // The texture that stands in for none says that nothing of it is metal.
+    let metal = mean(textures.metallic_roughness)?.map_or(0.0, |mean| mean.z);
+    let metal = (metal * material.metallic_factor).clamp(0.0, 1.0);
+    let color = all * Vec3::from_slice(&material.base_color_factor) * (1.0 - metal);
+    Ok(color.clamp(Vec3::ZERO, Vec3::ONE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::assets::mesh_import::MaterialSlot;
+    use crate::engine::assets::model_loader::LoadedMesh;
+    use crate::engine::ecs::components::EditorHidden;
+    use crate::engine::ecs::hierarchy::set_parent;
+    use crate::engine::physics::Collider;
+    use crate::engine::rendering::rendering_3d::create_cube;
+    use game_shared::paint::{Weights, BASE};
+    use game_shared::terrain::Sector;
+    use std::path::PathBuf;
+
+    /// A content folder that goes with it.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("still_{name}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(folder.join("content")).expect("a folder");
+            Self(folder)
+        }
+
+        fn files(&self) -> AssetFiles {
+            AssetFiles::in_folder(self.0.join("content"))
+        }
+
+        fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
+            std::fs::write(self.0.join("content").join(path), bytes).expect("written");
+        }
+
+        fn material(&self, name: &str, color: [f32; 3], metal: f32, textures: [&str; 2]) {
+            let [r, g, b] = color;
+            let [albedo, metallic_roughness] = textures;
+            let text = format!(
+                "(name: \"{name}\", base_color_factor: ({r}, {g}, {b}, 1.0), \
+                 metallic_factor: {metal}, roughness_factor: 0.5, albedo_texture: \"{albedo}\", \
+                 normal_texture: \"\", metallic_roughness_texture: \"{metallic_roughness}\", \
+                 ao_texture: \"\")"
+            );
+            self.write(&format!("{name}.material"), text);
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn cube(material: &str) -> MeshRenderer {
+        MeshRenderer {
+            mesh_path: "__primitive__/Cube".into(),
+            material_paths: vec![material.into()],
+            ..Default::default()
+        }
+    }
+
+    fn body(body_type: RigidBodyType) -> RigidBody {
+        RigidBody {
+            body_type,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_color_is_what_the_material_sends_back() {
+        let folder = Folder::new("colors");
+        let save = |name: &str, colors: [[u8; 4]; 2]| {
+            let picture =
+                image::RgbaImage::from_fn(8, 8, |x, _| image::Rgba(colors[usize::from(x >= 4)]));
+            let to = folder.0.join("content").join(name);
+            picture.save(to).expect("a picture");
+        };
+        save("half.png", [[255, 255, 255, 255], [0, 255, 0, 255]]);
+        // Metal is in blue: a quarter of it, on average.
+        save("metal.png", [[0, 255, 0, 255], [0, 255, 128, 255]]);
+        folder.material("plain", [0.8, 0.4, 0.2], 1.0, ["", ""]);
+        folder.material("half", [0.8, 0.4, 0.2], 0.0, ["half.png", ""]);
+        folder.material("metal", [0.8, 0.4, 0.2], 1.0, ["", "metal.png"]);
+        folder.material("bright", [3.0, 0.5, 0.5], 0.0, ["", ""]);
+        folder.material("broken", [1.0; 3], 0.0, ["none.png", ""]);
+        folder.write(
+            "other.matinst",
+            "(base_material: \"half.material\", base_color_factor: (0.1, 0.2, 0.3, 1.0), \
+             metallic_factor: 0.5)",
+        );
+        let files = folder.files();
+        let mut surfaces = Surfaces::new(&files);
+        let quarter = 1.0 - 128.0 / 255.0 / 2.0;
+        for (material, expected) in [
+            // Without a texture nothing is metal, whatever the factor.
+            ("plain.material", Vec3::new(0.8, 0.4, 0.2)),
+            ("half.material", Vec3::new(0.4, 0.4, 0.1)),
+            ("metal.material", Vec3::new(0.8, 0.4, 0.2) * quarter),
+            ("bright.material", Vec3::new(1.0, 0.5, 0.5)),
+            ("other.matinst", Vec3::new(0.05, 0.2, 0.15)),
+            ("", Vec3::ONE),
+        ] {
+            let color = surfaces.color(Some(&material.to_string()));
+            assert!(color.abs_diff_eq(expected, 1e-5), "{material}: {color}");
+        }
+        assert_eq!(surfaces.still.missing, BTreeSet::new());
+        for (i, material) in ["broken.material", "none.material"].iter().enumerate() {
+            let color = surfaces.color(Some(&material.to_string()));
+            assert_eq!(color, Vec3::new(1.0, 0.0, 1.0));
+            assert_eq!(surfaces.still.missing.len(), i + 1);
+        }
+    }
+
+    #[test]
+    fn what_is_drawn_and_never_moves_is_there_and_nothing_else() {
+        let folder = Folder::new("entities");
+        for (name, color) in [("red", [1.0, 0.0, 0.0]), ("blue", [0.0, 0.0, 1.0])] {
+            folder.material(name, color, 0.0, ["", ""]);
+        }
+        // Two parts, and a third that bends.
+        let (vertices, indices) = create_cube();
+        let part = |skinning| LoadedMesh {
+            vertices: vertices.clone(),
+            indices: indices.clone(),
+            material_index: None,
+            center: Vec3::ZERO,
+            radius: 1.0,
+            aabb_min: Vec3::splat(-0.5),
+            aabb_max: Vec3::splat(0.5),
+            skinning,
+            levels: None,
+        };
+        let mut model = Model::new("parts".into());
+        model.meshes = vec![part(None), part(None), part(Some(Vec::new()))];
+        let mut import = ImportFile::default();
+        import.materials = ["blue.material", "red.material"]
+            .map(|material| MaterialSlot {
+                name: String::new(),
+                material_path: material.into(),
+            })
+            .into();
+        folder.write(
+            &ImportFile::path("parts.mesh"),
+            ron::to_string(&import).expect("a text"),
+        );
+        let files = folder.files();
+        let of = |fill: &dyn Fn(&mut hecs::World)| {
+            let mut world = hecs::World::new();
+            fill(&mut world);
+            let mut surfaces = Surfaces::new(&files);
+            surfaces.add_entities(&world);
+            assert_eq!(surfaces.still.missing, BTreeSet::new());
+            surfaces.still.triangles
+        };
+        let at = Transform::new(Vec3::new(3.0, 0.0, 0.0));
+        let red = || cube("red.material");
+
+        for (what, count, fill) in [
+            (
+                "a mesh with collision",
+                12,
+                &(|world: &mut hecs::World| {
+                    world.spawn((at, red(), StaticCollision));
+                }) as &dyn Fn(&mut hecs::World),
+            ),
+            (
+                "a body that stands still, without a collider",
+                12,
+                &|world| {
+                    world.spawn((at, red(), body(RigidBodyType::Static)));
+                },
+            ),
+            ("a body that falls", 0, &|world| {
+                world.spawn((at, red(), body(RigidBodyType::Dynamic), Collider::default()));
+            }),
+            ("a mesh that may move", 0, &|world| {
+                world.spawn((at, red()));
+            }),
+            ("a collider without a mesh", 0, &|world| {
+                world.spawn((at, body(RigidBodyType::Static), Collider::default()));
+            }),
+            ("one that is not visible", 0, &|world| {
+                let hidden = MeshRenderer {
+                    visible: false,
+                    ..red()
+                };
+                world.spawn((at, hidden, StaticCollision));
+            }),
+            ("one below something hidden", 0, &|world| {
+                let parent = world.spawn((at, EditorHidden));
+                let child = world.spawn((at, red(), StaticCollision));
+                set_parent(world, child, parent);
+            }),
+            ("no mesh yet", 0, &|world| {
+                world.spawn((at, MeshRenderer::default(), StaticCollision));
+            }),
+        ] {
+            let triangles = of(fill);
+            assert_eq!(triangles.len(), count, "{what}");
+            assert!(triangles.iter().all(|it| it.color == Vec3::X), "{what}");
+        }
+
+        // Each part in its material, which the import says: the one that bends is not there.
+        let mut world = hecs::World::new();
+        let renderer = MeshRenderer {
+            mesh_path: "parts.mesh".into(),
+            ..Default::default()
+        };
+        world.spawn((at, renderer, StaticCollision));
+        let mut surfaces = Surfaces::new(&files);
+        let known = Some(Arc::new(model));
+        surfaces.models.insert("parts.mesh".into(), known);
+        surfaces.add_entities(&world);
+        assert_eq!(surfaces.still.missing, BTreeSet::new());
+        let parts = surfaces.still.triangles;
+        let colors: Vec<_> = parts.iter().map(|it| it.color).collect();
+        assert_eq!(colors, [[Vec3::Z; 12], [Vec3::X; 12]].concat());
+    }
+
+    #[test]
+    fn a_front_stays_outside_where_a_mesh_is_mirrored() {
+        let folder = Folder::new("mirror");
+        let files = folder.files();
+        for scale in [Vec3::ONE, Vec3::new(-2.0, 1.0, 1.0), Vec3::splat(-1.0)] {
+            let mut world = hecs::World::new();
+            let parent = world.spawn((Transform::new(Vec3::X * 10.0).with_scale(scale),));
+            let child = world.spawn((Transform::new(Vec3::X), cube(""), StaticCollision));
+            set_parent(&mut world, child, parent);
+            let mut surfaces = Surfaces::new(&files);
+            surfaces.add_entities(&world);
+            let middle = Vec3::X * (10.0 + scale.x);
+            for triangle in &surfaces.still.triangles {
+                let [a, b, c] = triangle.corners;
+                let out = (c - a).cross(b - a);
+                let from_middle = (a + b + c) / 3.0 - middle;
+                assert!(out.dot(from_middle) > 0.0, "{scale}: {triangle:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ground_has_the_mean_of_its_paint() {
+        let folder = Folder::new("ground");
+        let files = folder.files();
+        let mut surfaces = Surfaces::new(&files);
+        let mut terrain = Terrain::default();
+        terrain.insert(IVec2::ZERO, Sector::new("", |x, _| x as f32 * 0.5));
+        surfaces.add_ground(&terrain, IVec2::new(1, 2), None);
+        assert_eq!(surfaces.still.triangles.len(), TRIANGLES);
+        for triangle in &surfaces.still.triangles {
+            let [a, b, c] = triangle.corners;
+            assert!(
+                (c - a).cross(b - a).z > 0.0,
+                "its front is above: {triangle:?}"
+            );
+            for corner in triangle.corners {
+                assert!((64.0..=128.0).contains(&corner.x) && (128.0..=192.0).contains(&corner.y));
+                assert_eq!(corner.z, corner.x / SPACING * 0.5);
+            }
+        }
+
+        // A path of one texel, which lies between the heights and so touches no corner.
+        let mut paint = Paint::new([IVec2::ZERO]);
+        let weights = Weights::new(|x, _| if x == 5 { [0, 255, 0, 0] } else { BASE });
+        assert!(paint.insert(IVec2::ZERO, weights));
+        let colors = [Vec3::X, Vec3::Y, Vec3::ZERO, Vec3::ZERO];
+        let painted = |corners| painted(&paint, &colors, corners).expect("it is painted");
+        // Two metres wide with its sides: over the square from 4 to 6 half of it is path.
+        let square = [IVec2::new(2, 0), IVec2::new(3, 0), IVec2::new(2, 1)];
+        let other = [IVec2::new(3, 1), IVec2::new(3, 0), IVec2::new(2, 1)];
+        let both = (painted(square) + painted(other)) / 2.0;
+        assert!(both.abs_diff_eq(Vec3::new(0.5, 0.5, 0.0), 1e-6), "{both}");
+        let beside = painted([IVec2::new(4, 0), IVec2::new(5, 0), IVec2::new(4, 1)]);
+        assert_eq!(beside, Vec3::X);
+    }
+}

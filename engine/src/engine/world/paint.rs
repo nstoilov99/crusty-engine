@@ -11,7 +11,7 @@ use super::ground::in_parallel;
 use super::lifecycle::{Done, Made, StreamingCtx, Work};
 use super::near::{FARTHER, NEAR};
 use super::streamer::WorldStreamer;
-use crate::engine::assets::asset_source;
+use crate::engine::assets::asset_source::{self, AssetFiles};
 use crate::engine::rendering::rendering_3d::{
     FramePaint, GeometryStore, MaterialStore, PaintArena, PaintStager, StagedPaint, SPARE_FAR_PAGES,
 };
@@ -497,12 +497,16 @@ impl WorldStreamer {
 }
 
 /// The list of a scene that is called so, if it has one. An error is one that cannot be used.
-pub fn read_list(scene: &str, world: &WorldManifest) -> Result<Option<PaintList>, String> {
+pub fn read_list(
+    files: &AssetFiles,
+    scene: &str,
+    world: &WorldManifest,
+) -> Result<Option<PaintList>, String> {
     let path = format!("world/{scene}.paint.ron");
-    if !asset_source::exists(&path) {
+    if !files.exists(&path) {
         return Ok(None);
     }
-    let list = asset_source::read_content(&path).map_err(|e| e.to_string());
+    let list = files.read_content(&path);
     let checked = list.and_then(|list| check(list, scene, world));
     checked.map(Some).map_err(|e| format!("{path}: {e}"))
 }
