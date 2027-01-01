@@ -245,7 +245,12 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             if has_keys && !read_only {
                 handle_keyboard_shortcuts(ui, panel, of, selection);
             }
-            say_keys(ui, keymap, rect, focused, read_only);
+            let in_field =
+                panel.search_id.is_some() && ui.ctx().memory.focused_widget == panel.search_id;
+            match in_field && panel.filter_active {
+                true => leave_field_hints(ui, &SEARCH_KEYS),
+                false => say_keys(ui, keymap, rect, focused, read_only),
+            }
         },
     );
 }
@@ -350,6 +355,10 @@ fn show_among_all(
     panel.follow_selection(scene, roots.editor(), selection);
     panel.build_visible_rows(scene, roots);
 }
+
+/// While somebody types in the search.
+const SEARCH_KEYS: [(&str, &str); 2] =
+    [("\u{2193}", "Go to the list"), ("Enter", "Show among all")];
 
 /// What the keys do here, in the status bar.
 fn say_keys(ui: &mut Ui, keymap: &Keymap, rect: Rect, focused: bool, read_only: bool) {

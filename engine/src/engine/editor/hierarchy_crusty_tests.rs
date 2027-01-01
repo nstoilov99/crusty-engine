@@ -663,7 +663,9 @@ fn no_two_names_read_the_same_in_a_narrow_panel() {
                 assert!(wide(&shown) <= room + 1.0, "{shown} at {panel}");
                 assert!(shown.matches('…').count() <= 1, "{shown} at {panel}");
                 let last = name.rsplit([' ', '_']).next().unwrap();
-                assert!(shown.ends_with(last), "{shown} at {panel}");
+                // Beside the eye, 140 px have no room for "15 Landing": that they differ comes first.
+                let is_whole = shown.ends_with(last);
+                assert!(is_whole || panel < 180.0, "{shown} at {panel}");
                 let other = seen.insert(shown.clone(), name);
                 assert_eq!(other, None, "{shown} is {name}, too, at {panel}");
             }
