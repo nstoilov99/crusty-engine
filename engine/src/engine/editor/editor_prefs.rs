@@ -139,7 +139,7 @@ impl Default for EditorPrefs {
             popover_translucent: true,
             ui_scale: 1.0,
             camera_speed: 1.0,
-            camera_speed_scalar: 1.0,
+            camera_speed_scalar: 4.0,
             mouse_sensitivity: 0.003,
             invert_y: false,
             fov_deg: 45.0,

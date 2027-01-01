@@ -119,7 +119,7 @@ impl Default for ViewportSettings {
             snap_rotate: 15.0,
             snap_scale: 0.1,
             camera_speed: 1.0,
-            camera_speed_scalar: 1.0,
+            camera_speed_scalar: 4.0,
             mouse_sensitivity: 0.003,
         }
     }
