@@ -237,9 +237,10 @@ impl Check<'_> {
         let mut crowd = Crowd::gather(self, from)?;
         self.let_in(to, 0)?;
         self.wait_until("the border is open", || {
-            let query = format!("SELECT open FROM border WHERE zone_id = {to}");
+            let query = format!("SELECT state FROM border WHERE zone_id = {to}");
             let rows = self.ask.rows(self.zones[from as usize], &query)?;
-            Ok(rows.first().is_some_and(|row| row[0] == false))
+            // `BorderState::Full`: the number of the variant, and what is in it.
+            Ok(rows.first().is_some_and(|row| row[0][0] == 1))
         })?;
         crowd.tell("walk")?;
         crowd.wait_for("at the wall")?;

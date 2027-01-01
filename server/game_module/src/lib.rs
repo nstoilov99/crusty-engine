@@ -1413,6 +1413,18 @@ fn maybe_coarse(ctx: &ReducerContext, who: Who, at: Vec3, now: i64) -> bool {
     true
 }
 
+/// Nobody steps this player from now on, so their far row must not name the cell before.
+fn stays_there(ctx: &ReducerContext, entity_id: u64) {
+    let far = ctx.db.entity_coarse().entity_id().find(entity_id);
+    let player = ctx.db.player().entity_id().find(entity_id);
+    let own = ctx.db.own_player().entity_id().find(entity_id);
+    if let (Some(far), Some(p), Some(own)) = (far, player, own) {
+        if far.cell_id != cell_id_from_position(own.x, own.y) {
+            write_coarse(ctx, Who::player(&p), own.pos(), now_micros(ctx));
+        }
+    }
+}
+
 /// M8 D4: cumulative counters of players stepped and rows written, for the load harness.
 /// Written only on change, so an idle population costs zero metric writes.
 fn bump_metrics(

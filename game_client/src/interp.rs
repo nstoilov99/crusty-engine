@@ -57,6 +57,7 @@ impl InterpBuffer {
     /// The newest sample, while the clock is not yet synced. Nothing before it counts any more.
     pub fn snap(&mut self) -> Option<([f32; 3], f32)> {
         self.from = None;
+        self.samples.drain(..self.samples.len().saturating_sub(1));
         self.latest()
     }
 
@@ -112,6 +113,14 @@ mod tests {
             b.push(t, [t as f32, 0.0, 0.0], 0.0);
         }
         b
+    }
+
+    #[test]
+    fn a_clock_that_comes_late_moves_nobody_back() {
+        let mut b = buf(&[1_000_000, 1_050_000, 1_100_000]);
+        let newest = b.snap();
+        assert!(newest.is_some());
+        assert_eq!(b.sample(1_040_000), newest);
     }
 
     #[test]

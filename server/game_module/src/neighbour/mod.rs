@@ -1589,6 +1589,7 @@ impl spacetimedb::rt::RemoteReducer for submit_inputs {
 pub struct TakeOverArgs {
     pub transfer: ::core::primitive::u64,
     pub epoch: ::core::primitive::u32,
+    pub connected: ::std::vec::Vec<::core::primitive::u32>,
     pub inputs: ::std::vec::Vec<InputSample>,
 }
 
@@ -1675,6 +1676,47 @@ macro_rules! __spacetimedb_typecheck_outbox_take_over_epoch {
 pub(crate) use __spacetimedb_typecheck_outbox_take_over_epoch;
 
 #[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_take_over_connected_reject_duplicate {
+    ($module:ident;) => {};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as connected), $($rest:tt)*) => {
+        compile_error!(concat!(
+            "outbox has multiple columns matching remote reducer parameter `",
+            stringify!(connected),
+            "`"
+        ));
+    };
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_take_over_connected_reject_duplicate!($module; $($rest)*);
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_take_over_connected_reject_duplicate;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_take_over_connected {
+    ($module:ident;) => {{
+        compile_error!(concat!(
+            "outbox has no column matching remote reducer parameter `",
+            stringify!(connected),
+            "`"
+        ));
+        0u16
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as connected), $($rest:tt)*) => {{
+        let _ = |x: $ty| { let _: ::std::vec::Vec::<::core::primitive::u32> = x; };
+        $module::__spacetimedb_typecheck_outbox_take_over_connected_reject_duplicate!($module; $($rest)*);
+        $index
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_take_over_connected!($module; $($rest)*)
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_take_over_connected;
+
+#[doc(hidden)]
 macro_rules! __spacetimedb_typecheck_outbox_take_over_inputs_reject_duplicate {
     ($module:ident;) => {};
     ($module:ident; ($index:literal, $field:ident : $ty:ty as inputs), $($rest:tt)*) => {
@@ -1722,6 +1764,7 @@ macro_rules! __spacetimedb_typecheck_outbox_take_over {
         use $module as __outbox_receiver;
         &[__outbox_receiver::__spacetimedb_typecheck_outbox_take_over_transfer!(__outbox_receiver; $($columns)*),
             __outbox_receiver::__spacetimedb_typecheck_outbox_take_over_epoch!(__outbox_receiver; $($columns)*),
+            __outbox_receiver::__spacetimedb_typecheck_outbox_take_over_connected!(__outbox_receiver; $($columns)*),
             __outbox_receiver::__spacetimedb_typecheck_outbox_take_over_inputs!(__outbox_receiver; $($columns)*)]
     }};
 }
@@ -1735,7 +1778,7 @@ pub struct take_over;
 impl spacetimedb::rt::RemoteReducer for take_over {
     const NAME: &'static str = "take_over";
     const SIGNATURE_HASH: &'static str =
-        "724a71e9382121b969cfda2ab0ab68e613be83fa759b2d04bfcc42fca35b4505";
+        "3a0d24bb2c5f78c8bb5620361f82ea6b065449d2dc507a02471abef239707636";
     type Args = TakeOverArgs;
 }
 
@@ -2273,6 +2316,7 @@ macro_rules! __spacetimedb_outbox {
             pub target: $module::Identity,
             pub transfer: ::core::primitive::u64,
             pub epoch: ::core::primitive::u32,
+            pub connected: ::std::vec::Vec::<::core::primitive::u32>,
             pub inputs: ::std::vec::Vec::<$module::InputSample>,
         }
     };
@@ -2286,6 +2330,7 @@ macro_rules! __spacetimedb_outbox {
             pub target: $module::Identity,
             pub transfer: ::core::primitive::u64,
             pub epoch: ::core::primitive::u32,
+            pub connected: ::std::vec::Vec::<::core::primitive::u32>,
             pub inputs: ::std::vec::Vec::<$module::InputSample>,
         }
     };

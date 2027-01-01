@@ -6,7 +6,7 @@ mod common;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier, Once, PoisonError, RwLock, RwLockWriteGuard};
+use std::sync::{mpsc, Arc, Once, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use common::{env, own_home, rows, slow_way, Raw};
@@ -16,7 +16,6 @@ use game_client_net::SpacetimeNetClient;
 use game_shared::border::{CLOSED_AT_M, HANDOFF_AT_M};
 use game_shared::collision::ChunkStore;
 use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, WorldSnapshot};
-use game_shared::net::schema::PLAYER_SPEED_MPS;
 use game_shared::net::traits::{Closed, NetClient, NetEvent};
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -382,6 +381,29 @@ fn around_the_corner() {
     near_and_far("corner", go, [5.0, 5.0], &[1, 2, 3]);
 }
 
+/// Over the next border as soon as they are over the first, with what they pressed meanwhile.
+/// The zone between has to know at once which others the client is connected to.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn through_a_zone_without_a_stop() {
+    let go = |of: &str, mut player: Player| {
+        let sprint = |x: f32, y: f32| Wish {
+            dir: [x, y],
+            sprint: true,
+            ..STAND
+        };
+        let over = -HANDOFF_AT_M - 0.3;
+        // Close to the next one, which they reach before an answer is back.
+        player.until("at the corner", sprint(0.0, -1.0), |p| p.place()[1] < 0.5);
+        player.until("over the first", sprint(-1.0, 0.0), |p| p.place()[0] < over);
+        player.until("over both", sprint(0.0, -1.0), |p| p.zone() == 3);
+        player.goes_on(AFTER.as_secs_f32(), sprint(0.0, -1.0));
+        player.stands_where_they_think(of);
+        player.noticed_nothing(of, 2);
+    };
+    near_and_far("through", go, [5.0, 0.5], &[1, 2, 3]);
+}
+
 /// The row of somebody in what an observer has, and whether it is a full one.
 fn row_of(world: &WorldSnapshot, who: ActorId) -> Option<(u32, [f32; 3], bool)> {
     let full = world.entities.iter().filter(|s| s.actor == who);
@@ -404,7 +426,15 @@ fn others_see_one_player_who_walks_on() {
     let mut walker = Player::at("is-seen", Duration::ZERO, [6.0, Y], &[1]);
     let who = walker.client.actor().expect("in the world");
     let late = |zone| slow_way(Duration::from_millis(1200), Some(&database(zone)));
-    let (looking, over) = (Barrier::new(5), AtomicBool::new(false));
+    let over = AtomicBool::new(false);
+    /// The observers stop, also if the walker fails.
+    struct Over<'a>(&'a AtomicBool);
+    impl Drop for Over<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let (looks, looking) = mpsc::channel();
     let observers = [
         ("near", env("CHECK_SERVER"), [20.0, Y + 5.0]),
         // Two cells from both.
@@ -412,15 +442,17 @@ fn others_see_one_player_who_walks_on() {
         ("near-old-zone-late", late(0), [22.0, Y + 5.0]),
         ("near-new-zone-late", late(1), [24.0, Y + 5.0]),
     ];
-    let (looking, over) = (&looking, &over);
+    let over = &over;
     std::thread::scope(|scope| {
+        let ends = Over(over);
         let threads = observers.map(|(name, host, place)| {
+            let looks = looks.clone();
             scope.spawn(move || {
                 let mut observer = Player::by_way_of(host, name, place, &[1]);
                 observer.until("another row", STAND, |p| {
                     p.seen.last().is_some_and(|w| row_of(w, who).is_some())
                 });
-                looking.wait();
+                looks.send(()).expect("the walker waits");
                 let (mut zones, mut last) = (vec![0], [0.0; 3]);
                 while !over.load(Ordering::Relaxed) {
                     observer.frame(STAND);
@@ -438,7 +470,10 @@ fn others_see_one_player_who_walks_on() {
                 (name, zones, last)
             })
         });
-        looking.wait();
+        for _ in &threads {
+            let limit = Duration::from_secs(60);
+            looking.recv_timeout(limit).expect("an observer");
+        }
         walker.frame_at = Instant::now();
         let back = Wish {
             dir: [1.0, 0.0],
@@ -458,7 +493,7 @@ fn others_see_one_player_who_walks_on() {
             walker.until("there", dir, there);
             walker.goes_on(rest, STAND);
         }
-        over.store(true, Ordering::Relaxed);
+        drop(ends);
         let [x, ..] = walker.place();
         for thread in threads {
             let (name, zones, last) = thread.join().expect("an observer");
@@ -501,14 +536,33 @@ fn a_border_that_closes_on_the_way() {
     let _alone = Alone::now();
     let mut player = Player::at("returns", Duration::ZERO, [3.0, 30.0], &[1]);
     let epoch = player.epoch;
-    lose_results(0, true);
-    limit(1, 0);
-    // The border of zone 0 is open for another second at most.
-    player.until("over the line", WALK, |p| {
-        p.place()[0] < -HANDOFF_AT_M - PLAYER_SPEED_MPS * 0.5 || p.client.held_back().is_some()
+    let under_way = || rows(&database(0), "SELECT transfer FROM transit").len();
+    // The zone is full at once, and zone 0 learns of it within a second. Mostly that is long
+    // enough for the last step over the line.
+    let refused = (0..8).any(|_| {
+        limit(1, 250);
+        player.until("open", STAND, |p| p.client.crosses_to(1));
+        let back = Wish {
+            dir: [1.0, 0.0],
+            ..STAND
+        };
+        player.until("before the strip", back, |p| p.place()[0] > -2.0);
+        player.until("at the line", WALK, |p| p.place()[0] < -HANDOFF_AT_M + 0.3);
+        player.goes_on(0.5, STAND);
+        lose_results(0, true);
+        limit(1, 0);
+        player.frame_at = Instant::now();
+        player.goes_on(0.4, WALK);
+        under_way() == 1
     });
+    assert!(refused, "the border was always faster");
+    assert!(
+        player.place()[0] < -HANDOFF_AT_M - 0.5,
+        "nothing stops them"
+    );
     lose_results(0, false);
-    player.goes_on(2.0, WALK);
+    player.goes_on(3.0, WALK);
+    assert_eq!(under_way(), 0);
     player.stands_where_they_think("returns");
     let [x, ..] = player.place();
     assert!(
@@ -516,6 +570,7 @@ fn a_border_that_closes_on_the_way() {
         "{x}"
     );
     assert_eq!((player.zone(), player.epoch), (0, epoch));
+    assert!(player.zones.is_empty(), "{:?}", player.zones);
     limit(1, 250);
     player.until("in zone 1", WALK, |p| p.zone() == 1);
 }

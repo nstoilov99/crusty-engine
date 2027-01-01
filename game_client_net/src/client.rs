@@ -951,8 +951,12 @@ impl SpacetimeNetClient {
                 let pending = self.are_sent();
                 let inputs = self.unanswered.iter().map(sample).collect();
                 let reducers = self.conn().map(|conn| &conn.reducers);
-                let sent = reducers.map(|r| r.take_over(arrival.transfer, p.epoch, inputs));
-                if matches!(sent, Some(Ok(()))) {
+                let zones = self.neighbours.zones();
+                let take_over = |r: &rows::RemoteReducers| {
+                    r.take_over(arrival.transfer, p.epoch, zones.clone(), inputs)
+                };
+                if matches!(reducers.map(take_over), Some(Ok(()))) {
+                    self.told_zones = Some(zones);
                     self.taken_over = arrival.transfer;
                     self.inputs_sent += pending;
                 }
@@ -961,6 +965,7 @@ impl SpacetimeNetClient {
             // It came too late for that, or the zone forgot it.
             self.between = Some((since, now));
             let _ = own.conn.reducers.enter_world();
+            self.told_zones = None;
         }
         Ok(())
     }
@@ -992,8 +997,6 @@ impl SpacetimeNetClient {
         if in_play {
             self.between = None;
         } else {
-            // Of a player who is under way a zone does not take it in.
-            self.told_zones = None;
             if let Err(reason) = self.come_back(row.as_ref().map(|(p, _)| p)) {
                 self.fail(out, reason);
                 return;

@@ -212,7 +212,7 @@ fn looking_changes_nothing(zone: &Zone) {
         let refused = result.expect_err("nor the owner");
         assert!(refused.contains("only the owner"), "{refused}");
     }
-    let refused = call!(raw, take_over_then, 1, 1, Vec::new()).expect_err("nor a player");
+    let refused = call!(raw, take_over_then, 1, 1, vec![], Vec::new()).expect_err("nor a player");
     assert!(refused.contains("no player waits"), "{refused}");
     if zone.zone_id != 0 {
         let refused = call!(raw, enter_world_then).expect_err("nobody starts here");

@@ -244,6 +244,7 @@ pub enum Reducer {
     TakeOver {
         transfer: u64,
         epoch: u32,
+        connected: Vec<u32>,
         inputs: Vec<InputSample>,
     },
     UseWorld {
@@ -381,10 +382,12 @@ impl __sdk::Reducer for Reducer {
             Reducer::TakeOver {
                 transfer,
                 epoch,
+                connected,
                 inputs,
             } => __sats::bsatn::to_vec(&take_over_reducer::TakeOverArgs {
                 transfer: transfer.clone(),
                 epoch: epoch.clone(),
+                connected: connected.clone(),
                 inputs: inputs.clone(),
             }),
             Reducer::UseWorld { zones, collision } => {

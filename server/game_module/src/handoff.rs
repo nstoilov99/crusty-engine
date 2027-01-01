@@ -353,6 +353,7 @@ pub fn logged_in(ctx: &ReducerContext, player: Identity, entity_id: u64) {
 }
 
 fn keep_place(ctx: &ReducerContext, entity_id: u64) {
+    stays_there(ctx, entity_id);
     ctx.db.taken_over().entity_id().delete(entity_id);
     ctx.db.crossing().entity_id().delete(entity_id);
     ctx.db.keeps_place().entity_id().delete(entity_id);
@@ -453,11 +454,15 @@ pub fn connected_to(ctx: &ReducerContext, zones: Vec<u32>) -> Result<(), String>
     let p = p
         .filter(|p| p.session.is_some() && p.session == ctx.connection_id())
         .ok_or("not the active session")?;
+    set_connected(ctx, p.entity_id, zones)
+}
+
+fn set_connected(ctx: &ReducerContext, entity_id: u64, zones: Vec<u32>) -> Result<(), String> {
     let known = ctx.db.zone().count();
     if zones.len() as u64 > known {
         return Err(format!("the world has only {known} zones"));
     }
-    set_crossing(ctx, p.entity_id, |crossing| crossing.connected = zones);
+    set_crossing(ctx, entity_id, |crossing| crossing.connected = zones);
     Ok(())
 }
 
@@ -892,11 +897,13 @@ fn may_take_over(ctx: &ReducerContext, entity_id: u64, player: Identity, transfe
 
 /// The client is in the zone that has its player after a handoff, and brings every input that
 /// has no answer. It works once, and only for whom the transfer is for (contract § 4.5).
+/// `connected` is as in [`connected_to`]: the inputs may lead over the next border at once.
 #[reducer]
 pub fn take_over(
     ctx: &ReducerContext,
     transfer: u64,
     epoch: u32,
+    connected: Vec<u32>,
     inputs: Vec<InputSample>,
 ) -> Result<(), String> {
     let conn = ctx
@@ -921,6 +928,7 @@ pub fn take_over(
     ctx.db.player().entity_id().update(p);
     go_online(ctx, entity_id, yaw);
     ctx.db.arrival().entity_id().delete(arrival.entity_id);
+    set_connected(ctx, entity_id, connected)?;
     queue_inputs(ctx, entity_id, epoch, epoch, inputs, true);
     ctx.db.taken_over().entity_id().delete(entity_id);
     ctx.db.taken_over().insert(TakenOver {

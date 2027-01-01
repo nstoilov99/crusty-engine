@@ -51,6 +51,8 @@ struct Known {
     shown: Option<Seen>,
     /// Since when there is no row that counts.
     gone: Option<Instant>,
+    /// Since when there is not even an old one.
+    forgotten: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -89,7 +91,7 @@ impl Sight {
             if here.get(actor).is_some_and(|best| best.0 >= known.handoffs) {
                 return true;
             }
-            here.remove(actor);
+            let has_old = here.remove(actor).is_some();
             let gone = *known.gone.get_or_insert(now);
             let until = gone + WAIT;
             known.shown = known.shown.filter(|seen| now < until && comes_back(seen));
@@ -97,7 +99,9 @@ impl Sight {
                 add(seen, world);
                 self.gives_up = Some(self.gives_up.map_or(until, |at| at.min(until)));
             }
-            now < gone + FORGET
+            // For as long as a zone has an old row, it must be known to be one.
+            known.forgotten = known.forgotten.filter(|_| !has_old);
+            has_old || now < *known.forgotten.get_or_insert(now) + FORGET
         });
         for (actor, (handoffs, seen)) in here {
             add(seen, world);
@@ -105,6 +109,7 @@ impl Sight {
                 handoffs,
                 shown: Some(seen),
                 gone: None,
+                forgotten: None,
             };
             self.players.insert(actor, known);
         }
@@ -198,9 +203,10 @@ mod tests {
         ann.is(&[(1, full(0)), (2, full(1))], false, 0.0);
         assert_eq!(ann.is(&[(1, full(0))], false, 1.0), None);
         assert_eq!(ann.is(&[(1, full(0))], true, 2.0), None, "once gone");
-        // As long as it is there, and it may be long.
+        assert_eq!(ann.is(&[(1, full(0))], true, 100.0), None, "still there");
+        assert_eq!(ann.is(&[(1, full(0))], true, 200.0), None, "still there");
         let rows = [(2, full(1))];
-        assert_eq!(ann.is(&rows, false, 50.0), Some(full(1)));
+        assert_eq!(ann.is(&rows, false, 250.0), Some(full(1)));
     }
 
     #[test]

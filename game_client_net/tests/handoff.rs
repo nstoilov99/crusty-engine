@@ -354,6 +354,39 @@ fn back_before_the_result() {
     assert_eq!(is_once(character(&player)), 0);
 }
 
+/// Whoever logs out just behind the edge of a cell is in it for those who see them from far,
+/// also if the cell before was written less than a second ago.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn who_logs_out_is_where_they_stopped() {
+    own_home();
+    let mut player = log_in(0, "stops-playing");
+    go(&mut player, [64.5, 150.0]);
+    // The way here wrote the far row, and this is half a second later.
+    walk_until(&mut player, [-1.0, 0.0], "over", |p| at(p)[0] < 63.8);
+    let who = character(&player);
+    drop(player);
+    let cell = |table, key: &str| {
+        let query = format!("SELECT cell_id FROM {table} WHERE {key}");
+        rows(&database(0), &query).remove(0).remove(0)
+    };
+    let id = rows(
+        &database(0),
+        &format!("SELECT entity_id FROM player WHERE character_id = {who}"),
+    );
+    let offline = || {
+        let query = format!("SELECT * FROM held_intent WHERE entity_id = {}", id[0][0]);
+        rows(&database(0), &query).is_empty()
+    };
+    let started = Instant::now();
+    while !offline() {
+        assert!(started.elapsed().as_secs() < 10, "still online");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let key = format!("entity_id = {}", id[0][0]);
+    assert_eq!(cell("entity_coarse", &key), cell("player_pos", &key));
+}
+
 /// Of a refusal: only the answer that nobody knows the transfer rolls back.
 #[test]
 #[ignore = "cargo xtask zones-check"]
@@ -533,8 +566,14 @@ fn taking_over_without_a_right() {
         assert!(refused.contains("no player waits"), "{what}: {refused}");
     };
     let epoch = player.ack.0;
-    refused(call!(there, take_over_then, 1, epoch, vec![]), "too early");
-    refused(call!(here, take_over_then, 1, epoch, vec![]), "in play");
+    refused(
+        call!(there, take_over_then, 1, epoch, vec![], vec![]),
+        "too early",
+    );
+    refused(
+        call!(here, take_over_then, 1, epoch, vec![], vec![]),
+        "in play",
+    );
 
     // From here on the client is held, so that only these calls take over.
     player.client.dev_teleport([-20.0, 50.0, 30.0]);
@@ -549,25 +588,25 @@ fn taking_over_without_a_right() {
         assert!(started.elapsed().as_secs() < 2, "not admitted");
     };
     refused(
-        call!(there, take_over_then, transfer + 1, epoch, vec![]),
+        call!(there, take_over_then, transfer + 1, epoch, vec![], vec![]),
         "another",
     );
     refused(
-        call!(there, take_over_then, transfer, epoch + 1, vec![]),
+        call!(there, take_over_then, transfer, epoch + 1, vec![], vec![]),
         "another epoch",
     );
     assert_eq!(
-        call!(there, take_over_then, transfer, epoch, vec![]),
+        call!(there, take_over_then, transfer, epoch, vec![], vec![]),
         Ok(())
     );
     refused(
-        call!(there, take_over_then, transfer, epoch, vec![]),
+        call!(there, take_over_then, transfer, epoch, vec![], vec![]),
         "twice",
     );
     // A login since then keeps the player.
     assert_eq!(call!(there, enter_world_then), Ok(()));
     refused(
-        call!(there, take_over_then, transfer, epoch, vec![]),
+        call!(there, take_over_then, transfer, epoch, vec![], vec![]),
         "late",
     );
     player.wait("replaced", |p| p.left.is_some());
