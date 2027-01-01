@@ -315,12 +315,15 @@ fn the_result_of_a_refusal_is_lost() {
     let transits = || rows(&database(0), "SELECT transfer FROM transit").len();
     assert_eq!(transits(), 1);
     let ack = player.ack;
-    player.walk([1.0, 0.0], 5);
+    player.walk([1.0, 0.0], 15);
     assert_eq!(player.ack, ack, "nobody moves them");
     lose_results(0, false);
+    // Those that they bring are far more than the 8 which wait otherwise, and others follow.
+    player.walk([1.0, 0.0], 20);
     player.wait("the inputs are used", |p| p.all_used());
     let [x, y] = at(&player);
-    assert!(x > 5.5 && x < 7.0 && (y - 110.0).abs() < 0.5, "{x} {y}");
+    // 0.2 m with each of them, from x = 5, and a little more where one came late.
+    assert!(x > 11.9 && x < 13.0 && (y - 110.0).abs() < 0.5, "{x} {y}");
     assert!(is_in(&player, 0));
     limit(1, 250);
     assert_eq!(is_once(character(&player)), 0);

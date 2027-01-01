@@ -343,6 +343,8 @@ pub struct PendingInput {
     yaw: f32,
     sprint: bool,
     jump: bool,
+    /// By a `take_over`, which the limit of the queue does not count (contract § 5).
+    brought: bool,
 }
 
 /// Last consumed move intent per player (M6 D3 grace). Private. It has a row
@@ -1189,17 +1191,18 @@ pub fn submit_inputs(ctx: &ReducerContext, epoch: u32, inputs: Vec<InputSample>)
     if !p.alive {
         return;
     }
-    queue_inputs(ctx, p.entity_id, p.epoch, epoch, inputs, MAX_QUEUE_DEPTH);
+    queue_inputs(ctx, p.entity_id, p.epoch, epoch, inputs, false);
 }
 
-/// Queues what is new of `inputs`, which are of the epoch `sent`, and keeps the newest `depth`.
+/// Queues what is new of `inputs`, which are of the epoch `sent`. Of the others than those
+/// `brought` by a `take_over` only the newest [`MAX_QUEUE_DEPTH`] stay.
 fn queue_inputs(
     ctx: &ReducerContext,
     entity_id: u64,
     epoch: u32,
     sent: u32,
     inputs: Vec<InputSample>,
-    depth: usize,
+    brought: bool,
 ) {
     let mut queued: Vec<PendingInput> = ctx
         .db
@@ -1227,7 +1230,11 @@ fn queue_inputs(
         accept
     });
     // Depth cap: drop oldest — reconciliation snaps the client past the gap.
-    let excess = (queued.len() + accepted.len()).saturating_sub(depth);
+    queued.retain(|i| !i.brought);
+    let excess = match brought {
+        true => 0,
+        false => (queued.len() + accepted.len()).saturating_sub(MAX_QUEUE_DEPTH),
+    };
     for stale in queued.iter().take(excess) {
         ctx.db.pending_input().id().delete(stale.id);
     }
@@ -1244,6 +1251,7 @@ fn queue_inputs(
             yaw: i.yaw,
             sprint: i.sprint,
             jump: i.jump,
+            brought,
         });
     }
 }
@@ -2022,7 +2030,10 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         // Standing still, by the rule of the client's prediction. The world
         // does not move either, so there is nothing to step. Whoever just came
         // online or was put here has ticks to settle first.
-        if queued.is_empty() && held.grace_ticks == 0 && own.grounded && state.vel == Vec3::ZERO {
+        let borders = borders.as_ref();
+        let crossing = |at| borders.and_then(|b| b.place.crossing(at));
+        let rests = queued.is_empty() && held.grace_ticks == 0;
+        if rests && own.grounded && state.vel == Vec3::ZERO && crossing(state.pos).is_none() {
             continue;
         }
         // M7 D3: movement interrupts casting — any consumed input with real
@@ -2034,7 +2045,6 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         {
             ctx.db.active_cast().entity_id().delete(p.entity_id);
         }
-        let borders = borders.as_ref();
         let open = borders.map_or(Vec::new(), |b| b.open_for(ctx, p.entity_id, state.pos));
         let hold = |from: Vec3, to: Vec3| match borders {
             Some(borders) => borders.place.hold(from, to, |zone| open.contains(&zone)),
@@ -2084,19 +2094,20 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
             handoff::input_applied(ctx, p.entity_id);
         }
 
+        let (pos, vel) = (state.pos, state.vel);
+        (own.x, own.y, own.z) = (pos.x, pos.y, pos.z);
+        (own.vx, own.vy, own.vz) = (vel.x, vel.y, vel.z);
+        own.yaw = state.yaw;
+        own.grounded = state.grounded;
+        // Also of somebody who stands there since a handoff was rolled back.
+        let to = crossing(pos);
+        let to = to.and_then(|zone| handoff::way_to(ctx, zone, p.entity_id, &open, now));
+        if let Some(to) = to {
+            handoff::let_go(ctx, p, own, &to, now);
+            players_stepped += 1;
+            continue;
+        }
         if (state, own.last_applied_seq) != before {
-            let (pos, vel) = (state.pos, state.vel);
-            (own.x, own.y, own.z) = (pos.x, pos.y, pos.z);
-            (own.vx, own.vy, own.vz) = (vel.x, vel.y, vel.z);
-            own.yaw = state.yaw;
-            own.grounded = state.grounded;
-            let to = borders.and_then(|b| b.place.crossing(pos));
-            let to = to.and_then(|zone| handoff::way_to(ctx, zone, p.entity_id, &open, now));
-            if let Some(to) = to {
-                handoff::let_go(ctx, p, own, &to, now);
-                players_stepped += 1;
-                continue;
-            }
             if maybe_coarse(ctx, Who::player(&p), pos, now) {
                 coarse_writes += 1;
             }

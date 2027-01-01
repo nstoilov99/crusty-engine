@@ -173,6 +173,8 @@ pub struct HandoffLog {
     #[index(btree)]
     transfer: u64,
     what: Happened,
+    /// Of `LetGo`. The old zone is in the transfer's id.
+    to_zone: Option<u32>,
 }
 
 /// See [`fail_results`].
@@ -279,6 +281,16 @@ fn from_zone(transfer: u64) -> u32 {
 }
 
 fn log(ctx: &ReducerContext, what: Happened, player: Identity, transfer: u64) {
+    log_to(ctx, what, player, transfer, None);
+}
+
+fn log_to(
+    ctx: &ReducerContext,
+    what: Happened,
+    player: Identity,
+    transfer: u64,
+    to_zone: Option<u32>,
+) {
     let tick = ctx.db.clock().id().find(0).map_or(0, |clock| clock.tick);
     ctx.db.handoff_log().insert(HandoffLog {
         id: 0,
@@ -287,6 +299,7 @@ fn log(ctx: &ReducerContext, what: Happened, player: Identity, transfer: u64) {
         player,
         transfer,
         what,
+        to_zone,
     });
 }
 
@@ -651,7 +664,7 @@ pub fn let_go(ctx: &ReducerContext, mut p: Player, own: OwnPlayer, to: &Zone, no
     ctx.db.active_cast().entity_id().delete(p.entity_id);
     ctx.db.taken_over().entity_id().delete(p.entity_id);
     ctx.db.player().entity_id().update(p);
-    log(ctx, Happened::LetGo, player, transfer);
+    log_to(ctx, Happened::LetGo, player, transfer, Some(to.zone_id));
 }
 
 /// Takes a player in from a neighbour's zone, whose database calls this. The same transfer a
@@ -878,6 +891,8 @@ pub fn take_over(
     let arrival = ctx.db.arrival().entity_id().find(p.entity_id);
     let arrival = arrival
         .filter(|a| a.transfer == transfer && p.epoch == epoch)
+        // `lapse` comes with the next tick.
+        .filter(|a| now_micros(ctx) < a.until_micros)
         .ok_or(no_right)?;
     if inputs.len() > MAX_UNANSWERED {
         return Err(format!("more than {MAX_UNANSWERED} inputs"));
@@ -889,7 +904,7 @@ pub fn take_over(
     ctx.db.player().entity_id().update(p);
     go_online(ctx, entity_id, yaw);
     ctx.db.arrival().entity_id().delete(arrival.entity_id);
-    queue_inputs(ctx, entity_id, epoch, epoch, inputs, MAX_UNANSWERED);
+    queue_inputs(ctx, entity_id, epoch, epoch, inputs, true);
     ctx.db.taken_over().entity_id().delete(entity_id);
     ctx.db.taken_over().insert(TakenOver {
         entity_id,
@@ -963,8 +978,10 @@ fn forget(ctx: &ReducerContext, tick: u64, now: i64) {
     };
     let table = ctx.db.handoff_log();
     let is_over = |row: &HandoffLog| {
+        // The zone that let them go knows the end when its id is not in `admitted` any more.
         row.transfer == 0
             || ctx.db.transit().transfer().find(row.transfer).is_none()
+                && ctx.db.admitted().transfer().find(row.transfer).is_none()
                 && table.transfer().filter(row.transfer).all(|r| r.tick <= old)
     };
     let over: Vec<u64> = (table.tick().filter(..=old))

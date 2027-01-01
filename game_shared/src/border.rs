@@ -84,10 +84,10 @@ impl Place {
             outside if outside < CLOSED_AT_M + 0.1 => outside.max(CLOSED_AT_M),
             outside => outside.max(HANDOFF_AT_M),
         };
-        // Put there by something else, and free to come back.
-        let beyond = self.past_edge(from);
+        // Whoever is past that one, because something else put or pushed them there, may come back.
+        let past = self.past_edge(from);
         let allowed = |at: Vec3| {
-            (beyond || !self.past_edge(at))
+            self.past_edge(at) <= past
                 && (self.neighbour(at).is_none_or(&open) || self.outside(at) <= limit)
         };
         let x = furthest(from.x, to.x, limit, |x| allowed(Vec3::new(x, from.y, to.z)));
@@ -95,11 +95,13 @@ impl Place {
         Vec3::new(x, y, to.z)
     }
 
-    /// Too near to a cell whose collision the zone does not have.
-    fn past_edge(&self, at: Vec3) -> bool {
+    /// How far beyond the wall at the margin's outer edge a place is: 0 before it, and
+    /// [`EDGE_M`] in a cell whose collision the zone does not have.
+    fn past_edge(&self, at: Vec3) -> f32 {
         near_cells(chunk_coord(at))
             .filter(|cell| !self.area.contains(&(*cell).into()))
-            .any(|cell| distance(cell, at.truncate()) < EDGE_M)
+            .map(|cell| EDGE_M - distance(cell, at.truncate()))
+            .fold(0.0, f32::max)
     }
 }
 
@@ -228,6 +230,12 @@ mod tests {
         assert_eq!(end.x, -63.0);
         let end = walk(&place, at(-50.0, -50.0), Vec3::splat(-0.3), &[1, 2, 3]);
         assert_eq!((end.x, end.y), (-63.0, -63.0));
+        // The ground pushed them a little past it: no farther, but along it and back.
+        let pushed = at(-63.04, 100.0);
+        for (by, gets) in [(-0.2, 0.0), (0.2, 0.2)] {
+            let to = place.hold(pushed, pushed + Vec3::new(by, 0.3, 0.0), |_| true);
+            assert_eq!(to, pushed + Vec3::new(gets, 0.3, 0.0));
+        }
         // A teleport put them beyond it.
         let lost = at(-200.0, 100.0);
         assert_eq!(place.hold(lost, lost + Vec3::X, |_| false), lost + Vec3::X);
