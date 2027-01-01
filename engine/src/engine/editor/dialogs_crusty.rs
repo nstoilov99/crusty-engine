@@ -813,7 +813,17 @@ pub fn import_dialog_panel(
             .show(ui)
         {
             Some(0) => action = ImportDialogAction::Cancel,
-            Some(_) => action = ImportDialogAction::Import(result.unwrap_or_default()),
+            Some(_) => {
+                let name = result.unwrap_or_default();
+                let folder = asset_source::resolve(&state.folder().unwrap_or_default());
+                let replace = &mut state.replace;
+                let adopted = state.source_files.get(state.current_file_index);
+                let is_free =
+                    |name: &String| replace.is_still_free(&folder, adopted.map(|it| &**it), name);
+                if name.as_ref().is_none_or(is_free) {
+                    action = ImportDialogAction::Import(name);
+                }
+            }
             None => {}
         }
     });

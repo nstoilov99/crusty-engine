@@ -9255,7 +9255,6 @@ impl App {
             };
 
             let named = name.map(|name| target_dir.join(name));
-            let named = named.filter(|path| !path.exists());
             let Some(dest_path) = named.or_else(|| copy_destination(source_path, &target_dir))
             else {
                 self.editor.console.messages.push(LogMessage::error(format!(
@@ -9266,7 +9265,8 @@ impl App {
                 continue;
             };
 
-            // A file can appear between choosing a free name and writing it.
+            // A file can appear between choosing a free name and writing it. One that the
+            // user chose is that one or none.
             let copy = || -> std::io::Result<u64> {
                 let mut source = std::fs::File::open(source_path)?;
                 let mut dest = std::fs::File::create_new(&dest_path)?;

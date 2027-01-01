@@ -36,6 +36,22 @@ impl ReplacePrompt {
             None => false,
         }
     }
+
+    /// The last look before `row.show` is believed: whether nobody has put a `file` there
+    /// while the dialog was open. If one is there, the row looks again and offers what can
+    /// be done.
+    pub(super) fn is_still_free(
+        &mut self,
+        folder: &Path,
+        adopted: Option<&Path>,
+        file: &str,
+    ) -> bool {
+        let is_free = !Place { folder, adopted }.is_taken(file);
+        if !is_free {
+            self.preview = None;
+        }
+        is_free
+    }
 }
 
 /// A preview lasts for this dialog and these inputs. Replacement still reviews the

@@ -797,8 +797,13 @@ pub(super) fn import_file(
                 let check =
                     ImportCheck::check(&mut panel.import_check, root, &path, &panel.import_folder);
                 if let Ok((relative, _)) = &check.result {
-                    accepted = Some((relative.clone(), path, named));
-                    close = true;
+                    let folder = root.join(relative);
+                    let replace = &mut panel.replace;
+                    let is_free = |name: &String| replace.is_still_free(&folder, None, name);
+                    if named.as_ref().is_none_or(is_free) {
+                        accepted = Some((relative.clone(), path, named));
+                        close = true;
+                    }
                 }
             }
         });
@@ -834,6 +839,43 @@ mod tests {
         let target = import_destination(&root.join("textures/sprite.png"), &root.join(folder))
             .expect("destination");
         assert_eq!(target, root.join("textures/sprite_1.png"));
+    }
+    /// Somebody else may write into the folder while the dialog is open. What it says it
+    /// writes is what it writes, and nothing is called something else without a word.
+    #[test]
+    fn a_name_that_is_taken_meanwhile_is_not_accepted() {
+        use super::super::panel_input_tests::Screen;
+        let folder = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let content = folder.join("content");
+        std::fs::create_dir_all(&content).unwrap();
+        let source = folder.join("grass.png");
+        std::fs::write(&source, "grass").unwrap();
+        // Typed, and the usual one.
+        for (name, file) in [(Some("moss"), "moss.png"), (None, "grass.png")] {
+            for is_taken in [true, false] {
+                let mut panel = AssetBrowserPanel::new(content.clone(), None);
+                panel.import_path = Some(source.to_string_lossy().into_owned());
+                panel.import_folder = "Content".into();
+                panel.import_name = name.map(String::from);
+                let Some(mut screen) = Screen::new(panel, |ui, _, panel, _| {
+                    import_file(ui, panel, false, &Default::default());
+                }) else {
+                    return;
+                };
+                if is_taken {
+                    std::fs::write(content.join(file), "another").unwrap();
+                }
+                screen.click("Import Asset/Import");
+                let accepted = screen.state.events.drain().find_map(|event| match event {
+                    AssetBrowserEvent::ImportFile { name, .. } => name,
+                    _ => None,
+                });
+                assert_eq!(accepted.as_deref(), (!is_taken).then_some(file));
+                assert_eq!(screen.state.import_path.is_some(), is_taken);
+                let _ = std::fs::remove_file(content.join(file));
+            }
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
     #[test]
     fn import_paths_are_checked_once_per_choice() {
