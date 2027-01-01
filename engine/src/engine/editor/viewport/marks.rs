@@ -44,6 +44,8 @@ const BESIDE: [[f32; 2]; 12] = [
 /// From the camera: a mark fades from the first distance to the second, where it is gone.
 /// In a large world there would be one on each pixel of the horizon.
 const FADE: [f32; 2] = [120.0, 240.0];
+/// A ring whose plane is this close to the eye, in degrees, is nearly a line.
+const EDGE_ON: f32 = 6.0;
 /// Corners of a ring.
 const RING: usize = 64;
 /// How long the arrow of the sun is, as a share of how far away it is: always as long in the
@@ -188,17 +190,43 @@ pub fn mark_at(marks: &[Mark], at: Vec2, size: Vec2, locked: bool) -> Option<&Ma
     marks.iter().rev().find(hits)
 }
 
+/// A line of what something reaches.
+pub struct Reach {
+    pub line: Vec<Vec3>,
+    /// It is a ring seen from its edge: a line through the picture that says little.
+    pub is_faint: bool,
+}
+
+impl Reach {
+    fn line(line: Vec<Vec3>) -> Self {
+        Self {
+            line,
+            is_faint: false,
+        }
+    }
+
+    /// A ring around `at`, in the plane of `a` and `b`, which are as long as its radius.
+    fn ring(at: Vec3, a: Vec3, b: Vec3, eye: Vec3) -> Self {
+        let up = a.cross(b).normalize_or_zero();
+        let from_plane = (eye - at).normalize_or_zero().dot(up).abs();
+        Self {
+            line: ring(at, a, b),
+            is_faint: from_plane < EDGE_ON.to_radians().sin(),
+        }
+    }
+}
+
 /// What a light, a camera or a sound reaches, as lines in the world. Nothing for any other
 /// entity. `eye`: the camera of the picture.
-pub fn reach_of(world: &World, entity: Entity, eye: Vec3) -> Vec<Vec<Vec3>> {
+pub fn reach_of(world: &World, entity: Entity, eye: Vec3) -> Vec<Reach> {
     let place = get_world_transform(world, entity);
     let at = place.w_axis.truncate();
     let mut lines = Vec::new();
     if let Ok(light) = world.get::<&PointLight>(entity) {
-        lines.extend(ball(at, light.radius));
+        lines.extend(ball(at, light.radius, eye));
     }
     if let Ok(light) = world.get::<&SpotLight>(entity) {
-        lines.extend(cone(place, light.radius, light.outer_angle));
+        lines.extend(cone(place, light.radius, light.outer_angle, eye));
     }
     if let Ok(light) = world.get::<&DirectionalLight>(entity) {
         // Where there is a sky, its hour turns the sun.
@@ -207,18 +235,19 @@ pub fn reach_of(world: &World, entity: Entity, eye: Vec3) -> Vec<Vec<Vec3>> {
             None => light.direction,
         };
         if let Some(along) = along.try_normalize() {
-            lines.extend(arrow(at, along, at.distance(eye) * ARROW, eye));
+            let arrow = arrow(at, along, at.distance(eye) * ARROW, eye);
+            lines.extend(arrow.into_iter().map(Reach::line));
         }
     }
     if let Ok(camera) = world.get::<&Camera>(entity) {
-        lines.extend(frustum(place, &camera));
+        lines.extend(frustum(place, &camera).into_iter().map(Reach::line));
     }
     if let Ok(sound) = world.get::<&AudioEmitter>(entity) {
         if sound.spatial {
-            lines.extend(ball(at, sound.max_distance));
+            lines.extend(ball(at, sound.max_distance, eye));
         }
     }
-    lines.retain(|line| line.iter().all(|at| at.is_finite()));
+    lines.retain(|it| it.line.iter().all(|at| at.is_finite()));
     lines
 }
 
@@ -286,10 +315,16 @@ fn ring(at: Vec3, a: Vec3, b: Vec3) -> Vec<Vec3> {
     (0..=RING).map(corner).collect()
 }
 
-/// Three rings: across each axis of the world.
-fn ball(at: Vec3, radius: f32) -> [Vec<Vec3>; 3] {
+/// Three rings: across each axis of the world. Only the level one from inside, and no other that
+/// is seen from its edge: it would go through the picture from the top to the bottom.
+fn ball(at: Vec3, radius: f32, eye: Vec3) -> impl Iterator<Item = Reach> {
     let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| axis * radius);
-    [ring(at, x, y), ring(at, y, z), ring(at, z, x)]
+    let is_inside = at.distance(eye) <= radius;
+    let level = Reach::ring(at, x, y, eye);
+    let upright = [(y, z), (z, x)].map(|(a, b)| Reach::ring(at, a, b, eye));
+    let upright = upright.into_iter();
+    let upright = upright.filter(move |ring| !is_inside && !ring.is_faint);
+    std::iter::once(level).chain(upright)
 }
 
 /// The axes of an entity without its scale: ahead, to the right and up.
@@ -303,15 +338,15 @@ fn axes(place: Mat4) -> [Vec3; 3] {
 }
 
 /// Along the X axis of `place`, `half_angle` degrees to each side, as the light is cut off.
-fn cone(place: Mat4, reach: f32, half_angle: f32) -> Vec<Vec<Vec3>> {
+fn cone(place: Mat4, reach: f32, half_angle: f32, eye: Vec3) -> Vec<Reach> {
     let [ahead, right, up] = axes(place);
     let at = place.w_axis.truncate();
     let (sin, cos) = half_angle.clamp(0.0, 90.0).to_radians().sin_cos();
     let middle = at + ahead * (reach * cos);
     let [right, up] = [right, up].map(|axis| axis * (reach * sin));
     let edges = [right, up, -right, -up].map(|side| vec![at, middle + side]);
-    let mut lines = vec![ring(middle, right, up)];
-    lines.extend(edges);
+    let mut lines = vec![Reach::ring(middle, right, up, eye)];
+    lines.extend(edges.map(Reach::line));
     lines
 }
 
@@ -442,11 +477,10 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].entity, child);
         // At its place in the world, and not at the one below its parent.
-        assert!(reach_of(&world, child, Vec3::ZERO)[0].iter().all(|at| (at
-            .distance(Vec3::X * 6.0)
-            - 10.0)
-            .abs()
-            < 1e-3));
+        assert!(reach_of(&world, child, Vec3::ZERO)[0]
+            .line
+            .iter()
+            .all(|at| (at.distance(Vec3::X * 6.0) - 10.0).abs() < 1e-3));
     }
 
     #[test]
@@ -508,10 +542,26 @@ mod tests {
         };
         let entity = world.spawn((turned, spot));
         let lines = reach_of(&world, entity, Vec3::NEG_X);
-        for at in &lines[0] {
+        for at in &lines[0].line {
             assert!((at.length() - 2.0).abs() < 1e-4, "{at}");
             assert!((at.y - 1.0).abs() < 1e-4, "{at}");
         }
+    }
+
+    /// Seen from inside or from its edge a ring is a line through the picture.
+    #[test]
+    fn a_ring_does_not_cross_the_picture() {
+        let mut world = World::new();
+        let light = world.spawn((ahead(5.0), PointLight::default()));
+        let inside = reach_of(&world, light, Vec3::ZERO);
+        assert_eq!(inside.len(), 1);
+        assert!(inside[0].line.iter().all(|at| at.z.abs() < 1e-4));
+        // From far away, at the height of the light: the level ring is a line then.
+        let outside = reach_of(&world, light, Vec3::NEG_X * 40.0);
+        let faint: Vec<bool> = outside.iter().map(|reach| reach.is_faint).collect();
+        assert_eq!(faint, [true, false], "the other upright one is gone");
+        let above = reach_of(&world, light, Vec3::new(-40.0, 9.0, 25.0));
+        assert!(!above[0].is_faint);
     }
 
     #[test]
@@ -520,7 +570,7 @@ mod tests {
         let sun = world.spawn((Transform::default(), DirectionalLight::default()));
         let eye = Vec3::NEG_X * 10.0;
         let along = |world: &World| {
-            let shaft = reach_of(world, sun, eye).remove(0);
+            let shaft = reach_of(world, sun, eye).remove(0).line;
             (shaft[1] - shaft[0]).normalize()
         };
         assert!(along(&world).abs_diff_eq(Vec3::NEG_Z, 1e-5));
@@ -545,7 +595,7 @@ mod tests {
         };
         let entity = world.spawn((Transform::default(), eye));
         let lines = reach_of(&world, entity, Vec3::ZERO);
-        let corners: Vec<Vec3> = lines[..4].iter().map(|line| line[1]).collect();
+        let corners: Vec<Vec3> = lines[..4].iter().map(|it| it.line[1]).collect();
         for corner in corners {
             assert!((corner.x - CAMERA_REACH).abs() < 1e-4);
             assert!((corner.z.abs() - CAMERA_REACH).abs() < 1e-3);
@@ -562,9 +612,9 @@ mod tests {
         sound.max_distance = 7.0;
         let spatial = world.spawn((Transform::default(), sound));
         assert!(reach_of(&world, flat, Vec3::ZERO).is_empty());
-        let rings = reach_of(&world, spatial, Vec3::ZERO);
+        let rings = reach_of(&world, spatial, Vec3::splat(20.0));
         assert_eq!(rings.len(), 3);
-        let all = rings.iter().flatten();
+        let all = rings.iter().flat_map(|ring| &ring.line);
         assert!(all.into_iter().all(|at| (at.length() - 7.0).abs() < 1e-3));
     }
 
@@ -578,10 +628,9 @@ mod tests {
             |at: &Vec2| at.cmpge(Vec2::splat(-1e-3)).all() && at.cmple(Vec2::splat(1.001)).all();
         assert!(parts.iter().flatten().all(inside), "{parts:?}");
         // All around the camera: the ring leaves the picture and comes back.
-        let around = ball(Vec3::ZERO, 10.0);
+        let around = ball(Vec3::ZERO, 10.0, Vec3::splat(20.0));
         let parts: Vec<_> = around
-            .iter()
-            .flat_map(|it| seen_parts(it, &camera()))
+            .flat_map(|it| seen_parts(&it.line, &camera()))
             .collect();
         assert!(parts.iter().flatten().all(inside));
         // A line that is seen whole stays one.

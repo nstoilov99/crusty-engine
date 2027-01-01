@@ -250,7 +250,7 @@ impl SnapTool {
 
     /// The step with its unit, short enough for the button. The field in the menu has all
     /// digits.
-    fn text(&self, step: f32) -> String {
+    pub fn text(&self, step: f32) -> String {
         with_unit_of(&format_number(step, 0, 2), self.unit)
     }
 }

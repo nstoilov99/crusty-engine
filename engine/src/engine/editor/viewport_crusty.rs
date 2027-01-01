@@ -205,6 +205,8 @@ struct Overlay {
     /// The three kinds of snapping side by side.
     snap: Option<Rect>,
     view: Option<Rect>,
+    /// The View button says that a step is on in its menu.
+    says_snap: bool,
     speed: Option<Rect>,
     full_size: Rect,
     /// Its centre.
@@ -227,6 +229,9 @@ struct Widths {
     /// The three kinds of snapping, each with its value.
     snaps: [f32; 3],
     view: f32,
+    /// The same button while it says that there is a step in it.
+    view_snap: f32,
+    snaps_on: bool,
     speed: f32,
 }
 
@@ -264,6 +269,14 @@ impl Overlay {
         };
         let view_fits = fits(view_w);
         let snap_fits = fits(snap_w);
+        // Steps that are on and not in sight.
+        let more = widths.view_snap - widths.view - GROUP_GAP;
+        let says_snap = view_fits && !snap_fits && widths.snaps_on && fits(more);
+        let view_w = if says_snap {
+            padded(widths.view_snap)
+        } else {
+            view_w
+        };
         let speed_fits = fits(speed_w);
 
         let top = image.min.y + MARGIN;
@@ -288,6 +301,7 @@ impl Overlay {
             space,
             snap,
             view,
+            says_snap,
             speed,
             full_size,
             compass,
@@ -372,12 +386,20 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         "view",
         image_rect,
     );
-    let view_button = view_button(ctx.settings.shading);
     let speed = speed_text(ctx.settings.camera_speed);
+    let snaps_by = snap_tools_of(ctx.settings)
+        .map(|(tool, on, step)| on.then(|| format!("{} {}", tool.word, tool.text(*step))));
+    let snaps_by: Vec<String> = snaps_by.into_iter().flatten().collect();
     let widths = Widths {
         space: space_width(ui),
         snaps: snap_tools_of(ctx.settings).map(|(tool, _, step)| tool.width(ui, *step)),
-        view: view_button.desired_size(ui).x,
+        view: view_button(ctx.settings.shading, &[], false)
+            .desired_size(ui)
+            .x,
+        view_snap: view_button(ctx.settings.shading, &[], true)
+            .desired_size(ui)
+            .x,
+        snaps_on: !snaps_by.is_empty(),
         speed: split_width(ui, SPEED_ICON_W, &speed),
     };
     // In play mode the camera is the game's, and there is nothing to turn.
@@ -728,7 +750,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         ui.ctx_mut().memory.tab_starts_here();
     }
     ui.tab_group("viewport tools", |ui| {
-        draw_overlay(ui, image_rect, &overlay, (view_button, &speed), ctx, action)
+        draw_overlay(ui, image_rect, &overlay, (&snaps_by, &speed), ctx, action)
     });
 }
 
@@ -743,6 +765,8 @@ const REACH_LINE: f32 = 1.5;
 /// Of the dark line under it, without which it is lost on a bright ground.
 const REACH_EDGE: f32 = 3.0;
 const REACH_EDGE_ALPHA: f32 = 0.4;
+/// Of a ring that is seen from its edge.
+const REACH_FAINT_ALPHA: f32 = 0.3;
 /// Between those lines and a mark or the compass, through which none goes.
 const REACH_GAP: f32 = 4.0;
 
@@ -758,21 +782,31 @@ fn draw_reach(
     let view = camera.view();
     let yellow = super::theme::Palette::invariant_selection().outline;
     let size = image.size();
-    let mut free = Vec::new();
+    // Those seen from their edge are below the others.
+    let (mut faint, mut free) = (Vec::new(), Vec::new());
     for &entity in selection.all() {
         if !is_editor_visible(world, entity) {
             continue;
         }
-        for line in reach_of(world, entity, view.position) {
-            for part in seen_parts(&line, &view) {
+        for reach in reach_of(world, entity, view.position) {
+            let lines = if reach.is_faint {
+                &mut faint
+            } else {
+                &mut free
+            };
+            for part in seen_parts(&reach.line, &view) {
                 let to_picture =
                     |at: glam::Vec2| image.min + Vec2::new(at.x * size.x, at.y * size.y);
                 let part: Vec<Pos2> = part.into_iter().map(to_picture).collect();
-                free.extend(around(&part, taken));
+                lines.extend(around(&part, taken));
             }
         }
     }
     let edge = Color::BLACK.with_alpha(REACH_EDGE_ALPHA);
+    for line in &faint {
+        let color = yellow.with_alpha(REACH_FAINT_ALPHA);
+        ui.painter().polyline(line, REACH_LINE, color);
+    }
     for (width, color) in [(REACH_EDGE, edge), (REACH_LINE, yellow)] {
         for line in &free {
             ui.painter().polyline(line, width, color);
@@ -1341,11 +1375,17 @@ fn draw_overlay(
     ui: &mut Ui,
     image: Rect,
     overlay: &Overlay,
-    (view_button, speed): (Button, &str),
+    (snaps_by, speed): (&[String], &str),
     ctx: ViewportPanelCtx,
     action: &mut ViewportAction,
 ) {
     let (settings, icons) = (ctx.settings, ctx.icons);
+    let snaps_by = if overlay.snap.is_none() {
+        snaps_by
+    } else {
+        &[]
+    };
+    let view_button = view_button(settings.shading, snaps_by, overlay.says_snap);
     // The game has the mouse and the keys: the tools are not for it.
     let off = (!ctx.play.camera_is_the_editors()).then_some(TOOLS_OFF);
     let shift = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
@@ -1387,6 +1427,14 @@ fn draw_overlay(
             brush_hints(ui, image, &brush, has_chip);
         }
         // The keys of the game are its own, and the chip has those that leave it.
+        None if ctx.gizmo.is_dragging() => {
+            // What Ctrl does is the other of what happens without it.
+            let does = match settings.current_snap_enabled() {
+                true => "Without steps",
+                false => "In steps",
+            };
+            leave_hints(ui, image, &[("Ctrl", does)]);
+        }
         None if off.is_none() => camera_hints(ui, image, ctx.focus_key),
         None => {}
     }
@@ -1641,14 +1689,23 @@ fn snap_rows(
 }
 
 /// Its tooltip says how the scene is drawn now: the menu has more than the
-/// shading, so the button is not called by that.
-fn view_button(shading: Shading) -> Button {
+/// shading, so the button is not called by that. `snaps_by`: the steps that are on and only in
+/// the menu, which `says_snap` has in the button.
+fn view_button(shading: Shading, snaps_by: &[String], says_snap: bool) -> Button {
     let shading = match shading {
         Shading::Lit => "Lit",
         Shading::Wireframe => "Wireframe",
     };
-    bar_button(None, "View").caret().ghost().tooltip(format!(
-        "View: {shading}\nShading, render scale, and what is drawn over the scene"
+    let word = match says_snap {
+        true => "View \u{b7} Snap",
+        false => "View",
+    };
+    let steps = match snaps_by.is_empty() {
+        true => String::new(),
+        false => format!("Snaps to: {}\n", snaps_by.join(", ")),
+    };
+    bar_button(None, word).caret().ghost().tooltip(format!(
+        "View: {shading}\n{steps}Shading, render scale, and what is drawn over the scene"
     ))
 }
 
@@ -1696,6 +1753,15 @@ fn view_menu(
             ui.menu_check("Gizmos", Some("Shift+G"), &mut settings.gizmos_visible);
             ui.menu_check("Icons", None, &mut settings.icons_visible);
             ui.menu_check("Collision", Some("Alt+C"), &mut settings.collision_visible);
+            let top = ui.cursor();
+            ui.menu_check(
+                "Collision parts",
+                None,
+                &mut settings.collision_grid_visible,
+            );
+            let end = Pos2::new(ui.available().max.x, ui.cursor().y);
+            let tip = "The blocks that built collision is cut into, which load one by one";
+            show_tooltip_for(ui, Rect::from_min_max(top, end), tip);
             if has.space {
                 ui.menu_group_header("Axes of the handles");
                 let space = &mut settings.gizmo_orientation;
@@ -1988,6 +2054,8 @@ mod tests {
                 space: 96.0,
                 snaps: [76.0, 60.0, 60.0],
                 view: 78.0,
+                view_snap: 118.0,
+                snaps_on: true,
                 speed: 60.0,
             };
             let overlay = Overlay::new(image, false, widths, true, can_sculpt);
