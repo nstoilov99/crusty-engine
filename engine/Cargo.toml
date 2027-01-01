@@ -88,6 +88,7 @@ crossbeam-channel = "0.5"
 # Serialization
 ron = "0.8"
 content_format = { path = "../crates/content_format" }
+light_trace = { path = "../crates/light_trace" }
 
 # crusty-gui — in-house GUI library, workspace member
 crusty-gui = { path = "../crates/crusty-gui", default-features = false, features = ["winit-window", "vulkano-renderer", "serde"], optional = true }

@@ -176,14 +176,27 @@ pub fn project_files(root: &Path) -> Result<Files, String> {
 /// Copies what the client reads of a project to a new folder, for a run that
 /// writes there: the files that [`project_files`] lists, and the editor's icons.
 pub fn copy_project(root: &Path, to: &Path) -> Result<(), String> {
+    copy_files(root, to)?;
+    let icons = Path::new("engine/icons");
+    let there = files_of(&root.join(icons))?.into_keys();
+    copy(root, to, there.map(|name| icons.join(name)))
+}
+
+/// The same without the icons, for a game.
+pub fn copy_files(root: &Path, to: &Path) -> Result<(), String> {
     match fs::remove_dir_all(to) {
         Err(e) if e.kind() != ErrorKind::NotFound => return Err(at(to)(e)),
         _ => {}
     }
-    let mut files: Vec<PathBuf> = project_files(root)?.into_keys().collect();
-    let icons = Path::new("engine/icons");
-    let there = files_of(&root.join(icons))?.into_keys();
-    files.extend(there.map(|name| icons.join(name)));
+    copy(root, to, project_files(root)?.into_keys())
+}
+
+/// The client reads a preset in the folder that it is started in.
+pub fn take_preset(name: &str, folder: &Path) -> Result<(), String> {
+    copy(root(), folder, [format!("presets/{name}.ron").into()])
+}
+
+fn copy(root: &Path, to: &Path, files: impl IntoIterator<Item = PathBuf>) -> Result<(), String> {
     for name in files {
         let (from, to) = (root.join(&name), to.join(&name));
         if let Some(folder) = to.parent() {

@@ -24,7 +24,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 const MAGIC: &[u8; 4] = b"RPAK";
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 const HEADER_SIZE: usize = 32;
 const ALIGNMENT: u64 = 16;
 

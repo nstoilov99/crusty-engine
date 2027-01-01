@@ -1,0 +1,199 @@
+(
+    version: "1.0",
+    name: "Closed rooms",
+    entities: [
+        (
+            name: "Sun",
+            guid: Some("db458db3-e6b6-57a3-a287-040b06aa7273"),
+            components: [
+                (type: "DirectionalLight", direction: (0.5, 0.0, -0.8), color: (1.0, 1.0, 1.0), intensity: 4.0, shadow_enabled: true, shadow_normal_offset: 4.0),
+            ],
+        ),
+        (
+            name: "Sky",
+            guid: Some("d599425f-f242-5fc4-8c19-ed82ef739992"),
+            components: [
+                (type: "Sky", hour: 12.0, day_minutes: 24.0, tilt: 35.0, air: 1.0, haze: 1.0, fog: 0.0, fog_base: 0.0, fog_falloff: 15.0),
+            ],
+        ),
+        (
+            name: "Main Camera",
+            guid: Some("e088556e-bd2c-5f69-8c0b-b9158c826242"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, 1.6), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+                (type: "Camera", fov: 75.0, near: 0.05, far: 1000.0, active: true, projection: "Perspective", clear_color: (0.0, 0.0, 0.0), priority: 0),
+            ],
+        ),
+        (
+            name: "Ground",
+            guid: Some("a1f0cda4-2286-5acf-9185-b2ab85a7113b"),
+            components: [
+                (type: "Transform", position: (200.0, 0.0, -0.7), rotation: (0.0, 0.0, 0.0, 1.0), scale: (800.0, 400.0, 1.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/grass.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 1 floor",
+            guid: Some("3d56a16f-85d3-5529-a338-369ec5849a7d"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, -0.5), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 4.4, 1.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 1 back",
+            guid: Some("b192c52b-9605-5d78-ba2e-fefca22af73b"),
+            components: [
+                (type: "Transform", position: (-2.1, 0.0, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 4.4, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 1 front",
+            guid: Some("e60cf0ec-2833-5262-855d-daf6963b5e68"),
+            components: [
+                (type: "Transform", position: (2.1, 0.0, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 4.4, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 1 left",
+            guid: Some("c87ef0e9-ed88-550d-b939-1dc208f6c395"),
+            components: [
+                (type: "Transform", position: (0.0, -2.1, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 0.2, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 1 right",
+            guid: Some("4478b779-2935-5b1e-ac22-08a63276269a"),
+            components: [
+                (type: "Transform", position: (0.0, 2.1, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 0.2, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 1 roof",
+            guid: Some("6df8485c-1386-53f3-8612-d0af88556e6c"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, 3.1), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 4.4, 0.2)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 2 floor",
+            guid: Some("73f429bf-28f5-533d-b89c-e874a772cdad"),
+            components: [
+                (type: "Transform", position: (200.25, 0.25, -0.375), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 4.4, 1.25)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 2 back",
+            guid: Some("c076676b-7e40-51db-89b9-a003e853abe3"),
+            components: [
+                (type: "Transform", position: (198.15, 0.25, 1.175), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 4.4, 4.35)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 2 front",
+            guid: Some("a0dc8b07-e2e7-54ff-b41d-39b7f294c431"),
+            components: [
+                (type: "Transform", position: (202.35, 0.25, 1.175), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 4.4, 4.35)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 2 left",
+            guid: Some("d3d3ee6a-e212-5dd6-bd28-b72804582d9d"),
+            components: [
+                (type: "Transform", position: (200.25, -1.85, 1.175), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 0.2, 4.35)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 2 right",
+            guid: Some("506e8d9e-c4d5-5b8a-93a9-36f18db91884"),
+            components: [
+                (type: "Transform", position: (200.25, 2.35, 1.175), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 0.2, 4.35)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 2 roof",
+            guid: Some("061a8702-0a6c-5e9d-bb49-9a6ff4d8b477"),
+            components: [
+                (type: "Transform", position: (200.25, 0.25, 3.35), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 4.4, 0.2)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 3 floor",
+            guid: Some("a974de21-f94c-5405-a3d7-c35bc04d02ab"),
+            components: [
+                (type: "Transform", position: (400.5, 0.5, -0.25), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 4.4, 1.5)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 3 back",
+            guid: Some("da9fc3fb-dc99-5c67-8f3e-349e89331e70"),
+            components: [
+                (type: "Transform", position: (398.4, 0.5, 1.3), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 4.4, 4.6)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 3 front",
+            guid: Some("90ffd0e5-5599-5051-a402-e5468008f28d"),
+            components: [
+                (type: "Transform", position: (402.6, 0.5, 1.3), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 4.4, 4.6)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 3 left",
+            guid: Some("f427ae7b-7263-5b06-9ff3-e90d0949c130"),
+            components: [
+                (type: "Transform", position: (400.5, -1.6, 1.3), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 0.2, 4.6)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 3 right",
+            guid: Some("f7cb39d6-b9e9-514e-868d-4ccd4b10e0e2"),
+            components: [
+                (type: "Transform", position: (400.5, 2.6, 1.3), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 0.2, 4.6)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Room 3 roof",
+            guid: Some("af6d2efc-efdf-5135-942a-c3302e45670f"),
+            components: [
+                (type: "Transform", position: (400.5, 0.5, 3.6), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.4, 4.4, 0.2)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+    ],
+)

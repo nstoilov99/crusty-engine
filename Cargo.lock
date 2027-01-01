@@ -438,6 +438,7 @@ dependencies = [
  "game_shared",
  "glam 0.29.3",
  "image",
+ "light_trace",
  "ron",
  "rust_engine",
  "serde",
@@ -2950,6 +2951,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "light_trace"
+version = "0.1.0"
+dependencies = [
+ "glam 0.29.3",
+ "rayon",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4708,6 +4717,7 @@ dependencies = [
  "kira",
  "libloading",
  "libm",
+ "light_trace",
  "log",
  "mint",
  "node_graph_exec",

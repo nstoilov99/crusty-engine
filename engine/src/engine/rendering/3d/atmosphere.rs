@@ -368,6 +368,17 @@ impl Atmosphere {
         self.share_of_sun(towards, light.path.to_sun) * light.above_air + light.night
     }
 
+    /// What a surface gets from a direction, a unit vector, as a radiance: the sky's light with
+    /// the extra one that is there at night, and from below the horizon that of sunny ground,
+    /// which goes on where the scene ends. Over all directions it comes to `above` and `below`.
+    pub fn onto_surfaces(&self, light: &SkyLight, towards: Vec3) -> Vec3 {
+        if towards.z < 0.0 {
+            return light.below;
+        }
+        let share = self.share_of_sun(towards, light.path.to_sun) + clear() * NIGHT_AMBIENT;
+        share * light.above_air
+    }
+
     /// The share of the sun's light that the sky sends from a direction. Below the
     /// horizon it is the horizon's on that side. Both are unit vectors.
     pub fn share_of_sun(&self, towards: Vec3, to_sun: Vec3) -> Vec3 {

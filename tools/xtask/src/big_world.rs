@@ -20,6 +20,22 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     Ok(status.success())
 }
 
+/// Makes one with a pak, and gives the folder of that.
+pub fn packaged(args: &[&str]) -> Result<PathBuf, String> {
+    let folder = match args {
+        [] => "128",
+        ["--painted"] => "128-painted",
+        ["--village"] => "16-village",
+        _ => return Err(format!("no big world is made with {args:?}")),
+    };
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    if !run(&args)? {
+        return Err("making the big world failed".into());
+    }
+    let worlds = target_dir(root())?.join("big-world");
+    Ok(worlds.join(folder).join("game"))
+}
+
 /// The small ones that a scenario can be about.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 pub enum Small {
