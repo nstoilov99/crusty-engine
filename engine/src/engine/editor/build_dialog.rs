@@ -203,6 +203,7 @@ pub struct BuildDialog {
     pub state: BuildState,
     pub build_log: Arc<Mutex<Vec<String>>>,
     pub start_time: Option<Instant>,
+    pub(super) show_log: bool,
     packager: Packager,
     build_thread: Option<std::thread::JoinHandle<Result<Built, String>>>,
     pack_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
@@ -296,6 +297,7 @@ impl BuildDialog {
             state: BuildState::Idle,
             build_log: Arc::new(Mutex::new(Vec::new())),
             start_time: None,
+            show_log: false,
             build_thread: None,
             pack_thread: None,
             stop: Stop::default(),
@@ -468,15 +470,12 @@ impl BuildDialog {
             return Err("this run can build a game".to_string());
         }
         self.open = true;
-        self.recent = [
-            "Starting Release build for linux (Single-player game)...",
-            "Runtime plugins in this export:",
-            "  - Rapier Physics (physics_rapier)",
-            "   Compiling game_shared v0.1.0",
-            "   Compiling rust_engine v0.1.0",
-        ]
-        .map(String::from)
-        .to_vec();
+        self.show_log = false;
+        self.recent = export_preamble(&self.settings);
+        self.recent.extend([
+            "   Compiling game_shared v0.1.0".to_string(),
+            "   Compiling rust_engine v0.1.0".to_string(),
+        ]);
         self.stop = Stop::default();
         self.state = match sample {
             BuildSample::Running => BuildState::Building,
@@ -522,7 +521,11 @@ impl BuildDialog {
         };
         let since = self.start_time.map(crate::engine::utils::clock::elapsed);
         let seconds = since.unwrap_or_default().as_secs();
-        Some(format!("{what} {}:{:02}", seconds / 60, seconds % 60))
+        Some(format!(
+            "{what} · {}:{:02} elapsed",
+            seconds / 60,
+            seconds % 60
+        ))
     }
 
     pub fn start_build(&mut self) {
@@ -530,6 +533,7 @@ impl BuildDialog {
             return;
         }
         self.recent.clear();
+        self.show_log = false;
 
         let forbidden = self.forbidden.map(str::to_string);
         if let Some(error) = forbidden.or_else(|| self.blocked()) {

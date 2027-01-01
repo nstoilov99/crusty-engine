@@ -222,6 +222,7 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
         // A host alone gets its beginning, and stays the host that was typed.
         let complete = with_https(&settings.server_uri);
         let address = row("Server", help)
+            .blocking(true)
             .warning(address_problem(&settings.server_uri))
             .fix(Some("Use This Computer"))
             .also_fix(complete.as_ref().map(|_| ADD_HTTPS))
@@ -234,6 +235,7 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
         }
         let default = format!("Use {LOCAL_MODULE}");
         let module = row("Module", "What the game is called on that server")
+            .blocking(true)
             .warning(module_problem(&settings.module))
             .fix(Some(&default))
             .show(ui, |ui| text(ui, &mut settings.module));
@@ -261,6 +263,9 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
             choice(ui, "build profile", &mut settings.profile, &profiles, label);
         }
     });
+    if !is_running {
+        says(ui, settings.profile.about());
+    }
     row("Platform", "Builds only for this system").show(ui, |ui| {
         fixed(ui, platform(), Elide::End);
     });
@@ -302,16 +307,19 @@ fn from_the_project(
     let problem = is_missing.then_some(NO_SCENE);
     let mut chosen = None;
     let help = "The game starts with it. This changes Project Settings";
-    row(NAME, help).warning(problem).show(ui, |ui| {
-        let slot = AssetSlot {
-            can_be_none: false,
-            is_compact: true,
-            in_window: true,
-            is_read_only: is_running,
-            ..AssetSlot::new(Id::new("scene of the build"), NAME, &[AssetType::Scene])
-        };
-        chosen = slot.show(ui, scene, assets, icons);
-    });
+    row(NAME, help)
+        .blocking(true)
+        .warning(problem)
+        .show(ui, |ui| {
+            let slot = AssetSlot {
+                can_be_none: false,
+                is_compact: true,
+                in_window: true,
+                is_read_only: is_running,
+                ..AssetSlot::new(Id::new("scene of the build"), NAME, &[AssetType::Scene])
+            };
+            chosen = slot.show(ui, scene, assets, icons);
+        });
     if let Some(chosen) = chosen {
         *scene = chosen;
     }
@@ -368,7 +376,7 @@ fn state_line(ui: &mut Ui, icon: Option<TextureId>, color: Color, text: &str) {
 
 fn how_far(
     ui: &mut Ui,
-    build: &BuildDialog,
+    build: &mut BuildDialog,
     project: &mut SettingsState,
     icons: &HashMap<String, TextureId>,
     error: Option<&str>,
@@ -390,13 +398,6 @@ fn how_far(
     }
     // The first line says how it is, the second one more about it.
     let dim = ui.style().palette.text_secondary;
-    let second = |ui: &mut Ui, text: &str| {
-        let words = Label::new(text).color(dim);
-        ui.horizontal(|ui| {
-            ui.add_space(ICON + 6.0);
-            ui.vertical(|ui| ui.named("cause", |ui| words.show(ui)));
-        });
-    };
     match &build.state {
         BuildState::Idle if blocked.is_some() => {}
         BuildState::Idle => {
@@ -419,16 +420,23 @@ fn how_far(
             state_line(ui, icon("success"), status.success, &text);
         }
         BuildState::Failed { error } => {
-            // First what happened, in words that need no compiler. Then the first line that
-            // says so, which is what the others come from.
-            let plain = in_plain_words(build.recent_lines());
-            state_line(ui, icon("error"), status.error, plain.unwrap_or(error));
-            let cause = build.recent_lines().iter().find(|line| is_error_line(line));
-            let cause = cause.and_then(|line| line.split_once(": "));
-            match cause.filter(|(_, cause)| *cause != error) {
-                Some((_, cause)) => second(ui, cause),
-                None if plain.is_some() => second(ui, error),
-                None => {}
+            let plain = in_plain_words(build.recent_lines())
+                .unwrap_or("The build failed. Check the log for details.");
+            state_line(ui, icon("error"), status.error, plain);
+            let name = if build.show_log {
+                "Hide Log"
+            } else {
+                "Show Log"
+            };
+            if Button::new(name).show(ui).clicked {
+                build.show_log = !build.show_log;
+            }
+            if !build.show_log {
+                return;
+            }
+            if build.recent_lines().is_empty() {
+                Label::new(error).color(dim).show(ui);
+                return;
             }
         }
         BuildState::Stopped => {
