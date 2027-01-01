@@ -30,13 +30,20 @@ pub fn layout_menu(
     let name = ui
         .painter()
         .elide(current.label(), size, NAME_W, Elide::End);
-    let button = Button::new(format!("Layout: {name}"))
-        .caret()
-        .takes_focus(false)
-        // The last stop of the menu bar: Right goes to it from Help.
-        .tab_stop()
-        .tooltip("Layout\nWhere the panels are, for this kind of document.");
-    let size = Vec2::new(button.desired_size(ui).x, BUTTON_H);
+    let button = |name: &str| {
+        Button::new(format!("Layout: {name}"))
+            .caret()
+            .takes_focus(false)
+            // The last stop of the menu bar: Right goes to it from Help.
+            .tab_stop()
+            .tooltip("Layout\nWhere the panels are, for this kind of document.")
+    };
+    // As wide for each ready layout: the search beside it stays where it is.
+    let names = ReadyLayout::ALL.map(ReadyLayout::label).into_iter();
+    let widths = names
+        .chain([&*name])
+        .map(|it| button(it).desired_size(ui).x);
+    let size = Vec2::new(widths.fold(0.0, f32::max), BUTTON_H);
     let min = Pos2::new(bar.max.x - MARGIN - size.x, bar.center().y - BUTTON_H * 0.5);
     let popup = ui.alloc_id("layout_popup");
     if min.x < menus_end + MARGIN {
@@ -45,7 +52,7 @@ pub fn layout_menu(
     }
     let rect = Rect::from_min_size(min, size);
     ui.name_next("layout");
-    if button.at(rect).show(ui).clicked {
+    if button(&name).at(rect).show(ui).clicked {
         Popup::toggle(ui, popup);
     }
     ui.named("layout", |ui| {
