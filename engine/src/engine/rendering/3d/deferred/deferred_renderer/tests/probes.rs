@@ -6,7 +6,7 @@ use super::Stage;
 use crate::engine::ecs::components::MeshRenderer;
 use crate::engine::ecs::hierarchy::get_world_transform;
 use glam::{IVec3, Vec3};
-use light_trace::{luminance, Point, Tree};
+use light_trace::{luminance, Lamp, Light, Point, Tree};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -510,7 +510,7 @@ impl<'a> Lit<'a> {
             slopes: vec![[0.0; 6]; self.volume.sites.len()],
         };
         let mut change = 0.0;
-        let most = number("MOST", 4.0);
+        let most = number("MOST", 1.0);
         for _ in 0..rounds {
             let sites = self.volume.sites.par_iter().enumerate();
             let new: Vec<(Vec<Vec3>, [f32; 6])> = sites
@@ -558,7 +558,7 @@ impl<'a> Lit<'a> {
 /// than that and hangs together is at most a part of all directions.
 fn openings(volume: &Volume) -> Vec<Option<(f32, Vec3)>> {
     let count = volume.directions.len();
-    let most = count / std::env::var("OPEN").map_or(6, |it| it.parse().expect("a number"));
+    let most = count / std::env::var("OPEN").map_or(1_000_000, |it| it.parse().expect("a number"));
     let beside: Vec<[usize; 7]> = volume.directions.iter().map(|it| volume.nearest::<7>(*it)).collect();
     let of_site = |(site, seen): (usize, &[Option<Seen>])| -> Vec<Option<(f32, Vec3)>> {
         let turn = volume.sites[site].turn;
@@ -1245,4 +1245,136 @@ fn sky_of(volume: &Volume, sky: impl Fn(Vec3) -> Vec3 + Sync) -> Vec<Vec3> {
             None => sky(volume.sites[i / count].turn * volume.directions[i % count]),
         })
         .collect()
+}
+
+/// The chosen way: a lamp in a closed room, light from stored hours, and closer against wider
+/// probes.
+#[test]
+#[ignore]
+fn rest() {
+    // A lamp in a closed room.
+    let case = rooms();
+    let scene = &case.scene;
+    let lamp_at = [0, 1, 2].map(|number| {
+        let (corner, size) = room(number);
+        corner + size * Vec3::new(0.3, 0.4, 0.7)
+    });
+    with_first(&case, |volume, lit, at_points| {
+        let places = places(volume, &scene.tree, 8);
+        let lamp = |from: Vec3, at: Vec3| {
+            let way = from - at;
+            Vec3::ONE / way.length_squared().max(0.01)
+        };
+        let light = |(i, seen): (usize, &Option<Seen>)| {
+            let Some(it) = seen else {
+                return Vec3::ZERO;
+            };
+            let mut sum = Vec3::ZERO;
+            for from in lamp_at.iter().filter(|from| from.distance(it.place) < 20.0) {
+                for at in &places[i] {
+                    let at = *at + it.normal * 1e-3;
+                    let way = *from - at;
+                    let facing = way.normalize().dot(it.normal);
+                    if facing > 0.0 && !scene.tree.is_hit(at.as_dvec3(), way, 1.0) {
+                        sum += lamp(*from, at) * facing / PI / places[i].len() as f32;
+                    }
+                }
+            }
+            sum
+        };
+        let sun: Vec<Vec3> = volume.seen.par_iter().enumerate().map(light).collect();
+        let none = vec![Vec3::ZERO; sun.len()];
+        let (kept, _) = lit.rounds(&sun, &none, 60);
+        for number in 0..3 {
+            let (corner, size) = room(number);
+            let inside = |it: &&(usize, &Point)| {
+                (it.1.position - corner - size / 2.0).abs().max_element() < 3.0
+            };
+            let numbered: Vec<(usize, &Point)> = case.points.iter().enumerate().collect();
+            let some: Vec<(usize, &Point)> = numbered.iter().filter(inside).step_by(20).copied().collect();
+            let points: Vec<Point> = some.iter().map(|it| *it.1).collect();
+            let from_lamp = |at: Vec3| lamp(lamp_at[number], at);
+            let all = Light {
+                sky: &|_| Vec3::ZERO,
+                sun: None,
+                lamps: &[Lamp { place: lamp_at[number], light: &from_lamp }],
+            };
+            let right = scene.tree.reference(&all, &points, 0.05, 4096);
+            let right: Vec<f32> = right.indirect.iter().map(|it| luminance(*it)).collect();
+            let found: Vec<f32> = some
+                .iter()
+                .map(|(i, _)| luminance(from(&at_points[*i].0, &at_points[*i].1, &kept)))
+                .collect();
+            tell(&format!("lamp in room {number}"), &found, &right);
+        }
+    });
+
+    // Light from two stored hours, mixed, against that of the hour itself.
+    for case in [window(), houses()] {
+        let scene = &case.scene;
+        with_first(&case, |volume, lit, at_points| {
+            let places = places(volume, &scene.tree, 8);
+            let at = |hour: f32| -> Vec<f32> {
+                let (_, light) = scene.sky_at(hour);
+                let sky = sky_of(volume, |it| scene.air.onto_surfaces(&light, it));
+                let sun = sun_at(volume, &scene.tree, &places, light.path.to_sun, light.sun);
+                let (kept, _) = lit.rounds(&sun, &sky, 30);
+                at_points.iter().map(|(a, r)| luminance(from(a, r, &kept))).collect()
+            };
+            for apart in [1.0, 2.0, 3.0] {
+                for hour in [7.5, 9.5, 12.5, 15.5] {
+                    let (a, b) = (at(hour - apart / 2.0), at(hour + apart / 2.0));
+                    let mixed: Vec<f32> = a.iter().zip(&b).map(|(a, b)| (a + b) / 2.0).collect();
+                    tell(&format!("{} keys {apart} h apart, {hour}", case.name), &mixed, &at(hour));
+                }
+            }
+        });
+    }
+
+    // Closer against wider probes, and a step of 10 cm along the ground.
+    let case = houses();
+    let scene = &case.scene;
+    let line: Vec<Point> = (0..600)
+        .map(|i| Point { position: Vec3::new(-19.0 + i as f32 * 0.1, 15.9, 0.0), normal: Vec3::Z })
+        .filter(|it| !scene.tree.is_hit((it.position + Vec3::Z * 0.001).as_dvec3(), Vec3::Z, 0.5))
+        .collect();
+    let mut all: Vec<Vec<f32>> = Vec::new();
+    for near in [1.0, 2.0, 4.0] {
+        let volume = Volume::new(scene, Way { near, ..way("64 1 sh9 planes3 0.03 wrap") }, &case.points, case.low);
+        let lit = Lit::new(&volume, &scene.tree);
+        let places = places(&volume, &scene.tree, 8);
+        for hour in [12.0, 17.5] {
+            let (_, light) = scene.sky_at(hour);
+            let sky = sky_of(&volume, |it| scene.air.onto_surfaces(&light, it));
+            let sun = sun_at(&volume, &scene.tree, &places, light.path.to_sun, light.sun);
+            let (kept, _) = lit.rounds(&sun, &sky, 30);
+            let read = |it: &Point| {
+                let around = volume.around(&scene.tree, it.position, it.normal);
+                luminance(from(&around, &volume.way.keep.read(it.normal), &kept))
+            };
+            let along: Vec<f32> = line.iter().map(read).collect();
+            let outside = luminance(light.above);
+            let step = along.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
+            println!("{near} m at {hour}: a step of 10 cm at most {:.1}% of outside", step / outside * 100.0);
+            all.push(case.points.iter().map(read).collect());
+        }
+    }
+    for hour in 0..2 {
+        tell("2 m against 1 m", &all[2 + hour], &all[hour]);
+        tell("4 m against 1 m", &all[4 + hour], &all[hour]);
+    }
+}
+
+fn tell(name: &str, found: &[f32], right: &[f32]) {
+    let count = right.len() as f32;
+    let middle = right.iter().sum::<f32>() / count;
+    let mut off: Vec<f32> = found.iter().zip(right).map(|(a, b)| (a - b).abs() / middle).collect();
+    off.sort_by(f32::total_cmp);
+    println!(
+        "{name}: sum {:+.1}%, {:.1}% within 25%, {:.0}% off at 95%, {:.0}% at most",
+        (found.iter().sum::<f32>() / count / middle - 1.0) * 100.0,
+        off.iter().filter(|it| **it <= 0.25).count() as f32 / count * 100.0,
+        off[off.len() * 95 / 100] * 100.0,
+        off[off.len() - 1] * 100.0
+    );
 }
