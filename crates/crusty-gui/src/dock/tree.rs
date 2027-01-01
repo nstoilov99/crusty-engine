@@ -259,6 +259,17 @@ impl DockNode {
         *self = std::mem::replace(survivor, DockNode::tabs([]));
     }
 
+    /// The leaf with `tab` in it.
+    pub fn leaf_of(&self, tab: &str) -> Option<&Leaf> {
+        match self {
+            DockNode::Leaf(leaf) => leaf.tabs.iter().any(|t| t == tab).then_some(leaf),
+            DockNode::Split(split) => split
+                .first
+                .leaf_of(tab)
+                .or_else(|| split.second.leaf_of(tab)),
+        }
+    }
+
     /// The leaf marked [`Leaf::strip`], the first in traversal order.
     pub fn strip_leaf(&self) -> Option<&Leaf> {
         match self {
