@@ -304,7 +304,7 @@ struct AssetFields<'a> {
 fn used_by(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFields) {
     let nothing = "Nothing plays it yet. An animation graph does, with a Blend Space node";
     let (icons, assets) = (fields.icons, &mut *fields.assets);
-    let files = state.used_by.of(ui, &state.path, assets);
+    let files = state.used_by.of(&state.path, assets);
     users(ui, &state.path, nothing, Some(files), icons, assets);
 }
 

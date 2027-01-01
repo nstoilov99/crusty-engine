@@ -330,7 +330,7 @@ pub fn curve_editor_panel(
             }
             section(ui, "Used by", |ui| {
                 let nothing = "Nothing plays it yet. A script graph does, with a Timeline node";
-                let files = state.used_by.of(ui, &state.path, assets);
+                let files = state.used_by.of(&state.path, assets);
                 users(ui, &state.path, nothing, Some(files), icons, assets);
             });
             let tracks = &state.doc.tracks;

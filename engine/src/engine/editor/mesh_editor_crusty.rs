@@ -290,7 +290,7 @@ fn details(
             }
         });
     }
-    let files = data.used_by.of(ui, &path, asset_browser);
+    let files = data.used_by.of(&path, asset_browser);
     section_of_users(ui, Some(files.len()), |ui| {
         let nothing = "Nothing yet. Drag the mesh into a scene.";
         users(ui, &path, nothing, Some(files), icons, asset_browser);

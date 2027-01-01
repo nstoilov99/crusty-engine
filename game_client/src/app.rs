@@ -2739,6 +2739,14 @@ impl App {
             self.input_file_changed();
         }
         #[cfg(feature = "editor")]
+        if !changed_files.is_empty() {
+            self.editor
+                .scene
+                .asset_browser
+                .registry
+                .references_changed();
+        }
+        #[cfg(feature = "editor")]
         self.table_files_changed(&changed_files);
         if prefabs_changed {
             #[cfg(feature = "editor")]
