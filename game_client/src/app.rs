@@ -5099,7 +5099,11 @@ impl App {
                 chosen = command_palette_crusty::command_palette_panel(ui, palette, icons);
                 let at_startup = &mut settings.prefs.show_start_screen;
                 let thumbnails = &mut asset_browser.thumbnails;
-                let folder = std::env::current_dir().unwrap_or_default();
+                // A picture of it is the same wherever the project is.
+                let folder = match headless {
+                    true => "/projects/crusty".into(),
+                    false => std::env::current_dir().unwrap_or_default(),
+                };
                 let start = StartScreenCtx {
                     icons,
                     project: (&settings.project_saved.name, &folder.to_string_lossy()),

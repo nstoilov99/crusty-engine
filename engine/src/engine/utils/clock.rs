@@ -52,6 +52,18 @@ pub fn now() -> Instant {
     }
 }
 
+/// The time of day to show. On frame time every run begins at the same noon, so that its
+/// pictures are the same.
+#[cfg(feature = "editor")]
+pub fn local_time() -> chrono::DateTime<chrono::Local> {
+    use chrono::{Local, TimeZone};
+    let start = Local.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).earliest();
+    match start.filter(|_| FRAME_TIME.load(Ordering::Relaxed)) {
+        Some(noon) => noon + Duration::from_nanos(FRAME_NANOS.load(Ordering::Relaxed)),
+        None => Local::now(),
+    }
+}
+
 /// Time since `earlier` on this clock; use it instead of `earlier.elapsed()`.
 pub fn elapsed(earlier: Instant) -> Duration {
     now().saturating_duration_since(earlier)

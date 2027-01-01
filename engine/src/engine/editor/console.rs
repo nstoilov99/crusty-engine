@@ -88,7 +88,7 @@ impl LogMessage {
             text: text.into(),
             source: None,
             origin: Origin::Log,
-            timestamp: Local::now(),
+            timestamp: crate::engine::utils::clock::local_time(),
         }
     }
 
