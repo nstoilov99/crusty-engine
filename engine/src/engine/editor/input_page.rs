@@ -921,6 +921,7 @@ mod tests {
         project.rename("jump", "Hop", false);
         project.save();
         assert_eq!(project.text(CLOSED), original);
+        assert!(project.text(input_file::INPUT_FILE).contains(r#""hop""#));
         assert!(project.settings.take_input_rename(false).is_none());
         let both = [left(OPEN, "jump", "hop"), left(CLOSED, "jump", "hop")];
         assert_eq!(project.left(), both);

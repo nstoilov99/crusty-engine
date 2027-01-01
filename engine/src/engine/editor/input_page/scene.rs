@@ -289,7 +289,7 @@ impl InputPage {
         set.renamed = self.renamed.then(&all).for_set(&self.edited);
         let mut messages = Vec::new();
         if in_scenes.is_empty() {
-            input_file::save(&set)?;
+            input_file::save(files, &set)?;
         } else {
             let registry = self.targets.registry.as_ref();
             let registry = registry.ok_or("Scene list unavailable")?;
