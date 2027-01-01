@@ -7,7 +7,7 @@
 //! `poll()`.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ use glam::{IVec2, Vec2, Vec3};
 use spacetimedb_sdk::{credentials, DbContext, Table};
 
 use crate::clock::NetClock;
-use crate::link::{player_row, runtime, take, Interest, Link, HANDSHAKE_TIMEOUT};
+use crate::link::{player_row, take, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{
     self as rows, cast_ability, connected_to, despawn_npc, dev_damage, dev_teleport, enter_world,
     run_parity_trace, submit_inputs, take_over, AbilityCooldownTableAccess, AbilityTableAccess,
@@ -386,7 +386,8 @@ impl SpacetimeNetClient {
         self.goal = Some((goal, Instant::now() + Duration::from_millis(100)));
     }
 
-    /// Whether the player would be handed over to this zone now.
+    /// Whether the player would be handed over to this zone now: the server goes by what it was
+    /// told. The walls are ahead of that, see [`Self::pump_walls`].
     pub fn crosses_to(&self, zone: u32) -> bool {
         let told = self.told_zones.as_ref().is_some_and(|z| z.contains(&zone));
         told && self.border(zone) == Some(BorderState::Open)
@@ -416,6 +417,8 @@ impl SpacetimeNetClient {
         Some((zone, why))
     }
 
+    /// Open are the borders that the zone has open, to those zones that the client is connected
+    /// to. The server applies the same rule to the connections that it was told of.
     fn pump_walls(&mut self, in_play: bool) {
         let Some(zone) = self.zone_id() else {
             return;
@@ -423,7 +426,7 @@ impl SpacetimeNetClient {
         if !in_play && self.walls.as_ref().is_some_and(|(of, _)| *of == zone) {
             return;
         }
-        // As the server has it: it hears of these in the next moment.
+        // It hears of these before it gets the inputs of this frame, or a few frames later.
         let mut open = self.neighbours.zones();
         open.retain(|zone| self.border(*zone) == Some(BorderState::Open));
         let place = self.neighbours.place(zone);
@@ -707,8 +710,7 @@ impl SpacetimeNetClient {
         }
     }
 
-    /// Connects with a stored login, or as somebody new without one, on a thread of its own:
-    /// nobody knows how long the server takes. The login that it hands out is stored under
+    /// Connects with a stored login, or as somebody new without one. The login that it hands out is stored under
     /// `key`.
     fn connect_as(&mut self, addr: &ModuleAddr, key: String, login: Option<String>) {
         self.pending.clear();
@@ -723,17 +725,11 @@ impl SpacetimeNetClient {
                 }
             }
         };
-        let (at, used, world_events) = (addr.clone(), login.clone(), self.world_events);
-        let (sender, answer) = mpsc::channel();
-        let open = move || {
-            let link = Link::open(&at.host, &at.module, used, world_events, on_login);
-            // A link that nobody waits for any more closes here.
-            drop(sender.send(link));
-        };
-        match runtime() {
-            Ok(runtime) => drop(runtime.spawn_blocking(open)),
+        let (host, database) = (addr.host.clone(), addr.module.clone());
+        let answer = match Link::open(host, database, login.clone(), self.world_events, on_login) {
+            Ok(answer) => answer,
             Err(why) => return self.cannot_connect(why),
-        }
+        };
         self.state = ConnectionState::Connecting;
         self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
         let addr = addr.clone();
@@ -948,7 +944,7 @@ impl SpacetimeNetClient {
         }
         if let Some(arrival) = db.arrival().player().find(&p.owner_identity) {
             if arrival.transfer != self.taken_over && self.limiter.allow() {
-                let pending = self.are_sent();
+                let pending = self.mark_sent();
                 let inputs = self.unanswered.iter().map(sample).collect();
                 let reducers = self.conn().map(|conn| &conn.reducers);
                 let zones = self.neighbours.zones();
@@ -1070,7 +1066,7 @@ impl SpacetimeNetClient {
     }
 
     /// The queued inputs are on their way, and wait for their answer. Returns how many.
-    fn are_sent(&mut self) -> u64 {
+    fn mark_sent(&mut self) -> u64 {
         let count = self.pending_inputs.len() as u64;
         self.unanswered.extend(self.pending_inputs.drain(..));
         let old = self.unanswered.len().saturating_sub(MAX_UNANSWERED);
@@ -1085,7 +1081,7 @@ impl SpacetimeNetClient {
             return;
         }
         let inputs: Vec<_> = self.pending_inputs.iter().map(sample).collect();
-        let count = self.are_sent();
+        let count = self.mark_sent();
         let sent = self.conn().map(|c| c.reducers.submit_inputs(epoch, inputs));
         if matches!(sent, Some(Ok(()))) {
             self.inputs_sent += count;

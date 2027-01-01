@@ -2400,9 +2400,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   corrected with every answer.
 - **A border that closes while somebody is in the strip before it costs up to 1 m once:** the server lets those past the wall walk on to the line, and the client
   learns of it later.
-- **The place of a resting player is written again about once a second** in `entity_coarse`, or it could name the cell before for good.
+- **The far row of a player who stopped is written again** if it names another cell, within two seconds, and at once when they log out. It is written at most once a
+  second while they walk, so it could name the cell before for good.
 - **For delay use `slow_way` in `game_client_net/tests/common`,** a TCP relay, and not `tc netem`: that needs root and slows the whole machine.
 - **The client tests of a zone's limit restore it in a drop guard** (`Alone` in `crossing.rs`). One that fails would otherwise leave a full zone behind, and all after it fail too.
+- **A zone knows of no connection of a player who just came,** and closes its borders to them. So `take_over` brings the list that `connected_to` brings otherwise,
+  or whoever runs on around a corner hits a wall that their client does not see.
 
 ## Inter-database Call Gotchas (M17)
 

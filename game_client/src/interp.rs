@@ -30,7 +30,8 @@ pub struct InterpBuffer {
     from: Option<([f32; 3], f32)>,
 }
 
-/// So long a proxy takes at least from there to its first sample.
+/// So long a proxy takes from there to its first sample. Less if that one is late, and with
+/// one that is over already it jumps.
 const WALKS_ON_US: u64 = 50_000;
 
 impl InterpBuffer {

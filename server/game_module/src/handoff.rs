@@ -434,16 +434,13 @@ pub fn way_to(
     p: &Player,
     open: &[u32],
     now: i64,
-) -> Result<Zone, String> {
-    if p.session.is_none() || !p.alive {
-        return Err("only a player who is online and alive gets to another zone".into());
+) -> Option<Zone> {
+    if p.session.is_none() || !p.alive || !open.contains(&zone_id) {
+        return None;
     }
-    let closed = || format!("the border to zone {zone_id} is closed");
-    let crossing = ctx.db.crossing().entity_id().find(p.entity_id);
-    crossing
-        .filter(|crossing| open.contains(&zone_id) && now >= crossing.not_before_micros)
-        .and_then(|_| ctx.db.zone().zone_id().find(zone_id))
-        .ok_or_else(closed)
+    let crossing = ctx.db.crossing().entity_id().find(p.entity_id)?;
+    let zone = || ctx.db.zone().zone_id().find(zone_id);
+    (now >= crossing.not_before_micros).then(zone).flatten()
 }
 
 /// The client says to which neighbours it is connected. Over a border to another one the
@@ -556,11 +553,12 @@ pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
             ctx,
             Border {
                 zone_id: zone.zone_id,
-                state: match now - state.answered_at_micros <= SILENT_MICROS {
-                    true if state.world != world => BorderState::Silent,
-                    true if state.room == 0 => BorderState::Full,
-                    true => BorderState::Open,
-                    false => BorderState::Silent,
+                state: if state.world != world || now - state.answered_at_micros > SILENT_MICROS {
+                    BorderState::Silent
+                } else if state.room == 0 {
+                    BorderState::Full
+                } else {
+                    BorderState::Open
                 },
             },
         );

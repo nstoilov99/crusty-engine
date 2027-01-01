@@ -6,7 +6,7 @@
 use super::protocol::{ActorId, ActorRef};
 use uuid::Uuid;
 
-/// v10: M18.7, the numbers of the abilities are rows.
+/// v12: M17.5, a border says why it is closed, and `take_over` names the connected zones.
 pub const PROTOCOL_VERSION: u32 = 12;
 
 /// The scene that the server's module simulates, below `content/`. The server
@@ -24,6 +24,9 @@ pub const INPUT_SEND_HZ: u32 = 20;
 /// Inputs without an answer that a client keeps: 2 s. So many may come along over a handoff
 /// (contract § 5), and a server takes no more.
 pub const MAX_UNANSWERED: usize = 40;
+
+/// Why a zone refuses a login when it has no room. The game knows it by this.
+pub const WORLD_IS_FULL: &str = "this part of the world is full";
 
 /// Shared walk speed, consumed by `MotionConfig::default()` on both sides
 /// (M6: the server is authoritative; the client predicts with the same

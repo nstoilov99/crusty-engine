@@ -22,7 +22,7 @@ use game_shared::motion::combat::{
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::schema::{
-    accept_input, test_character_id, PROTOCOL_VERSION, TOMBSTONE_TTL_SECS, WORLD_SCENE,
+    accept_input, test_character_id, PROTOCOL_VERSION, TOMBSTONE_TTL_SECS, WORLD_IS_FULL, WORLD_SCENE,
 };
 use game_shared::world_grid::{cell_coord, cell_id_from_position};
 use game_shared::zones::{self, area, touch, START_ZONE};
@@ -1029,7 +1029,7 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
         return Ok(());
     }
     if !handoff::has_room_for(ctx, player.as_ref().map(|p| p.entity_id)) {
-        return Err("this part of the world is full".into());
+        return Err(WORLD_IS_FULL.into());
     }
     let account = match ctx.db.account().identity().find(ctx.sender()) {
         Some(account) => account,
@@ -1294,7 +1294,8 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
         let there = zones.iter().find(|zone| zone.cells.contains(&cell));
         let zone = there.ok_or("no zone is there")?.zone_id;
         let open = borders.open_for(ctx, entity_id, to);
-        let to = handoff::way_to(ctx, zone, &p, &open, now)?;
+        let to = handoff::way_to(ctx, zone, &p, &open, now);
+        let to = to.ok_or_else(|| format!("the border to zone {zone} is closed to this player"))?;
         handoff::let_go(ctx, p, own, &to, now);
         return Ok(());
     }
@@ -2118,8 +2119,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         own.grounded = state.grounded;
         // Also of somebody who stands there since a handoff was rolled back.
         let to = crossing(pos);
-        let to = to.map(|zone| handoff::way_to(ctx, zone, &p, &open, now));
-        if let Some(Ok(to)) = to {
+        if let Some(to) = to.and_then(|zone| handoff::way_to(ctx, zone, &p, &open, now)) {
             handoff::let_go(ctx, p, own, &to, now);
             players_stepped += 1;
             continue;

@@ -300,7 +300,7 @@ way (§ 6) like all others.
     changes nothing. The right is a row of the public table `arrival`, which the client asks for like
     its `own_player`: by it, it knows which zone has its player.
   - It installs `session` and leaves `epoch` as it is, so that the numbers of the inputs go on.
-  - It brings the inputs without an answer (§ 5).
+  - It brings the inputs without an answer (§ 5), and the zones that the client is connected to (M17.5).
   - From the start of the handoff to `take_over` no row of the player has a `session`, so an ordinary
     input that comes late is refused. For the client that is being handed over this does not mean
     "session replaced" (4.3).

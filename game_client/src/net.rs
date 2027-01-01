@@ -15,6 +15,8 @@ use game_shared::combat::SLOTS;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ActorRef, ClientInput, ModuleAddr, NetId};
 use game_shared::net::schema::WORLD_COLLISION;
+#[cfg(all(not(feature = "editor"), feature = "hud"))]
+use game_shared::net::schema::WORLD_IS_FULL;
 #[cfg(feature = "asset-disk")]
 use game_shared::net::schema::WORLD_SCENE;
 use game_shared::net::traits::{
@@ -396,14 +398,14 @@ impl NetSession {
                 now_us,
             })
         });
-        // Of a server that never let the player in only for a while: they play on offline.
-        let over = self.last_ack.is_none();
+        // Who was never let in plays on offline, and is told only for a while.
+        let offline = self.last_ack.is_none();
         let ended = self.ended.as_ref();
-        let ended = ended.filter(|(_, at)| !over || at.elapsed() < END_NOTICE);
+        let ended = ended.filter(|(_, at)| !offline || at.elapsed() < END_NOTICE);
         let border = self.client.held_back().map(|(_, why)| border_notice(why));
         HudState {
             status: self.status_line(),
-            notice: ended.map(|(why, _)| end_notice(why)).or(border),
+            notice: ended.map(|(why, _)| end_notice(why, offline)).or(border),
             server_now_us,
             // Its times mean nothing before the clock of the server is known.
             own: self.client.own_combat().filter(|_| server_now_us > 0),
@@ -447,8 +449,9 @@ impl NetSession {
                 line += &format!(" rtt {}ms", clock.rtt_us() / 1000);
             }
             // The HUD says it in the middle of the screen.
-            if let Some((zone, why)) = self.client.held_back().filter(|_| cfg!(feature = "editor"))
-            {
+            let is_editor = cfg!(feature = "editor");
+            let held = is_editor.then(|| self.client.held_back()).flatten();
+            if let Some((zone, why)) = held {
                 line += &format!(", the border to zone {zone} is closed: {why:?}");
             }
             line
@@ -474,23 +477,33 @@ fn border_notice(why: Closed) -> String {
     .to_string()
 }
 
-/// Why the login or the session ended. What only helps a developer is in the console.
+/// Why the login or the session ended, and what now. What only helps a developer is in the
+/// console.
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
-fn end_notice(why: &DisconnectReason) -> String {
-    match why {
-        DisconnectReason::ConnectionLost(_) => "The connection to the server was lost.".into(),
-        DisconnectReason::NoAnswer => "The server does not answer.".into(),
-        DisconnectReason::EntryRefused(why) => format!("You cannot join now: {why}."),
-        DisconnectReason::SessionReplaced => {
-            "You left the server, because you joined from somewhere else.".into()
+fn end_notice(why: &DisconnectReason, offline: bool) -> String {
+    let why = match why {
+        DisconnectReason::ConnectionLost(_) if offline => "There is no connection to the server.",
+        DisconnectReason::ConnectionLost(_) => "The connection to the server was lost.",
+        DisconnectReason::NoAnswer => "The server does not answer.",
+        DisconnectReason::EntryRefused(why) if why.contains(WORLD_IS_FULL) => {
+            "This part of the world is full."
         }
-        DisconnectReason::UserRequested => "You left the server.".into(),
+        DisconnectReason::EntryRefused(_) => "You cannot join right now.",
+        DisconnectReason::SessionReplaced => {
+            "You were signed out, because you joined from somewhere else."
+        }
+        DisconnectReason::UserRequested => "You left the server.",
         DisconnectReason::VersionMismatch { .. }
         | DisconnectReason::CollisionMismatch { .. }
         | DisconnectReason::WorldMismatch { .. } => {
-            "This game does not fit the server. Is there an update?".into()
+            "This version of the game does not match the server. Look for an update."
         }
-    }
+    };
+    let now = match offline {
+        true => "You are playing offline.",
+        false => "Restart the game to join again.",
+    };
+    format!("{why} {now}")
 }
 
 /// The estimate of a server's time can go back a little, which would make cooldowns

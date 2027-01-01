@@ -6053,7 +6053,7 @@ and `benchmarks/baseline-5080.json` holds them.
 
 **Decisions**
 
-- **The client works out the walls by the server's own rule,** with the same code, and gives them to the prediction before it handles the frame's answers.
+- **The client works out the walls by the server's own rule,** with the same code for where they are, and gives them to the prediction before it handles the frame's answers.
 - **The inputs go to the new zone right behind `take_over`.** To wait for the session costs a round trip, and with 450 ms of delay more inputs than the queue holds: 3.6 m of error in a control.
 - **One row for each player leaves `game_client_net`.** So nothing in the game has to know that there are zones.
 - **A player who may be under way is shown where they were last seen,** for up to 5 s. Without that, both observers with a late zone lose the figure, in a control.
@@ -6061,18 +6061,25 @@ and `benchmarks/baseline-5080.json` holds them.
 
 | Acceptance | |
 |---|---|
-| At most 0.5 m off in the bots' handoffs | @GATE@ |
-| At most 0.5 m off at a sprint, in a jump, while stopping, and with 400 to 500 ms of delay | ✅ Live, `crossing.rs` (`cargo xtask zones-check`), each also with 450 ms: 0.00 m in nearly all cases, 0.32 m at most |
-| An observer's proxy is neither removed nor made anew, whichever zone's change comes first, and when the player stops in the strip | ✅ Live, the same: observers near and far, with the old zone late and with the new one late. Unit tests of `Replication` for both orders, a rollback, a death, back at once, and far to near |
+| At most 0.5 m off in the bots' handoffs | ✅ `server-gate seams-500`, for 3 minutes and not the gate's full time: @SEAMS@ |
+| At most 0.5 m off at a sprint, in a jump, while stopping, over two borders in one go, and with 400 to 500 ms of delay | ✅ Live, `crossing.rs` (`cargo xtask zones-check`), each also over a relay that adds 450 ms: 0.00 m in nearly all cases, 0.32 m at most |
+| An observer's proxy is neither removed nor made anew, whichever zone's change comes first, and when the player stops in the strip | ✅ Live, the same: observers near and far, with the old zone late and with the new one late. Unit tests of `Sight` for both orders and back at once, and of `Replication` for another row of the same life, a death, and far to near |
 | 10 s against a full zone's border without corrections over 0.5 m, and in when there is room | ✅ Live, the same: 0.20 m at most |
 | A recording of two clients | ✅ Two real games on the agent machine, over the border and back: the one that watches made the other's figure once and never removed it |
 | The notices | ✅ Seen in the real game: area full, area not available, server full, no answer, login replaced. The others (connection lost, a version that does not fit) use the same code and were not looked at |
 | Over a real network | **Not run.** The delay in the tests comes from a relay |
 
+**Reviews:** two independent ones, of correctness (5 of 10 before the fixes) and of design (8 of 10). The first found that a client was still unknown to the next zone's borders when it ran on around a corner at once: 0.64 m off in a new
+test, 0.00 m since `take_over` names the connected zones. And that whoever logged out just behind a cell's edge could be gone for those who look from far.
+The second found that text for developers reached the player, and that the notices did not say what now. Not taken up: to send the walls as an event, since three callers can keep one rule, and a hold time for the
+border's notice, since nobody can stand still where it begins without walking there on purpose.
+
 **Deferred ledger**
 
+- **A server that takes a connection and never answers** keeps one thread and one socket of the client for each time that somebody tries, until the program ends. The SDK's `build()` cannot be stopped.
 - **A border that closes just as somebody is in the strip before it** costs up to 1 m once.
 - **A neighbour that is late by more than the delay with which others are drawn** shows a player who crosses as standing for that long, and then further on.
+- **Once a session has ended, the others stand still** behind the notice, as before this task.
 - **Somebody who crosses at the far end of the far ring can disappear there,** if the client has no connection to the other zone yet (since M17.3).
 
 ---

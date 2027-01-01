@@ -5,7 +5,7 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use game_shared::world_grid::cell_coord;
 use game_shared::zones::area;
 use glam::IVec2;
 
-use crate::link::{runtime, take, Cells, Interest, Link, HANDSHAKE_TIMEOUT};
+use crate::link::{take, Cells, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{Config, Zone};
 
 /// The world as the own zone tells it.
@@ -422,7 +422,6 @@ impl Neighbours {
     }
 }
 
-/// Opens it on a thread of its own. A link that nobody waits for any more closes there.
 fn open(
     zone: u32,
     world: &World,
@@ -431,13 +430,7 @@ fn open(
     let place = world.zones.iter().find(|z| z.zone_id == zone);
     let database = place.ok_or("no such zone")?.database_name.clone();
     let (host, login) = (opener.host.to_string(), opener.login.to_string());
-    let world_events = opener.world_events;
-    let (sender, answer) = mpsc::channel();
-    runtime()?.spawn_blocking(move || {
-        let link = Link::open(&host, &database, Some(login), world_events, |_| {});
-        drop(sender.send(link));
-    });
-    Ok(answer)
+    Link::open(host, database, Some(login), opener.world_events, |_| {})
 }
 
 #[cfg(test)]

@@ -416,7 +416,7 @@ impl Replication {
     }
 
     /// The index shows this row of an actor from now on. Whether it did already.
-    fn shows(&mut self, actor: ActorId, row: NetId) -> bool {
+    fn show_row(&mut self, actor: ActorId, row: NetId) -> bool {
         let Some((_, shown)) = self.index.map.get_mut(&actor) else {
             return false;
         };
@@ -427,7 +427,7 @@ impl Replication {
     /// as `StateUpdate` events. From a far row, or that of another zone, a proxy walks on
     /// from where it is shown, by the clock of its new row (same entity, same GUID).
     fn update_proxy(&mut self, world: &World, s: &EntityState) {
-        let same_row = self.shows(s.actor, s.row);
+        let same_row = self.show_row(s.actor, s.row);
         if same_row && !self.coarse.contains_key(&s.actor) {
             self.push_sample(s);
             return;
@@ -443,7 +443,7 @@ impl Replication {
 
     /// The same for a far row, which drops what only a full one has.
     fn update_coarse_proxy(&mut self, world: &World, c: &CoarseState) {
-        let same_row = self.shows(c.actor, c.row);
+        let same_row = self.show_row(c.actor, c.row);
         if let Some(track) = self.coarse.get_mut(&c.actor).filter(|_| same_row) {
             track.push(c.pos, c.server_time_us);
             return;

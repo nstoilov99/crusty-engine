@@ -139,8 +139,7 @@ const AROUND: (Duration, Duration) = (Duration::from_secs(1), Duration::from_sec
 
 impl Crossings {
     pub fn check(&mut self, now: Instant, check: AckCheck) {
-        let off = check.error.max(check.jump.unwrap_or(0.0));
-        self.checks.push_back((now, off));
+        self.checks.push_back((now, check.off()));
     }
 
     pub fn zone_changed(&mut self, now: Instant) {

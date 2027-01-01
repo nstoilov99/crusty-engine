@@ -2370,9 +2370,9 @@ What a client does so that neither its player nor anybody who watches notices a 
 
 | Part | Notes |
 |---|---|
-| `border::Walls` (`game_shared`) | The borders of a zone as they are for one player: its `Place`, and which neighbours are open. `SpacetimeNetClient::walls` works them out by the server's rule (the border is open, and the client is connected). In transit they stay as they were |
+| `border::Walls` (`game_shared`) | The borders of a zone as they are for one player: its `Place`, and which neighbours are open. `SpacetimeNetClient::pump_walls` works them out by the server's rule (the border is open, and the client is connected), ahead of the server by the time that the call needs which tells it of a connection. In transit they stay as they were |
 | `Prediction::set_walls` | After `poll` and before the frame's answers are handled. A handoff resets nothing: `epoch` and the numbers of the inputs go on |
-| Inputs after a handoff | Go to the new zone right behind `take_over`, before its session row is back |
+| Inputs after a handoff | Go to the new zone right behind `take_over`, before its session row is back. `take_over` names the connected zones too: the inputs may lead over the next border at once |
 | `Sight` (`game_client_net/src/sight.rs`) | One row for each player: the most `handoffs`, then full before far. An older row does not count again when the newer one goes. Somebody last seen within 10 m of a border whose row goes without a tombstone stays for up to 5 s, until the next zone has them |
 | `Replication` | A new row with the same `generation` changes what the proxy shows, and not the proxy. `InterpBuffer::walking_on` starts anew from the pose on the screen, in the time of the new zone |
 | `held_back`, `HudState.notice` | Which border holds the player and why, and why a login or a session ended. Drawn by `hud::notice` |

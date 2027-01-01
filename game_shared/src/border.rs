@@ -19,7 +19,7 @@ pub const CLOSED_AT_M: f32 = 3.0;
 pub const EDGE_M: f32 = 1.0;
 
 /// One zone's place in its world.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     own: BTreeSet<(i32, i32)>,
     /// With the margin.
@@ -114,7 +114,7 @@ impl Place {
 }
 
 /// A zone's borders as they are for one player.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Walls {
     place: Arc<Place>,
     /// The zones that they may go to.

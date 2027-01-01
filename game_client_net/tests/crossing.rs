@@ -190,8 +190,7 @@ impl Player {
                         .prediction
                         .on_ack(epoch, seq, pos, vel, yaw, grounded, alive);
                     if let Some(check) = check {
-                        let off = check.error.max(check.jump.unwrap_or(0.0));
-                        self.off.push((now, off));
+                        self.off.push((now, check.off()));
                     }
                 }
                 NetEvent::ZoneChanged(zone) => self.zones.push((now, zone)),
@@ -404,15 +403,17 @@ fn through_a_zone_without_a_stop() {
     near_and_far("through", go, [5.0, 0.5], &[1, 2, 3]);
 }
 
-/// The row of somebody in what an observer has, and whether it is a full one.
+/// The row of somebody in what an observer has, and whether it is a full one. It is of the
+/// same life in every zone: by that the game keeps their figure.
 fn row_of(world: &WorldSnapshot, who: ActorId) -> Option<(u32, [f32; 3], bool)> {
     let full = world.entities.iter().filter(|s| s.actor == who);
     let far = world.coarse.iter().filter(|c| c.actor == who);
-    let full = full.map(|s| (s.row.zone_id, s.pos, true));
-    let mut rows = full.chain(far.map(|c| (c.row.zone_id, c.pos, false)));
-    let row = rows.next();
+    let full = full.map(|s| (s.row, s.pos, true));
+    let mut rows = full.chain(far.map(|c| (c.row, c.pos, false)));
+    let (row, pos, full) = rows.next()?;
     assert_eq!(rows.next(), None, "twice");
-    row
+    assert_eq!(row.generation, 1);
+    Some((row.zone_id, pos, full))
 }
 
 /// Somebody goes back and forth over a border, and stops before it and behind it. Whoever

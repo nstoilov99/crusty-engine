@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -190,9 +191,27 @@ pub(crate) struct Link {
 }
 
 impl Link {
-    /// Returns once the socket is open, and there is no limit on how long that takes.
-    /// `on_login` gets the login that the server answers with.
+    /// Opens one on a thread of its own: nobody knows how long the server takes, and the SDK
+    /// cannot be stopped. So one that never answers keeps the thread and the socket. A link that
+    /// nobody waits for any more closes there. `on_login` gets the login that the server answers
+    /// with.
     pub fn open(
+        host: String,
+        database: String,
+        login: Option<String>,
+        world_events: bool,
+        on_login: impl FnOnce(&str) + Send + 'static,
+    ) -> Result<Receiver<Result<Self, String>>, String> {
+        let (sender, answer) = mpsc::channel();
+        runtime()?.spawn_blocking(move || {
+            let link = Self::open_here(&host, &database, login, world_events, on_login);
+            drop(sender.send(link));
+        });
+        Ok(answer)
+    }
+
+    /// Returns once the socket is open.
+    fn open_here(
         host: &str,
         database: &str,
         login: Option<String>,

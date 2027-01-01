@@ -44,6 +44,13 @@ pub struct AckCheck {
     pub jump: Option<f32>,
 }
 
+impl AckCheck {
+    /// The position error: whichever of the two is more.
+    pub fn off(&self) -> f32 {
+        self.error.max(self.jump.unwrap_or(0.0))
+    }
+}
+
 pub struct Prediction {
     cfg: MotionConfig,
     /// Prediction's own collision store (independent of the render/streaming
