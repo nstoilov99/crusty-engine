@@ -229,12 +229,7 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
         ui.end_scope();
         let x = row.min.x + 6.0;
         let p = style.palette;
-        let is_quiet = is_empty || !*on;
-        if *on && is_empty {
-            // There is nothing that it shows: no orange line.
-            ui.painter()
-                .rect_filled(row, style.rounding.small, p.selection_fill);
-        } else if *on {
+        if *on {
             ui.painter()
                 .selected_segment(row, style.rounding.small, &style);
         } else {
@@ -254,10 +249,10 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
                 icon,
                 Pos2::new(x + 7.0, row.center().y),
                 14.0,
-                own_colors(is_quiet),
+                own_colors(!*on),
             );
         }
-        let ink = if is_quiet { p.text_secondary } else { p.text };
+        let ink = if !*on { p.text_secondary } else { p.text };
         let at = Pos2::new(x + icon_w, row.center().y - font * 0.625);
         if lw > 0.0 {
             ui.painter().text(at, label, font, ink, None);
@@ -266,7 +261,7 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
             at + Vec2::new(lw, 0.0),
             &count,
             font,
-            ink,
+            if is_empty { p.text_secondary } else { ink },
             None,
             FontFamily::Mono,
         );
