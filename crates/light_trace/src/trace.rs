@@ -47,7 +47,7 @@ pub struct Reference {
     /// Paths for each point.
     pub samples: u32,
     /// How far the point that changed most was off with half of the samples, as a share of the
-    /// mean. 0 in the dark.
+    /// mean. 0 in the dark, and infinite without a point or if what was found is no number.
     pub change: f32,
 }
 
@@ -127,8 +127,8 @@ impl Tree {
     }
 
     /// [`Self::indirect`] for each point, with more and more samples until twice as many change
-    /// none by more than `change` of the mean, in luminance. Or until there are `most`, which
-    /// [`Reference::change`] tells.
+    /// none by more than `change` of the mean, in luminance. Or until twice as many were more
+    /// than `most`, which [`Reference::change`] tells. There are at least 128.
     pub fn reference(&self, light: &Light, points: &[Point], change: f32, most: u32) -> Reference {
         let take = |samples: u32, round: u64| -> Vec<Vec3> {
             let numbered = points.par_iter().enumerate();
@@ -150,10 +150,15 @@ impl Tree {
             let largest = changes
                 .map(|(now, before)| luminance(*now - *before).abs())
                 .fold(0.0, f32::max);
+            let is_found = !both.is_empty() && both.iter().all(|it| it.is_finite());
             indirect = both;
             samples *= 2;
-            let found = if mean > 0.0 { largest / mean } else { 0.0 };
-            if found <= change || samples >= most {
+            let found = match mean > 0.0 {
+                _ if !is_found => f32::INFINITY,
+                true => largest / mean,
+                false => 0.0,
+            };
+            if found <= change || !is_found || samples > most / 2 {
                 return Reference {
                     indirect,
                     samples,
@@ -307,6 +312,26 @@ mod tests {
         let straight = tree.direct(&light, &wall) * std::f32::consts::PI;
         assert!((straight - 1.8).abs().max_element() < 1e-5, "{straight}");
         assert_eq!(tree.direct(&light, &point(Vec3::Z, -Vec3::X)), Vec3::ZERO);
+    }
+
+    #[test]
+    fn what_was_not_measured_has_not_converged() {
+        let nothing = Tree::new(Vec::new());
+        let point = Point {
+            position: Vec3::ZERO,
+            normal: Vec3::Z,
+        };
+        let change = |sky: Vec3, points: &[Point]| {
+            let light = Light {
+                sky: &|_| sky,
+                sun: None,
+                lamps: &[],
+            };
+            nothing.reference(&light, points, 0.01, 1 << 10).change
+        };
+        assert_eq!(change(Vec3::ONE, &[]), f32::INFINITY);
+        assert_eq!(change(Vec3::NAN, &[point]), f32::INFINITY);
+        assert_eq!(change(Vec3::ZERO, &[point]), 0.0);
     }
 
     #[test]

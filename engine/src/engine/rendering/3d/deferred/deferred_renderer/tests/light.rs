@@ -259,25 +259,34 @@ fn no_light_gets_into_a_closed_room_and_through_a_window_some_does() {
 #[test]
 fn the_reference_converges_outdoors() {
     let scene = Scene::read("scenes/houses.scene");
-    let points = scene.tree.points(2.0);
-    let points: Vec<_> = points
-        .into_iter()
-        .filter(|it| it.position.truncate().abs().max_element() < 16.0 && it.position.z > -0.1)
-        .collect();
-    let start = std::time::Instant::now();
-    for hour in [12.0, 17.5] {
+    // The houses, the rocks and the hill, and the ground between them.
+    let is_near = |it: &Point| {
+        let at = it.position;
+        (-20.0..48.0).contains(&at.x) && (-20.0..34.0).contains(&at.y) && at.z > -0.1
+    };
+    let points: Vec<_> = scene.tree.points(4.0).into_iter().filter(is_near).collect();
+    let count = |is_it: &dyn Fn(&Point) -> bool| points.iter().filter(|it| is_it(it)).count();
+    let hill = count(&|it| it.position.x > 17.0 && it.position.z > 0.01);
+    let walls = count(&|it| it.normal.z.abs() < 0.01);
+    let roofs = count(&|it| (0.5..0.9).contains(&it.normal.z) && it.position.z > 2.5);
+    println!(
+        "of {} points {hill} on the hill, {walls} on walls, {roofs} on roofs",
+        points.len()
+    );
+    assert!(hill > 20 && walls > 15 && roofs > 5);
+    for hour in HOURS {
+        let start = std::time::Instant::now();
         let found = scene.lit(hour, |light| {
             scene.tree.reference(light, &points, 0.01, 1 << 17)
         });
         println!(
-            "{hour}: {} points, {} samples, {} off, {} in the mean, {:.1} s",
-            points.len(),
+            "{hour}: {} samples, {} off, {} in the mean, {:.1} s",
             found.samples,
             found.change,
             mean(&found.indirect),
             start.elapsed().as_secs_f32()
         );
-        assert!(found.change <= 0.01);
+        assert!(found.change <= 0.01, "{hour}");
     }
 }
 

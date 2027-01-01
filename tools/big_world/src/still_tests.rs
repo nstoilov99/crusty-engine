@@ -3,10 +3,11 @@
 use crate::project::{files, Change, SCENE};
 use crate::props::{in_cell, is_large, mesh_path, KINDS};
 use crate::{height, village};
-use glam::{IVec2, Vec3};
+use glam::{IVec2, IVec3, Vec3};
 use light_trace::Triangle;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::world::still;
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// The files of a world, as long as it lives.
@@ -73,17 +74,16 @@ fn light_meets_every_house_of_the_village() {
     };
     let folder = Folder::new(village::LEAST_CELLS, change, "still_village");
     let triangles = folder.still(&[]);
-    let roof = |place: Vec3| {
-        let above = |it: &Triangle| {
-            it.corners
-                .iter()
-                .all(|at| (at.z - place.z - 6.0).abs() < 0.01)
-        };
-        let close = |it: &Triangle| it.corners.iter().all(|at| at.distance(place) < 10.0);
-        triangles.iter().any(|it| above(it) && close(it))
-    };
+    // Every roof has a triangle at its height with a corner at the corner of its house.
+    let key = |at: Vec3| (at * 10.0).round().as_ivec3();
+    let corners = triangles.iter().flat_map(|it| it.corners);
+    let corners: HashSet<_> = corners.map(key).collect();
     let houses = village::houses(height::height);
-    assert!(houses.iter().step_by(97).all(|house| roof(house.place)));
+    for house in &houses {
+        let corner = house.place + house.turn * Vec3::new(5.0, 5.0, 6.0);
+        let around = |i: i32| key(corner) + IVec3::new(i % 3, i / 3 % 3, i / 9) - 1;
+        assert!((0..27).any(|i| corners.contains(&around(i))), "{house:?}");
+    }
     let mean = triangles.len() / houses.len();
     assert!((300..1_000).contains(&mean), "{mean} each");
 }

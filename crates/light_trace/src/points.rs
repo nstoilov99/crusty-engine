@@ -16,7 +16,8 @@ pub struct Point {
 impl Tree {
     /// Places on the fronts of these triangles, spread evenly: about one for every square whose
     /// sides are `apart` long. Not where something else covers the surface, as the ground under
-    /// a house: everything has to be closed for that.
+    /// a house: everything has to be closed for that. Of several surfaces at the same place only
+    /// the first in the list has any.
     pub fn points(&self, apart: f32) -> Vec<Point> {
         let random = &mut Random::new(5);
         let each = f64::from(apart).powi(2);
@@ -43,13 +44,20 @@ impl Tree {
                     position: a + (b - a) * u + (c - a) * v,
                     normal,
                 };
-                if !self.is_covered(&point, number) {
+                if !self.is_covered(&point, number) && !self.is_double(&point, number) {
                     points.push(point);
                 }
             }
             left = left.fract();
         }
         points
+    }
+
+    /// Whether a triangle before that with this number, counted from 1, has the same place.
+    fn is_double(&self, point: &Point, number: u64) -> bool {
+        let from = point.position.as_dvec3() + point.normal.as_dvec3() * 1e-4;
+        let hit = self.first_hit(from, -point.normal, 2e-4);
+        hit.is_some_and(|hit| hit.front && u64::from(hit.triangle) + 1 < number)
     }
 
     /// Whether the front of a surface is inside of something there.
@@ -76,6 +84,16 @@ mod tests {
     use crate::tree::tests::box_of;
     use crate::Tree;
     use glam::Vec3;
+
+    #[test]
+    fn two_surfaces_in_one_plane_have_the_points_of_one() {
+        let boxes = [[3.0, 1.0, 1.0], [2.0, 2.0, 1.0]];
+        let boxes = boxes.map(|size| box_of(Vec3::ZERO, size.into(), Vec3::ONE));
+        let points = Tree::new(boxes.concat()).points(0.05);
+        // The floor is 3 + 2 m² large, and 2 m² of that are in both.
+        let count = points.iter().filter(|it| it.normal.z < -0.5).count() as f32;
+        assert!((count / 400.0 - 5.0).abs() < 0.1, "{count}");
+    }
 
     #[test]
     fn points_are_spread_evenly_and_only_where_light_can_get() {

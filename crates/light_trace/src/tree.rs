@@ -61,6 +61,10 @@ struct Item {
     number: u32,
 }
 
+/// Two surfaces this close, in metres, are at the same place. Less than an `f32` tells apart some
+/// metres from the origin, and far more than what rounding does to a distance.
+const SAME: f64 = 1e-6;
+
 impl Tree {
     pub fn new(triangles: Vec<Triangle>) -> Self {
         let numbered = (0..).zip(&triangles);
@@ -96,16 +100,27 @@ impl Tree {
         &self.triangles
     }
 
-    /// The first triangle on the way, up to this distance. Of several at the same place the one
-    /// that came first in the list.
+    /// The first triangle on the way, up to this distance. Of several at the [`SAME`] place the
+    /// one that came first in the list.
     pub fn first_hit(&self, from: DVec3, along: Vec3, until: f64) -> Option<Hit> {
+        let ray = Ray::new(from, along);
         let mut first: Option<Hit> = None;
-        self.walk(&Ray::new(from, along), until, |hit| {
-            if first.is_none_or(|it| (hit.distance, hit.triangle) < (it.distance, it.triangle)) {
+        let mut is_alone = true;
+        self.walk(&ray, until, |hit| {
+            let before = first.map_or(f64::INFINITY, |it| it.distance);
+            is_alone &= (hit.distance - before).abs() > SAME;
+            if hit.distance < before {
                 first = Some(hit);
             }
-            hit.distance
+            (hit.distance.min(before) + SAME).min(until)
         });
+        if !is_alone {
+            let same = first?.distance + SAME;
+            self.walk(&ray, same.min(until), |hit| {
+                first = first.filter(|it| it.triangle < hit.triangle).or(Some(hit));
+                same
+            });
+        }
         first
     }
 
@@ -427,19 +442,18 @@ pub(crate) mod tests {
 
     fn first_of_all(all: &[Triangle], from: DVec3, along: Vec3, until: f64) -> Option<Hit> {
         let ray = Ray::new(from, along);
-        let mut first: Option<Hit> = None;
-        for (triangle, it) in (0..).zip(all) {
-            if let Some((distance, front)) = ray.meets(&it.corners) {
-                if distance <= until && first.is_none_or(|it| distance < it.distance) {
-                    first = Some(Hit {
-                        triangle,
-                        distance,
-                        front,
-                    });
-                }
-            }
-        }
-        first
+        let hits = (0..).zip(all).filter_map(|(triangle, it)| {
+            let (distance, front) = ray.meets(&it.corners)?;
+            let hit = Hit {
+                triangle,
+                distance,
+                front,
+            };
+            (distance <= until).then_some(hit)
+        });
+        let hits: Vec<Hit> = hits.collect();
+        let nearest = hits.iter().map(|it| it.distance).min_by(f64::total_cmp)?;
+        hits.into_iter().find(|it| it.distance <= nearest + SAME)
     }
 
     /// Boxes that touch and lie in each other, a fine surface, long thin triangles, and some
@@ -498,6 +512,17 @@ pub(crate) mod tests {
         let hits = hits.count();
         println!("{hits} hits");
         assert!((20_000..80_000).contains(&hits));
+    }
+
+    /// Their distances differ in the last bit.
+    #[test]
+    fn of_two_in_one_plane_the_first_in_the_list_counts() {
+        let all = [3.0, 1.0].map(|far| triangle([Vec3::ZERO, Vec3::Y, Vec3::X * far]));
+        let from = Vec3::new(0.25, 0.25, 0.1).as_dvec3();
+        for all in [all, [all[1], all[0]]] {
+            let hit = Tree::new(all.to_vec()).first_hit(from, -Vec3::Z, 1.0);
+            assert_eq!(hit.map(|it| it.triangle), Some(0));
+        }
     }
 
     #[test]

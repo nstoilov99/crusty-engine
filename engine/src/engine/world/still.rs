@@ -43,6 +43,8 @@ pub struct Still {
 /// ground and the props of these cells.
 pub fn read(files: &AssetFiles, scene: &str, cells: &[IVec2]) -> Result<Still, String> {
     let scene = clean(scene);
+    // The scene, its ground and its paint are to be of one save.
+    let _saves = files.finish_saves().map_err(|e| e.to_string())?;
     let file = files.read_bytes(&scene).map_err(|e| e.to_string())?;
     let registry = ComponentRegistry::engine();
     let file = read_scene_with(&registry, file, &scene, &mut |path| files.read_bytes(path))?;
@@ -167,11 +169,12 @@ impl<'a> Surfaces<'a> {
         if let Some(known) = self.colors.get(path) {
             return *known;
         }
-        let color = color_of(self.files, path).unwrap_or_else(|e| {
+        // It is drawn in that colour, too.
+        let (color, missing) = color_of(self.files, path)
+            .unwrap_or_else(|e| (Vec3::from_slice(&MISSING_COLOR), Some(e.to_string())));
+        if let Some(e) = missing {
             self.still.missing.insert(format!("'{path}': {e}"));
-            // It is drawn so, too.
-            Vec3::from_slice(&MISSING_COLOR)
-        });
+        }
         self.colors.insert(path.clone(), color);
         color
     }
@@ -244,14 +247,18 @@ impl<'a> Surfaces<'a> {
             return;
         };
         let color = self.color(Some(&kind.material));
-        // It has one part.
         let Some(model) = self.model(&kind.mesh) else {
             return;
         };
-        if let Some(mesh) = model.meshes.first() {
-            let at = |i: u32| Vec3::from(mesh.vertices[i as usize].position);
-            self.add_mesh(&mesh.indices, at, prop.matrix(), color);
-        }
+        // The game draws no prop at all if one has several.
+        let [mesh] = model.meshes.as_slice() else {
+            let parts = model.meshes.len();
+            let missing = format!("{} has {parts} parts, and a prop has one", kind.mesh);
+            self.still.missing.insert(missing);
+            return;
+        };
+        let at = |i: u32| Vec3::from(mesh.vertices[i as usize].position);
+        self.add_mesh(&mesh.indices, at, prop.matrix(), color);
     }
 
     /// The triangles of a cell that are drawn close by, which are those that one walks on.
@@ -282,27 +289,35 @@ impl<'a> Surfaces<'a> {
     }
 }
 
-/// The mean colour of a triangle of painted ground, which has a texel at each corner and one in
-/// the middle of each side. `None` where nothing is painted, or what is cannot be read.
+/// The mean colour of a triangle of painted ground. `None` where nothing is painted, or what is
+/// cannot be read.
 fn painted(paint: &Paint, colors: &[Vec3; LAYERS], [a, b, c]: [IVec2; 3]) -> Option<Vec3> {
+    // A texel every metre, blended between four as `gbuffer.frag` does, so the two beyond the
+    // longest side count too. From the corner with the right angle, which is the last: how many
+    // steps to each of the others, and the texel's share in 48ths, which is its integral.
     const _: () = assert!(SPACING == 2.0);
-    let color = |at: IVec2| {
-        let weights: Texel = paint.texel(at)?;
-        let parts = weights.iter().zip(colors);
-        Some(
-            parts
-                .map(|(part, color)| *color * (f32::from(*part) / 255.0))
-                .sum::<Vec3>(),
-        )
-    };
-    // The texels are blended in between, so over the four triangles that the six make the sides
-    // count three times and the corners once.
-    let corners = color(a * 2)? + color(b * 2)? + color(c * 2)?;
-    let sides = color(a + b)? + color(b + c)? + color(c + a)?;
-    Some((corners + sides * 3.0) / 12.0)
+    const SHARES: [(i32, i32, f32); 8] = [
+        (0, 0, 6.0),
+        (1, 0, 11.0),
+        (0, 1, 11.0),
+        (1, 1, 12.0),
+        (2, 0, 3.0),
+        (0, 2, 3.0),
+        (2, 1, 1.0),
+        (1, 2, 1.0),
+    ];
+    let mut sum = Vec3::ZERO;
+    for (to_a, to_b, share) in SHARES {
+        let weights: Texel = paint.texel(c * 2 + (a - c) * to_a + (b - c) * to_b)?;
+        for (weight, color) in weights.into_iter().zip(colors) {
+            sum += *color * (f32::from(weight) / 255.0 * share / 48.0);
+        }
+    }
+    Some(sum)
 }
 
-fn color_of(files: &AssetFiles, path: &str) -> Result<Vec3, Box<dyn Error>> {
+/// Of a material, and the texture that is missing although the colour can do without it.
+fn color_of(files: &AssetFiles, path: &str) -> Result<(Vec3, Option<String>), Box<dyn Error>> {
     let (material, beside) = read_material(files, path, &mut Vec::new())?;
     let textures = material.textures(&beside);
     let mean = |slot: Option<(String, Holds)>| {
@@ -311,11 +326,15 @@ fn color_of(files: &AssetFiles, path: &str) -> Result<Vec3, Box<dyn Error>> {
         Ok::<_, Box<dyn Error>>(mean)
     };
     let all = mean(textures.albedo)?.unwrap_or(Vec3::ONE);
-    // The texture that stands in for none says that nothing of it is metal.
-    let metal = mean(textures.metallic_roughness)?.map_or(0.0, |mean| mean.z);
+    // The texture that stands in for none, and for one that cannot be read, says that nothing of
+    // it is metal.
+    let (metal, missing) = match mean(textures.metallic_roughness) {
+        Ok(mean) => (mean.map_or(0.0, |mean| mean.z), None),
+        Err(e) => (0.0, Some(e.to_string())),
+    };
     let metal = (metal * material.metallic_factor).clamp(0.0, 1.0);
     let color = all * Vec3::from_slice(&material.base_color_factor) * (1.0 - metal);
-    Ok(color.clamp(Vec3::ZERO, Vec3::ONE))
+    Ok((color.clamp(Vec3::ZERO, Vec3::ONE), missing))
 }
 
 #[cfg(test)]
@@ -401,6 +420,7 @@ mod tests {
         folder.material("metal", [0.8, 0.4, 0.2], 1.0, ["", "metal.png"]);
         folder.material("bright", [3.0, 0.5, 0.5], 0.0, ["", ""]);
         folder.material("broken", [1.0; 3], 0.0, ["none.png", ""]);
+        folder.material("no_metal", [0.8, 0.4, 0.2], 1.0, ["", "none.png"]);
         folder.write(
             "other.matinst",
             "(base_material: \"half.material\", base_color_factor: (0.1, 0.2, 0.3, 1.0), \
@@ -422,6 +442,10 @@ mod tests {
             assert!(color.abs_diff_eq(expected, 1e-5), "{material}: {color}");
         }
         assert_eq!(surfaces.still.missing, BTreeSet::new());
+        // The game keeps the colour of one whose metal is missing.
+        let no_metal = surfaces.color(Some(&"no_metal.material".into()));
+        assert!(no_metal.abs_diff_eq(Vec3::new(0.8, 0.4, 0.2), 1e-6));
+        assert_eq!(std::mem::take(&mut surfaces.still.missing).len(), 1);
         for (i, material) in ["broken.material", "none.material"].iter().enumerate() {
             let color = surfaces.color(Some(&material.to_string()));
             assert_eq!(color, Vec3::new(1.0, 0.0, 1.0));
@@ -584,11 +608,45 @@ mod tests {
         let colors = [Vec3::X, Vec3::Y, Vec3::ZERO, Vec3::ZERO];
         let painted = |corners| painted(&paint, &colors, corners).expect("it is painted");
         // Two metres wide with its sides: over the square from 4 to 6 half of it is path.
-        let square = [IVec2::new(2, 0), IVec2::new(3, 0), IVec2::new(2, 1)];
-        let other = [IVec2::new(3, 1), IVec2::new(3, 0), IVec2::new(2, 1)];
+        let square = [IVec2::new(2, 1), IVec2::new(3, 0), IVec2::new(2, 0)];
+        let other = [IVec2::new(3, 0), IVec2::new(2, 1), IVec2::new(3, 1)];
         let both = (painted(square) + painted(other)) / 2.0;
         assert!(both.abs_diff_eq(Vec3::new(0.5, 0.5, 0.0), 1e-6), "{both}");
-        let beside = painted([IVec2::new(4, 0), IVec2::new(5, 0), IVec2::new(4, 1)]);
+        let beside = painted([IVec2::new(4, 1), IVec2::new(5, 0), IVec2::new(4, 0)]);
         assert_eq!(beside, Vec3::X);
+    }
+
+    /// Against very many places in two triangles, each blended as the shader does it.
+    #[test]
+    fn paint_is_blended_as_the_shader_blends_it() {
+        let weights = Weights::new(|x, y| {
+            let green = ((x * 7 + y * 13) * 37 % 256) as u8;
+            [255 - green, green, 0, 0]
+        });
+        let mut paint = Paint::new([IVec2::ZERO]);
+        assert!(paint.insert(IVec2::ZERO, weights.clone()));
+        let green = |x: i32, y: i32| f32::from(((x * 7 + y * 13) * 37 % 256) as u8) / 255.0;
+        let colors = [Vec3::X, Vec3::Y, Vec3::ZERO, Vec3::ZERO];
+        for half in 0..2 {
+            let corners = corners(half).map(|(x, y)| IVec2::new(x as i32, y as i32));
+            let found = painted(&paint, &colors, corners).expect("it is painted").y;
+            let (mut sum, mut count) = (0.0, 0.0);
+            for i in 0..400 * 400 {
+                let [x, y] = [i % 400, i / 400].map(|i| (i as f32 + 0.5) / 200.0);
+                if (x + y < 2.0) != (half == 1) {
+                    continue;
+                }
+                let (left, low) = (x.floor() as i32, y.floor() as i32);
+                let (part_x, part_y) = (x.fract(), y.fract());
+                let row = |y| green(left, y) * (1.0 - part_x) + green(left + 1, y) * part_x;
+                sum += f64::from(row(low) * (1.0 - part_y) + row(low + 1) * part_y);
+                count += 1.0;
+            }
+            let expected = (sum / count) as f32;
+            assert!(
+                (found - expected).abs() < 2e-3,
+                "{half}: {found}, not {expected}"
+            );
+        }
     }
 }
