@@ -1927,8 +1927,13 @@ fn speed_rows(ui: &mut Ui, settings: &mut ViewportSettings) {
         let to = camera_speed.ln() + step * (log_max - log_min) / SPEED_STEPS;
         *camera_speed = to.exp().clamp(least, most);
     }
-    ui.painter().rect_filled(track, 2.0, style.palette.header);
     let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
+    // As every other slider.
+    ui.painter().rect_filled(track, 2.0, style.palette.stroke);
+    let mut filled = track;
+    filled.max.x = track.min.x + t * track.width();
+    ui.painter()
+        .rect_filled(filled, 2.0, style.palette.text_secondary);
     let handle_color = if resp.pressed {
         style.palette.accent_active
     } else if resp.hovered || focused {
