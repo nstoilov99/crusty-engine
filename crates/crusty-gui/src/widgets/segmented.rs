@@ -89,14 +89,14 @@ pub fn segmented_control_inset(
     if is_focused {
         let input = &ui.ctx().input;
         let is_there = active < count;
-        if input.key_pressed(Key::ArrowRight) && active + 1 < count {
+        let right = input.key_pressed(Key::ArrowRight);
+        let left = input.key_pressed(Key::ArrowLeft);
+        if !is_there {
+            chosen = ((right || left) && count > 0).then_some(0);
+        } else if right && active + 1 < count {
             chosen = Some(active + 1);
-        } else if input.key_pressed(Key::ArrowLeft) && active > 0 && is_there {
+        } else if left && active > 0 {
             chosen = Some(active - 1);
-        } else if !is_there
-            && (input.key_pressed(Key::ArrowRight) || input.key_pressed(Key::ArrowLeft))
-        {
-            chosen = (count > 0).then_some(0);
         }
     }
 

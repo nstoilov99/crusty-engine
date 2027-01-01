@@ -71,6 +71,8 @@ impl Splitter {
         let style = ui.style();
         let rect = ui.allocate(ui.available_size());
         let id = ui.alloc_id(("splitter", &self.id_source));
+        // Read as its user, or where the divider was put is forgotten.
+        ui.ctx_mut().memory.data_get_mut::<SplitterState>(id);
         let opts = UiOptions {
             padding: Vec2::ZERO,
             spacing: style.spacing.item,

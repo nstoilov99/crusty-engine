@@ -1089,6 +1089,8 @@ fn show_leaf<F>(
 ) where
     F: FnMut(&mut Ui, &str),
 {
+    // A layout file can name a tab in front that is not there.
+    leaf.active = leaf.active.min(leaf.tabs.len().saturating_sub(1));
     let style = ctx.style;
     let strip = opts.strip_of(leaf);
     // A hidden tab bar gives its row back to the content; the corner triangle

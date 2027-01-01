@@ -154,7 +154,7 @@ impl Ui<'_> {
 
         if is_open {
             let anchor = Pos2::new(rect.min.x, rect.max.y);
-            if menu_panel(self, id, anchor, rect, width, false, body) {
+            if menu_panel(self, id, anchor, rect, width, PanelOf::Menu, body) {
                 is_open = false;
             }
         }
@@ -205,7 +205,22 @@ impl Ui<'_> {
         // It closes when the pointer goes on to another row of this menu.
         let rested = id.with("rested");
         let now = self.ctx().time();
-        if hovered {
+        // While the pointer rests where it was when a key opened a submenu, the keys have the
+        // menu: only what they opened is open.
+        let (keys_at, own_keys_at) = (Id::ROOT.with("submenu_keys_at"), id.with("keys_at"));
+        let pointer = self.ctx().input.pointer_pos;
+        let is_pressed = self.ctx().input.pointer_pressed;
+        let mut rests_at = |kept: Id| {
+            // `data_get_mut` keeps it from being dropped as unused.
+            let kept = self.ctx_mut().memory.data_get_mut::<Option<Pos2>>(kept);
+            !is_pressed && kept.is_some_and(|at| *at == pointer)
+        };
+        let (rests, by_keys) = (rests_at(keys_at), rests_at(own_keys_at));
+        let mut leaves = false;
+        if rests {
+            self.ctx_mut().memory.data_remove::<f64>(rested);
+            leaves = !by_keys;
+        } else if hovered {
             let memory = &mut self.ctx_mut().memory;
             let since = *memory.data_get_or_insert_with(rested, || now);
             let pressed = self.ctx().input.pointer_pressed;
@@ -220,18 +235,21 @@ impl Ui<'_> {
                 Pos2::new(rect.min.x, f32::MIN),
                 Pos2::new(rect.max.x, f32::MAX),
             );
-            is_open &= !self.contains_pointer(column);
+            leaves = self.contains_pointer(column);
         }
         // With the keyboard: Right or Enter opens it and goes to its first row.
         let (focused, activated) = super::focus_interact(self, id, false);
         let key = |ui: &Ui, key| focused && ui.ctx().input.key_pressed(key);
         if activated || key(self, Key::ArrowRight) {
-            is_open = true;
-            self.ctx_mut().memory.focus_scope_requested = Some(panel_area(id));
+            (is_open, leaves) = (true, false);
+            let memory = &mut self.ctx_mut().memory;
+            memory.data_insert(keys_at, pointer);
+            memory.data_insert(own_keys_at, pointer);
+            memory.focus_scope_requested = Some(panel_area(id));
         }
         self.row_keys(focused);
 
-        let fill = if is_open {
+        let fill = if is_open && !leaves {
             style.palette.active
         } else if hovered {
             style.palette.hover
@@ -277,7 +295,15 @@ impl Ui<'_> {
 
         if is_open {
             let anchor = Pos2::new(rect.max.x + 2.0, rect.min.y - 4.0);
-            if menu_panel(self, id, anchor, rect, width, true, body) {
+            if menu_panel(
+                self,
+                id,
+                anchor,
+                rect,
+                width,
+                PanelOf::Submenu { leaves },
+                body,
+            ) {
                 is_open = false;
             }
         }
@@ -730,6 +756,16 @@ impl Ui<'_> {
     }
 }
 
+/// What a [`menu_panel`] belongs to.
+#[derive(Clone, Copy)]
+enum PanelOf {
+    Menu,
+    /// `leaves`: it closes with this frame, as the pointer went to another row.
+    Submenu {
+        leaves: bool,
+    },
+}
+
 /// Render the floating panel of the menu or submenu `owner` at `anchor`
 /// containing `body`, filed as a topmost area. `trigger` is the row/button
 /// that opened it, so a click on the trigger itself doesn't count as an
@@ -742,9 +778,10 @@ fn menu_panel(
     anchor: Pos2,
     trigger: Rect,
     width: f32,
-    is_submenu: bool,
+    of: PanelOf,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
+    let is_submenu = matches!(of, PanelOf::Submenu { .. });
     let style = ui.style();
     let id = owner.with("panel");
     let area_id = panel_area(owner);
@@ -815,7 +852,8 @@ fn menu_panel(
     let focused = memory.focused_widget;
     let has_keys = focused.is_some_and(|it| memory.focusable_in(area_id).contains(&it));
     // Left leaves a submenu, as Right opened it.
-    let leaves = has_keys && is_submenu && ui.ctx().input.key_pressed(Key::ArrowLeft);
+    let leaves = matches!(of, PanelOf::Submenu { leaves: true })
+        || has_keys && is_submenu && ui.ctx().input.key_pressed(Key::ArrowLeft);
     // In a menu of the bar, Left and Right go to the menu beside it: its button
     // takes the keyboard, and the bar moves it on. Not if a row used the key
     // for its submenu.
