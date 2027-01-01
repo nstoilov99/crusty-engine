@@ -1,8 +1,9 @@
 //! Profiler panel rendered with crusty-gui: one bar of tools, a strip with the recorded frames,
-//! and below it the chosen frame as a flamegraph, a table or against its budgets. Settings,
-//! help and Tracy are windows.
+//! and below it the chosen frame as a flamegraph, a table or against its budgets. The settings
+//! are in the list of the target; help and Tracy are windows.
 
 use super::dialogs_crusty::dialog_window;
+use super::hierarchy_panel::{letter_width, shorter_name};
 use super::hints::leave_hints;
 use super::widgets::{bar_button, segmented_control, segmented_control_named, segmented_width};
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
@@ -2438,7 +2439,7 @@ fn table_view(ui: &mut Ui, state: &mut ProfilerState) {
                 }
                 if is_open {
                     for call in &it.rows {
-                        table.call(ui, state, call);
+                        table.call(ui, state, call, &it.rows);
                     }
                 }
             }
@@ -2512,8 +2513,8 @@ struct Table<'a> {
 }
 
 impl Table<'_> {
-    /// One row. A click folds the calls inside it.
-    fn call(&self, ui: &mut Ui, state: &mut ProfilerState, call: &CallRow) {
+    /// One of `rows`. A click folds the calls inside it.
+    fn call(&self, ui: &mut Ui, state: &mut ProfilerState, call: &CallRow, rows: &[CallRow]) {
         let style = ui.style();
         let (font, palette) = (style.fonts.body, style.palette);
         let row = ui.allocate(Vec2::new(ui.available_size().x, self.row_h));
@@ -2573,8 +2574,18 @@ impl Table<'_> {
         };
         let room = (row.min.x + name_w - 6.0 - sign - left).max(24.0);
         let mut p = ui.painter();
-        let name = short_name(&call.title, |it| p.measure_text(it, font, None).x <= room);
-        let name = p.elide(name, font, room, Elide::Middle);
+        let mut wide = |it: &str| p.measure_text(it, font, None).x;
+        let name = short_name(&call.title, |it| wide(it) <= room);
+        let name = if wide(name) <= room {
+            name.to_string()
+        } else {
+            // "…Mesh Data" and "…Debug Draw Data": both begin with "Prepare".
+            let near = rows.iter().filter(|it| it.depth == call.depth);
+            let near: Vec<_> = near
+                .map(|it| short_name(&it.title, |_| false).to_string())
+                .collect();
+            shorter_name(name, &near, room, |it| letter_width(it, &mut wide))
+        };
         let at = Pos2::new(left, text_y(row, font));
         marked_text(ui, at, &name, &state.filter_text, font, palette.text);
 
