@@ -305,6 +305,7 @@ impl KeyField<'_> {
         };
         let mut listen = false;
         let mut opens = false;
+        let mut hovered = false;
         for (part, key, label, kind) in [
             (main, id.with("key"), name, WidgetKind::Button),
             (end, id.with("arrow"), chooser, WidgetKind::ComboBox),
@@ -331,7 +332,8 @@ impl KeyField<'_> {
                 node.value = Some(binding.unwrap_or_default().into());
                 node.enabled = enabled;
             }
-            if enabled && response.hovered && !waits {
+            hovered |= response.hovered;
+            if shortcut.is_none() && enabled && response.hovered && !waits {
                 ui.painter().rect_filled(part, round, palette.hover);
             }
             if focused && !waits {
@@ -342,6 +344,8 @@ impl KeyField<'_> {
                     "This key closes windows and menus and cancels edits"
                 } else if part == end {
                     "Choose from a list"
+                } else if shortcut.is_some() {
+                    "Press Enter to change it"
                 } else {
                     "Change key    Enter"
                 };
@@ -359,6 +363,8 @@ impl KeyField<'_> {
         if enabled {
             let border = if waits || open {
                 palette.focus_ring
+            } else if shortcut.is_some() && hovered {
+                palette.stroke_strong
             } else {
                 palette.stroke
             };

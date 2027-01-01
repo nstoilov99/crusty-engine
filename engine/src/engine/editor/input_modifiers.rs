@@ -406,7 +406,9 @@ fn zone_rows(ui: &mut Ui, zone: &mut InputModifier, shape: ZoneShape, goes_here:
                 .label_width(LABEL_W)
                 .max_field(FIELD_W)
                 .no_reset();
-            if i == 1 {
+            if i == 0 {
+                row = row.help("Moves smaller than this are ignored");
+            } else {
                 row = row
                     .warning(problem)
                     .blocking(true)
