@@ -40,7 +40,6 @@ use crusty_gui::context::Ui;
 use crusty_gui::input::Key;
 use hecs::Entity;
 use schema::{Step, Type, Value};
-use uuid::Uuid;
 
 use super::commands::{Change, ChangeCommand, Part};
 use super::component_looks::{comes_with, conflict, does_without, take_along, ONE_IN_SCENE};
@@ -342,15 +341,26 @@ impl Targets<'_> {
         new: Vec<(Vec<Step>, Value)>,
         what: String,
     ) -> ChangeCommand {
-        let ids = self.entities.iter().filter_map(|&it| self.scene.id_of(it));
-        let changes = ids.flat_map(|id: Uuid| {
-            new.iter().map(move |(path, value)| Change {
-                id,
-                part: Part::Component(key.clone()),
-                path: path.clone(),
-                value: Some(value.clone()),
-            })
-        });
-        ChangeCommand::new(changes.collect(), what)
+        let mut changes = Vec::new();
+        for &entity in self.entities {
+            let Some(id) = self.scene.id_of(entity) else {
+                continue;
+            };
+            for (path, value) in &new {
+                let mut value = value.clone();
+                // Reset and Paste replace the whole component. Each target keeps its own
+                // unknown fields, including those nested inside a known field.
+                if path.is_empty() {
+                    KeptData::put_back(self.scene.world(), entity, key, &mut value);
+                }
+                changes.push(Change {
+                    id,
+                    part: Part::Component(key.clone()),
+                    path: path.clone(),
+                    value: Some(value),
+                });
+            }
+        }
+        ChangeCommand::new(changes, what)
     }
 }

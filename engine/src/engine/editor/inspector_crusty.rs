@@ -66,7 +66,7 @@ use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
-    sky, ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView,
+    sky, ComponentRegistry, ComponentType, KeptData, MeshRenderer, Name, ParticleEffect, SceneView,
 };
 use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::physics::Collider;
@@ -1159,24 +1159,7 @@ fn render_components(
                 ui, panel, shown, assets, key, &fields, &values, &back, false,
             );
             if all {
-                unknown_fields(ui, ty, &values);
-            }
-            if component.is::<Collider>() && all {
-                let is_drawn = |entity: Entity| {
-                    let collider = scene.get::<&Collider>(entity);
-                    collider.is_ok_and(|collider| collider.debug_draw_visible)
-                };
-                let (some, all) = shown.have(is_drawn);
-                let mut now = all;
-                let clicked = property_row(ui, "Debug draw", |ui| {
-                    row_checkbox(ui, &mut now, some && !all)
-                });
-                if clicked {
-                    for &entity in shown.targets.entities {
-                        let change = PictureChange::ColliderLines(now);
-                        panel.edits.change_picture(entity, change);
-                    }
-                }
+                extra_rows(ui, panel, shown, component, &values);
             }
         });
         let whole = |value: &Value| vec![(Vec::new(), value.clone())];
@@ -1188,7 +1171,11 @@ fn render_components(
                 let new = whole(&ty.default_value());
                 panel.edits.push(shown.targets.set_all(key, new, what));
             }
-            Some(Chosen::Copy) => panel.copied = values.first().map(|it| (key.clone(), it.clone())),
+            Some(Chosen::Copy) => {
+                panel.copied = component
+                    .read_known(scene.world(), shown.entity)
+                    .map(|it| (key.clone(), it))
+            }
             Some(Chosen::Paste) => {
                 if let Some((_, copied)) = &panel.copied {
                     let what = format!("Paste Values of {title} to {names}");
@@ -1200,6 +1187,46 @@ fn render_components(
         }
         after_section(ui, panel, key, top, chosen);
     }
+    other_sections(ui, panel, shown, left_out, false);
+}
+
+/// Rows that are outside the component schema in both modes.
+fn extra_rows(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    component: &ComponentType,
+    values: &[Value],
+) {
+    unknown_fields(ui, component.ty, values);
+    if !component.is::<Collider>() {
+        return;
+    }
+    let is_drawn = |entity: Entity| {
+        let collider = shown.scene.get::<&Collider>(entity);
+        collider.is_ok_and(|collider| collider.debug_draw_visible)
+    };
+    let (some, all) = shown.have(is_drawn);
+    let mut now = all;
+    let clicked = property_row(ui, "Debug draw", |ui| {
+        row_checkbox(ui, &mut now, some && !all)
+    });
+    if clicked {
+        for &entity in shown.targets.entities {
+            let change = PictureChange::ColliderLines(now);
+            panel.edits.change_picture(entity, change);
+        }
+    }
+}
+
+fn other_sections(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    mut left_out: Vec<String>,
+    playing: bool,
+) {
+    let scene = shown.scene;
     let kept = shown.targets.entities.iter();
     let kept = kept.map(|it| KeptData::components_of(scene.world(), *it));
     let kept: Vec<Value> = kept.collect();
@@ -1210,7 +1237,7 @@ fn render_components(
         }
         if kept.iter().all(|kept| kept.field(key).is_some()) {
             let is_same = kept.iter().all(|kept| kept.field(key) == Some(value));
-            kept_component(ui, panel, shown, key, is_same.then_some(value));
+            kept_component(ui, panel, shown, key, is_same.then_some(value), playing);
         } else {
             left_out.push(label_of(key));
         }
@@ -1307,12 +1334,16 @@ fn running_components(
     let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
     let mut all = Vec::new();
     let mut lives = Vec::new();
+    let mut left_out = Vec::new();
     for component in shown.targets.registry.iter() {
         let all_of = |read: &dyn Fn(Entity) -> Option<Value>| {
             let values = shown.targets.entities.iter().map(|it| read(*it));
             values.collect::<Option<Vec<Value>>>()
         };
         let Some(values) = all_of(&|it| component.read(scene.world(), it)) else {
+            if !shown.is_one() && shown.have(|it| component.is_in(scene.world(), it)).0 {
+                left_out.push(label_of(&component.ty.key));
+            }
             continue;
         };
         let live = all_of(&|it| component.live(scene.world(), it).map(Value::Struct));
@@ -1332,7 +1363,7 @@ fn running_components(
             });
         }
         if let Some(saved) = shown_fields(panel, shown, component.ty, &title, &values, false) {
-            all.push((component.ty, title, saved, values));
+            all.push((component, title, saved, values));
         }
     }
     // What it is doing is at the top, whatever components were before that one.
@@ -1364,7 +1395,8 @@ fn running_components(
             live_section(ui, panel, shown, &objects, &mut lives, paused)
         });
     }
-    for (ty, title, mut fields, values) in all {
+    for (component, title, mut fields, values) in all {
+        let ty = component.ty;
         let Some((value, others)) = values.split_first() else {
             return;
         };
@@ -1393,53 +1425,64 @@ fn running_components(
             if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
                 panel.request = Some(InspectorRequest::Select(entity));
             }
+            let whole = is_asked_for(panel, ty, &title);
             if shown.fixed.is_none() {
+                if whole && component.is::<ParticleEffect>() {
+                    preset_row(ui, panel, shown);
+                }
                 if key == GRAPH_RUNNER {
                     note_strips(ui, shown, &[Note::Dim(STARTS_AGAIN)]);
                 }
                 let back = shown.back_of(key);
                 component_rows(ui, panel, shown, assets, key, &fields, &values, &back, true);
-                return;
+            } else {
+                let mut rows = ReadRows::new(&objects, others);
+                rows.help_key = &shown.help_key;
+                rows.mark = &shown.search;
+                rows.is_moving = key == TRANSFORM && !paused;
+                rows.pictures = Some(Pictures {
+                    assets: &mut *assets,
+                    icons: shown.icons,
+                });
+                let mut group = "";
+                for &field in &fields {
+                    if field.group != group {
+                        group = &field.group;
+                        group_label(ui, group);
+                    }
+                    let now = value.field(&field.key);
+                    let top = ui.cursor();
+                    match rows_of(key, field) {
+                        RowsOf::Materials => {
+                            let all = materials_of(shown, field, &values);
+                            read_materials(ui, &mut rows, field, &all);
+                        }
+                        RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
+                        RowsOf::Variables => {
+                            let all: Vec<_> =
+                                values.iter().map(|it| it.field(&field.key)).collect();
+                            read_object_values(ui, &mut rows, &panel.variables.list, &all);
+                        }
+                        RowsOf::Field => rows.field(ui, field, now),
+                    }
+                    if is_pointed(ui, top) {
+                        let path = path_in(field, rows.pointed.take());
+                        panel.pointed = Some((key.clone(), path));
+                    }
+                }
             }
-            let mut rows = ReadRows::new(&objects, others);
-            rows.help_key = &shown.help_key;
-            rows.mark = &shown.search;
-            rows.is_moving = key == TRANSFORM && !paused;
-            rows.pictures = Some(Pictures {
-                assets: &mut *assets,
-                icons: shown.icons,
-            });
-            let mut group = "";
-            for &field in &fields {
-                if field.group != group {
-                    group = &field.group;
-                    group_label(ui, group);
-                }
-                let now = value.field(&field.key);
-                let top = ui.cursor();
-                match rows_of(key, field) {
-                    RowsOf::Materials => {
-                        let all = materials_of(shown, field, &values);
-                        read_materials(ui, &mut rows, field, &all);
-                    }
-                    RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
-                    RowsOf::Variables => {
-                        let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
-                        read_object_values(ui, &mut rows, &panel.variables.list, &all);
-                    }
-                    RowsOf::Field => rows.field(ui, field, now),
-                }
-                if is_pointed(ui, top) {
-                    let path = path_in(field, rows.pointed.take());
-                    panel.pointed = Some((key.clone(), path));
-                }
+            if whole {
+                extra_rows(ui, panel, shown, component, &values);
             }
         });
         if chosen == Some(Chosen::Copy) {
-            panel.copied = Some((key.clone(), value.clone()));
+            panel.copied = component
+                .read_known(scene.world(), shown.entity)
+                .map(|it| (key.clone(), it));
         }
         after_section(ui, panel, key, top, chosen);
     }
+    other_sections(ui, panel, shown, left_out, true);
 }
 
 /// Where a value of the game is in the list: how somebody moves is what most look for, and then
@@ -1809,6 +1852,7 @@ fn kept_component(
     shown: &Shown<'_>,
     key: &str,
     value: Option<&Value>,
+    playing: bool,
 ) {
     let title = label_of(key);
     if !panel.matches_filter(&title) && !panel.matches_filter(key) {
@@ -1818,15 +1862,8 @@ fn kept_component(
         Some(_) => "This build cannot read it",
         None => "This build does not know it",
     };
-    let bar = Bar {
-        more: Some(shown.icon("more")),
-        ..Bar::new(shown.icon("file"), &title)
-    };
-    let menu = ComponentMenu {
-        removable: true,
-        ..Default::default()
-    };
-    let chosen = component_section(ui, bar, menu, |ui| {
+    let mut bar = Bar::new(shown.icon("file"), &title);
+    let body = |ui: &mut Ui| {
         crusty_gui::widgets::Note::new(why).warning().show(ui);
         let dim = ui.style().palette.text_secondary;
         let stays = "It does nothing, and stays in the file of the scene as it is";
@@ -1834,9 +1871,18 @@ fn kept_component(
         if let Some(Value::Raw(text)) = value {
             property_row(ui, "In the file", |ui| row_path(ui, text));
         }
-    });
-    if chosen == Some(Chosen::Remove) {
-        panel.edits.extend(shown.targets.remove(key));
+    };
+    if playing {
+        section(ui, bar, body);
+    } else {
+        bar.more = Some(shown.icon("more"));
+        let menu = ComponentMenu {
+            removable: true,
+            ..Default::default()
+        };
+        if component_section(ui, bar, menu, body) == Some(Chosen::Remove) {
+            panel.edits.extend(shown.targets.remove(key));
+        }
     }
 }
 
@@ -4307,8 +4353,8 @@ mod tests {
             "y",
             "z",
         ];
-        // They do something, and are no value of the component.
-        let to_edit = ["Collider/Debug draw", "Particle Effect/Preset"];
+        // A preset changes values, which are read only while online.
+        let to_edit = ["Particle Effect/Preset"];
         let mut only_one = std::collections::BTreeSet::new();
         let mut dice = Dice::new(5);
         let types: Vec<_> = screen.registry.iter().map(|it| it.ty.clone()).collect();
@@ -4708,6 +4754,118 @@ mod tests {
                     search.and_then(|it| it.value.as_deref()),
                     Some(""),
                     "{field} {key:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn play_keeps_inspection_controls() {
+        use crate::engine::assets::model_loader::RawAnimationClip;
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.mode = PlayMode::Playing;
+        screen.show_text("Collider", "(future: 12)");
+        let clip = RawAnimationClip {
+            name: "Walk".into(),
+            duration_seconds: 1.0,
+            channels: vec![],
+            events: vec![],
+        };
+        screen
+            .world
+            .insert(
+                screen.entity,
+                (
+                    SkeletonInstance::from_bones(vec![]),
+                    AnimationPlayer::new(clip),
+                ),
+            )
+            .unwrap();
+        KeptData::set_components(
+            &mut screen.world,
+            screen.entity,
+            vec![("FuturePart".into(), Value::Raw("()".into()))],
+        );
+        screen.at("filter");
+        for widget in [
+            "Skeleton/Debug draw",
+            "Animation Player/Time",
+            "Collider/Debug draw",
+            "Future Part",
+        ] {
+            assert!(screen.has(widget), "{widget}");
+        }
+        assert!(!screen.has("Future Part/menu"));
+        let lines = |screen: &Screen| {
+            screen
+                .world
+                .get::<&Collider>(screen.entity)
+                .unwrap()
+                .debug_draw_visible
+        };
+        let before = lines(&screen);
+        screen.click("Collider/Debug draw");
+        assert_ne!(before, lines(&screen));
+        screen.click("Skeleton/Debug draw");
+        assert!(
+            screen
+                .world
+                .get::<&SkeletonInstance>(screen.entity)
+                .unwrap()
+                .debug_draw_visible
+        );
+        screen.click("Animation Player/Playback/play");
+        assert_eq!(
+            screen
+                .world
+                .get::<&AnimationPlayer>(screen.entity)
+                .unwrap()
+                .state,
+            PlaybackState::Playing
+        );
+        screen.show("ParticleEffect", &ParticleEffect::default().to_value());
+        screen.click("Particle Effect/Preset");
+        screen.click("Particle Effect/Preset/Fire");
+        assert_eq!(screen.said(), ["Apply Fire to e"]);
+        screen.is_online = true;
+        screen.frame(vec![]);
+        assert!(!screen.has("Particle Effect/Preset"));
+    }
+
+    #[test]
+    fn reset_and_paste_keep_each_targets_unknown_fields() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("RigidBody", "(gravity_scale: 0.5, future: 1)");
+        let choose = |screen: &mut Screen, entry: &str| {
+            screen.click("Rigid Body/menu");
+            screen.click(&format!("context/Rigid Body/{entry}"));
+        };
+        choose(&mut screen, "Copy Values");
+        let body = screen.registry.get("RigidBody").unwrap();
+        let other = body.ty.read(
+            &Node::parse("(gravity_scale: 0.3, future: 2)").unwrap(),
+            "type",
+        );
+        let second = screen.show_with("other", &[("RigidBody", other)]);
+        for entry in ["Reset to Defaults", "Paste Values"] {
+            choose(&mut screen, entry);
+            let body = screen.registry.get("RigidBody").unwrap();
+            for (entity, value) in [(screen.entity, "1"), (second, "2")] {
+                let now = body.read(&screen.world, entity).unwrap();
+                let scale = if entry == "Paste Values" {
+                    0.5
+                } else {
+                    RigidBody::default().gravity_scale
+                };
+                assert_eq!(now.field("gravity_scale"), Some(&Value::F32(scale)));
+                assert_eq!(
+                    now.field("future"),
+                    Some(&Value::Raw(value.into())),
+                    "{entry}"
                 );
             }
         }
