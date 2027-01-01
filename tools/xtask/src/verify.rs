@@ -1068,6 +1068,8 @@ mod tests {
             limits: Default::default(),
             golden_of: None,
             similar_to: None,
+            anti_aliasing: false,
+            render_scale_percent: None,
             trail: None,
             writes: vec![],
             big_world: None,

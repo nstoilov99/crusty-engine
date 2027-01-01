@@ -9,5 +9,6 @@ layout(push_constant) uniform Share {
 layout(location = 0) out vec4 out_color;
 
 void main() {
-    out_color = share * texelFetch(source, ivec2(gl_FragCoord.xy), 0);
+    // Not a `texelFetch`: vulkano does not see that as a read, and the draw would not wait.
+    out_color = share * textureLod(source, gl_FragCoord.xy / vec2(textureSize(source, 0)), 0.0);
 }

@@ -164,6 +164,7 @@ impl NetSession {
             self.yaw = wishes.move_dir[1].atan2(wishes.move_dir[0]);
         }
 
+        let mut is_elsewhere = false;
         let world = game_world.hecs_mut();
         self.client.poll(&mut self.events);
         for ev in self.events.drain(..) {
@@ -197,8 +198,13 @@ impl NetSession {
                     grounded,
                     alive,
                 } => {
-                    self.prediction
+                    let check = self
+                        .prediction
                         .on_ack(epoch, seq, pos, vel, yaw, grounded, alive);
+                    let jump = check.and_then(|check| check.jump);
+                    // A new epoch is a respawn, or the start.
+                    is_elsewhere |= self.last_ack.is_none_or(|(last, _)| last != epoch)
+                        || jump.is_some_and(|jump| jump > TELEPORT);
                     self.last_ack = Some((epoch, seq));
                 }
                 NetEvent::ClockSample(s) => self.clock.add_sample(s.offset_us, s.rtt_us),
@@ -239,6 +245,9 @@ impl NetSession {
         self.anim
             .update(world, dt, &self.prediction, &self.replication);
         self.update_projectiles(world, server_now);
+        if is_elsewhere {
+            game_world.camera_cut();
+        }
         ended
     }
 
@@ -397,6 +406,10 @@ impl NetSession {
         }
     }
 }
+
+/// The server moved the player this far beside where they were expected, in metres: that is
+/// no correction.
+const TELEPORT: f32 = 5.0;
 
 /// The actions that [`Wishes`] have a name for: on the ground, faster, up, and the next target.
 const ACTIONS: [&str; 4] = ["move", "sprint", "jump", "next_target"];

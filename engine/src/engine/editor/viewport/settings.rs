@@ -41,6 +41,9 @@ pub enum Shading {
     Wireframe,
 }
 
+/// What the menu offers for [`ViewportSettings::render_scale_percent`]
+pub const RENDER_SCALE_VALUES: &[u32] = &[100, 75, 67, 50];
+
 /// The steps that the menu of grid snapping offers, in metres
 pub const GRID_SNAP_VALUES: &[f32] = &[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0, 10.0];
 
@@ -70,6 +73,8 @@ pub struct ViewportSettings {
     /// Current gizmo orientation
     pub gizmo_orientation: GizmoOrientation,
     pub shading: Shading,
+    /// `PostProcessingSettings::render_scale_percent` of the view
+    pub render_scale_percent: u32,
     /// Grid visibility
     pub grid_visible: bool,
     /// The transform handles, and the outlines of what has no mesh: bones,
@@ -108,6 +113,7 @@ impl Default for ViewportSettings {
             tool_mode: ToolMode::Select,
             gizmo_orientation: GizmoOrientation::World,
             shading: Shading::Lit,
+            render_scale_percent: 100,
             grid_visible: true,
             gizmos_visible: true,
             collision_visible: false,

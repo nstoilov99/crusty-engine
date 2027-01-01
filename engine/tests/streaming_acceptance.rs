@@ -936,6 +936,9 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
             size: SIZE,
             capture_frames: Vec::new(),
             supersample: false,
+            // Its jitter puts a sector at the border into one frame and not into the next.
+            no_anti_aliasing: true,
+            render_scale_percent: None,
             timings: false,
         }),
         palette_sync: skinning.sync().clone(),

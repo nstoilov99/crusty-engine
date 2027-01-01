@@ -30,7 +30,7 @@ use rust_engine::engine::rendering::frame_packet::FrameOutput;
 use rust_engine::engine::rendering::gpu_timer::FrameTimings;
 use rust_engine::engine::rendering::quality::QualityPreset;
 use rust_engine::engine::rendering::render_thread::{OffscreenConfig, RenderOutput, RenderThread};
-use rust_engine::engine::rendering::rendering_3d::DebugView;
+use rust_engine::engine::rendering::rendering_3d::{DebugView, RENDER_SCALE_PERCENT};
 use rust_engine::engine::rendering::RenderCounters;
 use rust_engine::engine::world::{detail::Missing, flight, Fault, Part};
 use rust_engine::Renderer;
@@ -67,6 +67,8 @@ const HEADLESS_ONLY: &[&str] = &[
     "--bench-lights",
     "--every-light",
     "--supersample",
+    NO_ANTI_ALIASING,
+    RENDER_SCALE,
     "--hour",
     "--day-minutes",
     "--offset",
@@ -75,6 +77,10 @@ const HEADLESS_ONLY: &[&str] = &[
 ];
 /// Every so many seconds.
 const AUTOSAVE: &str = "--autosave";
+/// Whatever the preset says. Not for the game alone: the editor's view has it too.
+const NO_ANTI_ALIASING: &str = "--no-anti-aliasing";
+/// In percent, whatever the preset says. Of the editor's view too.
+const RENDER_SCALE: &str = "--render-scale";
 const SAMPLE_TABLES: &str = "--sample-tables";
 
 /// Flags the editor build refuses: its frame is the editor's, not the game's.
@@ -154,6 +160,10 @@ pub struct HeadlessOptions {
     pub every_light: bool,
     /// `--supersample`: `OffscreenConfig::supersample`.
     pub supersample: bool,
+    /// `--no-anti-aliasing`: `OffscreenConfig::no_anti_aliasing`.
+    pub no_anti_aliasing: bool,
+    /// `--render-scale`: `OffscreenConfig::render_scale_percent`.
+    pub render_scale_percent: Option<u32>,
     /// `--hour`: what the scene's `Sky` starts with.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub hour: Option<f32>,
@@ -346,6 +356,13 @@ impl HeadlessOptions {
         if supersample && debug_view != DebugView::None {
             return Err("--supersample: only of the picture, and of no --debug-view".into());
         }
+        let render_scale_percent = match is_given(args, RENDER_SCALE) {
+            true => Some(parsed(args, RENDER_SCALE, 0)?),
+            false => None,
+        };
+        if render_scale_percent.is_some_and(|percent| !RENDER_SCALE_PERCENT.contains(&percent)) {
+            return Err(format!("{RENDER_SCALE}: expected 50 to 100, in percent"));
+        }
         let bench_world = parsed(args, "--bench-world", 0)?;
         let bench_lights = parsed(args, "--bench-lights", 0)?;
         if bench_lights > 0 && bench_world == 0 {
@@ -379,6 +396,8 @@ impl HeadlessOptions {
             bench_lights,
             every_light: is_given(args, "--every-light"),
             supersample,
+            no_anti_aliasing: is_given(args, NO_ANTI_ALIASING),
+            render_scale_percent,
             hour,
             day_minutes,
             offset,
@@ -447,6 +466,8 @@ impl HeadlessOptions {
             size: self.size,
             capture_frames: self.capture_frames.clone(),
             supersample: self.supersample,
+            no_anti_aliasing: self.no_anti_aliasing,
+            render_scale_percent: self.render_scale_percent,
             timings: self.timings.is_some(),
         }
     }
