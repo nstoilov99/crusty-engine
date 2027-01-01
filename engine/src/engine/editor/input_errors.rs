@@ -316,6 +316,35 @@ mod tests {
     }
 
     #[test]
+    fn only_a_tap_before_released_sees_the_press() {
+        use crate::engine::input::pipeline::evaluate_triggers;
+        use crate::engine::input::trigger::TriggerState;
+        use crate::engine::input::value::InputValue;
+        let tap = InputTrigger::Tap {
+            max_duration: 0.3,
+            elapsed: 0.0,
+            was_active: false,
+        };
+        let fires = |mut pair: [InputTrigger; 2]| {
+            for active in [true, false] {
+                let state = evaluate_triggers(
+                    &mut pair,
+                    &InputValue::Digital(active),
+                    !active,
+                    0.01,
+                    &|_| false,
+                );
+                if state == TriggerState::Triggered {
+                    return true;
+                }
+            }
+            false
+        };
+        assert!(!fires([InputTrigger::Released, tap.clone()]));
+        assert!(fires([tap, InputTrigger::Released]));
+    }
+
+    #[test]
     fn the_link_names_the_action_and_the_field() {
         let mut set = InputActionSet::new();
         let jump = InputActionDefinition::new(InputValueType::Digital);

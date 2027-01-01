@@ -696,7 +696,7 @@ fn plugin_row(
     let was_on = row.state.manifest_on() && !is_locked;
     let mut is_on = was_on;
     let size = Vec2::splat(style.metrics.control_height);
-    let at = Pos2::new(rect.min.x + 4.0, rect.min.y + 13.0 - size.y * 0.5);
+    let at = Pos2::new(rect.min.x + 6.0, rect.min.y + 13.0 - size.y * 0.5);
     let options = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,
@@ -708,9 +708,11 @@ fn plugin_row(
         id.with("on"),
         options,
         |ui| {
-            ui.named_in(&["plugins", &row.id], |ui| {
-                ui.name_next("enabled");
-                Checkbox::new(&mut is_on, "").enabled(!is_locked).show(ui);
+            ui.row(size.y, |ui| {
+                ui.named_in(&["plugins", &row.id], |ui| {
+                    ui.name_next("enabled");
+                    Checkbox::new(&mut is_on, "").enabled(!is_locked).show(ui);
+                });
             });
         },
     );
