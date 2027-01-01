@@ -5,7 +5,7 @@
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::TextureId;
+use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{context_menu_opens, group_digits, Button, ScrollArea};
 
@@ -17,6 +17,9 @@ use super::row_layout::{label_width, END_W, FIELD_H, MARGIN};
 const TILE: f32 = 40.0;
 /// Of a bar, and of a line that says something about the whole panel.
 pub(super) const BAR_H: f32 = 26.0;
+/// Of a button that is not as high as a field: in a bar, and in the list of what an instance
+/// changes.
+pub(super) const SMALL_H: f32 = 22.0;
 /// How far right the rows of a section begin, below its picture.
 pub(super) const BODY_X: f32 = 24.0;
 /// Where the mark is that opens and closes one.
@@ -125,10 +128,42 @@ pub(super) fn rows_area(ui: &mut Ui, reveal: Option<(f32, f32)>, body: impl FnOn
         None => area,
     };
     area.show(ui, |ui| {
+        let start = ui.ctx().paint.len();
         body(ui);
         // The edge of the panel does not touch the last row.
         ui.add_space(8.0);
+        let view = ui.clip_rect();
+        let drawn = &ui.ctx().paint[start..];
+        if let Some(top) = sliver_top(drawn, view.max.y) {
+            let rest = Rect::from_min_max(Pos2::new(view.min.x, top), view.max);
+            let ground = ui.style().palette.panel;
+            ui.painter().rect_filled(rest, 0.0, ground);
+        }
     });
+}
+
+/// Where a row begins of which the panel, that ends at `bottom`, shows no more than an edge: that
+/// looks like a fault, and says nothing.
+fn sliver_top(drawn: &[PaintCmd], bottom: f32) -> Option<f32> {
+    /// Less than this cuts the text of a row, so that nobody can read it.
+    const LEAST: f32 = 17.0;
+    /// Higher ones are the ground of several rows.
+    const ROW: f32 = 60.0;
+    let shapes = drawn.iter().filter_map(|it| match it {
+        PaintCmd::Rect { rect, .. } | PaintCmd::Image { rect, .. } => Some(*rect),
+        PaintCmd::Rrect(shape) => Some(shape.rect),
+        PaintCmd::Line { from, to, .. } if from.y == to.y => Some(Rect::from_min_max(*from, *to)),
+        _ => None,
+    });
+    let shapes = shapes.filter(|it| it.height() < ROW && it.min.y < bottom);
+    let tops = shapes.clone().map(|it| it.min.y);
+    let top = tops
+        .filter(|top| *top > bottom - LEAST)
+        .fold(bottom, f32::min);
+    // Part of a row that began further up.
+    let mut all = shapes;
+    let is_cut = all.any(|it| it.min.y < top && it.max.y > top + 1.0);
+    (top < bottom && !is_cut).then_some(top)
 }
 
 /// Where the fields begin and end in a panel from `left` to `right`. For the one panel that
@@ -166,11 +201,15 @@ pub(super) struct Bar<'a> {
     pub count: Option<usize>,
     /// What it says behind the title while it is closed.
     pub summary: Option<&'a dyn Fn() -> String>,
-    /// Quiet words at its end while it is open, which do something with all of its rows:
+    /// A small button at its end while it is open, which does something with all of its rows:
     /// `Show fewer`. Scripts call it `more`. See [`Section::is_asked`].
     pub button: Option<&'a str>,
+    /// It is at the top of the panel as long as one of its rows is in sight.
+    pub stays: bool,
     /// A button for its menu, with this picture. See [`Section::opens_menu`].
     pub more: Option<Option<TextureId>>,
+    /// What the tooltip of that button says.
+    pub more_tip: &'a str,
 }
 
 /// A bar and its rows, for one that has no menu.
@@ -183,6 +222,10 @@ pub(super) struct Section<'a> {
     name: &'a str,
     pub is_open: bool,
     row: Rect,
+    /// The place where it is drawn, for one that [`stays`](Bar::stays).
+    drawn: Rect,
+    /// Keeps how high its rows are.
+    high: Option<Id>,
     /// Below the button of its menu, when that was clicked.
     clicked: Option<Pos2>,
     /// Its [`button`](Bar::button) was clicked.
@@ -203,7 +246,9 @@ impl<'a> Bar<'a> {
             count: None,
             summary: None,
             button: None,
+            stays: false,
             more: None,
+            more_tip: "Component Menu",
         }
     }
 
@@ -222,8 +267,15 @@ impl<'a> Bar<'a> {
         let palette = style.palette;
         let room = ui.available();
         let (left, right) = (room.min.x, room.max.x);
-        let row = ui.allocate(Vec2::new(room.width(), BAR_H));
+        let place = ui.allocate(Vec2::new(room.width(), BAR_H));
         let id = self.id.unwrap_or(Self::id_of(self.title));
+        let high = self.stays.then(|| id.with("high"));
+        let down = match high.and_then(|id| ui.ctx().memory.data_get::<f32>(id).copied()) {
+            // The bar below pushes it out.
+            Some(high) => (ui.clip_rect().min.y - place.min.y).min(high).max(0.0),
+            None => 0.0,
+        };
+        let row = place.translate(Vec2::new(0.0, down));
         // The button of the menu is where the arrows of the rows are, and no part of what
         // opens and closes the section.
         let menu = Rect::from_min_size(
@@ -238,11 +290,11 @@ impl<'a> Bar<'a> {
         let known = ui.ctx().memory.get(id).map(|it| it.bool_state);
         let is_new = known.is_none();
         let button = self.button.filter(|_| known.unwrap_or(self.is_open));
-        let button = button.map(|label| Button::new(label).ghost().takes_focus(false));
+        let button = button.map(|label| Button::new(label).takes_focus(false));
         // It ends where the fields do.
         let button = button.map(|button| {
-            let size = Vec2::new(button.desired_size(ui).x.ceil(), BAR_H - 4.0);
-            let at = Pos2::new(right - END_W - size.x, row.min.y + 2.0);
+            let size = Vec2::new(button.desired_size(ui).x.ceil(), SMALL_H);
+            let at = Pos2::new(right - END_W - size.x, row.min.y + (BAR_H - SMALL_H) * 0.5);
             (button, Rect::from_min_size(at, size))
         });
         let end = button
@@ -314,7 +366,7 @@ impl<'a> Bar<'a> {
         let clicked = self.more.is_some_and(|icon| {
             let button = Button::new("").icon(icon).ghost();
             // The keys stay where they are: Ctrl+Z must still undo.
-            let button = button.tooltip("Component Menu").takes_focus(false);
+            let button = button.tooltip(self.more_tip).takes_focus(false);
             ui.named(self.name, |ui| {
                 ui.name_next("menu");
                 button.at(menu).show(ui).clicked
@@ -330,7 +382,9 @@ impl<'a> Bar<'a> {
         Section {
             name: self.name,
             is_open,
-            row,
+            row: place,
+            drawn: row,
+            high,
             clicked: clicked.then_some(below),
             is_asked,
         }
@@ -340,7 +394,7 @@ impl<'a> Bar<'a> {
 impl Section<'_> {
     /// Where its menu opens now: its button and a right-click do that.
     pub fn opens_menu(&self, ui: &mut Ui) -> Option<Pos2> {
-        context_menu_opens(ui, self.row).or(self.clicked)
+        context_menu_opens(ui, self.drawn).or(self.clicked)
     }
 
     /// Its rows, if it is open.
@@ -356,6 +410,9 @@ impl Section<'_> {
     fn body_from(self, ui: &mut Ui, left: f32, spacing: f32, body: impl FnOnce(&mut Ui)) {
         // Folding one section must not change the ids of all that comes after it.
         let id = ui.alloc_id(("section", self.name));
+        if let Some(high) = self.high.filter(|_| !self.is_open) {
+            ui.ctx_mut().memory.data_remove::<f32>(high);
+        }
         if !self.is_open {
             // The next bar begins where this one ends: one line, and not two with a gap.
             ui.set_cursor(Pos2::new(ui.cursor().x, self.row.max.y));
@@ -370,9 +427,25 @@ impl Section<'_> {
             padding: Vec2::ZERO,
             spacing,
         };
+        let view = ui.clip_rect();
+        let is_under = self.drawn != self.row;
+        if is_under {
+            // Nothing of its rows is over it, or under it for the pointer.
+            let top = Pos2::new(view.min.x, self.drawn.max.y.min(view.max.y));
+            let clip = Rect::from_min_max(top, view.max);
+            ui.set_clip(clip);
+            ui.ctx_mut().paint.push(PaintCmd::PushClip(clip));
+        }
         let (_, used) = ui.named(self.name, |ui| {
             ui.run_at(place, Direction::TopDown, id, options, body)
         });
+        ui.set_clip(view);
+        if is_under {
+            ui.ctx_mut().paint.push(PaintCmd::PopClip);
+        }
+        if let Some(high) = self.high {
+            ui.ctx_mut().memory.data_insert(high, used.height());
+        }
         ui.allocate(Vec2::new(left + used.width(), used.height()));
         ui.add_space(2.0);
     }
@@ -393,4 +466,27 @@ pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
     let [a, m, b] = points.map(|(x, y)| Pos2::new(center.x + x, center.y + y));
     ui.painter().line_segment(a, m, 1.5, color);
     ui.painter().line_segment(m, b, 1.5, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_edge_of_a_row_is_no_part_of_the_panel() {
+        let field = |top: f32, high: f32| PaintCmd::Rect {
+            rect: Rect::from_min_size(Pos2::new(0.0, top), Vec2::new(100.0, high)),
+            color: Color::WHITE,
+        };
+        let bottom = 100.0;
+        let above = field(64.0, 24.0);
+        assert_eq!(sliver_top(&[above.clone()], bottom), None);
+        let rows = [above.clone(), field(96.0, 24.0)];
+        assert_eq!(sliver_top(&rows, bottom), Some(96.0));
+        // With its text in sight a row says that there is more.
+        assert_eq!(sliver_top(&[above, field(82.0, 24.0)], bottom), None);
+        // What is in a row that began further up.
+        let inner = [field(80.0, 44.0), field(95.0, 8.0)];
+        assert_eq!(sliver_top(&inner, bottom), None);
+    }
 }
