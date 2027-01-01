@@ -1,0 +1,11 @@
+(
+    name: "Paint 0",
+    base_color_factor: (0.6, 0.05, 0.05, 1.0),
+    metallic_factor: 0.0,
+    roughness_factor: 0.0,
+    emissive_factor: (0.0, 0.0, 0.0),
+    albedo_texture: "",
+    normal_texture: "",
+    metallic_roughness_texture: "",
+    ao_texture: "",
+)

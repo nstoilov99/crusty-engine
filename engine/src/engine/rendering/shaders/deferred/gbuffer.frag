@@ -14,6 +14,7 @@ layout(location = 8) flat in vec2 frag_origin;
 #define FRAME_SET 0
 #define FRAME_BINDING 1
 #include "frame_uniforms.glsl"
+#include "normals.glsl"
 layout(set = 0, binding = 8) readonly buffer Paint { uint paint_texels[]; };
 
 // Every material there is (`material.rs`). An instance names its own.
@@ -171,7 +172,7 @@ void main() {
     n_tan.z     = sqrt(max(1.0 - dot(n_tan.xy, n_tan.xy), 0.0));
     vec3 world_n = normalize(TBN * n_tan);
 
-    out_normal   = vec4(world_n, 1.0);
+    out_normal   = vec4(folded(world_n), folded(N));
     out_albedo   = vec4(surface.albedo, surface.rough);
     out_material = vec4(surface.metal, surface.ao, frag_receives_shadows, 1.0);
     out_emissive = vec4(surface.emissive, 0.0);

@@ -22,6 +22,7 @@ layout(push_constant) uniform SsaoParams {
 #define FRAME_SET 2
 #define FRAME_BINDING 0
 #include "frame_uniforms.glsl"
+#include "normals.glsl"
 
 layout(location = 0) out float out_occlusion;
 
@@ -33,7 +34,7 @@ void main() {
         return;
     }
     vec3 relative_pos = relative_position(frag_uv, depth);
-    vec3 world_normal = normalize(texture(g_normal, frag_uv).rgb);
+    vec3 world_normal = unfolded(texture(g_normal, frag_uv).zw);
 
     // The kernel is turned about the normal by another angle in each pixel of a
     // 4x4 tile; the blur takes the pattern out.
@@ -84,8 +85,7 @@ void main() {
 
         // The surface seen there hides the sample if it is nearer. It also has to
         // rise out of the plane through this pixel: seen at a low angle, a floor is
-        // metres nearer in the next pixel, and does not occlude itself. The plane
-        // is the normal map's, so one that tilts it far darkens a flat surface.
+        // metres nearer in the next pixel, and does not occlude itself.
         float there = 1.0 / (to_distance.x * surface_depth + to_distance.y);
         if (there < at.z && there * (dot(rise.xy, vec2(texel)) + rise.z) > plane) {
             occlusion += smoothstep(0.0, 1.0, params.radius / max(abs(here.z - there), 0.001));

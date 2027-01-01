@@ -28,8 +28,8 @@ const DEFAULT_ALBEDO_RGBA: [u8; 4] = [255, 255, 255, 255];
 pub const MISSING_COLOR: [f32; 4] = [1.0, 0.0, 1.0, 1.0];
 /// Tangent-space "flat" normal (pointing straight out).
 const DEFAULT_NORMAL_RGBA: [u8; 4] = [128, 128, 255, 255];
-/// glTF convention: G = roughness = 1, B = metallic = 0.
-const DEFAULT_METALLIC_ROUGHNESS_RGBA: [u8; 4] = [0, 255, 0, 255];
+/// Roughness in green and metal in blue, as glTF has them: the factors alone say how much.
+const DEFAULT_METALLIC_ROUGHNESS_RGBA: [u8; 4] = [0, 255, 255, 255];
 /// Full ambient occlusion (no darkening).
 const DEFAULT_AO_RGBA: [u8; 4] = [255, 255, 255, 255];
 
@@ -104,7 +104,7 @@ impl Material {
             metallic_roughness: texture(DEFAULT_METALLIC_ROUGHNESS_RGBA, Format::R8G8B8A8_UNORM)?,
             ao: texture(DEFAULT_AO_RGBA, Format::R8G8B8A8_UNORM)?,
             base_color_factor: [1.0; 4],
-            metallic_factor: 1.0,
+            metallic_factor: 0.0,
             roughness_factor: 0.5,
             emissive_factor: [0.0; 3],
         })

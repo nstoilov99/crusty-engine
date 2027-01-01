@@ -21,7 +21,7 @@ const COLOR_FORMATS: [Format; 5] = [
 
 /// G-Buffer attachments
 pub struct GBuffer {
-    pub normal: Arc<ImageView>,   // world normal
+    pub normal: Arc<ImageView>,   // two world normals (`normals.glsl`)
     pub albedo: Arc<ImageView>,   // albedo + roughness
     pub material: Arc<ImageView>, // metallic, AO, whether it receives shadows
     pub emissive: Arc<ImageView>,

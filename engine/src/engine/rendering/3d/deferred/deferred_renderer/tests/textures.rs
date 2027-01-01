@@ -34,10 +34,21 @@ fn cooked(picture: &RgbaImage, holds: Holds) -> Shown<'static> {
 
 impl Stage {
     /// Everything has this material from now on.
-    fn wear(&mut self, material: Material) {
+    pub(super) fn wear(&mut self, material: Material) {
         self.materials.insert("a", Some(material), Vec::new());
         self.materials.update().expect("a table");
         self.material = self.materials.index("a").expect("in the table");
+    }
+
+    /// Everything is as it was, but gets no light from the sky from now on: for a test of
+    /// something else.
+    pub(super) fn leave_out_indirect_light(&mut self) {
+        let hidden = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 255]));
+        let hidden = self.gpu.textures.add_picture(&hidden, Holds::Data);
+        self.wear(Material {
+            ao: hidden.expect("a texture"),
+            ..self.materials.fallback().clone()
+        });
     }
 
     /// What is seen of a floor at [`PLACE`] whose texture is there `times` times.
@@ -166,6 +177,7 @@ fn far_away_a_texture_is_its_average() {
         let material = match data {
             true => Material {
                 metallic_roughness: texture,
+                metallic_factor: 1.0,
                 roughness_factor: 1.0,
                 ..fallback
             },

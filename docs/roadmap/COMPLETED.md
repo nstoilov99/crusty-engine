@@ -4855,8 +4855,7 @@ editor's interface reached the renderer a frame late. The new scenario
 
 - `ssao_intensity` is in the settings and the presets, and nothing reads it.
 - A normal map that tilts the normal by 20° or more darkens a flat surface as much as a
-  contact does. The old shader did too, within its 1.5 m. A normal from the geometry for
-  the comparison would end it.
+  contact does. The old shader did too, within its 1.5 m. Done with M20.3.
 
 ### M15.2 Cascaded shadows
 **Status:** ✅ **Complete** (2026-12-27), in [#81](https://github.com/nstoilov99/crusty-engine/pull/81)
@@ -4907,7 +4906,7 @@ switches changed none.
 **Deferred ledger**
 
 - At the foot of a lit wall the floor gets about a quarter less sun, within 4 texels.
-- The offset follows the normal with the normal map in it, as SSAO does (CRU-159).
+- The offset follows the normal with the normal map in it, as SSAO does (CRU-159, done with M20.3).
 - Skinned meshes that cast shadows are drawn into all four cascades.
 
 ---
@@ -6620,13 +6619,66 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 **Found on the way**
 
 - **Today's shadow lets sun into a closed room** once the camera is 30 m away. From 100 m it comes to 11% of the light outside on average at half past five. M20 does not change it (approved with the plan).
-- **`ambient_above` is up to 8% darker than the sky it is made from,** for it adds up 36 directions, and these miss some of the glow around the sun.
+- **`ambient_above` is up to 8% darker than the sky it is made from,** for it adds up 36 directions, and these miss some of the glow around the sun. Done with M20.4.
 
 **Deferred ledger**
 
 - **The times of the two new bench scenes** on the RTX 5080: with M20.2, which needs that PC anyway. Then `by_name` goes, and the baseline is made anew.
 - **`still::read` keeps the editor's save waiting** until it has read everything, also the textures. Only tests call it. Before M20.5 uses it beside an editor, it has to let go earlier.
 - **Lamps reach the reference without a falloff of the engine's own:** no test scene has one before M20.7.
+
+### M20.3 The surface's own normal
+**Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-266, CRU-159.
+
+**Goal:** a normal map shades a surface, and does not shadow it.
+
+**What there is now:** the G-buffer's first target has two normals, the one with the normal map and the surface's own (`normals.glsl`). Light is reflected by the first. The sun's shadow and ambient occlusion go by the second, and so will the probes.
+
+**Decisions**
+
+- **Each normal is a place on an unfolded octahedron,** as two half floats. So the target keeps its size. The other way, a plane from the depth of the pixels beside, is wrong at edges.
+- **The debug view `normal` shows the first,** as before.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| A map tilted by 30° on a flat floor with a box: shadow and ambient occlusion within 1 of 255, and other light | Proven by `a_normal_map_changes_no_shadow` on lavapipe, for four ways to tilt: shadow off by 0.3, occlusion by 0. With the old normal it fails, by 80 and by 42 |
+| Scenes without normal maps keep their goldens, up to the tolerance | Accepted by the owner (2027-01-01): 13 pictures differ more, in up to 0.56% of their pixels and by at most 21 of 255. The flat default normal map tilted every surface by 0.3°, which shadow and occlusion no longer see. The others differ by rounding |
+
+**Deferred ledger**
+
+- **The time of the two passes** on the RTX 5080: with M20.2, as for the other tasks.
+
+### M20.4 The sky as a light
+**Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-267.
+
+**Goal:** metal and gloss show the sky, and every surface gets the sky's light by what it faces.
+
+**What there is now:** after the sky itself, compute adds it up into a table of 24 by 32 directions: one layer for white surfaces, five for what is mirrored at a roughness of 1/5 to 1 (`sky_light.comp`).
+The lighting pass reads it (`sky_light.glsl`), with a formula for how much a surface mirrors (`indirect_light.glsl`). Without a `Sky` the two colours stay, for what is mirrored too. Metal gets no diffuse light any more, and particles get the sky's mean.
+
+**Decisions**
+
+- **A table in a buffer and not a picture with steps.** It goes into the frame's own descriptor set, as the lighting pass has all four that Vulkan guarantees. It takes 72 KB for each frame in flight.
+- **The white surfaces' layer adds up cells** that are small where the sky changes fast. 256 directions spread evenly were 6% off at a low sun.
+- **The share that is mirrored is fitted to our own surface model,** for metal and for paint. The published formulas are for another model, and off by up to 12%.
+- **The metal factor of a material counts without a texture,** and is 0 where a `.matinst` leaves it out. Until now such a material was drawn as paint.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| What is mirrored is within 5% of the mean of a sum of 10,000 samples | On average, yes: at most 4.1% for white metal and 4.8% for black paint, at five values of roughness and three hours. Nine of ten places are within 11%. One place is off by 70%: a smooth surface that mirrors the edge of the horizon at half past five. The owner accepted this (2027-01-01). Proven on lavapipe by `surfaces_send_the_sum_over_the_suns_surface_model` |
+| Diffuse light within 2% of such a sum, for six directions | Proven by `a_white_surface_gets_the_sum_over_the_sky`, for nine hours, and with the sun straight above |
+| Light from above as before, within 5% | Accepted by the owner (2027-01-01): 4.4% brighter at noon, 6% at 9:00, 8 to 11% at 7:00 and 17:30, the same at night. The old sum was too dark by as much; the new one is within 2% of the exact one |
+| Goldens change once, with a word for each reason | Together with M20.3: 397 pictures in 99 folders of `tests/visual/golden`. What is lit by a sky has its colour by direction; metal mirrors instead of being lit like paint; gloss and flat angles mirror the sky, without one the two colours; the light from above is a little brighter; the table takes 369 KB |
+
+**Deferred ledger**
+
+- **Metal and gloss indoors show the sky** until M20.6 knows what hides it.
+- **The time of the table and of the lighting pass** on the RTX 5080: with M20.2. The sky's budget is 0.15 ms.
+- **At night metal is brighter than the sky it mirrors,** as all surfaces get extra light at night. It goes with the nights themselves, if the owner wants other ones.
 
 ---
 
