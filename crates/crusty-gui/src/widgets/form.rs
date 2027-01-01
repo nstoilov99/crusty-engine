@@ -360,9 +360,7 @@ impl<'a> FormRow<'a> {
         if text.is_some() && (self.blocking || is_typed) {
             // Yellow would be what is selected, and orange what has the keyboard.
             let edge = Rect::from_min_max(place.min, Pos2::new(used.max.x, place.max.y));
-            let (round, line) = (style.rounding.widget, style.metrics.border);
-            ui.painter()
-                .rect_stroke(edge, round, line, palette.danger_text);
+            error_edge(ui, edge);
         }
         if let Some(text) = text {
             // The sign is below the field. Of several fields the one that is wrong has it, too.
@@ -471,6 +469,16 @@ pub fn marked_text_family(
     ] {
         painter.text_family(at + Vec2::new(x, 0.0), part, font, color, None, family);
     }
+}
+
+fn error_edge(ui: &mut Ui, field: Rect) {
+    let style = ui.style();
+    ui.painter().rect_stroke(
+        field,
+        style.rounding.widget,
+        style.metrics.border,
+        style.palette.danger_text,
+    );
 }
 
 /// The sign of a wrong value, inside its field at the right end. For one that has no [`Note`]
@@ -759,6 +767,13 @@ impl<'a> Note<'a> {
     pub fn warning(mut self) -> Self {
         self.is_warning = true;
         self
+    }
+
+    /// For validation after a text field was edited, outside a FormRow.
+    pub fn blocking_at(mut self, ui: &mut Ui, field: Rect) -> Self {
+        error_edge(ui, field);
+        self.blocking = true;
+        self.warning()
     }
 
     /// `Open the parent`, after the text, or below one of several lines.
