@@ -25,6 +25,11 @@ use super::widgets::bar_button;
 type Icons = HashMap<String, TextureId>;
 const ROW: f32 = 22.0;
 const SUGGESTION_H: f32 = 24.0;
+const SUGGESTION_KEYS: [(&str, &str); 3] = [
+    ("Tab", "Complete"),
+    ("\u{2191}/\u{2193}", "Choose"),
+    ("Esc", "Close"),
+];
 /// A line of a message that has several.
 const LINE: f32 = 16.0;
 /// The rows of the log that stay in view above the details of one.
@@ -41,6 +46,8 @@ const SOURCE_W: f32 = 200.0;
 const FOOTER_H: f32 = 26.0;
 /// Between the log and the command line, and below that.
 const COMMAND_GAP: f32 = 4.0;
+/// So much of a row may be behind the list of commands: there are no letters there.
+const UNDER_LIST: f32 = 4.0;
 const MOST_SUGGESTIONS: usize = 6;
 /// The same in a panel lower than this: a dock of 260 px without its tabs.
 const LOW_SUGGESTIONS: usize = 5;
@@ -556,8 +563,8 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             // The list of commands takes its place from the log, where that is high enough:
             // so it stands on the command line, and the newest message above it.
             let above = log_h + footer + detail_h - view.list_h;
-            let seen_h = match view.list_h > 0.0 && above >= ROW {
-                true => above.min(log_h),
+            let seen_h = match view.list_h > 0.0 && above >= ROW - UNDER_LIST {
+                true => above.clamp(ROW, log_h.max(ROW)),
                 false => log_h,
             };
             // Snap the common fixed-height view to complete lines, even in a short dock.
@@ -667,13 +674,14 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             Popup::toggle(ui, popup);
         }
         let bar_rect = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, bar));
-        let look = SuggestionLook::new(ui, &matches);
+        let mut look = SuggestionLook::new(ui, &matches);
         let most = match tab_rect.height() < LOW {
             true => LOW_SUGGESTIONS,
             false => MOST_SUGGESTIONS,
         };
         // The newest row stays in sight above the list.
         let above = bar_rect.min.y - log_rect.min.y - ROW;
+        look.is_low = look.height(matches.len().min(2)) > above;
         let shown = suggestions_in(above, look, matches.len(), most);
         // A pop-up stands 2 px from its anchor, and this one 4 px from the field.
         let field = bar_rect.min + Vec2::new(0.0, COMMAND_GAP - 2.0);
@@ -691,9 +699,11 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         }
         view.completion.open = Popup::is_open(ui, popup);
         view.list_h = match view.completion.open {
+            true if look.is_low => look.height(shown),
             true => look.height(shown) + 4.0,
             false => 0.0,
         };
+        view.completion.is_low = look.is_low;
         command(ui, ctx, &mut view, command_id, picked, bar);
         leave_hints(ui, tab_rect, &[("Ctrl+F", "Search"), ("Ctrl+C", "Copy")]);
     });
@@ -783,6 +793,8 @@ struct SuggestionLook {
     help: f32,
     /// How wide the short names are.
     short: f32,
+    /// In a panel too low for it: lower rows, and the keys are in the status bar.
+    is_low: bool,
 }
 
 impl SuggestionLook {
@@ -815,18 +827,27 @@ impl SuggestionLook {
             width: wanted.ceil().clamp(least, most),
             help: at,
             short,
+            is_low: false,
+        }
+    }
+
+    fn row(&self) -> f32 {
+        match self.is_low {
+            true => ROW,
+            false => SUGGESTION_H,
         }
     }
 
     /// Of the whole list with `rows` commands and its keys.
     fn height(&self, rows: usize) -> f32 {
-        rows as f32 * SUGGESTION_H + HintStrip::HEIGHT + 2.0 * Self::AROUND + 2.0
+        let keys = if self.is_low { 0.0 } else { HintStrip::HEIGHT };
+        rows as f32 * self.row() + keys + 2.0 * Self::AROUND + 2.0
     }
 }
 
 /// How many of `count` suggestions are shown at once in `room`: two at least.
 fn suggestions_in(room: f32, look: SuggestionLook, count: usize, most: usize) -> usize {
-    let fit = ((room - look.height(0)) / SUGGESTION_H).floor().max(0.0) as usize;
+    let fit = ((room - look.height(0)) / look.row()).floor().max(0.0) as usize;
     count.min(fit.clamp(2, most))
 }
 
@@ -1334,6 +1355,8 @@ struct Completion {
     index: usize,
     dismissed: bool,
     open: bool,
+    /// See [`SuggestionLook::is_low`].
+    is_low: bool,
 }
 
 impl Completion {
@@ -1403,7 +1426,7 @@ impl Completion {
         let start = (self.index + 1).saturating_sub(shown);
         let mut chosen = None;
         for (i, it) in matches.iter().enumerate().skip(start).take(shown) {
-            let rect = ui.allocate(Vec2::new(ui.available_size().x, SUGGESTION_H));
+            let rect = ui.allocate(Vec2::new(ui.available_size().x, look.row()));
             ui.name_next(&format!("complete {}", it.name));
             let hit = ui.interact(Id::new("log suggestion").with(it.name), rect);
             if hit.hovered && ui.ctx().input.pointer_pressed {
@@ -1415,7 +1438,7 @@ impl Completion {
             } else if hit.hovered {
                 painter.hovered_row(rect, style.rounding.small, &style);
             }
-            let at = rect.min + Vec2::new(SuggestionLook::PAD, 4.0);
+            let at = rect.min + Vec2::new(SuggestionLook::PAD, (look.row() - 16.0) * 0.5);
             let mono = FontFamily::Mono;
             painter.text_family(at, it.name, font, p.text, None, mono);
             let end = rect.max.x - SuggestionLook::PAD;
@@ -1430,9 +1453,10 @@ impl Completion {
                 ui.tooltip_for(rect, it.help);
             }
         }
-        let strip = ui.allocate(Vec2::new(ui.available_size().x, HintStrip::HEIGHT));
-        HintStrip::new(&[("Tab", "Complete"), ("↑/↓", "Choose"), ("Esc", "Close")])
-            .show_in(ui, strip);
+        if !look.is_low {
+            let strip = ui.allocate(Vec2::new(ui.available_size().x, HintStrip::HEIGHT));
+            HintStrip::new(&SUGGESTION_KEYS).show_in(ui, strip);
+        }
         let tab = ui
             .ctx_mut()
             .input
@@ -1475,9 +1499,15 @@ fn command(
                 ("\u{2191}/\u{2193}", "Earlier commands"),
                 ("Tab", "Complete"),
             ];
-            // The list of commands says itself what the keys do there.
-            let many = if view.completion.open { 0 } else { hints.len() };
-            leave_field_hints(ui, &hints[..many]);
+            // The list of commands says itself what the keys do there, if it has room for that.
+            leave_field_hints(
+                ui,
+                match (view.completion.open, view.completion.is_low) {
+                    (false, _) => &hints,
+                    (true, true) => &SUGGESTION_KEYS,
+                    (true, false) => &[],
+                },
+            );
         }
         if out.response.hovered && !out.focused {
             let tip = "Command\n↑ and ↓ bring back earlier ones, Tab completes a name";
@@ -1645,6 +1675,13 @@ mod tests {
         assert_eq!(suggestions_in(900.0, look, 20, LOW_SUGGESTIONS), 5);
         assert_eq!(suggestions_in(900.0, look, 2, MOST_SUGGESTIONS), 2);
         assert_eq!(suggestions_in(40.0, look, 20, MOST_SUGGESTIONS), 2);
+        let low = SuggestionLook {
+            is_low: true,
+            ..look
+        };
+        assert_eq!(low.height(2), 54.0);
+        assert_eq!(suggestions_in(54.0, low, 20, LOW_SUGGESTIONS), 2);
+        assert_eq!(suggestions_in(76.0, low, 20, LOW_SUGGESTIONS), 3);
     }
 
     #[test]
