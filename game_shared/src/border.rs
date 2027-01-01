@@ -28,17 +28,18 @@ pub struct Place {
 }
 
 impl Place {
-    /// `zones` is the whole world, and may have `zone_id` itself in it.
+    /// `zones` is the whole world, and has `zone_id` itself in it. `None` if the zone has no
+    /// neighbour: then there is no border, and the level decides what is at the world's edge.
     pub fn new(zone_id: u32, zones: impl IntoIterator<Item = (u32, Vec<IVec2>)>) -> Option<Self> {
         let mut zones: BTreeMap<u32, Vec<IVec2>> = zones.into_iter().collect();
         let cells = zones.remove(&zone_id)?;
         let area = area(&cells);
-        let others = zones
+        let others: BTreeMap<_, _> = zones
             .into_iter()
             .flat_map(|(id, cells)| cells.into_iter().map(move |cell| (cell.into(), id)))
             .filter(|(cell, _)| area.contains(cell))
             .collect();
-        Some(Self {
+        (!others.is_empty()).then(|| Self {
             own: cells.into_iter().map(IVec2::into).collect(),
             area,
             others,
@@ -71,14 +72,16 @@ impl Place {
 
     /// Where somebody who went from `from` to `to` in one step gets. `open` says whether the
     /// border to a zone is. They slide along a wall and come right up to it, and the height
-    /// stays.
+    /// stays. Cells that belong to nobody are no wall, also on the way around to a closed
+    /// border: then it holds them as far outside as they are.
     pub fn hold(&self, from: Vec3, to: Vec3, open: impl Fn(u32) -> bool) -> Vec3 {
         if self.own.contains(&chunk_coord(to).into()) {
             return to;
         }
-        // Whoever is beyond the wall is not pulled back.
+        // Whoever is beyond the wall is not pulled back. Nobody is by a rounding, or because
+        // the ground pushed them.
         let limit = match self.outside(from) {
-            outside if outside <= CLOSED_AT_M => CLOSED_AT_M,
+            outside if outside < CLOSED_AT_M + 0.1 => outside.max(CLOSED_AT_M),
             outside => outside.max(HANDOFF_AT_M),
         };
         // Put there by something else, and free to come back.
@@ -253,15 +256,9 @@ mod tests {
         assert_eq!(end.x, line - 3.0);
     }
 
-    /// Nobody in a world of one zone is ever held within its collision.
     #[test]
-    fn a_world_of_one_zone_has_no_border() {
-        let place = Place::new(0, [(0, cells(-4..4, -4..4))]).expect("zone 0");
-        for end in [at(-255.9, 3.0), at(-258.0, 3.0), at(-300.0, -300.0)] {
-            let from = end + Vec3::new(0.3, 0.0, 0.0);
-            assert_eq!(place.hold(from, end, |_| false), end);
-            assert_eq!(place.crossing(end), None);
-        }
+    fn a_zone_without_a_neighbour_has_no_border() {
+        assert_eq!(Place::new(0, [(0, cells(-4..4, -4..4))]), None);
         assert_eq!(Place::new(5, [(0, cells(0..1, 0..1))]), None);
     }
 }
