@@ -201,6 +201,7 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let field = AssetField {
         help: "Its textures are used, and its values wherever this one has none of its own",
         can_be_none: false,
+        in_file: true,
         ..AssetField::new(
             Id::new(("material parent", &doc.path)),
             "Parent",
@@ -437,6 +438,7 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
         let field = AssetField {
             help: "It comes from the parent. Open that to change it",
             is_compact: true,
+            in_file: true,
             is_read_only: true,
             parent: Some(&parent),
             warning: problem.as_deref(),
@@ -454,6 +456,7 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
                 TextureSlot::Occlusion => "Red is how much of the light around gets there",
             },
             is_compact: true,
+            in_file: true,
             end: is_own.then_some(End::Reset(&default)),
             is_changed: is_own,
             warning: problem.as_deref(),

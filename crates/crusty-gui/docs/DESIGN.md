@@ -127,6 +127,7 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
 - **The same quantity looks the same everywhere** — the unit decides the digits, `decimals_of(unit)`:
   metres and degrees one (more if they are there), seconds three, milliseconds two. A field takes
   them by itself; for any other text there is `quantity(1.5, "s")`: `1.500 s`.
+- **A range** is in the tooltip of its number by itself: "0 to 10", "At least 0".
 - **X Y Z** — `.axis("X", colour)`: a 3px edge and the letter in the colour of the axis. Never on
   the border, never as a fill. The row has three equal columns everywhere, and a vector of two
   leaves the third one empty. The unit is small and gray after the label, `Position m`: the rows of
@@ -343,12 +344,13 @@ A click has at least 22 by 22 px to hit, also at a lock, an eye and a checkbox.
 Two sizes for every asset-typed property (mesh, material slot, animation clip, sound, script):
 
 - **Big** — a 44px picture (`window` fill, 1px `stroke` frame, 2px bottom edge in the asset's
-  `type_colors` entry; an icon if there is no picture), beside it the name and below that two bare
-  icons of 22px in `text_secondary`, with a ground under the pointer: the eyedropper takes the asset that is selected in the browser, the other one shows it
-  there.
+  `type_colors` entry; an icon if there is no picture), beside it the name.
 - **One line** — as high as every control, for lists and wherever there is less than 170px. The
-  picture is inside the field, and the two buttons are behind it.
-- The buttons have fixed places at the right end: one with nothing to do is not drawn, and keeps its
+  picture is inside the field.
+- Two bare icons in `text_secondary`, with a ground under the pointer, are behind the edge of the field
+  in both sizes: the eyedropper takes the asset that is selected in the browser, the other one shows it
+  there. In an editor of a file there is only the second.
+- They have fixed places: one with nothing to do is not drawn, and keeps its
   room. Where the name would have less than 120px the label goes above the field, which gets the
   whole width.
 - The name has no folder and no ending, and is cut in the middle; the tooltip has the path. "None"

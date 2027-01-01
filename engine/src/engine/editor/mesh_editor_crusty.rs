@@ -8,7 +8,7 @@ use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{floor_button, floor_switch, frame_button, stage, view_menu, VIEW_W};
 use super::read_rows::{axis_slot, read_out, slot, Piece, SLOT_PAD};
-use super::row_layout::{axis_colors, label_width, End, END_W, FIELD_H, GAP};
+use super::row_layout::{label_width, End, END_W, FIELD_H, GAP};
 use super::rows::{cell_widths, common_decimals};
 use crate::engine::assets::{asset_source::file_name, UpAxis};
 use crate::engine::assets::{
@@ -193,6 +193,7 @@ fn details(
             };
             let field = AssetField {
                 window_thumbs: float_thumbs,
+                in_file: true,
                 is_changed: changed,
                 end,
                 ..AssetField::new(pid, &slot.name, &[AssetType::Material])
@@ -346,7 +347,7 @@ fn about(ui: &mut Ui, bind: &BindPose, next: Option<Vec3>) {
             let width = if i == 2 { last } else { each };
             let cell = Rect::from_min_size(Pos2::new(left, room.min.y), Vec2::new(width, FIELD_H));
             slot(ui, cell);
-            let inner = axis_slot(ui, cell, name, axis_colors()[i]);
+            let inner = axis_slot(ui, cell, name);
             ui.name_next(name);
             let shown = format_number(size[i], digits, digits);
             let piece = Piece::new(&shown, FontFamily::Mono, ui.style().palette.text);

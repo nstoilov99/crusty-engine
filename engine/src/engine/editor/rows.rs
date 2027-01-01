@@ -209,6 +209,8 @@ pub(super) struct Rows<'a> {
     /// Fields whose numbers are whole wherever they are shown beside this value, as in the
     /// column of a table: they have no ".0" here either.
     pub whole: &'a [Name],
+    /// See [`AssetSlot::in_file`](super::asset_field_crusty::AssetSlot::in_file).
+    pub in_file: bool,
     requests: Vec<Request>,
 }
 
@@ -788,6 +790,7 @@ impl<'a> Rows<'a> {
             help_key: "",
             mark: "",
             whole: &[],
+            in_file: false,
             requests: Vec::new(),
         }
     }
@@ -1474,6 +1477,7 @@ impl<'a> Rows<'a> {
             end,
             count: about.count,
             is_quiet_end: is_quiet(end),
+            in_file: self.in_file,
             note: note_of(about),
             ..AssetField::new(self.id, about.label, types)
         };
@@ -1748,7 +1752,7 @@ impl<'a> Rows<'a> {
             cell.center().y - ICON_BUTTON * 0.5,
         );
         let eye = Rect::from_min_size(at, Vec2::splat(ICON_BUTTON));
-        // The eyedropper is in the box of the field, as in that of an asset.
+        // The eyedropper is behind the edge of the field, as at that of an asset.
         let field = Rect::from_min_max(cell.min, Pos2::new(eye.min.x - GAP, cell.max.y));
 
         let (text, color, picture) = match &object {
@@ -1776,7 +1780,6 @@ impl<'a> Rows<'a> {
             picture,
             note: None,
             waits: picking,
-            behind: cell.max.x - field.max.x,
         };
         let clicked = shown.show(ui);
         if clicked {

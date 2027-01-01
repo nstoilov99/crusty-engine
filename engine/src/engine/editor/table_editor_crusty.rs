@@ -1944,6 +1944,7 @@ fn details(
     };
     let whole = state.whole_fields();
     let mut rows = Rows::new(id, icons, assets, colors, &NoObjects);
+    rows.in_file = true;
     rows.whole = &whole;
     for (index, (title, group)) in groups.iter().enumerate() {
         let body = |ui: &mut Ui| {

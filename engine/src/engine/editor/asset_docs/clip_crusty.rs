@@ -461,6 +461,7 @@ fn character_row(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel) {
     let field = AssetField {
         help: "Plays the clip here. It is not saved with it",
         can_be_none: false,
+        in_file: true,
         ..AssetField::new(
             Id::new(("clip character", &doc.path)),
             "Character",

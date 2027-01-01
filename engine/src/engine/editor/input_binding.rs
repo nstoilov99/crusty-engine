@@ -439,7 +439,6 @@ impl WayField<'_> {
             picture: None,
             note: None,
             waits: false,
-            behind: 0.0,
         }
         .show(ui);
         let left = Pos2::new(rect.min.x + 6.0, rect.center().y);
