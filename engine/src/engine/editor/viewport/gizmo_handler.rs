@@ -8,12 +8,13 @@
 //! It only ever knows of one thing, the [`Handle`] in the middle of the selected entities, and
 //! these go along with that as a group.
 
+use crusty_gui::math::Color;
 use glam::{DMat4, DQuat, DVec3, Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use transform_gizmo::{
     mint::{Quaternion, RowMatrix4, Vector3, Vector4},
-    EnumSet, Gizmo, GizmoConfig, GizmoMode as TGMode, GizmoOrientation as TGOrientation,
-    GizmoResult,
+    Color32, EnumSet, Gizmo, GizmoConfig, GizmoMode as TGMode, GizmoOrientation as TGOrientation,
+    GizmoResult, GizmoVisuals,
 };
 
 type TGTransform = transform_gizmo::math::Transform;
@@ -21,8 +22,19 @@ type TGTransform = transform_gizmo::math::Transform;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::parent_of;
 
+use super::super::theme::Palette;
 use super::camera_controller::EditorCamera;
 use super::settings::{GizmoMode, GizmoOrientation, ToolMode};
+
+/// How long the arrows are unless somebody chose another size.
+pub const GIZMO_SIZE: f32 = 90.0;
+const LINE_W: f32 = 3.0;
+const OUTLINE_W: f32 = 1.0;
+const OUTLINE_ALPHA: f32 = 0.85;
+/// How much of the colour of its normal the square of a plane has.
+const PLANE_ALPHA: f32 = 0.35;
+/// How much lighter a handle is under the pointer: it keeps its colour.
+const HIGHLIGHT_MIX: f32 = 0.45;
 
 /// Result from gizmo interaction
 pub enum GizmoInteractionResult {
@@ -88,8 +100,10 @@ pub struct GizmoHandler {
     pub snap_rotate: f32,
     /// Scale snap increment
     pub snap_scale: f32,
-    /// On-screen gizmo size in pixels (library default 75).
+    /// From the middle to the tip of an arrow, in points.
     pub gizmo_size: f32,
+    /// Of the thin line around the handles, and of the one in the middle.
+    inks: [Color; 2],
     drag: Option<Drag>,
     /// See [`take_released`](Self::take_released).
     released: bool,
@@ -106,7 +120,8 @@ impl GizmoHandler {
             snap_translate: 1.0,
             snap_rotate: 15.0,
             snap_scale: 0.1,
-            gizmo_size: 75.0,
+            gizmo_size: GIZMO_SIZE,
+            inks: [Color::BLACK, Color::WHITE],
             drag: None,
             released: false,
         }
@@ -147,6 +162,8 @@ impl GizmoHandler {
         let cursor = ui.ctx().input.pointer_pos.unwrap_or_default();
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_down = ui.ctx().input.pointer_down;
+        let palette = ui.style().palette;
+        self.inks = [palette.window, palette.text];
         self.update_impl(camera, viewport_rect, entities, world, |gizmo, targets| {
             let result = gizmo.update(
                 GizmoInteraction {
@@ -237,11 +254,9 @@ impl GizmoHandler {
             snap_distance: self.snap_translate,
             snap_angle: self.snap_rotate.to_radians(),
             snap_scale: self.snap_scale,
-            // Use default visuals from the forked library (already has correct Z-up colors)
+            visuals: self.visuals(),
             ..Default::default()
         };
-        let mut config = config;
-        config.visuals.gizmo_size = self.gizmo_size;
 
         // Update gizmo config
         self.gizmo.update_config(config);
@@ -285,6 +300,32 @@ impl GizmoHandler {
             }
         };
         GizmoInteractionResult::Transforming(to)
+    }
+
+    /// The colours of the compass and of the fields X, Y and Z, with a thin dark edge, so that
+    /// a handle is seen on a bright ground too.
+    fn visuals(&self) -> GizmoVisuals {
+        let color = |color: Color| {
+            let [r, g, b, a] = color.to_srgb_u8();
+            Color32::from_rgba_unmultiplied(r, g, b, a)
+        };
+        let axis = Palette::invariant_axis();
+        let [edge, middle] = self.inks;
+        GizmoVisuals {
+            x_color: color(axis.x),
+            y_color: color(axis.y),
+            z_color: color(axis.z),
+            s_color: color(middle),
+            inactive_alpha: 1.0,
+            highlight_alpha: 1.0,
+            highlight_color: Some(color(middle)),
+            highlight_mix: HIGHLIGHT_MIX,
+            stroke_width: LINE_W,
+            outline_color: color(edge.with_alpha(OUTLINE_ALPHA)),
+            outline_width: OUTLINE_W,
+            plane_alpha: PLANE_ALPHA,
+            gizmo_size: self.gizmo_size,
+        }
     }
 
     /// In the middle of them. None if there is nothing to drag.

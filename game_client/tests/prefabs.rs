@@ -521,7 +521,8 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         x_is("0.25"),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         x_is("0.4"),
-        unsaved(1),
+        // The scene is not in front, and so it is told by its name.
+        r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#.into(),
         tab(0),
         changes("1 override"),
         apply.into(),

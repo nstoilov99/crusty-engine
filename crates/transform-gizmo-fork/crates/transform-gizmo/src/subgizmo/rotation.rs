@@ -7,7 +7,9 @@ use crate::math::{
     round_to_interval, world_to_screen,
 };
 use crate::shape::ShapeBuilder;
-use crate::subgizmo::common::{gizmo_color, gizmo_local_normal, gizmo_normal, outer_circle_radius};
+use crate::subgizmo::common::{
+    gizmo_color, gizmo_local_normal, gizmo_normal, outer_circle_radius, outline_color,
+};
 use crate::subgizmo::{SubGizmoConfig, SubGizmoKind};
 use crate::{GizmoDirection, GizmoDrawData, GizmoResult, gizmo::Ray};
 
@@ -203,6 +205,18 @@ impl SubGizmoKind for Rotation {
 
         if !subgizmo.active {
             let angle = arc_angle(subgizmo);
+            let outline = outline_color(&config);
+            if outline.a() > 0 {
+                let edge = config.visuals.outline_width;
+                draw_data += shape_builder
+                    .arc(
+                        radius,
+                        FRAC_PI_2 - angle,
+                        FRAC_PI_2 + angle,
+                        (stroke.0 + 2.0 * edge, outline),
+                    )
+                    .into();
+            }
             draw_data += shape_builder
                 .arc(radius, FRAC_PI_2 - angle, FRAC_PI_2 + angle, stroke)
                 .into();

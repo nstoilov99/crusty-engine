@@ -8,7 +8,7 @@
 use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::id::Id;
 
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::response::Response;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
@@ -19,7 +19,6 @@ use std::f32::consts::TAU;
 
 use super::console::{ConsoleLog, LogFilter, LogLevel};
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
-use super::graph_editor_crusty::draw_problem_badge;
 use super::hints::show_hints;
 use super::menu_bar::MenuAction;
 use super::play_mode::PlayView;
@@ -53,6 +52,8 @@ pub struct StatusBarCtx<'a> {
 /// Something with changes that are not saved.
 pub struct UnsavedItem {
     pub text: String,
+    /// Its name alone, which the bar says when it is the only one and not in front.
+    pub name: String,
     /// What brings it to the front, unless it is there already.
     pub show: Option<MenuAction>,
 }
@@ -70,6 +71,8 @@ pub struct SaveTarget<'a> {
 const CHIP_H: f32 = 22.0;
 /// At both ends of the name of a folded tab, as in a tab of the dock.
 const TAB_PAD: f32 = 12.0;
+/// The first of them has its name where it is in the open panel.
+const FOLDED_X: f32 = 6.0;
 /// The arrow after those tabs.
 const UNFOLD_W: f32 = 28.0;
 const WORD_SIZE: f32 = 12.0;
@@ -89,6 +92,8 @@ const LISTED: usize = 12;
 const NAMED: usize = 6;
 /// The most that the reason why Save is off takes.
 const REASON_MAX_W: f32 = 260.0;
+/// The most that the name of the only unsaved file takes.
+const NAME_MAX_W: f32 = 160.0;
 /// The least room the running task needs.
 const TASK_MIN_W: f32 = 60.0;
 /// Between the hints and what is beside them.
@@ -116,26 +121,36 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
 
     let chip_y = rect.min.y + (rect.height() - CHIP_H) * 0.5;
     let cy = rect.center().y;
-    let hints_x = rect.min.x + HINTS_GAP;
+    // While the panel is there, the same names twice would only take room.
+    let hints_x = match ctx.dock_state.is_bottom_panel_showing() {
+        true => rect.min.x + HINTS_GAP,
+        false => folded_tabs(ui, &mut ctx, rect) + HINTS_GAP,
+    };
 
-    // ── right clusters (right-to-left): Save · unsaved · state · messages · folded tabs · what
-    // runs
+    // ── right clusters (right-to-left): Save · unsaved · state or problem · messages · what runs
     let right = rect.max.x - 6.0;
     let (left, mut action) = save_button(ui, right, cy, &ctx);
     let left = save_reason(ui, left - 8.0, cy, &ctx);
     let left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
     let mut left = left - PART_GAP + 4.0;
 
-    // The bar does not say that all is ready beside a build that runs, whose words are those
-    // of the task.
-    if ctx.play.mode != PlayMode::Edit || !ctx.builds {
+    let has_problem = problem(ui).text.is_some();
+    if has_problem {
+        left = problem_link(ui, left, cy) - PART_GAP;
+    }
+    // It says that all is ready only when nothing else is said.
+    let (_, warnings, errors) = ctx.messages.counts();
+    let is_quiet = !has_problem
+        && !ctx.builds
+        && ctx.task.is_none()
+        && ctx.unsaved.is_empty()
+        && !ctx.save.unsaved
+        && ctx.save.blocked.is_none()
+        && warnings + errors == 0;
+    if ctx.play.mode != PlayMode::Edit || is_quiet {
         left = state_text(ui, left, cy, ctx.play) - PART_GAP;
     }
     left = message_counts(ui, &mut ctx, left, cy);
-    // While the panel is there, the same three names twice would only take room.
-    if !ctx.dock_state.is_bottom_panel_showing() {
-        left = folded_tabs(ui, &mut ctx, rect, left) - PART_GAP;
-    }
     if let Some(task) = ctx.task {
         // A build is ended here as in its window, which may be hidden. The button is
         // behind the words, which get the room that it leaves.
@@ -165,9 +180,9 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     action
 }
 
-/// The strip of the bottom panel with nothing below it: its tabs, and the arrow that folds it
-/// open again, which ends at `right`. Returns where it begins.
-fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect, right: f32) -> f32 {
+/// The strip of the bottom panel with nothing below it: its tabs, where they are while it is
+/// open, and the arrow that opens it again. Returns where it ends.
+fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect) -> f32 {
     let style = ui.style();
     let font = style.fonts.body;
     let tabs = BOTTOM_PANELS.into_iter();
@@ -189,9 +204,10 @@ fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect, right: f32) -> f3
     let top = bar.min.y + style.metrics.border;
     let height = bar.max.y - top;
     let at = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, height));
-    let begin = (right - widths.iter().sum::<f32>() - UNFOLD_W).floor();
+    let begin = bar.min.x + FOLDED_X;
+    let right = begin + widths.iter().sum::<f32>() + UNFOLD_W;
     // The ground of a panel, which tells it from what the bar only says.
-    let strip = at(begin, right - begin);
+    let strip = at(bar.min.x, right - bar.min.x);
     ui.painter().rect_filled(strip, 0.0, style.palette.panel);
     let mut x = begin;
     for ((tab, label), width) in tabs.into_iter().zip(widths) {
@@ -222,7 +238,44 @@ fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect, right: f32) -> f3
     if resp.clicked {
         ctx.dock_state.toggle_bottom_panel();
     }
-    begin
+    right
+}
+
+/// What is wrong with the document in view, in two words, in place of "Ready".
+#[derive(Default, Clone)]
+struct DocumentProblem {
+    text: Option<String>,
+    is_error: bool,
+    is_clicked: bool,
+}
+
+fn problem<'a>(ui: &'a mut Ui<'_>) -> &'a mut DocumentProblem {
+    let memory = &mut ui.ctx_mut().memory;
+    memory.data_get_or_insert_with(Id::new("problem of a document"), DocumentProblem::default)
+}
+
+/// Called in each frame by a document with something wrong in it that does not stop a save:
+/// `1 problem`. Of two documents beside each other, the one with the keys is said. Returns
+/// whether it was clicked, in the frame before.
+pub(super) fn say_problem(ui: &mut Ui, text: &str, is_error: bool) -> bool {
+    let has_keys = super::hints::panel_has_keys(ui);
+    let said = problem(ui);
+    if said.text.is_some() && !has_keys {
+        return false;
+    }
+    said.text = Some(text.to_string());
+    said.is_error = is_error;
+    std::mem::take(&mut said.is_clicked)
+}
+
+/// What [`say_problem`] said, with its end at `right`. Returns its left edge.
+fn problem_link(ui: &mut Ui, right: f32, cy: f32) -> f32 {
+    let DocumentProblem { text, is_error, .. } = std::mem::take(problem(ui));
+    let text = text.unwrap_or_default();
+    let tip = format!("{text}\nShows what is wrong in Details");
+    let shown = sign_button(ui, right, cy, "problem", &text, is_error, &tip);
+    problem(ui).is_clicked = shown.clicked;
+    shown.rect.min.x + COUNT_PAD
 }
 
 /// Whether the game runs, with its end at `right` and a dot before it. Returns its left edge.
@@ -297,7 +350,15 @@ fn unsaved_button(
         Popup::close(ui, popup);
         return right;
     }
-    let text = format!("{count} unsaved");
+    // One that is not in front is said by its name: nothing else in view shows it.
+    let text = match ctx.unsaved {
+        [only] if !ctx.save.unsaved && only.show.is_some() => {
+            let mut painter = ui.painter();
+            let name = painter.elide(&only.name, WORD_SIZE, NAME_MAX_W, Elide::Middle);
+            format!("{name} unsaved")
+        }
+        _ => format!("{count} unsaved"),
+    };
     // With the dot of the tabs.
     let words_from = 6.0 + UNSAVED_DOT + 6.0;
     let width = words_from + word_width(ui, &text) + 6.0;
@@ -439,7 +500,7 @@ impl<'a> SaveOffer<'a> {
                 }
                 lines.join("\n")
             }
-            false => format!("Save {}{key}", save.name),
+            false => format!("Save{key}\n{}", save.name),
         };
         let note = match self.blocked {
             Some(reason) => Some(reason),
@@ -561,29 +622,48 @@ fn message_count(
     count: usize,
     is_error: bool,
 ) -> Response {
-    const SIGN: f32 = 12.0;
-    let style = ui.style();
     let plural = if count == 1 { "" } else { "s" };
     let text = format!("{count} {name}{plural}");
+    let tip = format!("Show {text} in the Console");
+    sign_button(ui, right, cy, name, &text, is_error, &tip)
+}
+
+/// Words behind the sign of an error or of a warning.
+fn sign_button(
+    ui: &mut Ui,
+    right: f32,
+    cy: f32,
+    name: &str,
+    text: &str,
+    is_error: bool,
+    tip: &str,
+) -> Response {
+    const SIGN: f32 = 14.0;
+    let style = ui.style();
     let words_from = COUNT_PAD + SIGN + 6.0;
-    let width = words_from + word_width(ui, &text).ceil() + COUNT_PAD;
+    let width = words_from + word_width(ui, text).ceil() + COUNT_PAD;
     // The words end where those of the state would.
     let min = Pos2::new(right + COUNT_PAD - width, cy - CHIP_H * 0.5);
     let rect = Rect::from_min_size(min, Vec2::new(width, CHIP_H));
     let id = ui.alloc_id(("status_count", name));
     let resp = ui.interact(id, rect);
     ui.name_next(name);
-    ui.record(id, WidgetKind::Button, &text, rect);
+    ui.record(id, WidgetKind::Button, text, rect);
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, style.rounding.small, style.palette.hover);
-        show_tooltip_for(ui, rect, &format!("Show {text} in the Console"));
+        show_tooltip_for(ui, rect, tip);
     }
-    let sign = Pos2::new(rect.min.x + COUNT_PAD + SIGN * 0.5, cy);
-    draw_problem_badge(&mut ui.painter(), sign, SIGN * 0.5, is_error);
+    let icons = ui.ctx().icons;
+    let icon = if is_error { icons.error } else { icons.warning };
+    if let Some(icon) = icon {
+        let sign = Pos2::new(rect.min.x + COUNT_PAD + SIGN * 0.5, cy);
+        let sign = ui.ctx().snap_square(sign, SIGN);
+        ui.painter().image(sign, icon, Color::WHITE);
+    }
     let at = Pos2::new(rect.min.x + words_from, cy - WORD_SIZE * 1.25 * 0.5);
     let color = style.palette.text;
-    ui.painter().text(at, &text, WORD_SIZE, color, None);
+    ui.painter().text(at, text, WORD_SIZE, color, None);
     resp
 }
 
@@ -625,6 +705,7 @@ mod tests {
         };
         let graph = [UnsavedItem {
             text: "Graph: door".into(),
+            name: "door".into(),
             show: None,
         }];
         let told = |save: SaveTarget, unsaved: &[UnsavedItem], play| {
@@ -632,10 +713,10 @@ mod tests {
             (offer.is_all, offer.tooltip(&save, unsaved))
         };
         let edit = PlayMode::Edit;
-        let none = (false, "Save Lobby (Ctrl+S)\nNothing to save".to_string());
+        let none = (false, "Save (Ctrl+S)\nLobby\nNothing to save".to_string());
         assert_eq!(told(scene(false, None), &[], edit), none);
         // What is in front goes first.
-        let own = (false, "Save Lobby (Ctrl+S)".to_string());
+        let own = (false, "Save (Ctrl+S)\nLobby".to_string());
         assert_eq!(told(scene(true, None), &graph, edit), own);
         let all = (true, "Save All\nGraph: door".to_string());
         assert_eq!(told(scene(false, None), &graph, edit), all);

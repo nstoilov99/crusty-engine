@@ -11,9 +11,9 @@ use crusty_gui::id::Id;
 use crusty_gui::layer::Order;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape, TextureId};
-use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{marked_text, EmptyState, ScrollArea, TextEdit};
+use crusty_gui::widgets::{marked_text, EmptyState, KeyCaps, ScrollArea, TextEdit};
 
 const WIDTH: f32 = 560.0;
 const ROW_H: f32 = 26.0;
@@ -22,8 +22,8 @@ const ICON: f32 = 16.0;
 const PAD: f32 = 8.0;
 /// The list while it has no row: what says so, and its button.
 const NOTHING_H: f32 = 72.0;
-/// From the right edge of a row with keys to the column with the group of a command, the
-/// folder of an asset or what an entity is in. Without keys it stands in their place.
+/// From the right edge of a row to the column with the group of a command, the folder of an
+/// asset or what an entity is in. The keys are after it: a row without any leaves them out.
 const GROUP_X: f32 = 230.0;
 
 /// Whether a dialog was open already when the palette opened.
@@ -254,15 +254,21 @@ fn entry_row(
         paint_icon(ui, icon, center, ICON, row_colors(false, false));
     }
 
-    let (right, family) = match entry.refused {
-        Some(why) => (why, FontFamily::Ui),
-        None => (entry.keys.as_str(), FontFamily::Mono),
+    let keys = KeyCaps::new(&entry.keys).dim(true);
+    let right_w = match entry.refused {
+        Some(why) => ui.painter().measure_text(why, small, None).x,
+        None if entry.keys.is_empty() => 0.0,
+        None => keys.width(ui),
     };
-    let mut painter = ui.painter();
-    let right_w = painter.measure_text_family(right, small, None, family).x;
     let right_x = rect.max.x - PAD - right_w;
-    let at = Pos2::new(right_x, mid - small * 0.625);
-    painter.text_family(at, right, small, dim, None, family);
+    match entry.refused {
+        Some(why) => {
+            let at = Pos2::new(right_x, mid - small * 0.625);
+            ui.painter().text(at, why, small, dim, None);
+        }
+        None if entry.keys.is_empty() => {}
+        None => keys.paint(ui, Pos2::new(right_x, mid)),
+    }
 
     let color = match (is_enabled, is_selected) {
         // Nothing disabled is dark enough on the selection.
@@ -278,15 +284,14 @@ fn entry_row(
     };
     // One column for all kinds of rows, before the keys.
     let group_x = rect.max.x - GROUP_X;
-    let room = if right.is_empty() {
-        rect.max.x
-    } else {
-        right_x
-    } - PAD
-        - group_x;
+    let room = match right_w > 0.0 {
+        true => right_x - PAD - group_x,
+        false => right_x - group_x,
+    };
     let has_column = room >= 60.0 && !entry.detail.is_empty();
     let name_end = if has_column { group_x } else { right_x };
-    let name = painter.elide(&entry.name, body, name_end - PAD - x, Elide::End);
+    let name_room = name_end - PAD - x;
+    let name = ui.painter().elide(&entry.name, body, name_room, Elide::End);
     marked_text(
         ui,
         Pos2::new(x, mid - body * 0.625),
@@ -300,11 +305,7 @@ fn entry_row(
         // The end of a path says the most.
         let detail = painter.elide(&entry.detail, small, room, Elide::Start);
         let color = if is_enabled { dim } else { color };
-        let x = match right.is_empty() {
-            true => rect.max.x - PAD - painter.measure_text(&detail, small, None).x,
-            false => group_x,
-        };
-        let at = Pos2::new(x, mid - small * 0.625);
+        let at = Pos2::new(group_x, mid - small * 0.625);
         painter.text(at, &detail, small, color, None);
     }
     pointer_released && is_active && hovered

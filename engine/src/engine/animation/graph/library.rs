@@ -147,7 +147,7 @@ fn machine_descriptors() -> Vec<NodeDescriptor> {
         desc(
             ANIM_STATE_TYPE_ID,
             "State",
-            "What the character does, such as Idle or Run. Plays its Clip.",
+            "What the character does, such as Idle or Run.",
             vec![flow_pin(STATE_IN_PIN, "In")],
             vec![flow_pin(STATE_OUT_PIN, "Out")],
         ),

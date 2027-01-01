@@ -9,8 +9,8 @@
     (frame: 14, do: Click(widget: "menu/Debug")),
     (frame: 19, do: Click(widget: "menu/Debug/Build Collision")),
     (frame: 24, do: AssertWidget(widget: "status/warning", text: "1 warning")),
-    (frame: 25, do: Click(widget: "menu/Edit")),
-    (frame: 30, do: Click(widget: "menu/Edit/Project Settings…")),
+    (frame: 25, do: Click(widget: "menu/File")),
+    (frame: 30, do: Click(widget: "menu/File/Project Settings…")),
     (frame: 35, do: Click(widget: "Project Settings/categories/Networking")),
     (frame: 40, do: Click(widget: "Project Settings/Connect at the start")),
     (frame: 45, do: Tap(key: Escape)),
@@ -23,6 +23,6 @@
     (frame: 65, do: AssertNamed),
     (frame: 65, do: MoveTo(Widget("status/unsaved/Save All"))),
     (frame: 70, do: Capture("unsaved")),
-    (frame: 71, do: Click(widget: "status/unsaved/items/Project settings")),
+    (frame: 71, do: Click(widget: "status/unsaved/items/Project Settings: project.ron")),
     (frame: 76, do: AssertWidget(widget: "Project Settings/Save")),
 ])

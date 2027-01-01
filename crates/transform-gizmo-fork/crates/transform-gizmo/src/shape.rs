@@ -139,6 +139,25 @@ impl ShapeBuilder {
         })
     }
 
+    /// The line around what [`Self::arrow`] fills.
+    pub(crate) fn arrow_edge(
+        &self,
+        from: DVec3,
+        to: DVec3,
+        width: f32,
+        edge: impl Into<PathStroke>,
+    ) -> Mesh {
+        let ends = world_to_screen(self.viewport, self.mvp, from)
+            .zip(world_to_screen(self.viewport, self.mvp, to));
+        self.tessellate_shape(match ends {
+            Some((start, end)) => {
+                let cross = (end - start).normalized().rot90() * width / 2.0;
+                Shape::closed_line(vec![start - cross, start + cross, end], edge)
+            }
+            None => Shape::Noop,
+        })
+    }
+
     pub(crate) fn polygon(
         &self,
         points: &[DVec3],

@@ -17,8 +17,8 @@ use super::icons::{own_colors, paint_icon};
 use super::row_layout::FIELD_H;
 
 pub(super) const ROW_H: f32 = 24.0;
-/// The name above those of one group.
-pub(super) const GROUP_H: f32 = 20.0;
+/// The name above those of one group, with what keeps it off the row before it.
+pub(super) const GROUP_H: f32 = 26.0;
 /// From the edge of a row to what is in it, also of the rows below the list.
 pub(super) const ROW_PAD: f32 = 8.0;
 const ICON: f32 = 16.0;
@@ -205,10 +205,16 @@ pub(super) fn paint_list_footer(ui: &mut Ui, rect: Rect, count: &str, enter: Opt
     let style = ui.style();
     let (font, dim) = (style.fonts.body, style.palette.text_secondary);
     let keys = [("Enter", enter), ("Esc", Some("Close"))];
-    let keys: Vec<(&str, &str)> = keys
+    let mut keys: Vec<(&str, &str)> = keys
         .into_iter()
         .filter_map(|(key, does)| Some((key, does?)))
         .collect();
+    // How many of what there are says more than that Esc closes it.
+    let count_w = ui.painter().measure_text(count, font, None).x;
+    let keys_w = HintStrip::new(&keys).width(ui).ceil();
+    if keys.len() > 1 && rect.width() - 2.0 * ROW_PAD - 12.0 - keys_w < count_w {
+        keys.pop();
+    }
     let keys = HintStrip::new(&keys);
     let left = rect.max.x - ROW_PAD - keys.width(ui).ceil();
     keys.show_in(
@@ -466,7 +472,8 @@ fn row(
     let style = ui.style();
     if is_marked {
         ui.painter().selected_row(rect, 3.0, &style);
-    } else if resp.hovered && is_free {
+    } else if resp.hovered {
+        // Also one that is off: it is the one whose reason is told.
         ui.painter().hovered_row(rect, 3.0, &style);
     }
     Some((rect, resp.clicked && is_free))
@@ -517,11 +524,22 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, search: &str, marks: (bool, 
     }
     x += ICON + 8.0;
     let mut end = rect.max.x - ROW_PAD;
-    if let Some(note) = &pick.note {
-        let font = style.fonts.small;
-        // Why it cannot be picked is to be read whole.
-        let part = if is_free { NOTE_PART } else { 0.5 };
-        let room = rect.width() * part;
+    let font = style.fonts.small;
+    // Why it cannot be picked, where that has room beside the name.
+    let name_w = (ui
+        .painter()
+        .measure_text(&pick.name, style.fonts.body, None))
+    .x;
+    let why = pick.blocked.filter(|why| {
+        let why_w = ui.painter().measure_text(why, font, None).x;
+        x + name_w + 8.0 + why_w <= end
+    });
+    if let Some(note) = pick.note.as_deref().or(why) {
+        // That is to be read whole.
+        let room = match is_free {
+            true => rect.width() * NOTE_PART,
+            false => end - x - name_w - 8.0,
+        };
         let shown = ui.painter().elide(note, font, room, Elide::End);
         let size = ui.painter().measure_text(&shown, font, None);
         let at = Pos2::new(end - size.x, rect.center().y - size.y * 0.5);

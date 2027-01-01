@@ -88,7 +88,8 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
             r#"Click(widget: "toolbar/play settings/Mode/Join a Server")"#,
             "Tap(key: Escape)",
             play,
-            r#"AssertWidget(widget: "status/state", text: "Ready")"#,
+            // It does not play, and is not "Ready": something is not saved.
+            r#"AssertWidget(widget: "status/state", exists: false)"#,
         ],
         &[RESTORE, other],
         &[RESTORE, other, back, UNSAVED],

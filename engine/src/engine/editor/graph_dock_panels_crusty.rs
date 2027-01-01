@@ -29,12 +29,12 @@ use super::anim_preview::AnimPreview;
 use super::graph_bone_figure::{moved_bones, paint_figure};
 use super::graph_editor::{
     alias_name, name_matches, pin_type_label, variable_matches, CanvasScope, DetailsRename,
-    GraphDomain, GraphEditorState, Renamed, StateSource,
+    GraphDomain, GraphEditorState, Renamed,
 };
 use super::graph_editor_crusty::{
-    anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
-    shown_label, start_values, variables_bar, variables_panel, DocResolvers, InlineKind,
-    PendingField, TEXT_MID,
+    anim_state_name, config_rows, inline_widget, is_changed, is_field_wrong, is_input_changed,
+    node_doc, pick_of, shown_label, start_values, variables_bar, variables_panel, DocResolvers,
+    InlineKind, PendingField, TEXT_MID,
 };
 use super::graph_node_look::node_icon;
 use super::graph_pickers::Pick;
@@ -42,12 +42,13 @@ use super::graph_problems::{problems, quoted, Problem};
 use super::graph_variable_crusty::{in_field, variable_body};
 use super::icons::paint_icon;
 use super::pick_list::found_text;
-use super::property_panel::{field_edges, Bar, BAR_H};
+use super::property_panel::{field_edges, Bar, BAR_H, BODY_X};
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
 use super::theme::Palette;
 use crate::engine::animation::graph::machine::ParamValue;
 use crate::engine::animation::graph::plan::{
-    ANIM_ENTRY_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID,
+    StateSource, ANIM_ENTRY_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID,
+    ANIM_TRANSITION_TYPE_ID,
 };
 use crate::engine::animation::graph::{
     ANIM_CATEGORY, ANIM_FLOW_DOMAIN, ANIM_PIPE_MACHINE_TYPE_ID, ANIM_PIPE_OUTPUT_TYPE_ID,
@@ -117,6 +118,9 @@ const TITLE: f32 = 15.0;
 /// The blue among the tones of the nodes.
 const AZURE: u8 = 7;
 
+/// Where the names in the Outline begin, those of variables too.
+pub(super) const OUTLINE_X: f32 = BODY_X + 8.0;
+
 type OutlineGroup = (&'static str, Vec<(u64, String)>);
 
 fn outline(state: &GraphEditorState, registry: &NodeRegistry) -> Vec<OutlineGroup> {
@@ -181,7 +185,7 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
         let style = ui.style();
         // As high as its rows, or as what is said without any: the rest follows right below.
         let rows = match (query.is_empty(), found) {
-            (true, 0) => 3.0,
+            (true, 0) => 4.0,
             _ => found as f32,
         };
         let bar = ui.ctx().memory.get(variables_bar(root));
@@ -218,9 +222,11 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
     let area = Rect::from_min_max(Pos2::new(rect.min.x, vars.max.y), rect.max);
     if groups.is_empty() {
         if found == 0 && !query.is_empty() {
-            EmptyState::nothing_matches(&query)
-                .hint("Variables, events and states are searched by name.")
-                .show(ui, area);
+            let none = EmptyState::nothing_matches(&query)
+                .hint("Variables, events and states are searched by name.");
+            if none.show(ui, area) {
+                state.vars.filter.clear();
+            }
         }
         return;
     }
@@ -244,7 +250,7 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
                 let room = ui.available_size().y - BAR_H * (left - 1) as f32;
                 let height = (room / left as f32 - 2.0).max(0.0);
                 left -= 1;
-                section.body(ui, |ui| {
+                section.list(ui, |ui| {
                     let style = ui.style();
                     let h = style.metrics.control_height;
                     let scroll = ScrollArea::new(height.min(rows.len() as f32 * h))
@@ -253,13 +259,13 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
                     scroll.show(ui, |ui| {
                         for (node, name) in rows {
                             let mut selected = state.selection.contains(&node);
-                            let room = (ui.available().width() - 16.0).max(0.0);
+                            let room = (ui.available().width() - OUTLINE_X - 8.0).max(0.0);
                             ui.name_next(&name);
                             // The row without its text: a search marks the letters it found.
                             let hit = SelectableValue::new(&mut selected, true, "").show(ui);
                             found_text(
                                 ui,
-                                hit.rect.min.x + 8.0,
+                                hit.rect.min.x + OUTLINE_X,
                                 hit.rect,
                                 room,
                                 &name,
@@ -602,7 +608,10 @@ fn node_body(
     header(ui, icon, &tone, &title, kind, st);
     if let Some(doc) = node_doc(registry, &ctx.resolvers, state, n.id) {
         // Some descriptions are written without their full stop.
-        let doc = format!("{}.", doc.trim_end_matches('.'));
+        let mut doc = format!("{}.", doc.trim_end_matches('.'));
+        if n.type_id == ANIM_STATE_TYPE_ID {
+            doc = format!("{doc} {}", what_it_plays(state, n));
+        }
         paragraph(ui, &doc, st.palette.text_secondary, st);
     }
     for p in ctx.problems(state).iter().filter(|p| p.node == Some(n.id)) {
@@ -684,6 +693,19 @@ fn node_body(
     }
 }
 
+/// What a state plays now, as a sentence.
+fn what_it_plays(state: &GraphEditorState, n: &NodeInst) -> String {
+    if !plays_a_file(state, n) {
+        return "Plays the blend tree in it.".to_string();
+    }
+    let source = StateSource::of(n);
+    let kind = source.label().to_lowercase();
+    match source.file(n) {
+        Some(path) => format!("Plays the {kind} {}.", quoted(asset_label(path))),
+        None => format!("Plays nothing until a {kind} is chosen."),
+    }
+}
+
 /// A state without a tree of its own plays one file.
 fn plays_a_file(state: &GraphEditorState, n: &NodeInst) -> bool {
     let tree = state.doc.regions.get(&n.id);
@@ -698,7 +720,7 @@ fn plays_row(
     n: &NodeInst,
     st: &Style,
 ) -> StateSource {
-    let now = state.state_source(n);
+    let now = StateSource::of(n);
     let mut picked = now;
     let cell = labelled_row(ui, "Plays", st);
     in_field(ui, cell, ctx.root.with(("plays", n.id)), |ui| {
@@ -854,6 +876,11 @@ fn value_row(
             ui.named_field(label, |ui| {
                 inline_widget(ui, state, ctx.registry, n.id, &field, 1.0, id)
             });
+            if is_field_wrong(state, n.id, key) {
+                let (round, width) = (st.rounding.widget, st.metrics.border);
+                let red = st.palette.danger_text;
+                ui.painter().rect_stroke(cell, round, width, red);
+            }
         }
         InlineKind::Chip(text) => plain_value(ui, cell, text, st, st.palette.text_secondary),
         InlineKind::Raw(text) => {
@@ -1482,12 +1509,12 @@ fn problem_row(
         paint_icon(ui, icon, at, ROW_ICON * s, color);
     }
     let at = Pos2::new(row.min.x + inset, row.min.y + pad);
-    // Only the name has the colour of the sign: a paragraph in red is hard to read.
+    // The sign has the colour, and not the words.
+    let text = st.palette.text;
     if let Some(name) = name {
-        line(ui, at, name, px, color, w - inset);
+        line(ui, at, name, px, text, w - inset);
     }
     let at = Pos2::new(at.x, at.y + name_h);
-    let text = st.palette.text;
     ui.painter().text(at, &problem.text, px, text, text_w);
 }
 

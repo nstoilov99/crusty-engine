@@ -29,13 +29,14 @@ use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     format_number, marked_text, paint_chevron, quantity, Button, Canvas, CanvasScope, CanvasView,
-    Checkbox, ChevronDirection, ComboBox, DragValue, FormRow, HintStrip, Popup, ScrollArea,
-    SearchField, SelectableValue, TextEdit, Tooltip,
+    Checkbox, ChevronDirection, ComboBox, DragValue, EmptyState, FormRow, HintStrip, Popup,
+    ScrollArea, SearchField, SelectableValue, TextEdit, Tooltip,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
 use super::anim_preview::{AnimParamEdit, AnimPreview};
 use super::dialogs_crusty::{confirm_dialog, question_dialog};
+use super::graph_dock_panels_crusty::OUTLINE_X;
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, below_tools,
     centered_view, clear_of, frame_view, name_matches, nodes_captured_by_rect, opening_view,
@@ -64,10 +65,12 @@ use super::input_names::{InputName, InputNameField, InputPick};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
 use super::pick_list::{self, paint_list_footer};
 use super::property_panel::{Bar, BAR_H};
+use super::status_bar_crusty::say_problem;
 use super::theme::{
     category_tag_color, grid_dot, node_tone, pin_color, ramp, wire_color, NodeTone, Palette,
     GRID_DOT, GRID_MIN_GAP, GRID_STEP,
 };
+use crate::engine::animation::graph::plan::{StateSource, ANIM_STATE_TYPE_ID};
 use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::import::split_clip;
 use crate::engine::node_graph::{
@@ -124,6 +127,8 @@ pub(super) const NODE_TEXT: f32 = 0.96;
 /// The least size of that text on the screen, which stops the smallest zoom at which a node is
 /// edited from making it unreadable.
 const LEAST_NODE_PX: f32 = 10.0;
+/// What a click on a value or on a transition has to hit at least, in pixels.
+const LEAST_HIT: f32 = 24.0;
 
 /// The size of the text beside the pins and in the fields of a node.
 fn node_px(style: &Style, zoom: f32) -> f32 {
@@ -416,6 +421,12 @@ struct ErrorIndex {
     document: Vec<IndexedError>,
     /// Every error, in a stable order, for the count chip's cycle.
     ordered: Vec<IndexedError>,
+}
+
+/// Whether the value `key` of a node is what stops the graph, as the red edge on its card says.
+pub(super) fn is_field_wrong(state: &GraphEditorState, node: u64, key: &str) -> bool {
+    let errors = ErrorIndex::build(&state.errors, &state.ref_errors, &state.domain_errors);
+    errors.nodes.contains(&node) && errors.fields.contains(&(node, key.to_string()))
 }
 
 impl ErrorIndex {
@@ -1031,7 +1042,7 @@ fn pipeline_chip(state: &GraphEditorState, n: &NodeInst) -> String {
 
 /// Settings that are chosen once and then left alone. They are in Details, and
 /// not on the node: what is on every node is what a reader has to read past.
-fn only_in_details(type_id: &str, key: &str, kind: &InlineKind) -> bool {
+fn only_in_details(n: &NodeInst, key: &str, kind: &InlineKind) -> bool {
     use crate::engine::animation::graph::plan::{
         ANIM_PLAY_ONCE_TYPE_ID, CLIP_NAME_PROP, GRAPH_PROP, IK_ANKLE_OFFSET_PROP, IK_AXIS_X_PROP,
         IK_AXIS_Y_PROP, IK_AXIS_Z_PROP, IK_FOOT_PROP, IK_MAX_ANGLE_PROP, IK_PELVIS_PROP,
@@ -1051,10 +1062,11 @@ fn only_in_details(type_id: &str, key: &str, kind: &InlineKind) -> bool {
         | IK_FOOT_PROP
         | IK_ANKLE_OFFSET_PROP
         | IK_PELVIS_PROP => true,
-        SPEED_PROP => type_id == ANIM_PLAY_ONCE_TYPE_ID,
-        // A state plays a clip, unless one of these is set.
+        SPEED_PROP => n.type_id == ANIM_PLAY_ONCE_TYPE_ID,
+        // A state shows the one that it plays, also while no file is chosen for it.
         SPACE_PROP | GRAPH_PROP => {
-            type_id != ANIM_PIPE_MACHINE_TYPE_ID
+            n.type_id != ANIM_PIPE_MACHINE_TYPE_ID
+                && StateSource::of_key(key) != Some(StateSource::of(n))
                 && matches!(kind, InlineKind::Str(v) if v.trim().is_empty())
         }
         _ => false,
@@ -1223,7 +1235,7 @@ pub(super) fn config_rows(
                     "Tree".to_string(),
                     InlineKind::Chip("blend tree".to_string()),
                 ));
-            } else if !text_of(GRAPH_PROP).trim().is_empty() {
+            } else if StateSource::of(n) == StateSource::Graph {
                 // A nested sub-state-machine (ticket 09): the referenced
                 // `.animgraph` is the state's whole Pose source, so the clip
                 // rows yield the same way they do to a tree.
@@ -1238,7 +1250,7 @@ pub(super) fn config_rows(
                 // yield to it; the Graph row stays (empty) because a set
                 // Graph would win over the space.
                 let space = text_of(SPACE_PROP);
-                if space.trim().is_empty() {
+                if StateSource::of(n) == StateSource::Clip {
                     out.push((
                         CLIP_PROP.to_string(),
                         "Clip".to_string(),
@@ -2124,8 +2136,7 @@ fn build_geoms(
             // What is set once and then forgotten is in Details. A row that
             // has a problem shows here too, or nobody would find it.
             config.retain(|(key, _, kind)| {
-                !only_in_details(&n.type_id, key, kind)
-                    || errors.fields.contains(&(n.id, key.clone()))
+                !only_in_details(n, key, kind) || errors.fields.contains(&(n.id, key.clone()))
             });
             // The "+ field" ghost row is part of the band's geometry, not a
             // decoration on top of it: it occupies a row, and the node grows
@@ -2503,38 +2514,19 @@ pub(super) fn anim_state_name(s: &NodeInst) -> String {
 /// A state card's one mono subtitle: the compiler's precedence spoken back
 /// — tree > graph > blend space > clip — files shown with their
 /// extension, which says of which kind they are, and a clip of a source by its name.
-fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> Option<String> {
-    use crate::engine::animation::graph::plan::{CLIP_PROP, GRAPH_PROP, SPACE_PROP};
-    let text_of = |key: &str| match n.properties.get(key) {
-        Some(PropValue::Str(s)) | Some(PropValue::Enum(s)) | Some(PropValue::Asset(s)) => {
-            s.trim().to_string()
-        }
-        _ => String::new(),
-    };
-    let has_tree = docd
-        .doc()
-        .regions
-        .get(&n.id)
-        .is_some_and(|r| !r.nodes.is_empty());
-    // The file, without its folders: the selected card has the whole path.
-    let file_of = |key: &str| {
-        let path = text_of(key);
-        let (file, clip) = split_clip(&path);
-        let shown = clip.or_else(|| file.rsplit('/').next());
-        shown.unwrap_or_default().to_string()
-    };
-    let (graph, space, clip) = (file_of(GRAPH_PROP), file_of(SPACE_PROP), file_of(CLIP_PROP));
-    if has_tree {
-        Some("Blend tree".to_string())
-    } else if !graph.is_empty() {
-        Some(graph)
-    } else if !space.is_empty() {
-        Some(space)
-    } else if !clip.is_empty() {
-        Some(clip)
-    } else {
-        None
+fn anim_state_subtitle(n: &NodeInst, docd: &DocDescriptors) -> String {
+    let tree = docd.doc().regions.get(&n.id);
+    if tree.is_some_and(|it| !it.nodes.is_empty()) {
+        return "Blend tree".to_string();
     }
+    let source = StateSource::of(n);
+    let Some(path) = source.file(n) else {
+        return format!("{}: None", source.label());
+    };
+    // The file, without its folders: the selected card has the whole path.
+    let (file, clip) = split_clip(path.trim());
+    let shown = clip.or_else(|| file.rsplit('/').next());
+    shown.unwrap_or_default().to_string()
 }
 
 /// The green dot of what runs now, at the corner of the icon before the title of the node at
@@ -2576,7 +2568,7 @@ fn anim_card_geom(
         AnimCardKind::State => (
             docd.display_name(n.id)
                 .unwrap_or_else(|| "State".to_string()),
-            anim_state_subtitle(n, docd),
+            Some(anim_state_subtitle(n, docd)),
         ),
     };
     let title_px = st.fonts.body * NODE_TITLE;
@@ -3166,14 +3158,16 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     if let Some(chip) = anim_chip_rect {
         // At the bottom of the canvas: it opens upward.
         let list = Popup::new(preview_list_id(state), chip, VARS_W).upward(true);
-        if let Some(pick) = instance_list(ui, list, anim_instances, anim.map(|a| a.instance_id)) {
+        let shown = anim.map(|a| a.instance_id);
+        if let Some(pick) = instance_list(ui, list, anim_instances, shown, state.anim_bind) {
             state.anim_bind = pick;
         }
     }
     var_drop_popup(ui, state, registry);
     if let Some(button) = live_chip_rect {
         let list = Popup::new(run_list_id(state), button, VARS_W);
-        if let Some(pick) = instance_list(ui, list, exec_instances, exec.map(|v| v.instance_id)) {
+        let shown = exec.map(|v| v.instance_id);
+        if let Some(pick) = instance_list(ui, list, exec_instances, shown, state.exec_bind) {
             state.exec_bind = pick;
         }
     }
@@ -3577,29 +3571,32 @@ fn draw_and_interact(
     state.frame = state.frame.wrapping_add(1);
     let frame = state.frame;
     // A graph opened with no remembered view gets one here, where the nodes
-    // are known: all of them. The canvas has its size only after a frame or
-    // two of the dock, so this goes on until that stays the same.
-    if state.frame_all_on_open {
-        let size = scope.rect().size();
-        let id = Id::new("graph_open_size").with(&state.path);
-        let memory = &mut ui.ctx_mut().memory;
-        let last = memory.data_get_or_insert_with(id, || Vec2::ZERO);
-        state.frame_all_on_open = *last != size;
-        *last = size;
+    // are known. The canvas has its size only after a frame or two of the dock, and
+    // another one in a split: so this goes on until somebody moves the view.
+    let size = scope.rect().size();
+    let is_as_opened = (state.opened).is_some_and(|(view, at)| view == state.view && at != size);
+    if state.frame_all_on_open || is_as_opened {
+        state.frame_all_on_open = false;
         let start = start_node(&geoms);
         if let (Some(content), Some(start)) = (content_bbox(state, &geoms), start) {
+            let box_of = |id: u64| geoms_bbox(geoms.iter().filter(|g| g.id == id));
+            let after = state.doc.edges.iter().filter(|e| e.from_node == start);
+            let next = after.filter_map(|e| box_of(e.to_node)).next();
             let boxes = geoms.iter().filter(|g| !g.reroute);
             let boxes: Vec<_> = boxes
                 .filter_map(|g| geoms_bbox(std::iter::once(g)))
                 .collect();
-            let open = |room| opening_view(content, start, &boxes, room);
-            let tools = tools_h(&st);
-            let corner = Rect::from_min_max(
-                Pos2::new(size.x - ZOOM_TOOLS_W, 0.0),
-                Pos2::new(size.x, tools),
-            );
-            let view = below_tools(tools, size, open);
-            *frame_request = Some(clear_of(view, corner, size, start, &boxes));
+            if let Some(start) = box_of(start) {
+                let tools = tools_h(&st);
+                let corner = Rect::from_min_max(
+                    Pos2::new(size.x - ZOOM_TOOLS_W, 0.0),
+                    Pos2::new(size.x, tools),
+                );
+                let view = opening_view(content, start, next, &boxes, size, tools);
+                let view = clear_of(view, corner, size, start, &boxes);
+                state.opened = Some((view, size));
+                *frame_request = Some(view);
+            }
         }
     }
     let node_rects: Vec<Rect> = geoms.iter().map(|g| g.body_rect(lod, &m)).collect();
@@ -4456,12 +4453,21 @@ fn draw_and_interact(
     let mut begin_drag = false;
     let mut node_pressed = false;
     let mut break_node: Option<u64> = None;
+    let hit_rect = |g: &NodeGeom| {
+        let body = g.body_rect(lod, &m);
+        // The round sign of a transition is small, and the only way to it.
+        let more = (LEAST_HIT / zoom - body.width()) * 0.5;
+        match g.chip.is_some() && lod.reads() {
+            true => body.expand(more.max(0.0)),
+            false => body,
+        }
+    };
     // What a script clicks to select or drag a node: its header, since the
     // middle of the body is often a pin or a value field. `None` when
     // another node is drawn over that point, so that a click is refused
     // instead of selecting the other node.
     let click_rect = |g: &NodeGeom| {
-        let body = g.body_rect(lod, &m);
+        let body = hit_rect(g);
         let header = if g.reroute || g.chip.is_some() || g.anim.is_some() {
             body
         } else {
@@ -4502,7 +4508,7 @@ fn draw_and_interact(
             }
             continue;
         }
-        let body = g.body_rect(lod, &m);
+        let body = hit_rect(g);
         let resp = ui.named(NODES, |ui| {
             ui.name_next(name_of(g.id));
             let resp = scope.interact(ui, id, body);
@@ -5833,7 +5839,8 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
     };
     let rule = state.rule_scope.as_ref().map(|s| s.owner);
     let machine = state.is_machine_scope();
-    if chain.is_empty() && rule.is_none() && !machine {
+    // An animation graph always has its line, so that the canvas does not move on the way in.
+    if !state.domain.is_animation() && rule.is_none() && !machine {
         return BreadcrumbClick::None;
     }
     let st = ui.style();
@@ -8522,7 +8529,8 @@ fn preview_list_id(state: &GraphEditorState) -> Id {
     Id::new("graph_preview_list").with(&state.path)
 }
 
-/// Everything that runs this graph, nearest first, with the one that is `shown` marked.
+/// Everything that runs this graph, nearest first, with the one that is `shown` marked: the one
+/// that was `chosen` here, or that of the selection.
 ///
 /// Returns `Some(binding)` when a row was chosen: `Some(None)` is to follow the selection, which
 /// is what the canvas does before one is chosen here.
@@ -8531,26 +8539,29 @@ fn instance_list(
     list: Popup,
     instances: &[ExecInstance],
     shown: Option<u64>,
+    chosen: Option<u64>,
 ) -> Option<Option<u64>> {
     let mut picked = None;
     list.show(ui, |ui| {
+        // One that is gone is as good as none.
+        let follows = chosen.is_none() || chosen != shown;
+        ui.name_next("follow selection");
+        if ui.menu_choice_with_key("Follow the selection", follows, None) {
+            picked = Some(None);
+        }
+        if !instances.is_empty() {
+            ui.separator();
+        }
         for it in instances {
             let name = match it.name.as_str() {
                 "" => "(unnamed)",
                 name => name,
             };
             ui.name_next(&format!("instance {}", it.id));
-            let is_shown = shown == Some(it.id);
+            let is_shown = !follows && shown == Some(it.id);
             if ui.menu_choice_with_key(name, is_shown, Some(&instance_note(it))) {
                 picked = Some(Some(it.id));
             }
-        }
-        if !instances.is_empty() {
-            ui.separator();
-        }
-        ui.name_next("follow selection");
-        if ui.menu_item("Follow Selection") {
-            picked = Some(None);
         }
         ui.separator();
         let st = ui.style();
@@ -8574,10 +8585,11 @@ fn instance_list(
 fn instance_note(it: &ExecInstance) -> String {
     let does = match it.last_active {
         _ if it.killed => "stopped".to_string(),
-        Some(ago) if ago < 60.0 => format!("{ago:.0} s ago"),
+        Some(ago) if ago < 1.0 => "running now".to_string(),
+        Some(ago) if ago < 60.0 => format!("last ran {ago:.0} s ago"),
         _ => "idle".to_string(),
     };
-    format!("{:.0} m \u{b7} {does}", it.distance)
+    format!("{:.0} m away \u{b7} {does}", it.distance)
 }
 
 // ---------------------------------------------------------------------------
@@ -9428,7 +9440,7 @@ pub(super) fn variables_panel(
         true => header.max.y + (head_h + pad) * 0.5,
         false => header.center().y,
     };
-    let corner = Pos2::new(header.max.x - pad * 0.5 - add_w, middle - add_h * 0.5);
+    let corner = Pos2::new(header.max.x - pad - add_w, middle - add_h * 0.5);
     let plus = Rect::from_min_size(corner, Vec2::new(add_w, add_h));
     let mut want_group = false;
     ui.name_next("add");
@@ -9475,9 +9487,9 @@ pub(super) fn variables_panel(
         );
     }
     let field = Rect::from_min_size(
-        Pos2::new(filter_row.min.x + pad * 0.5, filter_row.min.y + pad * 0.5),
+        Pos2::new(filter_row.min.x + pad, filter_row.min.y + pad * 0.5),
         Vec2::new(
-            rect.width() - pad - if docked { add_w + pad * 0.5 } else { 0.0 },
+            rect.width() - pad * 2.0 - if docked { add_w + pad * 0.5 } else { 0.0 },
             head_h,
         ),
     );
@@ -9559,12 +9571,12 @@ pub(super) fn variables_panel(
         Direction::TopDown,
         root.with("graph_vars_list"),
         UiOptions {
-            padding: Vec2::new(pad * 0.5, pad * 0.5),
+            padding: Vec2::new(0.0, pad * 0.5),
             spacing: 0.0,
         },
         |ui| {
             if vars.is_empty() && new_var.is_none() {
-                empty_state(ui, list, &st);
+                empty_state(ui, list);
                 return;
             }
             ScrollArea::new((list.height() - pad).max(0.0))
@@ -9849,29 +9861,10 @@ fn insertion_target(rows: &[(usize, Rect)], p: Pos2) -> Option<usize> {
 }
 
 /// The empty state — it names both gestures rather than saying "nothing here".
-fn empty_state(ui: &mut Ui, rect: Rect, st: &Style) {
-    let mut p = ui.painter();
-    let line1 = "No variables yet";
-    let line2 = "Press Add to make one, or drag a";
-    let line3 = "value pin here to promote it";
-    let cy = rect.center().y - st.fonts.body;
-    for (i, (text, px, col)) in [
-        (line1, st.fonts.body, st.palette.text_secondary),
-        (line2, st.fonts.small, st.palette.text_disabled),
-        (line3, st.fonts.small, st.palette.text_disabled),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let w = p.measure_text(text, px, None).x;
-        p.text(
-            Pos2::new(rect.center().x - w * 0.5, cy + i as f32 * px * 1.5),
-            text,
-            px,
-            col,
-            None,
-        );
-    }
+fn empty_state(ui: &mut Ui, rect: Rect) {
+    EmptyState::new("No variables yet")
+        .hint("Press Add, or drag the pin of a value here.")
+        .show(ui, rect);
 }
 
 /// A group header: caret, name, count, and a hairline out to the edge.
@@ -9979,7 +9972,8 @@ fn var_row(
     // Type dot: the pin's own colour, so a row and the pin it drops as are
     // recognisably the same thing.
     let c = VARS_CHIP * s * 0.8;
-    let dot = Pos2::new(rect.min.x + pad * 0.75 + c * 0.5, top.center().y);
+    let lx = rect.min.x + OUTLINE_X * s;
+    let dot = Pos2::new(lx - pad * 0.75 - c * 0.5, top.center().y);
     let dot_col = pin_color(Some(registry), &decl.ty);
     // A Trigger has the color of a Bool, which it is while it waits: a ring
     // tells the two apart.
@@ -9990,6 +9984,7 @@ fn var_row(
         p.circle_filled(dot, c * 0.5, dot_col);
     }
     // Usage gutter — hover swaps the count for the locate mark.
+    let right = rect.max.x - pad * 0.5;
     let gutter_w = VARS_GUTTER * s;
     let count = format!("{}\u{d7}", uses);
     let count_col = if uses == 0 {
@@ -10003,7 +9998,7 @@ fn var_row(
         .measure_text_family(&count, small, None, FontFamily::Mono)
         .x;
     p.text_family(
-        Pos2::new(rect.max.x - cw - pad * 0.25, top.center().y - small * 0.62),
+        Pos2::new(right - cw - pad * 0.25, top.center().y - small * 0.62),
         &count,
         small,
         if over_gutter && uses > 0 {
@@ -10016,7 +10011,7 @@ fn var_row(
     );
     if hovered && uses > 0 {
         p.text(
-            Pos2::new(rect.max.x - gutter_w, top.center().y - small * 0.62),
+            Pos2::new(right - gutter_w, top.center().y - small * 0.62),
             "\u{25ce}",
             small,
             if over_gutter {
@@ -10028,7 +10023,7 @@ fn var_row(
         );
     }
     // Type tag, or the warning glyph that replaces it when uses disagree.
-    let tag_x = rect.max.x - gutter_w - pad * 0.25;
+    let tag_x = right - gutter_w - pad * 0.25;
     let tag_w = if let Some(_reason) = mismatch {
         let g = "\u{25b2}";
         let w = p.measure_text_family(g, small, None, FontFamily::Mono).x;
@@ -10054,7 +10049,6 @@ fn var_row(
         );
         w
     };
-    let lx = rect.min.x + pad * 0.75 + c + pad * 0.5;
     let avail = tag_x - tag_w - pad * 0.5 - lx;
     let label = clip_text(&mut p, &decl.label, st.fonts.body, avail);
     // What the filter matched is marked in the name itself — the row says
@@ -12680,8 +12674,17 @@ fn draw_nodes(
         let name = names.get(&g.id).map_or("", String::as_str);
         for field in pending_widgets.drain(..) {
             let slug = field.slug.clone();
+            // The whole row is the field's to click: a press just above or below it is on it.
+            let gap = (m.row_h * zoom).min(LEAST_HIT) - field.cell.height();
+            let reach = Vec2::new(0.0, (gap * 0.5).max(0.0));
+            let reach = Rect::from_min_max(field.cell.min - reach, field.cell.max + reach);
+            let at = ui.ctx().input.pointer_pos;
+            if let Some(at) = at.filter(|at| reach.contains(*at) && !field.cell.contains(*at)) {
+                let y = at.y.clamp(field.cell.min.y + 0.5, field.cell.max.y - 0.5);
+                ui.ctx_mut().input.pointer_pos = Some(Pos2::new(at.x, y));
+            }
             if !shielded {
-                widget_rects.push(field.cell);
+                widget_rects.push(reach);
             }
             // With the document: two graphs side by side share node ids.
             let id = Id::new(("graph_inline", state.path.as_str(), g.id, slug.as_str()));
@@ -12690,6 +12693,7 @@ fn draw_nodes(
                     inline_widget(ui, state, registry, g.id, &field, zoom, id)
                 })
             });
+            ui.ctx_mut().input.pointer_pos = at;
         }
         // The payload name entry is a widget like any other — it just lives in
         // a row that is not a property yet (add) or is about to change key
@@ -13583,7 +13587,13 @@ pub(super) fn inline_widget(
         if ui.interact(id.with("reset"), undo_rect).clicked {
             state.begin_prop_edit(node, slug, registry);
             if let Some(n) = state.doc.node_mut(node) {
-                n.properties.remove(slug);
+                // Without its file a state still plays that kind.
+                match n.type_id == ANIM_STATE_TYPE_ID && StateSource::of_key(slug).is_some() {
+                    true => n
+                        .properties
+                        .insert(slug.to_string(), PropValue::Asset(String::new())),
+                    false => n.properties.remove(slug),
+                };
             }
             return;
         }
@@ -14037,7 +14047,7 @@ fn neighbours(doc: &GraphDoc, id: u64) -> BTreeSet<u64> {
 
 /// The box of the node a graph opens on: the ENTRY of a state machine, the leftmost event
 /// that runs something, else the leftmost node.
-fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
+fn start_node(geoms: &[NodeGeom]) -> Option<u64> {
     let is_start = |g: &NodeGeom| {
         let runs = |p: &PinGeom| p.ty == PinType::Exec && p.output && p.connected;
         g.is_event() && g.pins.iter().any(runs)
@@ -14051,7 +14061,7 @@ fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
         .find(is_entry)
         .or_else(|| nodes().filter(|g| is_start(g)).min_by(left))
         .or_else(|| nodes().min_by(left));
-    geoms_bbox(start.into_iter())
+    start.map(|g| g.id)
 }
 
 /// Size of the names of nodes that are too small to be read, base units: it
@@ -14470,14 +14480,20 @@ fn error_chip(
     let h = st.metrics.control_height;
 
     // Warnings alone (Task 41.7 D6) are said as what they are: nothing is refusing.
-    let (one, tone) = match errors.only_warnings() {
-        true => ("warning", status.warning),
-        false => ("problem", status.error),
+    let (one, sign, tone) = match errors.only_warnings() {
+        true => ("warning", "warning", status.warning),
+        false => ("problem", "error", status.error),
     };
     let text = match errors.total() {
         1 => format!("1 {one}"),
         n => format!("{n} {one}s"),
     };
+    if say_problem(ui, &text, !errors.only_warnings()) {
+        // With nothing chosen, Details has the list of them.
+        state.choose_variable(None);
+        state.clear_selection();
+        state.vars.asks_details = true;
+    }
     // One variable that is not there is one problem, on each node that names it.
     let text = match errors.nodes_touched() {
         nodes if nodes > errors.total() => format!("{text} \u{b7} {nodes} nodes"),
@@ -14490,8 +14506,10 @@ fn error_chip(
         None => "Show what is wrong".to_string(),
     };
     let button = Button::new(text)
+        .icon(state.library.icon(sign))
+        .icon_tint(tone)
         .ghost()
-        .text_color(tone)
+        .text_color(st.palette.text)
         .caret()
         .open(state.error_popover)
         .tooltip(tip);
@@ -15904,18 +15922,20 @@ mod tests {
         doc.nodes = vec![test_node(0, ANIM_STATE_TYPE_ID)];
         let sub =
             |doc: &GraphDoc| anim_state_subtitle(&doc.nodes[0], &DocDescriptors::new(doc, &reg));
-        assert_eq!(sub(&doc), None);
+        assert_eq!(sub(&doc), "Clip: None");
         let set = |doc: &mut GraphDoc, k: &str, v: &str| {
             doc.nodes[0]
                 .properties
                 .insert(k.into(), PropValue::Asset(v.into()));
         };
+        set(&mut doc, GRAPH_PROP, "");
+        assert_eq!(sub(&doc), "Graph: None");
         set(&mut doc, CLIP_PROP, " anims/idle.anim ");
-        assert_eq!(sub(&doc).as_deref(), Some("idle.anim"));
+        assert_eq!(sub(&doc), "idle.anim");
         set(&mut doc, SPACE_PROP, "blendspaces/loco.blendspace");
-        assert_eq!(sub(&doc).as_deref(), Some("loco.blendspace"));
+        assert_eq!(sub(&doc), "loco.blendspace");
         set(&mut doc, GRAPH_PROP, "graphs/loco.animgraph");
-        assert_eq!(sub(&doc).as_deref(), Some("loco.animgraph"));
+        assert_eq!(sub(&doc), "loco.animgraph");
         doc.regions.insert(
             0,
             GraphRegion {
@@ -15923,7 +15943,7 @@ mod tests {
                 edges: vec![],
             },
         );
-        assert_eq!(sub(&doc).as_deref(), Some("Blend tree"));
+        assert_eq!(sub(&doc), "Blend tree");
     }
 
     /// Settings never move a pin: the band is under the pin rows, starts

@@ -354,11 +354,7 @@ mod tests {
         );
         let doc = crate::engine::node_graph::load_graph(std::path::Path::new(file)).unwrap();
         for (title, property, shown) in [
-            (
-                "Idle",
-                "clip",
-                "No clip, nested graph or blend space is set.",
-            ),
+            ("Idle", "clip", "No clip is set."),
             ("Upper idle", "clip", "No clip is set."),
             ("Upper body", "bones", "No bones are set."),
             ("Upper body", "weight_param", "No weight parameter is set."),

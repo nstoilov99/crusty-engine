@@ -724,8 +724,9 @@ mod editor {
             // The rule opens over the machine: both canvases are in the tree.
             (frame: 56, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
             (frame: 67, do: AssertNamed),
-            // It opens at full size on its first node: see all of it.
-            (frame: 68, do: Tap(key: Home)),
+            // It opens at full size on its first node, beside the pointer: see all of it.
+            (frame: 67, do: MoveTo(Widget(\"{TAB}/rule/nodes/Get Speed\"))),
+            (frame: 69, do: Tap(key: Home)),
             (frame: 73, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result/in/value\", checked: true)),
             (frame: 73, do: AssertWidget(widget: \"{TAB}/nodes/Idle\")),
             (frame: 74, do: Click(widget: \"{TAB}/close rule\")),
@@ -884,9 +885,10 @@ mod editor {
         }
         let preferences = ["General", "Viewport", "Keyboard Shortcuts", "Graph"];
         let project = ["Project", "World", "Networking", "Input", "Plugins"];
-        for (name, item, window, categories, known) in [
+        for (name, menu, item, window, categories, known) in [
             (
                 "walk-preferences",
+                "Edit",
                 "Editor Preferences…",
                 "Editor Preferences",
                 &preferences[..],
@@ -897,6 +899,7 @@ mod editor {
             ),
             (
                 "walk-project-settings",
+                "File",
                 "Project Settings…",
                 "Project Settings",
                 &project[..],
@@ -908,8 +911,8 @@ mod editor {
         ] {
             let steps = format!(
                 "(steps: [
-                (frame: 3, do: Click(widget: \"menu/Edit\")),
-                (frame: 7, do: Click(widget: \"menu/Edit/{item}\")),
+                (frame: 3, do: Click(widget: \"menu/{menu}\")),
+                (frame: 7, do: Click(widget: \"menu/{menu}/{item}\")),
                 (frame: 11, do: AssertNamed),
                 {pages}
             ])",
@@ -1033,8 +1036,8 @@ mod editor {
             // Beside a graph the bottom panel is hidden.
             (frame: 21, do: Tap(key: Space, with: [ControlLeft])),
             (frame: 26, do: Click(widget: \"dock/assets/items/graphs|runner_demo.graph\")),
-            (frame: 30, do: Click(widget: \"menu/Help\")),
-            (frame: 35, do: Click(widget: \"menu/Help/Start Screen\")),
+            (frame: 30, do: Click(widget: \"menu/File\")),
+            (frame: 35, do: Click(widget: \"menu/File/Start Screen\")),
             (frame: 40, do: Tap(key: Delete)),
             (frame: 44, do: AssertWidget(widget: \"dock/assets/Delete Asset/Cancel\", exists: false)),
             (frame: 44, do: AssertWidget(widget: \"dock/tabs/{GRAPH}\", checked: true)),
@@ -1418,8 +1421,8 @@ mod editor {
             return;
         }
         let steps = r#"(steps: [
-            (frame: 3, do: Click(widget: "menu/Help")),
-            (frame: 7, do: Click(widget: "menu/Help/Start Screen")),
+            (frame: 3, do: Click(widget: "menu/File")),
+            (frame: 7, do: Click(widget: "menu/File/Start Screen")),
             (frame: 12, do: AssertNamed),
             // Basic has the keyboard: Empty, Open Scene, Project Settings.
             (frame: 14, do: Tap(key: Tab)),

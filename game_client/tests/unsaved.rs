@@ -1018,7 +1018,7 @@ fn save_all_does_not_stop_the_game() {
             r#"Click(widget: "status/unsaved")"#,
             r#"Click(widget: "status/unsaved/Save All")"#,
             r#"AssertWidget(widget: "status/state", text: "Playing \u{b7} Ejected")"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
         ],
     ]
     .concat();
@@ -1178,8 +1178,8 @@ fn the_settings_window_saves_values_that_the_game_uses() {
     let scene = "scenes/locomotion_demo.scene";
     let dir = project("unsaved-gravity", &[scene]);
     let steps = [
-        r#"Click(widget: "menu/Edit")"#,
-        r#"Click(widget: "menu/Edit/Project Settings…")"#,
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Project Settings…")"#,
         r#"Click(widget: "Project Settings/categories/World")"#,
         r#"DoubleClick(widget: "Project Settings/Gravity")"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
@@ -1214,8 +1214,8 @@ fn putting_a_project_checkbox_back_by_hand_clears_the_unsaved_marks() {
     run(
         &dir,
         &[
-            r#"Click(widget: "menu/Edit")"#,
-            r#"Click(widget: "menu/Edit/Project Settings…")"#,
+            r#"Click(widget: "menu/File")"#,
+            r#"Click(widget: "menu/File/Project Settings…")"#,
             r#"Click(widget: "Project Settings/categories/Networking")"#,
             toggle,
             r#"AssertWidget(widget: "Project Settings/Connect at the start/reset")"#,
@@ -1236,8 +1236,8 @@ fn exit_saves_only_the_checked_files() {
     }
     let dir = project("unsaved-select", &[]);
     let edits = [
-        r#"Click(widget: "menu/Edit")"#,
-        r#"Click(widget: "menu/Edit/Project Settings…")"#,
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Project Settings…")"#,
         r#"Click(widget: "Project Settings/categories/Networking")"#,
         r#"Click(widget: "Project Settings/Connect at the start")"#,
         r#"Tap(key: Escape)"#,
