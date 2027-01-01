@@ -620,7 +620,12 @@ fn import_folder(root: &Path, text: &str) -> Result<PathBuf, &'static str> {
 }
 
 /// Reuse the drop handler so model options and collision checks are identical.
-pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opened: bool) {
+pub(super) fn import_file(
+    ui: &mut Ui,
+    panel: &mut AssetBrowserPanel,
+    just_opened: bool,
+    icons: &HashMap<String, TextureId>,
+) {
     let Some(input) = &mut panel.import_path else {
         return;
     };
@@ -719,7 +724,7 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
             }
         });
     if confirming {
-        if panel.replace.confirmed(ui) {
+        if panel.replace.confirmed(ui, icons) {
             if let Some(review) = panel.replace.pending.take() {
                 match review.copy() {
                     Ok(()) => {

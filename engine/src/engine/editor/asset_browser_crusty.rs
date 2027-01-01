@@ -435,7 +435,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             }
 
             render_delete_confirmation(ui, panel, icons);
-            super::asset_toolbar_crusty::import_file(ui, panel, can_open_import);
+            super::asset_toolbar_crusty::import_file(ui, panel, can_open_import, icons);
             sync_drag_payload(ui, panel);
         },
     );
@@ -2311,11 +2311,10 @@ fn render_delete_confirmation(
 
     let message = match &confirmation.target {
         DeleteTarget::Asset { .. } => {
-            format!("Content/{path}\n\nThis deletes the file from disk. You can’t undo it.")
+            format!("Content/{path}\n\nThis deletes the file from disk. This cannot be undone.")
         }
         DeleteTarget::Folder { .. } => format!(
-            "Content/{path}\n\nThis deletes the folder and everything in it from disk ({}). You \
-             can’t undo it.",
+            "Content/{path}\n\nThis deletes the folder and everything in it from disk ({}). This cannot be undone.",
             item_count(confirmation.file_count)
         ),
     };
@@ -2344,7 +2343,7 @@ fn render_delete_confirmation(
 }
 
 /// All that will miss what is deleted. The list scrolls, so that nothing is left out.
-fn used_by(
+pub(super) fn used_by(
     ui: &mut Ui,
     users: &[String],
     pictures: &HashMap<String, &'static str>,

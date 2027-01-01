@@ -2165,7 +2165,12 @@ fn csv_dialog(ui: &mut Ui, dialog: &mut TableDialog, state: &mut TableEditorStat
                 (false, _) if path.as_os_str().is_empty() => NameState::Incomplete,
                 (false, _) => NameState::Blocked("The name has to end in .csv.".into()),
                 (true, true) if writes => {
-                    NameState::Taken(format!("{} is there already. Replace it?", path.display()))
+                    let base = path.file_stem().unwrap_or_default().to_string_lossy();
+                    let next =
+                        crate::engine::assets::asset_source::free_file_name(&base, "csv", |file| {
+                            path.with_file_name(file).exists()
+                        });
+                    NameState::Taken(path.with_file_name(next).display().to_string())
                 }
                 (true, false) if !writes => {
                     NameState::Blocked(format!("There is no file {}.", path.display()))

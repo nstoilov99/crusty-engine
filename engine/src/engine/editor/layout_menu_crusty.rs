@@ -142,7 +142,11 @@ pub fn save_layout_panel(
                 ready.label()
             )),
             Some(NameClash::Own(own)) => {
-                NameState::Taken(format!("There is a layout called {own}. Replace it?"))
+                let mut number = 1;
+                while dock.name_clash(&format!("{own}_{number}")).is_some() {
+                    number += 1;
+                }
+                NameState::Taken(format!("{own}_{number}"))
             }
         },
     )?;
