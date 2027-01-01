@@ -305,6 +305,15 @@ impl BindPose {
             center: (min + max) * 0.5,
         })
     }
+
+    fn scale(&mut self, by: f32) {
+        self.size *= by;
+        self.center *= by;
+        for (from, to, _) in &mut self.skeleton {
+            *from *= by;
+            *to *= by;
+        }
+    }
 }
 
 /// Fit all corners in both dimensions, including the ones nearest the camera.
@@ -340,6 +349,8 @@ pub struct MeshPreviewState {
     pub bind: Option<BindPose>,
     /// How high the floor is under one without a [`bind`](Self::bind) pose.
     pub floor: f32,
+    /// The scale that the file was read with, and the one that it is shown with.
+    import_scales: Option<[f32; 2]>,
 }
 
 impl MeshPreviewState {
@@ -422,6 +433,7 @@ impl MeshPreviewState {
             mesh_radius: radius,
             bind: None,
             floor: 0.0,
+            import_scales: None,
         })
     }
 
@@ -433,6 +445,36 @@ impl MeshPreviewState {
             self.orbit_yaw = 20.0_f32.to_radians();
             self.orbit_pitch = 8.0_f32.to_radians();
         }
+    }
+
+    /// Shows the model as large as an import with the scale `now` makes it, `read` being that of
+    /// its file when this preview began. The camera goes along, so that it stays in the view.
+    /// Returns whether it is another one than before.
+    pub fn show_scale(&mut self, read: f32, now: f32) -> bool {
+        let [_, shown] = self.import_scales.get_or_insert([read, read]);
+        let by = now / *shown;
+        if by == 1.0 || !by.is_finite() || by <= 0.0 {
+            return false;
+        }
+        *shown = now;
+        self.mesh_center *= by;
+        self.mesh_radius *= by;
+        self.orbit_target *= by;
+        self.orbit_distance *= by;
+        if let Some(bind) = &mut self.bind {
+            bind.scale(by);
+        }
+        true
+    }
+
+    /// The scale of the import that it is shown with, if it is that of an import.
+    pub fn import_scale(&self) -> Option<f32> {
+        self.import_scales.map(|[_, shown]| shown)
+    }
+
+    /// What the mesh on the GPU is to be multiplied by.
+    pub fn model_scale(&self) -> f32 {
+        self.import_scales.map_or(1.0, |[read, shown]| shown / read)
     }
 
     pub fn frame(&mut self) {

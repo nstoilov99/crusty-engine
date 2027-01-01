@@ -1,8 +1,9 @@
 //! Mesh asset preview and material assignments.
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind};
 use super::asset_docs::facts::{fact, users};
+use super::asset_docs::note_of_rows;
 use super::asset_field_crusty::AssetField;
-use super::document_frame::{section, section_of_users, section_that_is, DocumentFrame};
+use super::document_frame::{section, section_of_users, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
@@ -16,16 +17,13 @@ use crate::engine::assets::{
     asset_type::AssetType, import::is_source, mesh_import::MaterialSlot, AssetId,
 };
 use crate::engine::camera::right_of;
-use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers, MouseButton};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::{
-    context_menu_at, format_number, group_digits, show_tooltip_for, Button, ButtonBar, EmptyState,
-    Label, Note, Popup,
-};
+use crusty_gui::widgets::{format_number, group_digits, Button, EmptyState, Label, Popup};
 use glam::Vec3;
 use std::collections::HashMap;
 use vulkano::device::DeviceOwned;
@@ -135,7 +133,7 @@ fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: 
     fit || clicked
 }
 
-const ADD_SLOT_TIP: &str = "For a material that no part of the mesh has yet";
+const SAVING_READS: &str = "Saving reads the file again with these settings";
 
 fn details(
     ui: &mut Ui,
@@ -152,21 +150,10 @@ fn details(
     let bar = Bar {
         id: Some(ui.alloc_id(("properties", "Materials"))),
         count: Some(changes.slots.len()),
-        more: Some(icons.get("more").copied()),
-        more_tip: "Materials Menu",
         ..Bar::new(None, "Materials")
     };
-    let materials = bar.show(ui);
-    let at = materials.opens_menu(ui);
     let mut adds_slot = false;
-    context_menu_at(ui, "materials menu", at, |ui| {
-        ui.named("Materials", |ui| {
-            adds_slot = ui.menu_item("Add Slot");
-            let item = Rect::from_min_max(ui.used_rect().min, ui.cursor());
-            show_tooltip_for(ui, item, ADD_SLOT_TIP);
-        });
-    });
-    materials.body(ui, |ui| {
+    bar.show(ui).body(ui, |ui| {
         let slots = &mut changes.slots;
         let mut remove = None;
         if slots.is_empty() {
@@ -224,6 +211,9 @@ fn details(
         if let Some(i) = remove {
             slots.remove(i);
         }
+        ui.add_space(4.0);
+        let tip = "For a material that no part of the mesh has yet";
+        adds_slot = Button::add(ui, "Add Slot").tooltip(tip).show(ui).clicked;
     });
     if adds_slot {
         let mut n = changes.slots.len() + 1;
@@ -242,21 +232,19 @@ fn details(
         });
     }
     if is_source(&path) {
-        let is_pending = changes.settings != data.original.settings;
-        let state = is_pending.then_some("Changed");
-        section_that_is(ui, "Import", state, None, |ui| {
+        section(ui, "Import", |ui| {
             let file = file_name(&path);
             let label = super::row_layout::label_width(ui.available_size().x);
             let was = &data.original.settings;
             let obj = path.to_ascii_lowercase().ends_with(".obj");
             let animations = !obj && (data.has_clips || !was.import_animations);
-            // The preview already has the scale and axis of the last import.
+            // The preview already has the axis of the last import.
             let size = data
                 .preview
                 .as_ref()
-                .and_then(|p| p.bind.as_ref())
-                .map(|bind| {
-                    let mut size = bind.size / was.scale;
+                .and_then(|p| Some((p.bind.as_ref()?, p.import_scale()?)))
+                .map(|(bind, scale)| {
+                    let mut size = bind.size / scale;
                     if obj && was.up_axis == UpAxis::ZUp {
                         std::mem::swap(&mut size.y, &mut size.z);
                     }
@@ -276,28 +264,26 @@ fn details(
             }
             .show(ui, &mut changes.settings);
             if let Some(why) = &data.import_error {
-                Note::new(why).warning().show(ui);
+                note_of_rows(ui, why, true);
             }
             // The Save of the status bar is for what was changed.
             let pending = changes.settings != data.original.settings;
             if pending {
-                let saves = "Saving reads the file again with these settings";
-                super::asset_docs::note(ui, Note::new(saves));
+                note_of_rows(ui, SAVING_READS, false);
             } else if changes != data.original {
                 return;
             }
-            // Below all that it is about.
-            let row = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H + 2.0));
-            let options = UiOptions {
-                padding: Vec2::ZERO,
-                spacing: 0.0,
-            };
+            // Below all that it is about, where the fields and the note begin.
             let button = import_button(file, pending);
-            let (clicked, _) =
-                ui.run_at(row, Direction::TopDown, id.with("actions"), options, |ui| {
-                    ButtonBar::new().right(button).show(ui).is_some()
-                });
-            match clicked {
+            let width = button.desired_size(ui).x.ceil();
+            let row = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H + 2.0));
+            let start = match label + width <= row.width() {
+                true => label,
+                false => 0.0,
+            };
+            let at = Pos2::new(row.min.x + start, row.max.y - FIELD_H);
+            let button = button.at(Rect::from_min_size(at, Vec2::new(width, FIELD_H)));
+            match button.show(ui).clicked {
                 true if pending => changes.settings.clone_from(&data.original.settings),
                 true => reimports = true,
                 false => {}
@@ -327,10 +313,10 @@ fn about(ui: &mut Ui, bind: &BindPose) {
     }
     let whole = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
     let label = LabelOf {
-        text: "Size",
+        text: "Imported size",
         mark: "",
         unit: "m",
-        help: "In the game, along each axis",
+        help: "In the game, along each axis, with these import settings",
         more: "",
         is_changed: false,
     };
@@ -383,6 +369,9 @@ fn preview(
     };
     let first = preview.size.0 == 0 || preview.size.1 == 0;
     preview.size = ui.ctx().pixel_size(rect);
+    // Another scale is seen at once, and not only when a save has read the file again.
+    let scales = [&data.original, &data.changes].map(|it| it.settings.scale);
+    data.preview_dirty |= preview.show_scale(scales[0], scales[1]);
     if first || frame {
         preview.frame();
     }

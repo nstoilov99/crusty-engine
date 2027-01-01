@@ -36,7 +36,7 @@ use super::asset_browser::AssetBrowserPanel;
 use super::command_palette::EditorAction;
 use super::inspector_panel::InspectorPanel;
 use super::property_panel::beside_bars;
-use super::row_layout::END_W;
+use super::row_layout::{note_start, END_W};
 use super::secondary_kind::AssetDocKind;
 use crate::engine::assets::asset_source::AssetFiles;
 
@@ -297,6 +297,24 @@ pub(crate) fn note(ui: &mut Ui, note: Note) -> bool {
     let (is_clicked, used) = ui.run_at(place, Direction::TopDown, id, options, |ui| note.show(ui));
     ui.allocate(Vec2::new(size.x, used.height()));
     is_clicked
+}
+
+/// [`note`] about the rows above it: it begins where their fields do, if it is short.
+pub(crate) fn note_of_rows(ui: &mut Ui, text: &str, is_warning: bool) {
+    let start = note_start(ui, &[text], if is_warning { 22.0 } else { 0.0 });
+    let size = Vec2::new((ui.available_size().x - END_W - start).max(1.0), 0.0);
+    let place = Rect::from_min_size(ui.cursor() + Vec2::new(start, 0.0), size);
+    let id = ui.alloc_id(("note of rows", text));
+    let note = match is_warning {
+        true => Note::new(text).warning(),
+        false => Note::new(text),
+    };
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let (_, used) = ui.run_at(place, Direction::TopDown, id, options, |ui| note.show(ui));
+    ui.allocate(Vec2::new(start + size.x, used.height()));
 }
 
 /// Draws a widget at a place of its own.

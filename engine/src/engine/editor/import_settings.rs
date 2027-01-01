@@ -20,8 +20,6 @@ use crusty_gui::ui_tree::WidgetKind;
 const HEIGHTS: std::ops::RangeInclusive<f32> = 0.001..=100_000.0;
 /// Of a list, beside the text of its value.
 const LIST_ROOM: f32 = 32.0;
-/// From the edge of a field to what is in it.
-const INSET: f32 = 6.0;
 
 /// What is taken from the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,10 +122,25 @@ fn strange_height(height: f32, scale: f32) -> Option<(&'static str, Option<FileU
     }
 }
 
-/// How high the model is now and once it is saved, if that is not the same.
-fn height_after(now: f32, next: f32) -> Option<String> {
-    let [now, next] = [now, next].map(|height| format_number(height, 2, 2));
-    (now != next).then(|| format!("Now {now} m, {next} m after saving"))
+/// The scale has three rows: its unit, its number and the height that comes of it. The arrow back
+/// is at the one where somebody changed it, and at no other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScaleRow {
+    Unit,
+    Number,
+    Height,
+}
+
+impl ScaleRow {
+    /// `typed`: where it was changed, if that is known. It is not after the editor was closed.
+    fn with_the_arrow(typed: Option<Self>, has_number: bool) -> Self {
+        match typed {
+            Some(Self::Number) if !has_number => Self::Unit,
+            Some(typed) => typed,
+            None if has_number => Self::Number,
+            None => Self::Unit,
+        }
+    }
 }
 
 /// OBJ files do not say which way is up. The readers of the others heed what the file says.
@@ -250,6 +263,27 @@ impl ImportRows<'_> {
         }
     }
 
+    /// The scale to go back to, for the one row that has the arrow.
+    fn scale_before(
+        &self,
+        ui: &mut Ui,
+        settings: &MeshImportSettings,
+        row: ScaleRow,
+        has_number: bool,
+    ) -> Option<f32> {
+        // Asked for with `mut`: it is kept as long as the rows are there.
+        let memory = &mut ui.ctx_mut().memory;
+        let typed = memory.data_get_mut(self.id.with("typed")).copied();
+        let was = self.was.map(|was| was.scale);
+        was.filter(|was| *was != settings.scale)
+            .filter(|_| ScaleRow::with_the_arrow(typed, has_number) == row)
+    }
+
+    fn typed_in(&self, ui: &mut Ui, row: ScaleRow) {
+        let id = self.id.with("typed");
+        ui.ctx_mut().memory.data_insert(id, row);
+    }
+
     fn unit_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
         // The scale when `Custom` was clicked. One that somebody set since then and that is that
         // of a unit gets its name, but not while it is dragged.
@@ -265,8 +299,8 @@ impl ImportRows<'_> {
             false => FileUnit::of(settings.scale),
         };
         let mut unit = before;
-        let was = self.was.map(|was| was.scale);
-        let was = was.filter(|was| *was != settings.scale);
+        let has_number = before == FileUnit::Custom;
+        let was = self.scale_before(ui, settings, ScaleRow::Unit, has_number);
         let was_label = was.map(|was| match FileUnit::of(was) {
             FileUnit::Custom => format_number(was, 1, 4),
             unit => unit.label().into(),
@@ -301,6 +335,7 @@ impl ImportRows<'_> {
         });
         if unit != before {
             settings.scale = unit.scale().unwrap_or(settings.scale);
+            self.typed_in(ui, ScaleRow::Unit);
         }
         let mut is_own = unit == FileUnit::Custom;
         if let Some(was) = was.filter(|_| row.reset) {
@@ -311,7 +346,8 @@ impl ImportRows<'_> {
             ui.ctx_mut().memory.data_remove::<f32>(own);
             return;
         }
-        // The three rows are one number: each has the way back of all of them.
+        let was = self.scale_before(ui, settings, ScaleRow::Number, true);
+        let before_it = settings.scale;
         let row = self.row("Meters per unit", "So many meters is 1 of the file");
         let row = row.reset(was.map(|was| format_number(was, 1, 4)));
         let row = row.show(ui, |ui| {
@@ -325,6 +361,9 @@ impl ImportRows<'_> {
                 .width(width)
                 .show(ui);
         });
+        if settings.scale != before_it {
+            self.typed_in(ui, ScaleRow::Number);
+        }
         if let Some(was) = was.filter(|_| row.reset) {
             settings.scale = was;
             ui.ctx_mut().memory.data_remove::<f32>(own);
@@ -357,8 +396,8 @@ impl ImportRows<'_> {
             "Height in the game",
             "How high the model is with these units. Type another one to scale it",
         );
-        let was = self.was.map(|was| was.scale);
-        let was = was.filter(|was| *was != settings.scale);
+        // Whether the number has a row makes no difference to this one.
+        let was = self.scale_before(ui, settings, ScaleRow::Height, true);
         let was_height = was.map(|was| {
             let was = height / settings.scale * was;
             format!("{} m", format_number(was, 2, 2))
@@ -382,38 +421,17 @@ impl ImportRows<'_> {
         });
         if row.inner {
             settings.scale *= typed / height;
+            self.typed_in(ui, ScaleRow::Height);
         }
         let back = was.filter(|_| row.reset);
         let fixed = unit.and_then(FileUnit::scale).filter(|_| row.fix);
         if let Some(scale) = back.or(fixed) {
             settings.scale = scale;
+            self.typed_in(ui, ScaleRow::Unit);
             ui.ctx_mut()
                 .memory
                 .data_remove::<f32>(self.id.with("own scale"));
         }
-        let now = self.was.and_then(|was| self.height(was));
-        let next = self.height(settings);
-        if let Some(text) = now
-            .zip(next)
-            .and_then(|(now, next)| height_after(now, next))
-        {
-            self.line_below(ui, &text);
-        }
-    }
-
-    /// Under the field of the row above, where it has room there.
-    fn line_below(&self, ui: &mut Ui, text: &str) {
-        let style = ui.style();
-        let (font, color) = (style.fonts.body, style.palette.text_secondary);
-        let width = self.width(ui);
-        let size = ui.painter().measure_text(text, font, Some(width));
-        let line = ui.allocate(Vec2::new(width, size.y));
-        let left = (self.label_w + INSET).min(width - size.x).max(0.0);
-        let at = line.min + Vec2::new(left, 0.0);
-        ui.painter().text(at, text, font, color, Some(width));
-        ui.name_next("Height after saving");
-        let id = self.id.with("height after");
-        ui.record(id, WidgetKind::Label, text, line);
     }
 
     fn up_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
@@ -540,10 +558,15 @@ mod tests {
     }
 
     #[test]
-    fn another_height_is_told_before_the_file_is_read_again() {
-        let text = height_after(1.814, 3.0);
-        assert_eq!(text.as_deref(), Some("Now 1.81 m, 3.00 m after saving"));
-        assert_eq!(height_after(1.814, 1.8141), None);
+    fn the_arrow_back_is_where_the_scale_was_changed() {
+        let arrow = ScaleRow::with_the_arrow;
+        assert_eq!(arrow(Some(ScaleRow::Height), true), ScaleRow::Height);
+        assert_eq!(arrow(Some(ScaleRow::Height), false), ScaleRow::Height);
+        assert_eq!(arrow(Some(ScaleRow::Number), true), ScaleRow::Number);
+        // That row is gone: its number is that of a unit.
+        assert_eq!(arrow(Some(ScaleRow::Number), false), ScaleRow::Unit);
+        assert_eq!(arrow(None, true), ScaleRow::Number);
+        assert_eq!(arrow(None, false), ScaleRow::Unit);
     }
 
     #[test]

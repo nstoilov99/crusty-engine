@@ -156,7 +156,8 @@ impl MaterialPreviewRenderer {
             extent: [width as f32, height as f32],
             ..Default::default()
         };
-        let camera: Mat4 = target.compute_view_projection(width as f32 / height.max(1) as f32);
+        let camera: Mat4 = target.compute_view_projection(width as f32 / height.max(1) as f32)
+            * Mat4::from_scale(glam::Vec3::splat(target.model_scale()));
         builder
             .begin_render_pass(begin, SubpassBeginInfo::default())?
             .set_viewport(0, [viewport].into_iter().collect())?
