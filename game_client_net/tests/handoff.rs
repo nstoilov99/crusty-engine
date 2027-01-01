@@ -262,17 +262,23 @@ fn what_travels() {
     let id = character(&player);
     go(&mut player, [3.0, 150.0]);
     border_is(&mut player, 1, true);
-    walk_until(&mut player, [-1.0, 0.0], "near the line", |p| {
-        at(p)[0] < -2.9
+    // From rest: whoever walked just now goes on for some ticks without an input.
+    player.client.dev_teleport([-3.0, 150.0, 30.0]);
+    player.wait("near the line", |p| {
+        (at(p)[0] + 3.0).abs() < 0.01 && p.grounded
     });
-    player.wait("all are used", |p| p.all_used());
+    plays(&mut player);
     lose_results(0, true);
     player.rush([-1.0, 0.0], 8);
-    std::thread::sleep(Duration::from_millis(700));
+    let there = format!("SELECT entity_id FROM player WHERE character_id = {id}");
+    let started = Instant::now();
+    while rows(&database(1), &there).is_empty() {
+        assert!(started.elapsed().as_secs() < 10, "not in zone 1");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let (before, after) = (whole(0, id), whole(1, id));
     let moving = |zone: u32| {
-        let player = format!("SELECT entity_id FROM player WHERE character_id = {id}");
-        let player = rows(&database(zone), &player).remove(0).remove(0);
+        let player = rows(&database(zone), &there).remove(0).remove(0);
         let own = format!(
             "SELECT x, z, vx, vz, last_applied_seq FROM own_player WHERE entity_id = {player}"
         );

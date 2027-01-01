@@ -5989,7 +5989,7 @@ and `benchmarks/baseline-5080.json` holds them.
 ---
 
 ### M17.4 Handoff on the server
-**Status:** ✅ **Complete** (2027-01-01), in [#220](https://github.com/nstoilov99/crusty-engine/pull/220) (the walls), [#221](https://github.com/nstoilov99/crusty-engine/pull/221) (the handoff) and [#PR3](https://github.com/nstoilov99/crusty-engine/pull/PR3) (faults and load). Closes CRU-180.
+**Status:** ✅ **Complete** (2027-01-01), in [#220](https://github.com/nstoilov99/crusty-engine/pull/220) (the walls), [#221](https://github.com/nstoilov99/crusty-engine/pull/221) (the handoff) and [#223](https://github.com/nstoilov99/crusty-engine/pull/223) (faults and load). Closes CRU-180.
 
 **Goal:** no crash and no publish loses a player or doubles one.
 
