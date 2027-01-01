@@ -6,7 +6,9 @@
 //! The new zone inserts them, or refuses. The result deletes the old rows, or only the
 //! `transit` row. A result that got lost is asked for.
 
-use game_shared::border::Place;
+use std::sync::Arc;
+
+use game_shared::border::{Place, Walls};
 use game_shared::net::schema::MAX_UNANSWERED;
 use glam::Vec3;
 use spacetimedb::spacetimedb_lib::bsatn;
@@ -396,7 +398,7 @@ pub fn elsewhere(ctx: &ReducerContext) -> Option<String> {
 
 /// The borders of this zone during one transaction.
 pub struct Borders {
-    pub place: Place,
+    pub place: Arc<Place>,
     /// Those that are open at all.
     open: Vec<u32>,
 }
@@ -408,34 +410,34 @@ impl Borders {
         let (zones, borders) = (ctx.db.zone(), ctx.db.border());
         let open = borders.iter().filter(|border| border.state == BorderState::Open);
         Some(Self {
-            place: Place::new(here, zones.iter().map(|z| (z.zone_id, z.places())))?,
+            place: Arc::new(Place::new(here, zones.iter().map(|z| (z.zone_id, z.places())))?),
             open: open.map(|border| border.zone_id).collect(),
         })
     }
 
-    /// Those that this player may cross. They need not be asked for inside the zone: no tick
-    /// gets from there to a wall.
-    pub fn open_for(&self, ctx: &ReducerContext, entity_id: u64, at: Vec3) -> Vec<u32> {
-        if self.place.outside(at) == 0.0 {
-            return Vec::new();
+    /// As they are for this player, who is there. Inside the zone it is not asked which are
+    /// open: no tick gets from there to a wall.
+    pub fn walls_for(&self, ctx: &ReducerContext, entity_id: u64, at: Vec3) -> Walls {
+        let mut open = Vec::new();
+        if self.place.outside(at) > 0.0 {
+            let crossing = ctx.db.crossing().entity_id().find(entity_id);
+            open = crossing.map_or(open, |crossing| crossing.connected);
+            open.retain(|zone| self.open.contains(zone));
         }
-        let crossing = ctx.db.crossing().entity_id().find(entity_id);
-        let mut open = crossing.map_or(Vec::new(), |crossing| crossing.connected);
-        open.retain(|zone| self.open.contains(zone));
-        open
+        Walls::new(self.place.clone(), open)
     }
 }
 
-/// The zone of that number, if this player may go there now. `open` are those that
-/// [`Borders::open_for`] gives for them. The one rule for whoever walks and for `dev_teleport`.
+/// The zone of that number, if this player may go there now. `walls` is from
+/// [`Borders::walls_for`]. The one rule for whoever walks and for `dev_teleport`.
 pub fn way_to(
     ctx: &ReducerContext,
     zone_id: u32,
     p: &Player,
-    open: &[u32],
+    walls: &Walls,
     now: i64,
 ) -> Option<Zone> {
-    if p.session.is_none() || !p.alive || !open.contains(&zone_id) {
+    if p.session.is_none() || !p.alive || !walls.is_open(zone_id) {
         return None;
     }
     let crossing = ctx.db.crossing().entity_id().find(p.entity_id)?;

@@ -56,7 +56,7 @@ impl Place {
         }
         near_cells(at_cell)
             .filter(|cell| self.own.contains(&(*cell).into()))
-            .map(|cell| beside(cell, at.truncate()))
+            .map(|cell| axis_distance(cell, at.truncate()))
             .fold(CHUNK_SIZE, f32::min)
     }
 
@@ -74,7 +74,7 @@ impl Place {
     /// Whether another zone has a place so near, along each axis.
     pub fn near_border(&self, at: Vec3, within: f32) -> bool {
         near_cells(chunk_coord(at)).any(|cell| {
-            self.others.contains_key(&cell.into()) && beside(cell, at.truncate()) <= within
+            self.others.contains_key(&cell.into()) && axis_distance(cell, at.truncate()) <= within
         })
     }
 
@@ -108,9 +108,18 @@ impl Place {
     fn past_edge(&self, at: Vec3) -> f32 {
         near_cells(chunk_coord(at))
             .filter(|cell| !self.area.contains(&(*cell).into()))
-            .map(|cell| EDGE_M - beside(cell, at.truncate()))
+            .map(|cell| EDGE_M - axis_distance(cell, at.truncate()))
             .fold(0.0, f32::max)
     }
+}
+
+/// Why a border is closed, for the player who stands at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// There is no room for them beyond it.
+    Full,
+    /// That zone does not answer, or not this client.
+    Silent,
 }
 
 /// A zone's borders as they are for one player.
@@ -126,9 +135,13 @@ impl Walls {
         Self { place, open }
     }
 
+    pub fn is_open(&self, zone: u32) -> bool {
+        self.open.contains(&zone)
+    }
+
     /// See [`Place::hold`].
     pub fn hold(&self, from: Vec3, to: Vec3) -> Vec3 {
-        self.place.hold(from, to, |zone| self.open.contains(&zone))
+        self.place.hold(from, to, |zone| self.is_open(zone))
     }
 
     /// Whose closed border keeps somebody from walking on, who is at most `within` metres
@@ -136,7 +149,7 @@ impl Walls {
     pub fn closed_near(&self, at: Vec3, within: f32) -> Option<u32> {
         let zone = self.place.neighbour(at)?;
         let near = self.place.outside(at) >= CLOSED_AT_M - within;
-        (near && !self.open.contains(&zone)).then_some(zone)
+        (near && !self.is_open(zone)).then_some(zone)
     }
 }
 
@@ -162,7 +175,7 @@ fn furthest(from: f32, to: f32, limit: f32, allowed: impl Fn(f32) -> bool) -> f3
 }
 
 /// From a cell, seen from above, along the axis where it is more.
-fn beside(cell: IVec2, at: Vec2) -> f32 {
+fn axis_distance(cell: IVec2, at: Vec2) -> f32 {
     let min = chunk_origin(cell);
     (at - at.clamp(min, min + CHUNK_SIZE)).abs().max_element()
 }

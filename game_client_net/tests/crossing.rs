@@ -13,10 +13,10 @@ use common::{env, own_home, rows, slow_way, Raw};
 use game_client_net::module_bindings::{dev_fail_results, set_player_limit};
 use game_client_net::prediction::Prediction;
 use game_client_net::SpacetimeNetClient;
-use game_shared::border::{CLOSED_AT_M, HANDOFF_AT_M};
+use game_shared::border::{Closed, CLOSED_AT_M, HANDOFF_AT_M};
 use game_shared::collision::ChunkStore;
 use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, WorldSnapshot};
-use game_shared::net::traits::{Closed, NetClient, NetEvent};
+use game_shared::net::traits::{NetClient, NetEvent};
 
 const FRAME: Duration = Duration::from_micros(16_667);
 /// The position error that nobody sees. Around a handoff: a second before, and two after.

@@ -1293,8 +1293,8 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
         let zones = ctx.db.zone();
         let there = zones.iter().find(|zone| zone.cells.contains(&cell));
         let zone = there.ok_or("no zone is there")?.zone_id;
-        let open = borders.open_for(ctx, entity_id, to);
-        let to = handoff::way_to(ctx, zone, &p, &open, now);
+        let walls = borders.walls_for(ctx, entity_id, to);
+        let to = handoff::way_to(ctx, zone, &p, &walls, now);
         let to = to.ok_or_else(|| format!("the border to zone {zone} is closed to this player"))?;
         handoff::let_go(ctx, p, own, &to, now);
         return Ok(());
@@ -2063,9 +2063,9 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         {
             ctx.db.active_cast().entity_id().delete(p.entity_id);
         }
-        let open = borders.map_or(Vec::new(), |b| b.open_for(ctx, p.entity_id, state.pos));
-        let hold = |from: Vec3, to: Vec3| match borders {
-            Some(borders) => borders.place.hold(from, to, |zone| open.contains(&zone)),
+        let walls = borders.map(|b| b.walls_for(ctx, p.entity_id, state.pos));
+        let hold = |from: Vec3, to: Vec3| match &walls {
+            Some(walls) => walls.hold(from, to),
             None => to,
         };
         for input in queued {
@@ -2119,7 +2119,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         own.grounded = state.grounded;
         // Also of somebody who stands there since a handoff was rolled back.
         let to = crossing(pos);
-        if let Some(to) = to.and_then(|zone| handoff::way_to(ctx, zone, &p, &open, now)) {
+        if let Some(to) = to.zip(walls.as_ref()).and_then(|(zone, walls)| handoff::way_to(ctx, zone, &p, walls, now)) {
             handoff::let_go(ctx, p, own, &to, now);
             players_stepped += 1;
             continue;

@@ -12,7 +12,7 @@ use crate::interp::InterpBuffer;
 use game_shared::components::NetProxy;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{
-    ActorId, ActorRef, CoarseState, EntityKind, EntityState, NetId, WorldSnapshot,
+    ActorId, ActorRef, CoarseState, EntityKind, EntityState, NetId, Seen, WorldSnapshot,
 };
 use game_shared::net::schema::{derive_proxy_guid, TOMBSTONE_TTL_SECS};
 use glam::{Quat, Vec3};
@@ -132,14 +132,6 @@ pub enum DiffOp {
     ReplaceCoarse(CoarseState),
 }
 
-/// Merged per-entity view of the snapshot (M8 tier precedence): a full-tier
-/// row always wins; a coarse row matters only when no full row is present.
-#[derive(Clone, Copy)]
-enum Tier<'a> {
-    Full(&'a EntityState),
-    Coarse(&'a CoarseState),
-}
-
 /// Diff the snapshot against the live proxy set. Rows and index entries of
 /// `own` are excluded entirely — the local player is bound, not
 /// proxied (contract §2.1), and handled by the caller.
@@ -151,15 +143,16 @@ pub fn diff_snapshot(
     let own = snapshot.own;
     let mut ops = Vec::new();
 
-    let mut rows: HashMap<ActorId, Tier> = HashMap::new();
+    // A full-tier row always wins (M8).
+    let mut rows: HashMap<ActorId, Seen> = HashMap::new();
     for c in &snapshot.coarse {
         if Some(c.actor) != own {
-            rows.insert(c.actor, Tier::Coarse(c));
+            rows.insert(c.actor, Seen::Coarse(*c));
         }
     }
     for s in &snapshot.entities {
         if Some(s.actor) != own {
-            rows.insert(s.actor, Tier::Full(s)); // full tier wins
+            rows.insert(s.actor, Seen::Full(*s));
         }
     }
 
@@ -168,10 +161,10 @@ pub fn diff_snapshot(
             continue;
         }
         ops.push(match rows.remove(&actor) {
-            Some(Tier::Full(s)) if s.row.generation == row.generation => DiffOp::Update(*s),
-            Some(Tier::Full(s)) => DiffOp::Replace(*s),
-            Some(Tier::Coarse(c)) if c.row.generation == row.generation => DiffOp::UpdateCoarse(*c),
-            Some(Tier::Coarse(c)) => DiffOp::ReplaceCoarse(*c),
+            Some(Seen::Full(s)) if s.row.generation == row.generation => DiffOp::Update(s),
+            Some(Seen::Full(s)) => DiffOp::Replace(s),
+            Some(Seen::Coarse(c)) if c.row.generation == row.generation => DiffOp::UpdateCoarse(c),
+            Some(Seen::Coarse(c)) => DiffOp::ReplaceCoarse(c),
             None => DiffOp::Despawn {
                 actor,
                 destroyed: evidence.destroyed(row),
@@ -181,8 +174,8 @@ pub fn diff_snapshot(
 
     for (_, row) in rows {
         ops.push(match row {
-            Tier::Full(s) => DiffOp::Spawn(*s),
-            Tier::Coarse(c) => DiffOp::SpawnCoarse(*c),
+            Seen::Full(s) => DiffOp::Spawn(s),
+            Seen::Coarse(c) => DiffOp::SpawnCoarse(c),
         });
     }
     ops

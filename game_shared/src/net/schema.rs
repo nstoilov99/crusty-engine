@@ -25,7 +25,7 @@ pub const INPUT_SEND_HZ: u32 = 20;
 /// (contract § 5), and a server takes no more.
 pub const MAX_UNANSWERED: usize = 40;
 
-/// Why a zone refuses a login when it has no room. The game knows it by this.
+/// Why a zone refuses a login when it has no room. The client knows it by this.
 pub const WORLD_IS_FULL: &str = "this part of the world is full";
 
 /// Shared walk speed, consumed by `MotionConfig::default()` on both sides

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
-    ActorId, ClockSample, CoarseState, EntityState, NetId, WorldSnapshot,
+    ActorId, ClockSample, CoarseState, EntityState, NetId, Seen, WorldSnapshot,
 };
 use game_shared::world_grid::{cell_key, chunk_coord, far_cells, near_cells};
 use glam::IVec2;
@@ -31,7 +31,6 @@ use crate::module_bindings::{
     PlayerTableAccess, RemoteTables, SubscriptionHandle, Tombstone, TombstoneTableAccess,
     TransitTableAccess, Zone, ZoneTableAccess,
 };
-use crate::sight::Seen;
 
 /// M9.6: from an open socket until its players are there. Generous vs the observed WAN
 /// handshake (~2 s to Maincloud) but finite, so a dead host surfaces as a disconnect.
@@ -485,8 +484,8 @@ impl Link {
             };
             match state.actor {
                 ActorId::Npc { .. } => out.coarse.push(state),
-                _ if is_me(&Seen::Far(state)) => {}
-                _ => players.push((c.handoffs, Seen::Far(state))),
+                _ if is_me(&Seen::Coarse(state)) => {}
+                _ => players.push((c.handoffs, Seen::Coarse(state))),
             }
         }
     }

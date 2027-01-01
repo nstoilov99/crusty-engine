@@ -15,8 +15,6 @@ use game_shared::combat::SLOTS;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ActorRef, ClientInput, ModuleAddr, NetId};
 use game_shared::net::schema::WORLD_COLLISION;
-#[cfg(all(not(feature = "editor"), feature = "hud"))]
-use game_shared::net::schema::WORLD_IS_FULL;
 #[cfg(feature = "asset-disk")]
 use game_shared::net::schema::WORLD_SCENE;
 use game_shared::net::traits::{
@@ -31,7 +29,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
-use {game_shared::net::traits::Closed, std::time::Duration};
+use {game_shared::border::Closed, std::time::Duration};
 
 pub struct NetSession {
     client: SpacetimeNetClient,
@@ -486,9 +484,7 @@ fn end_notice(why: &DisconnectReason, offline: bool) -> String {
         DisconnectReason::ConnectionLost(_) if offline => "There is no connection to the server.",
         DisconnectReason::ConnectionLost(_) => "The connection to the server was lost.",
         DisconnectReason::NoAnswer => "The server does not answer.",
-        DisconnectReason::EntryRefused(why) if why.contains(WORLD_IS_FULL) => {
-            "This part of the world is full."
-        }
+        DisconnectReason::WorldFull => "This part of the world is full.",
         DisconnectReason::EntryRefused(_) => "You cannot join right now.",
         DisconnectReason::SessionReplaced => {
             "You were signed out, because you joined from somewhere else."

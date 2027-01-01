@@ -11,14 +11,16 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use game_shared::border::Walls;
+use game_shared::border::{Closed, Walls};
 use game_shared::combat::{self, Abilities, Ability, AbilityId, NO_ABILITIES};
 use game_shared::net::local::local_port;
 use game_shared::net::protocol::{
-    ActorId, ClientInput, EntityState, ModuleAddr, NetId, WorldSnapshot,
+    ActorId, ClientInput, EntityState, ModuleAddr, NetId, Seen, WorldSnapshot,
 };
-use game_shared::net::schema::{version_compatible, MAX_UNANSWERED, PROTOCOL_VERSION};
-use game_shared::net::traits::{Closed, ConnectionState, DisconnectReason, NetClient, NetEvent};
+use game_shared::net::schema::{
+    version_compatible, MAX_UNANSWERED, PROTOCOL_VERSION, WORLD_IS_FULL,
+};
+use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
 use game_shared::world_grid::{
     cell_coord, cell_id_from_position, chunk_coord, chunk_origin, re_anchor, CHUNK_SIZE,
 };
@@ -36,7 +38,7 @@ use crate::module_bindings::{
     TransitTableAccess,
 };
 use crate::neighbours::{Neighbours, Opener};
-use crate::sight::{Seen, Sight};
+use crate::sight::Sight;
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
 const MAX_REDUCER_CALLS_PER_SEC: f32 = 30.0;
@@ -1334,7 +1336,11 @@ impl NetClient for SpacetimeNetClient {
                         self.enter_world_sent = false;
                         return;
                     }
-                    self.fail(out, DisconnectReason::EntryRefused(why));
+                    let why = match why == WORLD_IS_FULL {
+                        true => DisconnectReason::WorldFull,
+                        false => DisconnectReason::EntryRefused(why),
+                    };
+                    self.fail(out, why);
                     return;
                 }
                 // Wait for OUR session on the own row, not just the row: a

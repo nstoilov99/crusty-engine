@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Deserialize;
 
 use crate::at;
-use crate::handoffs::{HANDOFF_MS, TIMEOUT, Transfer, Zones, percentile, settled, times};
+use crate::handoffs::{HANDOFF_MS, Transfer, Zones, percentile, settled, times};
 use crate::process::stop;
 use crate::project::{build_tool, cargo, root, target_dir};
 use crate::spacetime::{Asker, Server, Throwaway, check_cli};
@@ -28,6 +28,8 @@ use crate::world::{Division, Filler, publish};
 const USAGE: &str = "usage: cargo xtask handoff-check [--kills <n>]";
 
 const PLAYERS: usize = 50;
+/// For the crowd to come, to get somewhere and to leave, and for a zone to say so.
+const TIMEOUT: Duration = Duration::from_secs(40);
 /// What the roadmap asks for. Fewer are a look.
 const KILLS: u32 = 20;
 /// The kills are spread over this, from when the first player is let go. On a calm machine the

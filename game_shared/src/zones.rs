@@ -110,7 +110,7 @@ fn check_spawn_point(zone: &Zone, zones: &[Zone]) -> Result<(), String> {
     let others = zones.iter().filter(|other| other.id != id);
     let nearest = others
         .flat_map(|other| &other.cells)
-        .map(|cell| straight(*cell, at.truncate()))
+        .map(|cell| distance(*cell, at.truncate()))
         .fold(f32::INFINITY, f32::min);
     match nearest < SPAWN_TO_BORDER_M {
         true => Err(format!(
@@ -207,7 +207,7 @@ pub fn from_manifest(
 }
 
 /// From a cell, seen from above.
-fn straight(cell: IVec2, to: Vec2) -> f32 {
+fn distance(cell: IVec2, to: Vec2) -> f32 {
     let min = chunk_origin(cell);
     to.distance(to.clamp(min, min + CHUNK_SIZE))
 }

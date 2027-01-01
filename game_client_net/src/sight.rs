@@ -5,43 +5,13 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use game_shared::net::protocol::{ActorId, CoarseState, EntityState, NetId, WorldSnapshot};
+use game_shared::net::protocol::{ActorId, Seen, WorldSnapshot};
 
 /// So long somebody stays where they were last seen, until the next zone's row is here. By
 /// then that zone has told everybody, unless it is not there any more.
 const WAIT: Duration = Duration::from_secs(5);
 /// Nobody has an old row of somebody for so long after the last one.
 const FORGET: Duration = Duration::from_secs(60);
-
-/// A player as one zone has them.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Seen {
-    Full(EntityState),
-    Far(CoarseState),
-}
-
-impl Seen {
-    pub fn actor(&self) -> ActorId {
-        match self {
-            Self::Full(s) => s.actor,
-            Self::Far(c) => c.actor,
-        }
-    }
-
-    pub fn row(&self) -> NetId {
-        match self {
-            Self::Full(s) => s.row,
-            Self::Far(c) => c.row,
-        }
-    }
-
-    pub fn pos(&self) -> [f32; 3] {
-        match self {
-            Self::Full(s) => s.pos,
-            Self::Far(c) => c.pos,
-        }
-    }
-}
 
 struct Known {
     /// Of the row that counts. An older one does not any more, also if this one is out of
@@ -119,13 +89,14 @@ impl Sight {
 fn add(seen: Seen, world: &mut WorldSnapshot) {
     match seen {
         Seen::Full(s) => world.entities.push(s),
-        Seen::Far(c) => world.coarse.push(c),
+        Seen::Coarse(c) => world.coarse.push(c),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::net::protocol::{CoarseState, EntityState, NetId};
 
     const ANN: ActorId = ActorId::Player(7);
 
@@ -152,7 +123,7 @@ mod tests {
     }
 
     fn far(zone_id: u32) -> Seen {
-        Seen::Far(CoarseState {
+        Seen::Coarse(CoarseState {
             row: row(zone_id),
             actor: ANN,
             pos: [0.0; 3],
@@ -178,7 +149,7 @@ mod tests {
             self.0.look(rows.to_vec(), |_| waits, now, &mut world);
             let full = world.entities.into_iter().map(Seen::Full);
             let all: Vec<_> = full
-                .chain(world.coarse.into_iter().map(Seen::Far))
+                .chain(world.coarse.into_iter().map(Seen::Coarse))
                 .collect();
             assert!(all.len() < 2, "{all:?}");
             all.first().copied()

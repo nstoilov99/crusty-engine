@@ -101,9 +101,7 @@ impl Prediction {
 
     /// Those that the server has for this player now, to be given before its answers are.
     pub fn set_walls(&mut self, walls: Option<&Walls>) {
-        if self.walls.as_ref() != walls {
-            self.walls = walls.cloned();
-        }
+        self.walls = walls.cloned();
     }
 
     /// One step as the server takes it.

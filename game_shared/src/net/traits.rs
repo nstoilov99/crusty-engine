@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use super::protocol::{ClientInput, ClockSample, EntityState, ModuleAddr, NetId, WorldSnapshot};
+use super::schema::WORLD_IS_FULL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -30,6 +31,8 @@ pub enum DisconnectReason {
     CollisionMismatch { server: u64, client: u64 },
     /// The database is of another world than the login that was used (contract §4.1).
     WorldMismatch { server: String, client: String },
+    /// The zone that the player would be in has no room.
+    WorldFull,
     /// The server did not let the player in, and says why.
     EntryRefused(String),
     /// Another connection of the same identity took the session (§4.3).
@@ -57,6 +60,7 @@ impl std::fmt::Display for DisconnectReason {
                 f,
                 "this is a database of the world '{server}', not of '{client}'"
             ),
+            Self::WorldFull => f.write_str(WORLD_IS_FULL),
             Self::EntryRefused(why) => write!(f, "the server refused: {why}"),
             Self::SessionReplaced => f.write_str("the same player joined from somewhere else"),
             Self::NoAnswer => f.write_str("the server does not answer"),
@@ -129,15 +133,6 @@ pub enum NeighbourEvent {
     /// It ended, or could not be opened, and is tried again. Or nobody has answered so
     /// far: then the same attempt goes on, and may still succeed.
     Lost(String),
-}
-
-/// Why a border does not let the player through who stands at it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Closed {
-    /// There is no room for them beyond it.
-    Full,
-    /// That zone does not answer, or not this client.
-    Silent,
 }
 
 /// Backend-neutral client. The SpacetimeDB implementation lives in

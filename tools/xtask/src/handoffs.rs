@@ -12,7 +12,7 @@ use crate::spacetime::Asker;
 /// From letting go to the first input in the new zone, for 95 of 100.
 pub const HANDOFF_MS: f64 = 500.0;
 /// A handoff whose answer got lost takes a few seconds.
-pub const TIMEOUT: Duration = Duration::from_secs(40);
+const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// `Happened` of `server/game_module/src/handoff.rs`, in its order.
 #[derive(Clone, Copy, Debug, PartialEq)]
