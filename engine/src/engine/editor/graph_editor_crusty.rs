@@ -39,7 +39,7 @@ use super::dialogs_crusty::{confirm_dialog, question_dialog};
 use super::graph_dock_panels_crusty::OUTLINE_X;
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, below_tools,
-    centered_view, frame_view, name_matches, nodes_captured_by_rect, opening_view,
+    centered_view, frame_view, free_of_tools, name_matches, nodes_captured_by_rect, opening_view,
     payload_reader_count, pin_type_label, prop_display, region_find_matches,
     retype_default_outcome, rule_scope_registry, variable_matches, variable_mismatch,
     variable_slug, variable_use_nodes, variables_view, watch_chip_text, with_whole_nodes,
@@ -72,6 +72,7 @@ use super::theme::{
 };
 use crate::engine::animation::graph::plan::{StateSource, ANIM_STATE_TYPE_ID};
 use crate::engine::assets::asset_source::file_name;
+use crate::engine::assets::import::asset_label;
 use crate::engine::assets::import::split_clip;
 use crate::engine::node_graph::{
     std_events::{
@@ -158,7 +159,7 @@ const HIT_SCREEN_W: f32 = 18.0;
 /// L4 collapses a node to a bar of its type color.
 const L4_BAR_H: f32 = 4.0;
 /// Annotation titles keep rendering below L2, down to this floor size.
-const ANNOTATION_FLOOR_PX: f32 = 7.0;
+const ANNOTATION_FLOOR_PX: f32 = 9.0;
 /// Middle truncation keeps this fraction of the head (DESIGN-panels ▸ names).
 const TRUNCATE_HEAD: f32 = 0.60;
 /// How close a dragged node's centre must come to a wire to splice into it.
@@ -1271,7 +1272,7 @@ pub(super) fn config_rows(
                 // row is the only way to give it a value).
                 out.push((
                     SPACE_PROP.to_string(),
-                    "Blend Space".to_string(),
+                    "Blend space".to_string(),
                     InlineKind::Str(space),
                 ));
                 out.push((
@@ -3134,7 +3135,8 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     } else if let Some(id) = locate {
         state.select_only(id);
         if let Some((min, max)) = geoms_bbox(out.inner.iter().filter(|g| g.id == id)) {
-            state.view = centered_view(min, max, out.rect.size(), state.view.zoom);
+            let (size, zoom) = (out.rect.size(), state.view.zoom);
+            state.view = jump_view(&out.inner, (min, max), size, zoom, &ui.style());
         }
     }
     canvas_hints(ui, out.rect, state, keymap);
@@ -3160,8 +3162,12 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     if let Some(button) = live_chip_rect {
         let list = Popup::new(run_list_id(state), button, VARS_W);
         let shown = exec.map(|v| v.instance_id);
-        if let Some(pick) = instance_list(ui, list, exec_instances, shown, state.exec_bind) {
+        let pinned = state
+            .exec_bind
+            .filter(|_| state.exec_bind != state.exec_only);
+        if let Some(pick) = instance_list(ui, list, exec_instances, shown, pinned) {
             state.exec_bind = pick;
+            state.exec_only = None;
         }
     }
     var_confirm_dialog(ui, state, registry);
@@ -3581,10 +3587,7 @@ fn draw_and_interact(
                 .collect();
             if let Some(start) = box_of(start) {
                 let tools = tools_h(&st);
-                let corner = Rect::from_min_max(
-                    Pos2::new(size.x - ZOOM_TOOLS_W, 0.0),
-                    Pos2::new(size.x, tools),
-                );
+                let corner = zoom_corner(size, &st);
                 let view = opening_view(content, start, next, &boxes, size, tools);
                 let view = with_whole_nodes(view, corner, size, start, next, &boxes);
                 state.opened = Some((view, size));
@@ -4865,12 +4868,12 @@ fn draw_and_interact(
                 arrow: machine,
             };
             stroke_wire(&mut p, &ghost, wire_prefs, scope, width, tint);
-            if ghost.arrow && !lod.bar_only() {
+            if ghost.arrow {
                 draw_arrow_head(
                     &mut p,
                     ghost.screen[1],
                     ghost.screen[0],
-                    (ARROW_L * zoom).clamp(5.0, 16.0),
+                    arrow_length(zoom),
                     tint,
                 );
             }
@@ -5797,7 +5800,7 @@ fn anim_select_dim(
                 let b = screen(Pos2::new(pb[0], pb[1]));
                 p.line_segment(a, b, WIRE_DATA_SELECTED, bright);
                 if seg.arrow && pb == seg.b {
-                    draw_arrow_head(&mut p, b, a, (ARROW_L * v.zoom).clamp(5.0, 16.0), bright);
+                    draw_arrow_head(&mut p, b, a, arrow_length(v.zoom), bright);
                 }
             }
         }
@@ -5862,12 +5865,12 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
 
     let mut x = rect.min.x + pad;
     for (i, ancestor) in chain.iter().enumerate() {
-        let text = file_name(ancestor);
+        let text = asset_label(file_name(ancestor));
         let w = ui.painter().measure_text(text, font, None).x;
         let crumb = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::new(w, h));
         let id = ui.alloc_id(("graph_breadcrumb", i));
         let resp = ui.named("breadcrumb", |ui| {
-            ui.name_next(text);
+            ui.name_next(file_name(ancestor));
             ui.interact(id, crumb)
         });
         if resp.clicked {
@@ -5890,7 +5893,7 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
         x += sep_w;
     }
 
-    let file = file_name(&state.path);
+    let file = asset_label(file_name(&state.path));
     let file_w = ui.painter().measure_text(file, font, None).x;
     let crumb = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::new(file_w, h));
     // The file crumb is a way back out whenever something sits after it: an
@@ -5898,7 +5901,7 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
     let file_hovered = if rule.is_some() || machine {
         let id = ui.alloc_id("rule_breadcrumb_file");
         let resp = ui.named("breadcrumb", |ui| {
-            ui.name_next(file);
+            ui.name_next(file_name(&state.path));
             ui.interact(id, crumb)
         });
         if resp.clicked {
@@ -6617,7 +6620,8 @@ fn rule_scope_full(
         if let Some(id) = scope.child.locate_request.take() {
             scope.child.select_only(id);
             if let Some((mn, mx)) = geoms_bbox(pass.geoms.iter().filter(|g| g.id == id)) {
-                scope.child.view = centered_view(mn, mx, pass.rect.size(), scope.child.view.zoom);
+                let (size, zoom) = (pass.rect.size(), scope.child.view.zoom);
+                scope.child.view = jump_view(&pass.geoms, (mn, mx), size, zoom, &ui.style());
             }
         }
     }
@@ -6843,7 +6847,7 @@ fn find_body(
             if let Some((mn, mx)) = geoms_bbox(geoms.iter().filter(|g| g.id == id)) {
                 // Pan only, like error cycling — a find should not also
                 // rescale the canvas out from under the reader.
-                state.view = centered_view(mn, mx, rect.size(), state.view.zoom);
+                state.view = jump_view(geoms, (mn, mx), rect.size(), state.view.zoom, &st);
             }
         };
         if let Some(&id) = matches.get(i) {
@@ -7817,7 +7821,7 @@ fn palette_body(
             1 => "1 node".to_string(),
             count => format!("{count} nodes"),
         };
-        paint_list_footer(ui, keys, &count, (total > 0).then_some("Select"));
+        paint_list_footer(ui, keys, &count, (total > 0).then_some("Add"));
     }
 
     // Mouse picking over the same window.
@@ -8142,6 +8146,36 @@ const BREAK_BADGE_R: f32 = 1.15;
 /// Across the zoom and "Fit" in the corner of the canvas, with a gap at both sides.
 const ZOOM_TOOLS_W: f32 = 104.0;
 
+/// The view that goes to `node`, in the middle, without a node under the tools of the canvas.
+fn jump_view(
+    geoms: &[NodeGeom],
+    node: (Vec2, Vec2),
+    size: Vec2,
+    zoom: f32,
+    style: &Style,
+) -> CanvasView {
+    let boxes = geoms.iter().filter(|g| !g.reroute);
+    let boxes: Vec<_> = boxes
+        .filter_map(|g| geoms_bbox(std::iter::once(g)))
+        .collect();
+    let corner = zoom_corner(size, style);
+    free_of_tools(
+        centered_view(node.0, node.1, size, zoom),
+        corner,
+        size,
+        node,
+        &boxes,
+    )
+}
+
+/// Where the zoom and "Fit" are in a canvas of this size.
+fn zoom_corner(size: Vec2, style: &Style) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(size.x - ZOOM_TOOLS_W, 0.0),
+        Pos2::new(size.x, tools_h(style)),
+    )
+}
+
 /// How much of the canvas its tools have at the top, with a gap below them.
 fn tools_h(style: &Style) -> f32 {
     8.0 + style.metrics.control_height + 2.0 * super::viewport_crusty::GROUP_PAD + 8.0
@@ -8231,15 +8265,24 @@ fn instance_tools(
     use super::viewport_crusty::{group, GROUP_PAD};
     let st = ui.style();
     let status = Palette::invariant_status();
-    // With only one there is nothing to choose, or to follow.
-    let (live, several) = match state.exec_bind {
-        _ if instances.len() < 2 => ("Running on ", "Running on "),
-        Some(id) if instances.iter().any(|it| it.id == id) => ("Pinned to ", "Pinned to "),
-        _ => ("Following ", "Running on "),
-    };
+    // The only one is shown without a choice. With more the selection says which.
     if let ([only], None, None) = (instances, exec, state.exec_bind) {
         state.exec_bind = Some(only.id);
+        state.exec_only = Some(only.id);
+    } else if instances.len() > 1 && state.exec_only.is_some() {
+        if state.exec_bind == state.exec_only {
+            state.exec_bind = None;
+        }
+        state.exec_only = None;
     }
+    let pinned = state
+        .exec_bind
+        .filter(|_| state.exec_bind != state.exec_only);
+    let is_pinned = pinned.is_some_and(|id| instances.iter().any(|it| it.id == id));
+    let live = match is_pinned {
+        true => "Running on ",
+        false => "Following ",
+    };
     // One that a mistake stopped keeps its last trace: that is when one wants to look at it.
     let killed = exec.is_some_and(|v| {
         v.killed.is_some() || instances.iter().any(|i| i.id == v.instance_id && i.killed)
@@ -8260,10 +8303,10 @@ fn instance_tools(
         ChipState::Live => (live, one.unwrap_or_default().into(), status.success),
         ChipState::Unbound(n) => match one {
             Some(name) => (live, name.to_string(), status.success),
-            None => (several, format!("{n} entities"), status.success),
+            None => ("Running on ", format!("{n} entities"), status.success),
         },
     };
-    state.running_on = (!killed).then(|| who.clone());
+    state.running_on = (!killed).then(|| format!("{before}{who}"));
     let tip = match killed {
         true => "An error stopped this graph here.\nClick to look at another entity.",
         false => "The entity whose run you see here.\nClick to look at another one.",
@@ -10667,7 +10710,18 @@ fn draw_annotations(
         let bar_px = annotation_px(st.fonts.body * fs);
         let tx = collapse_caret(&mut p, bar, c.collapsed, st, zoom, m);
         let at = Pos2::new(tx, sr.min.y + bar_h * 0.5 - bar_px * 0.62);
-        p.text(at, "Note", bar_px, label_col, None);
+        // Too far away to read the note, its first words say what is there.
+        let words = c.text.lines().find(|line| !line.trim().is_empty());
+        let label = match words.filter(|_| !lod.reads()) {
+            Some(words) => p.elide(
+                words.trim(),
+                bar_px,
+                sr.max.x - tx - m.pad_x * zoom,
+                Elide::End,
+            ),
+            None => "Note".to_string(),
+        };
+        p.text(at, &label, bar_px, label_col, None);
         // An anchored note says so: it is not free-floating, and that is the
         // difference between a live annotation and a stale one.
         if c.anchor.is_some() {
@@ -10988,7 +11042,12 @@ struct WireGeom {
 }
 
 /// Machine-edge arrowhead length, world units (Task 41 rework).
-const ARROW_L: f32 = 9.0;
+const ARROW_L: f32 = 11.0;
+
+/// That of an arrow on the screen: far away it still says where a transition leads.
+fn arrow_length(zoom: f32) -> f32 {
+    (ARROW_L * zoom).clamp(8.0, 18.0)
+}
 
 /// Screen-space width of the machine card's border rim that starts a wire
 /// drag (Task 41 rework), capped to a third of the card's smaller side so a
@@ -11350,12 +11409,12 @@ fn draw_wires(
         // The machine edge's direction marker (Task 41 rework): a filled
         // arrowhead at the landing border — the Unreal reading of a state
         // machine. World-sized, so it zooms with the graph.
-        if w.arrow && !lod.bar_only() && w.screen.len() >= 2 {
+        if w.arrow && w.screen.len() >= 2 {
             draw_arrow_head(
                 &mut p,
                 w.screen[w.screen.len() - 1],
                 w.screen[w.screen.len() - 2],
-                (ARROW_L * zoom).clamp(5.0, 16.0),
+                arrow_length(zoom),
                 color,
             );
         }
@@ -11378,6 +11437,9 @@ fn draw_wires(
         }
     }
 }
+
+/// Smaller, the badge of a transition is there only while it is pointed at or selected.
+const BADGE_ZOOM: f32 = 0.5;
 
 /// Of the badge of a transition on the screen. It is what one clicks to see the transition, so
 /// it does not get smaller while its arrow is drawn.
@@ -11909,7 +11971,7 @@ fn draw_nodes(
     let top = pointer_world.and_then(|pw| top_node(geoms, pw, lod, m));
     let far = match lod.reads() {
         true => HashMap::new(),
-        false => far_names(&mut ui.painter(), scope, geoms, lod, m),
+        false => far_names(&mut ui.painter(), scope, geoms, (zoom, lod), m),
     };
 
     for (index, g) in geoms.iter().enumerate() {
@@ -11994,6 +12056,11 @@ fn draw_nodes(
         // card via geometry, so this branch only ever draws the rest state.
         if let Some(chip) = &g.chip {
             let bg = canvas_color(st);
+            // Far away it would hide the arrow that it is on.
+            let is_pointed = top.is_some_and(|at| geoms[at].id == g.id);
+            if zoom < BADGE_ZOOM && !selected && !errored && !is_pointed {
+                continue;
+            }
             let c = srect.center();
             let r = badge_radius(srect, lod, m);
             p.circle_filled(c, r, fade(st.palette.active, dim, bg));
@@ -12043,7 +12110,7 @@ fn draw_nodes(
                 false => paint_far(&mut p, srect, round.nw, tone.line, st, m),
             }
             if let Some(name) = far {
-                name.paint(&mut p, m, fade(st.palette.text, dim, bg));
+                name.paint(&mut p, fade(st.palette.text, dim, bg));
             }
             let border_col = if errored {
                 status.error
@@ -12132,7 +12199,7 @@ fn draw_nodes(
             false => paint_far(&mut p, srect, round.nw, tone.line, st, m),
         }
         if let Some(name) = far {
-            name.paint(&mut p, m, fade(st.palette.text, dim, bg));
+            name.paint(&mut p, fade(st.palette.text, dim, bg));
         }
         // 1px border — hairline, never scaled away. Status color reaches the
         // border on a node when there is no row to tint.
@@ -14058,10 +14125,92 @@ fn paint_far(p: &mut Painter, node: Rect, round: f32, color: Color, st: &Style, 
     p.rect_filled(Rect::from_min_size(node.min, strip), corners, color);
 }
 
+/// Smaller, no node is larger than it is for its name: many of them would hide the wires.
+const GROWS_ZOOM: f32 = 0.4;
+
+/// Size of the names that have to fit inside of their nodes, base units.
+const FARTHEST_NAME_PX: f32 = 9.0;
+
 /// The name of a node that is too small to be read: its lines, and their place.
 struct FarName {
     lines: Vec<String>,
     rect: Rect,
+    px: f32,
+    place: NamePlace,
+}
+
+/// Where a name is, if the node may be too small for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NamePlace {
+    /// Inside. The node is as large as that needs.
+    Grows,
+    /// Inside, where it fits.
+    Inside,
+    /// On the canvas above the node.
+    Above,
+}
+
+/// Those of a graph that is very far away: the ones that fit inside of their nodes, and above
+/// their nodes those of events, if nothing else is there.
+fn farthest_names(
+    p: &mut Painter,
+    scope: &CanvasScope,
+    geoms: &[NodeGeom],
+    lod: ZoomLod,
+    m: &GraphMetrics,
+) -> HashMap<u64, FarName> {
+    let px = FARTHEST_NAME_PX * m.scale;
+    let line_h = p.measure_text("X", px, None).y;
+    let at = |g: &NodeGeom| scope.world_rect_to_screen(g.body_rect(lod, m));
+    let boxes: Vec<Rect> = geoms.iter().map(at).collect();
+    let mut names = HashMap::new();
+    for (g, node) in geoms.iter().zip(&boxes) {
+        if g.reroute || g.chip.is_some() {
+            continue;
+        }
+        let mut width = |text: &str| p.measure_text(text, px, None).x;
+        let room = Vec2::new(
+            node.width() - 6.0 * m.scale,
+            node.height() - (FAR_STRIP + 2.0) * m.scale,
+        );
+        let lines = name_lines(&g.title, room.x, &mut width);
+        let size = Vec2::new(
+            lines.iter().map(|line| width(line)).fold(0.0, f32::max),
+            line_h * lines.len() as f32,
+        );
+        if size.x <= room.x && size.y <= room.y {
+            let middle = node.center() + Vec2::new(0.0, FAR_STRIP * m.scale * 0.5);
+            let rect = Rect::from_center_size(middle, size);
+            let place = NamePlace::Inside;
+            names.insert(
+                g.id,
+                FarName {
+                    lines,
+                    rect,
+                    px,
+                    place,
+                },
+            );
+        } else if g.is_event() {
+            let px = FAR_NAME_PX * m.scale;
+            let size = p.measure_text(&g.title, px, None);
+            let min = Pos2::new(node.min.x, node.min.y - size.y - 2.0 * m.scale);
+            let rect = Rect::from_min_size(min, size);
+            if !boxes.iter().any(|other| overlaps(*other, rect)) {
+                let (lines, place) = (vec![g.title.clone()], NamePlace::Above);
+                names.insert(
+                    g.id,
+                    FarName {
+                        lines,
+                        rect,
+                        px,
+                        place,
+                    },
+                );
+            }
+        }
+    }
+    names
 }
 
 /// The names of all nodes, when nothing else of them can be read: what they are
@@ -14072,9 +14221,12 @@ fn far_names(
     p: &mut Painter,
     scope: &CanvasScope,
     geoms: &[NodeGeom],
-    lod: ZoomLod,
+    (zoom, lod): (f32, ZoomLod),
     m: &GraphMetrics,
 ) -> HashMap<u64, FarName> {
+    if zoom < GROWS_ZOOM {
+        return farthest_names(p, scope, geoms, lod, m);
+    }
     let px = FAR_NAME_PX * m.scale;
     let line_h = p.measure_text("X", px, None).y;
     let mut nodes: Vec<&NodeGeom> = geoms
@@ -14113,7 +14265,12 @@ fn far_names(
             let size = Vec2::new(widths.fold(0.0, f32::max), line_h * lines.len() as f32);
             let middle = node.center() + Vec2::new(0.0, FAR_STRIP * m.scale * 0.5);
             let rect = Rect::from_center_size(middle, size);
-            let name = FarName { lines, rect };
+            let name = FarName {
+                lines,
+                rect,
+                px,
+                place: NamePlace::Grows,
+            };
             let block = name.block(*node, m);
             let covers = |other: Rect| overlaps(other, block);
             let is_free = |(id, at): &(u64, Rect)| {
@@ -14132,14 +14289,17 @@ fn far_names(
 impl FarName {
     /// The body of a node at `node`: at least as large as its name, below the strip.
     fn block(&self, node: Rect, m: &GraphMetrics) -> Rect {
+        if self.place != NamePlace::Grows {
+            return node;
+        }
         let around = Vec2::new(4.0, 2.0) * m.scale;
         let strip = Vec2::new(0.0, FAR_STRIP * m.scale);
         let name = Rect::from_min_max(self.rect.min - around - strip, self.rect.max + around);
         node.union(name)
     }
 
-    fn paint(&self, p: &mut Painter, m: &GraphMetrics, color: Color) {
-        let px = FAR_NAME_PX * m.scale;
+    fn paint(&self, p: &mut Painter, color: Color) {
+        let px = self.px;
         let line_h = self.rect.height() / self.lines.len().max(1) as f32;
         for (i, line) in self.lines.iter().enumerate() {
             let x = self.rect.center().x - p.measure_text(line, px, None).x * 0.5;
@@ -15840,7 +16000,7 @@ mod tests {
             rows[1..3]
                 .iter()
                 .all(|r| matches!(&r.2, InlineKind::Str(s) if s.is_empty())),
-            "the Blend Space and Graph rows exist empty — it is how the properties come to be"
+            "the Blend space and Graph rows exist empty — it is how the properties come to be"
         );
 
         assert_eq!(
