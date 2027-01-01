@@ -383,6 +383,68 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
 }
 
+/// What was changed in the game, or after Stop still waits, is in no file: the close asks.
+#[test]
+fn exit_asks_about_the_values_that_a_game_changed() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-in-game", &[]);
+    let before = content(&dir, "scenes/demo.scene");
+    let set_in_game = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Tap(key: F5)"#,
+        r#"Tap(key: F8)"#,
+        r#"DoubleClick(widget: "dock/inspector/Transform/Position/x")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("71.5")"#,
+        r#"Tap(key: Enter)"#,
+    ];
+    let list = |button: &str| format!(r#"Click(widget: "Changed While Playing/{button}")"#);
+    let exit_with = |steps: &[&str]| exited(&run(&dir, &[&set_in_game, steps].concat()));
+
+    let [later, discard, keep] = ["Decide Later", "Discard", "Keep"].map(list);
+    assert!(
+        !exit_with(&[&EXIT[..], &[&later]].concat()),
+        "it stays open"
+    );
+    let stop = r#"Tap(key: F5)"#;
+    assert!(exit_with(&[&[stop], &EXIT[..], &[&discard]].concat()));
+    assert_eq!(content(&dir, "scenes/demo.scene"), before);
+    let save = r#"Click(widget: "Save Changes?/Save")"#;
+    assert!(exit_with(&[&EXIT[..], &[&keep, save]].concat()));
+    assert!(content(&dir, "scenes/demo.scene").contains("71.5"));
+}
+
+/// A document is no part of the game that runs.
+#[test]
+fn delete_works_in_a_document_while_the_game_runs() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-play-delete", &["curves/duck_hop.curve"]);
+    let keys = || {
+        content(&dir, "curves/duck_hop.curve")
+            .matches("interp:")
+            .count()
+    };
+    let before = keys();
+    let steps = [
+        &OPEN_THE_CURVE[..],
+        &[
+            r#"Tap(key: F5)"#,
+            r#"Tap(key: F8)"#,
+            r#"Click(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
+            r#"Click(widget: "dock/curve:curves|duck_hop.curve/keys/2")"#,
+            r#"Tap(key: Delete)"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        ],
+    ]
+    .concat();
+    run(&dir, &steps);
+    assert_eq!(keys(), before - 1);
+}
+
 /// Two tabs on one file would overwrite each other's edits, whichever way
 /// the name is spelled.
 #[test]

@@ -578,6 +578,31 @@ fn keys_pressed_fast_reach_the_next_cell() {
 }
 
 #[test]
+fn a_typed_key_is_taken_when_its_row_is_scrolled_away() {
+    let mut s = screen!("ui_key_scrolled", &table_samples::beasts(500));
+    let key = s.rows()[0].clone();
+    let field = format!("rows/{key}/row key");
+    s.click(&field);
+    s.click(&field);
+    s.key(Key::Char('a'), Modifiers::CTRL);
+    s.write("zebra");
+    assert!(s.state.is_editing() && !s.state.is_dirty());
+    let pos = s.ctx.widget_point(&field).unwrap();
+    s.frame(Modifiers::empty(), vec![Event::PointerMoved(pos)]);
+    for _ in 0..4 {
+        let wheel = Event::Scroll(Vec2::new(0.0, -500.0));
+        s.frame(Modifiers::empty(), vec![wheel]);
+    }
+    s.wait();
+    assert!(
+        !s.has(&field) && !s.has("rows/zebra/row key"),
+        "out of view"
+    );
+    assert!(s.state.row("zebra").is_some() && s.state.row(&key).is_none());
+    assert!(s.state.is_dirty() && !s.state.is_editing());
+}
+
+#[test]
 fn nothing_is_typed_in_the_grid_behind_a_dialog() {
     let mut s = screen!("ui_behind", &three());
     s.click("rows/wolf/name");

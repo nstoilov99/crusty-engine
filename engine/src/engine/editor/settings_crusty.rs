@@ -353,12 +353,11 @@ impl SettingsState {
         project: bool,
         input: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(error) = self.project_errors().iter().find(|error| {
-            if error.page == ProjectPage::Input as usize {
-                input
-            } else {
-                project
-            }
+        let errors = self.project_errors();
+        let mut errors = errors.iter().filter(|error| self.is_unsaved(error));
+        if let Some(error) = errors.find(|error| match is_of_input(error) {
+            true => input,
+            false => project,
         }) {
             return Err(format!("{} first", error.link(&project_pages::PAGES)).into());
         }
@@ -367,10 +366,13 @@ impl SettingsState {
         result
     }
 
-    pub fn save_blocked(&self) -> Option<String> {
-        self.project_errors()
-            .first()
-            .map(|error| format!("{} first", error.link(&project_pages::PAGES)))
+    /// Whether the file with the error is one that a save writes. In another one it stops
+    /// nothing.
+    fn is_unsaved(&self, error: &FieldError) -> bool {
+        match is_of_input(error) {
+            true => self.is_input_file_dirty(),
+            false => self.is_project_file_dirty(),
+        }
     }
 
     /// What cannot be saved, on all pages.
@@ -1084,6 +1086,10 @@ fn state_parts(state: &mut SettingsState) -> project_pages::Parts<'_> {
     }
 }
 
+fn is_of_input(error: &FieldError) -> bool {
+    error.page == ProjectPage::Input as usize
+}
+
 fn project_footer(
     ui: &mut Ui,
     footer: Rect,
@@ -1102,7 +1108,7 @@ fn project_footer(
     let many = files.len() > 1;
     let pages = files.join(", ");
     let nothing = (!dirty).then_some("Nothing to save");
-    let wrong = match errors.len() {
+    let wrong = match errors.iter().filter(|it| state.is_unsaved(it)).count() {
         0 => None,
         1 => Some("Fix 1 value first".to_owned()),
         n => Some(format!("Fix {n} values first")),
@@ -1264,16 +1270,34 @@ mod tests {
             VSyncMode::default(),
         );
         state.input.edited_mut().add_action("dive", dive);
-        let of_input = |error: &FieldError| error.page == ProjectPage::Input as usize;
         assert_eq!(
             state
                 .project_errors()
                 .iter()
-                .filter(|it| of_input(it))
+                .filter(|it| is_of_input(it))
                 .count(),
             1
         );
         assert!(state.save_project().is_err() && state.is_input_file_dirty());
+    }
+
+    #[test]
+    fn only_an_error_in_a_file_that_is_written_stops_the_save() {
+        let config = ProjectConfig {
+            default_scene: "scenes/gone.scene".into(),
+            ..Default::default()
+        };
+        let mut state = SettingsState::new(
+            EditorPrefs::default(),
+            config,
+            Ok(InputActionSet::new()),
+            VSyncMode::default(),
+        );
+        let errors = state.project_errors();
+        assert!(!errors.is_empty() && !errors.iter().any(|it| state.is_unsaved(it)));
+        assert!(state.save_project().is_ok());
+        state.project.default_scene = "scenes/gone_too.scene".into();
+        assert!(state.save_project().is_err());
     }
 
     #[test]

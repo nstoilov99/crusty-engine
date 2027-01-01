@@ -466,6 +466,11 @@ impl SettingsState {
         page.users = Some(users);
     }
 
+    /// Whether the open scenes still have a name from before a save.
+    pub fn has_input_rename(&self) -> bool {
+        !self.input.ready.is_empty()
+    }
+
     /// For the open scenes, once. What a save has renamed waits until the game stops: its
     /// world is not the scene.
     pub fn take_input_rename(&mut self, playing: bool) -> Option<InputRename> {

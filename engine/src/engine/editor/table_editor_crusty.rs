@@ -1134,6 +1134,7 @@ fn grid(
     let mut acts = Vec::new();
     let mut menu = None;
     let mut typed_key = None;
+    let mut key_is_drawn = false;
     let output = ui.named("rows", |ui| {
         table.show(ui, |body| {
             body.rows_named(
@@ -1170,6 +1171,7 @@ fn grid(
                         let Some(field) = field else {
                             row.cell(|ui| {
                                 let first = fields.first().copied();
+                                key_is_drawn |= is_marked;
                                 let wrong = |new: &str| state.wrong_key(new);
                                 let typed =
                                     key_cell(ui, &cells, key, first, is_marked, &wrong, &mut acts);
@@ -1295,6 +1297,11 @@ fn grid(
     // A key that is typed here is no part of the table yet: it is unsaved from now on.
     if let Some(key) = typed.as_ref().filter(|typed| typed.field.is_none()) {
         state.types(key);
+    }
+    let in_key = |it: &Typed| it.in_grid && it.field.is_none();
+    if !key_is_drawn && state.pending.as_ref().is_some_and(in_key) {
+        ui.ctx_mut().clear_focus();
+        state.leave_key();
     }
     let has_open = open.is_some();
     // Nobody can type in one that is not to be seen: it was scrolled or filtered away.

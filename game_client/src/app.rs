@@ -538,6 +538,8 @@ pub struct PlayModeState {
     pub is_online: bool,
     /// After Stop, what was changed in that scene, until it is kept or let go.
     pub changes: Option<AfterPlay>,
+    /// What goes on to close once somebody has answered for these.
+    pub closes: Option<CloseTarget>,
 }
 
 /// Editor-specific state, decomposed into semantic sub-structures.
@@ -1268,6 +1270,7 @@ impl App {
                 net_scene_warned: false,
                 edits: PlayEdits::default(),
                 is_online: false,
+                closes: None,
                 changes: None,
             },
             background: BackgroundWork::default(),
@@ -6130,6 +6133,11 @@ impl App {
 
     /// What becomes of the values that were changed while the game ran.
     fn answer_changes(&mut self, answer: ChangesAnswer) {
+        self.take_answer(answer);
+        self.close_after_answer();
+    }
+
+    fn take_answer(&mut self, answer: ChangesAnswer) {
         let Some(mut after) = self.editor.play.changes.take() else {
             return;
         };
@@ -10131,7 +10139,8 @@ impl App {
                 && !gui.text_has_keys()
                 && self.edit_target_document().is_some();
             let is_step = matches!(edit, EditorAction::Undo | EditorAction::Redo);
-            let can_edit = self.play_mode() == PlayMode::Edit || is_step;
+            // A document is no part of the game.
+            let can_edit = self.play_mode() == PlayMode::Edit || is_step || is_taken;
             if (is_taken || !typing || history) && !dialog && !menu && can_edit {
                 self.handle_editor_action(edit);
             }

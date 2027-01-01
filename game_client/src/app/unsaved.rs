@@ -217,7 +217,71 @@ impl App {
         self.after_typing(AfterTyping::Exit);
     }
 
+    /// Shows the list of what was changed while the game ran, if the close of `target` would
+    /// lose it. The close goes on after the answer.
+    fn asks_about_changes(&mut self, target: CloseTarget) -> bool {
+        let closes = |id: SceneId| match &target {
+            CloseTarget::Scene(closed) => *closed == id,
+            _ => true,
+        };
+        let edits = &mut self.editor.play.edits;
+        edits.finish();
+        let has_edits = edits.undo_description().is_some();
+        let is_playing = self.play_mode() != PlayMode::Edit;
+        let of_game = is_playing && closes(self.editor.scene.registry.active_id);
+        if of_game && has_edits && !self.stop_play_mode() {
+            return true;
+        }
+        let waits = self.editor.play.changes.as_ref().filter(|it| it.waits());
+        let Some(id) = waits.map(AfterPlay::scene).filter(|id| closes(*id)) else {
+            return false;
+        };
+        self.switch_to_scene(id);
+        if self.editor.scene.registry.active_id != id {
+            return false;
+        }
+        let Some(mut after) = self.editor.play.changes.take() else {
+            return false;
+        };
+        after.changes.look_again(&self.document());
+        let asks = after.changes.can_keep() > 0;
+        if asks {
+            after.show();
+            self.editor.play.closes = Some(target);
+            self.editor.ui.crusty_dock.open_viewport_tab(id);
+            self.show_main_window();
+        }
+        self.editor.play.changes = Some(after);
+        asks
+    }
+
+    /// Goes on with the close that waited for the answer. One for later ends it.
+    pub(super) fn close_after_answer(&mut self) {
+        let play = &mut self.editor.play;
+        if play.changes.as_ref().is_some_and(AfterPlay::is_listed) {
+            return;
+        }
+        let target = play.closes.take();
+        if play.changes.as_ref().is_some_and(AfterPlay::waits) {
+            return;
+        }
+        match target {
+            Some(CloseTarget::Scene(id)) => self.request_close_scene(id),
+            Some(_) => self.request_exit(),
+            None => {}
+        }
+    }
+
     fn may_exit(&mut self) -> bool {
+        // The open scenes get a new name of an input only when the game has stopped.
+        let waits = self.editor.ui.settings.has_input_rename();
+        if waits && !self.stop_play_mode() {
+            return false;
+        }
+        self.rename_in_open_scenes();
+        if self.asks_about_changes(CloseTarget::App) {
+            return false;
+        }
         let unsaved = self.unsaved_work().into_iter().map(|item| item.text);
         let unsaved: Vec<String> = unsaved.collect();
         if unsaved.is_empty() {
@@ -457,6 +521,9 @@ impl App {
     pub(super) fn request_close_scene(&mut self, id: SceneId) {
         if self.is_last_scene_tab(id) {
             self.warn_last_scene_tab();
+            return;
+        }
+        if self.asks_about_changes(CloseTarget::Scene(id)) {
             return;
         }
         let dirty = self.dirty_scenes().into_iter().find(|it| it.id == id);

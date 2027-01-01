@@ -982,6 +982,10 @@ impl AfterPlay {
         }
     }
 
+    pub fn scene(&self) -> SceneId {
+        self.scene
+    }
+
     pub fn is_in(&self, scene: SceneId) -> bool {
         self.scene == scene
     }

@@ -1061,6 +1061,15 @@ impl TableEditorState {
         }
     }
 
+    /// The same for a key that somebody types in the grid. The view stays where it is.
+    pub fn leave_key(&mut self) {
+        let reveal = self.reveal.take();
+        if let Err(wrong) = self.take_pending() {
+            self.messages.push(Err(wrong));
+        }
+        self.reveal = reveal;
+    }
+
     /// Whether the marked cell may have no value.
     pub fn can_clear(&self) -> bool {
         if self.is_one_row() {
