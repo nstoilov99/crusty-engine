@@ -316,7 +316,8 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             }
 
             let can_open_import = panel.import_path.is_none();
-            if can_open_import {
+            // A menu or a list over the files has the keys.
+            if can_open_import && !ui.ctx().modal_any_open() {
                 handle_keyboard(ui, panel, &rows, visible, has_keys);
             }
 
@@ -1512,7 +1513,7 @@ fn render_content(
 /// Tab stops at all tiles or rows once, `area`, and the arrow keys go on from there.
 fn stop_for_tab(
     ui: &mut Ui,
-    panel: &AssetBrowserPanel,
+    panel: &mut AssetBrowserPanel,
     visible: Visible<'_>,
     area: Rect,
     has_keys: bool,
@@ -1523,8 +1524,11 @@ fn stop_for_tab(
     ui.record(id, WidgetKind::Canvas, "Assets", area);
     let has_ring = ui.ctx().memory.data_get::<Option<AssetId>>(ring_id());
     if focused && has_ring.is_none() {
-        let first = panel.selection.primary().or(visible.all.first().copied());
-        ui.ctx_mut().memory.data_insert(ring_id(), first);
+        // What has the ring is what the keys act on.
+        match panel.selection.primary() {
+            Some(chosen) => ui.ctx_mut().memory.data_insert(ring_id(), Some(chosen)),
+            None => _ = visible.all.first().map(|&first| choose(ui, panel, first)),
+        }
     }
 }
 

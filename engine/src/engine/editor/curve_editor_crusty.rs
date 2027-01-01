@@ -2365,8 +2365,9 @@ fn interact(
             &text,
         );
         // Under the pointer Tab cycles them unless a field owns the key.
-        if group.len() > 1 && ui.ctx().input.key_pressed(UiKey::Tab) && !ui.ctx().text_has_keys() {
-            state.cycle_pile(group, shift);
+        let is_ours = group.len() > 1 && !ui.ctx().text_has_keys();
+        if let Some(is_back) = take_tab(ui, is_ours) {
+            state.cycle_pile(group, is_back);
             ui.ctx_mut().memory.focused_widget = None;
             return None;
         }
@@ -2682,6 +2683,25 @@ mod tests {
         assert!(screen.ctx.text_focused());
         screen.key(UiKey::Tab, Modifiers::empty());
         assert_eq!(screen.state.selected_key(), Some((0, 0)));
+    }
+
+    /// Under the pointer, with no key chosen: Tab goes through the keys and to no button.
+    #[test]
+    fn tab_over_a_pile_stays_in_the_plot() {
+        let mut doc = doc();
+        let mut twin = Track::new("other", "Other");
+        twin.keys = doc.tracks[0].keys.clone();
+        doc.tracks.push(twin);
+        let Some(mut screen) = curve_screen(doc) else {
+            return;
+        };
+        screen.state.clear_selection();
+        screen.frame(vec![]);
+        let p = screen.point("piles/1");
+        screen.frame(vec![Event::PointerMoved(p)]);
+        screen.key(UiKey::Tab, Modifiers::empty());
+        assert!(screen.state.selected_key().is_some());
+        assert_eq!(screen.ctx.memory.focused_widget, None);
     }
 
     use super::*;

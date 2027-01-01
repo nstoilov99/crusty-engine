@@ -1,6 +1,5 @@
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
-use crate::input::Key;
 use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
@@ -397,7 +396,6 @@ impl<'a> ColorPicker<'a> {
             let body_start_main = ui.ctx().paint.len();
             let overlay_start = ui.ctx().overlay_paint.len();
 
-            // Escape takes it from a field of the popup as that is drawn.
             let had_keys = ui.ctx().memory.focused_widget;
             let used_h = {
                 let Ui { ctx, text, .. } = ui;
@@ -484,7 +482,9 @@ impl<'a> ColorPicker<'a> {
             if ui.ctx().memory.popup_close_requested {
                 is_open = false;
             }
-            if !dropper_armed && ui.ctx().input.key_pressed(Key::Escape) {
+            let escaped = ui.ctx().is_escaped(popup_area_id);
+            ui.ctx_mut().escape_is_for(popup_area_id);
+            if !dropper_armed && escaped {
                 is_open = false;
                 let memory = &mut ui.ctx_mut().memory;
                 let inside = memory.focusable_in(popup_area_id);
@@ -507,9 +507,8 @@ impl<'a> ColorPicker<'a> {
             {
                 ui.ctx_mut()
                     .set_cursor_icon(crate::context::CursorIcon::Crosshair);
-                let esc = ui.ctx().input.key_pressed(Key::Escape);
                 let right = ui.ctx().input.right_pressed;
-                if eye.cancelled || esc || right {
+                if eye.cancelled || escaped || right {
                     eye.active = false;
                 } else if eye.picked {
                     if let Some([r, g, b]) = eye.center_color() {

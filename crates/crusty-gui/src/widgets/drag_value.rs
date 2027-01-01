@@ -423,16 +423,7 @@ impl<'a> DragValue<'a> {
 
     /// Takes what the user typed, if that is a number.
     fn read(&mut self, typed: &str) {
-        // As the field shows it.
-        let plain = typed.replace(',', "");
-        let hour = hour_of(typed)
-            .filter(|_| self.clock)
-            .map(|it| it.to_string());
-        let typed = match &hour {
-            Some(hour) => hour,
-            None if in_groups(&plain) == typed => &plain,
-            None => typed,
-        };
+        let typed = &*self.plain(typed);
         match &mut self.value {
             Number::F32(_) => {
                 // "nan" and "inf" can be parsed, too.
@@ -447,6 +438,34 @@ impl<'a> DragValue<'a> {
                     value.set(v.clamp(*range.start(), *range.end()));
                 }
             }
+        }
+    }
+
+    /// A number as the field shows it, without what is there for the eye alone.
+    fn plain(&self, typed: &str) -> String {
+        if let Some(hour) = hour_of(typed).filter(|_| self.clock) {
+            return hour.to_string();
+        }
+        let plain = typed.replace(',', "");
+        match in_groups(&plain) == typed {
+            true => plain,
+            false => typed.to_string(),
+        }
+    }
+
+    /// What the field takes for `typed` when it is left, for [`Memory::typed_now`]
+    /// (crate::context::memory::Memory::typed_now): what was typed where that is no number.
+    fn taken(&self, typed: &str) -> String {
+        let plain = self.plain(typed);
+        match &self.value {
+            Number::F32(_) => match plain.parse::<f32>().ok().filter(|it| it.is_finite()) {
+                Some(value) if self.clamp(value) != value => self.clamp(value).to_string(),
+                _ => plain,
+            },
+            Number::Whole(_, range) => match whole_number(&plain) {
+                Some(value) => value.clamp(*range.start(), *range.end()).to_string(),
+                None => plain,
+            },
         }
     }
 
@@ -695,6 +714,11 @@ impl<'a> DragValue<'a> {
             let number = number.trim().to_string();
             if !commit && !out.cancelled {
                 self.becomes = self.out_of_range(&number);
+            }
+            if out.focused {
+                // A field that was only opened gives back what it had, with all of its digits.
+                let typed = (edit.text != edit.opened).then(|| self.taken(&number));
+                ui.ctx_mut().memory.typed_now = typed;
             }
             if commit && edit.text != edit.opened {
                 self.read(&number);

@@ -331,6 +331,39 @@ fn what_is_typed_in_the_grid_or_in_the_details_is_in_the_other_at_once() {
     assert_eq!(s.value("eel", "weight"), "7.0");
 }
 
+/// It has what the field gives the row when it is left.
+#[test]
+fn a_copy_for_a_crash_has_the_number_that_the_field_takes() {
+    let mut s = screen!("ui_copy", &three());
+    let weight = schema::Value::F32(1.23456);
+    s.state.set("wolf", &"weight".into(), weight).unwrap();
+    s.click("rows/wolf/name");
+    let before = s.state.table().write();
+    s.click("details/Weight");
+    s.wait();
+    assert!(!s.state.is_editing());
+    assert_eq!(s.state.text(), before, "nobody typed");
+    for (typed, taken) in [("2.50", "weight: 2.5,"), ("1,000", "weight: 1000.0")] {
+        s.key(Key::Char('a'), Modifiers::CTRL);
+        s.write(typed);
+        assert!(s.state.text().contains(taken), "{}", s.state.text());
+    }
+}
+
+/// The arrows are for the grid while it has the keyboard, and not for a button beside it.
+#[test]
+fn an_arrow_at_a_button_moves_no_mark() {
+    let mut s = screen!("ui_arrow", &three());
+    s.click("rows/wolf/name");
+    s.click("filter");
+    s.tap(Key::Tab);
+    let at = s.ctx.memory.focused_widget;
+    assert!(at.is_some() && !s.ctx.text_focused());
+    s.tap(Key::ArrowDown);
+    assert_eq!(s.marked(), ("wolf", "name"));
+    assert_eq!(s.ctx.memory.focused_widget, at);
+}
+
 #[test]
 fn numbers_of_the_grid_have_the_digits_that_they_have() {
     let mut s = screen!("ui_digits", &three());

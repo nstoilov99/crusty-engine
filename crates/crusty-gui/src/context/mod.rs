@@ -100,6 +100,9 @@ pub struct Context {
     /// flyouts). Dismissal is resolved here once per frame — see
     /// [`modal`](self::modal).
     modals: ModalStack,
+    /// See [`escape_is_for`](Self::escape_is_for), and the frame in which it was said.
+    escape: Option<(Id, u64)>,
+    escaped: Option<Id>,
     /// Input for the next frames: see [`next_step`](Self::next_step).
     waiting: VecDeque<InputStep>,
     /// The next frame gets none of it.
@@ -215,6 +218,11 @@ impl Context {
             window_opened,
             self.frame_index,
         );
+        let escape = self.escape.take();
+        self.escaped = escape
+            .filter(|(_, frame)| self.frame_index.saturating_sub(*frame) <= 1)
+            .map(|(id, _)| id)
+            .filter(|_| self.input.consume_key(Key::Escape));
         self.paint.clear();
         self.overlay_paint.clear();
         self.layers.clear();
@@ -582,6 +590,18 @@ impl Context {
     #[inline]
     pub fn modal_top(&self) -> Option<Id> {
         self.modals.top()
+    }
+
+    /// The next press of Escape is for `id` alone, and no other widget sees it. For a surface
+    /// that leaves the other keys and the pointer to the host, and so is not on the modal stack:
+    /// it says so in each frame in which it is there.
+    pub fn escape_is_for(&mut self, id: Id) {
+        self.escape = Some((id, self.frame_index));
+    }
+
+    /// Whether Escape was pressed for `id` in this frame.
+    pub fn is_escaped(&self, id: Id) -> bool {
+        self.escaped == Some(id)
     }
 
     /// Is any transient surface open? Hosts gate single-key shortcuts on this.

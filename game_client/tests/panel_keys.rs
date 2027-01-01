@@ -46,6 +46,36 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
     );
 }
 
+/// What Tab rings in the list is what the keys act on, and not its folder. A menu over the list
+/// has the arrows for itself.
+#[test]
+fn the_keys_of_the_assets_act_on_what_is_marked() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-assets", &[]);
+    run(
+        &dir,
+        &[
+            OPEN_THE_FOLDER,
+            CLICK_THE_ASSET,
+            r#"RightClick(widget: "dock/assets/items/models|Duck.glb")"#,
+            r#"Tap(key: ArrowDown)"#,
+            r#"Tap(key: Escape)"#,
+            r#"AssertWidget(widget: "dock/assets/items/models|Duck.glb", checked: true)"#,
+        ],
+    );
+    // From the search through the buttons beside it, to the files.
+    let mut steps = vec![OPEN_THE_FOLDER, r#"Click(widget: "dock/assets/search")"#];
+    steps.extend([r#"Tap(key: Tab)"#; 4]);
+    steps.extend([
+        r#"AssertWidget(widget: "dock/assets/items/models|Duck.glb", checked: true)"#,
+        r#"Tap(key: Delete)"#,
+        r#"AssertWidget(widget: "dock/assets/Delete Asset/Cancel")"#,
+    ]);
+    run(&dir, &steps);
+}
+
 /// The scene has its shortcuts from the key map, with both Ctrl keys, and its
 /// history outlives Play. No key reaches it from the tab of a curve.
 #[test]

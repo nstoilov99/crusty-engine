@@ -375,10 +375,13 @@ impl ComboBox {
             let frame = ui.ctx().frame_index();
             let memory = &mut ui.ctx_mut().memory;
             if !was_open {
-                memory.data_insert(opened_id, frame);
+                memory.data_insert(opened_id, (frame, to_rows));
             }
-            let opened = memory.data_get::<u64>(opened_id).copied();
-            let opens = opened.is_some_and(|at| frame.wrapping_sub(at) <= 1);
+            let opened = memory.data_get::<(u64, bool)>(opened_id).copied();
+            let opened = opened.filter(|(at, _)| frame.wrapping_sub(*at) <= 1);
+            let opens = opened.is_some();
+            // The rows are other widgets once they scroll.
+            let to_rows = to_rows || needs_scroll && opened.is_some_and(|(_, to_rows)| to_rows);
             memory.list_opens = (opens || to_rows).then_some(to_rows);
             if opens {
                 ui.ctx_mut().request_repaint();

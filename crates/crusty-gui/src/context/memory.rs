@@ -612,7 +612,8 @@ impl Memory {
         }
         match (top, front_modal) {
             (Some((order, _, id)), Some((_, modal_id))) => {
-                if order >= Order::Modal {
+                // One modal window over another blocks that, too.
+                if order > Order::Modal {
                     Some(id)
                 } else {
                     Some(modal_id)

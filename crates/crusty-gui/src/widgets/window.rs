@@ -647,6 +647,16 @@ impl<'open> Window<'open> {
             }
         }
 
+        // What had the keyboard is behind it now. Tab goes into the window then.
+        let memory = &mut ui.ctx_mut().memory;
+        if self.modal
+            && opening
+            && let Some(focused) = memory.focused_widget
+            && !memory.focusable_in(id).contains(&focused)
+        {
+            memory.focused_widget = None;
+        }
+
         // Last, so that no pane of the body covers a part of it.
         ui.painter().rect_stroke(
             rect,

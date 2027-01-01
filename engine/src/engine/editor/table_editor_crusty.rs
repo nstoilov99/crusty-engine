@@ -1933,6 +1933,9 @@ fn grid_keys(ui: &mut Ui, state: &mut TableEditorState, count: usize) {
     }
     let typed = &ui.ctx().input.typed_text;
     let is_typed = is_ours(ui, state) && typed.chars().any(|c| !c.is_control());
+    if !is_ours(ui, state) {
+        return;
+    }
     for press in ui.ctx().input.key_presses.clone() {
         let moved = match press.key {
             _ if press.modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) => continue,

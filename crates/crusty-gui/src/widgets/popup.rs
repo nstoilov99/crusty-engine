@@ -1,5 +1,6 @@
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
+use crate::input::Key;
 use crate::layer::Order;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
@@ -26,6 +27,9 @@ pub struct Popup {
 
 /// Whether the keyboard was in the popup when it was drawn last.
 struct HasKeys(bool);
+
+/// What had the keyboard when a key opened the popup.
+struct OpenedFrom(Id);
 
 impl Popup {
     pub fn new(id: Id, anchor: Rect, width: f32) -> Self {
@@ -84,9 +88,19 @@ impl Popup {
             .unwrap_or(false)
     }
 
+    /// One that a key opens takes the keyboard, as [`toggle_by_key`](Self::toggle_by_key), and
+    /// gives it back to the widget that had it.
     pub fn toggle(ui: &mut Ui, id: Id) {
         let mem = ui.ctx_mut().memory.get_or_default(id);
         mem.bool_state = !mem.bool_state;
+        let opens = mem.bool_state;
+        let input = &ui.ctx().input;
+        let by_key = input.key_pressed(Key::Enter) || input.key_pressed(Key::Space);
+        let memory = &mut ui.ctx_mut().memory;
+        if let Some(focused) = memory.focused_widget.filter(|_| opens && by_key) {
+            memory.data_insert(id, OpenedFrom(focused));
+            memory.focus_scope_requested = Some(id.with("popup_area"));
+        }
     }
 
     /// For a caller that does not [`show`](Self::show) an open popup any more:
@@ -216,17 +230,20 @@ impl Popup {
             let inside = memory.focusable_in(popup_area_id);
             let has_keys = memory.focused_widget.is_some_and(|it| inside.contains(&it));
             memory.data_insert(self.id, HasKeys(has_keys));
+            // As long as it is open.
+            memory.data_get_mut::<OpenedFrom>(self.id);
         }
 
         if !is_open {
             ui.ctx_mut().modal_dismiss(popup_area_id);
             // What is in it is gone, and must not keep the keyboard.
             let memory = &mut ui.ctx_mut().memory;
+            let opener = memory.data_remove::<OpenedFrom>(self.id).map(|it| it.0);
             if memory
                 .data_remove::<HasKeys>(self.id)
                 .is_some_and(|it| it.0)
             {
-                memory.focused_widget = self.opener;
+                memory.focused_widget = self.opener.or(opener);
             }
         }
 

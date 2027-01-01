@@ -161,10 +161,15 @@ pub(crate) fn focus_interact(ui: &mut Ui, id: crate::id::Id, clicked: bool) -> (
         ui.ctx_mut().memory.focused_widget = Some(id);
     }
     let focused = ui.ctx().memory.focused_widget == Some(id);
-    let activated = focused
-        && (ui.ctx().input.key_pressed(crate::input::Key::Enter)
-            || ui.ctx().input.key_pressed(crate::input::Key::Space));
-    (focused, activated)
+    (focused, focused && is_activated(ui))
+}
+
+/// Whether Enter or Space went down. One that is held is no second click: what it did may have
+/// put another button in this place.
+fn is_activated(ui: &Ui) -> bool {
+    let input = &ui.ctx().input;
+    input.key_pressed_initial(crate::input::Key::Enter)
+        || input.key_pressed_initial(crate::input::Key::Space)
 }
 
 /// [`focus_interact`] for a widget of a toolbar: Tab reaches it, and Enter or
@@ -176,9 +181,8 @@ pub fn tab_stop_interact(ui: &mut Ui, id: crate::id::Id) -> (bool, bool) {
     let scope = ui.area();
     ui.ctx_mut().memory.register_focusable(id, scope);
     let focused = ui.ctx().memory.focused_widget == Some(id);
-    let pressed = |key| focused && ui.ctx().input.key_pressed(key);
-    let activated = pressed(Key::Enter) || pressed(Key::Space);
-    if pressed(Key::Escape) {
+    let activated = focused && is_activated(ui);
+    if focused && ui.ctx().input.key_pressed(Key::Escape) {
         ui.ctx_mut().memory.focused_widget = None;
     }
     (focused, activated)

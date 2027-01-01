@@ -11,8 +11,8 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Event, Key, Modifiers, MouseButton};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
-    Checkbox, ColorPicker, ComboBox, DragValue, MENU_WIDTH, Popup, SegmentedControl,
-    SelectableValue, Splitter, TextEdit, context_menu_for,
+    Button, Checkbox, ColorPicker, ComboBox, DragValue, MENU_WIDTH, Popup, SegmentedControl,
+    SelectableValue, Splitter, TextEdit, Window, context_menu_for,
 };
 
 fn key(key: Key) -> Vec<Event> {
@@ -723,6 +723,150 @@ fn a_color_is_changed_with_the_keyboard_alone() {
     }
     frame(&mut h, key(Key::Escape));
     assert_eq!(h.ctx.memory.focused_widget, Some(swatch));
+}
+
+/// Escape is for the popup of the colour alone: the panel that draws before it sees none.
+#[test]
+fn escape_closes_a_color_and_nothing_else() {
+    let mut h = harness_or_skip!([600, 600]);
+    let mut color = Color::from_srgb_u8(10, 20, 30, 255);
+    let mut frame = |h: &mut common::Harness, events| {
+        let mut seen = false;
+        h.frame(events, |ui: &mut Ui| {
+            seen = ui.ctx().input.key_pressed(Key::Escape);
+            ColorPicker::new("tint", &mut color).show(ui);
+        });
+        seen
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    frame(&mut h, key(Key::Enter));
+    frame(&mut h, Vec::new());
+    assert!(!frame(&mut h, key(Key::Escape)));
+    frame(&mut h, Vec::new());
+    assert!(frame(&mut h, key(Key::Escape)), "it is closed");
+}
+
+/// What a button did may have put another one in its place.
+#[test]
+fn a_key_that_is_held_clicks_once() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut clicks = 0;
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            clicks += i32::from(Button::new("Remove").show(ui).clicked);
+        });
+        clicks
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    assert_eq!(frame(&mut h, key(Key::Enter)), 1);
+    let held = Event::Key {
+        key: Key::Enter,
+        pressed: true,
+        repeat: true,
+        modifiers: Modifiers::empty(),
+    };
+    assert_eq!(frame(&mut h, vec![held]), 1);
+    assert_eq!(frame(&mut h, key(Key::Enter)), 2);
+}
+
+/// A popup that a key opens has the keyboard, and its button has it after that.
+#[test]
+fn a_popup_is_used_with_the_keyboard_alone() {
+    let mut h = harness_or_skip!([300, 300]);
+    let mut on = false;
+    let mut frame = |h: &mut common::Harness, events| {
+        let mut button = None;
+        h.frame(events, |ui: &mut Ui| {
+            let id = Id::new("menu");
+            let opener = Button::new("Settings").show(ui);
+            if opener.clicked {
+                Popup::toggle(ui, id);
+            }
+            Popup::new(id, opener.rect, 100.0).show(ui, |ui| {
+                Checkbox::new(&mut on, "Snap").show(ui);
+            });
+            button = Some(opener.id);
+        });
+        (button, on)
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    frame(&mut h, key(Key::Enter));
+    let (button, on) = frame(&mut h, key(Key::Space));
+    assert!(on);
+    frame(&mut h, key(Key::Escape));
+    assert_eq!(h.ctx.memory.focused_widget, button);
+}
+
+/// Its rows are others from the second frame on, in which it scrolls.
+#[test]
+fn a_long_list_that_a_key_opened_keeps_the_keyboard() {
+    let mut h = harness_or_skip!([300, 400]);
+    let mut picked = 3;
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            let list = ComboBox::new("Clip").max_popup_height(80.0);
+            list.show_ui(ui, |ui| {
+                for at in 0..12 {
+                    SelectableValue::new(&mut picked, at, at.to_string()).show(ui);
+                }
+            });
+        });
+        picked
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    frame(&mut h, key(Key::Enter));
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::ArrowDown));
+    assert_eq!(frame(&mut h, key(Key::Enter)), 4);
+}
+
+/// The window behind a question gets no click and no Tab.
+#[test]
+fn a_modal_window_blocks_the_one_behind_it() {
+    let mut h = harness_or_skip!([600, 400]);
+    let (mut asks, mut behind, mut before) = (false, 0, 0);
+    let mut frame = |h: &mut common::Harness, events| {
+        let mut other = Pos2::ZERO;
+        h.frame(events, |ui: &mut Ui| {
+            let back = Window::new("Preferences")
+                .modal(true)
+                .default_size(Vec2::new(500.0, 300.0));
+            back.default_pos(Pos2::new(20.0, 20.0)).show(ui, |ui| {
+                asks |= Button::new("Reset").show(ui).clicked;
+                let page = Button::new("Page").show(ui);
+                behind += i32::from(page.clicked);
+                other = page.rect.center();
+            });
+            if asks {
+                let question = Window::new("Reset?")
+                    .modal(true)
+                    .default_size(Vec2::new(150.0, 100.0));
+                question
+                    .default_pos(Pos2::new(300.0, 200.0))
+                    .show(ui, |ui| {
+                        before += i32::from(Button::new("Yes").show(ui).clicked);
+                    });
+            }
+        });
+        (other, behind, before)
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    while h.ctx.memory.focused_widget.is_none() {
+        frame(&mut h, key(Key::Tab));
+    }
+    frame(&mut h, key(Key::Enter));
+    let (other, ..) = frame(&mut h, Vec::new());
+    frame(&mut h, common::click(other));
+    frame(&mut h, common::release(other));
+    assert_eq!(frame(&mut h, Vec::new()).1, 0);
+    frame(&mut h, key(Key::Tab));
+    let (_, behind, before) = frame(&mut h, key(Key::Enter));
+    assert_eq!((behind, before), (0, 1));
 }
 
 #[test]
