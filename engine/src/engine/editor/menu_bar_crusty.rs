@@ -49,8 +49,6 @@ pub struct MenuBarCtx<'a> {
     pub icons: &'a HashMap<String, TextureId>,
     /// For File ▸ Open Recent.
     pub recent_scenes: &'a [RecentScene],
-    /// What the Debug menu switches, as it is now.
-    pub debug: DebugToggles,
     /// A prefab is in front, and no scene.
     pub in_prefab: bool,
     /// `(tab id, title)` for each live plugin panel (39.8 D6). Listed under
@@ -73,12 +71,6 @@ pub struct MenuBarCtx<'a> {
     pub any_unsaved: bool,
     /// A graph is in front: View offers its panels.
     pub graph_in_front: bool,
-}
-
-/// The state of what the Debug menu switches on and off.
-#[derive(Clone, Copy, Default)]
-pub struct DebugToggles {
-    pub collision_grid: bool,
 }
 
 /// How high the top row is.
@@ -128,7 +120,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
     let strip_bg = ui.style().palette.window;
     ui.painter().rect_filled(rect, 0.0, strip_bg);
     let recent_scenes = ctx.recent_scenes;
-    let debug = ctx.debug;
 
     let opts = UiOptions {
         padding: Vec2::new(4.0 * s, 0.0),
@@ -203,7 +194,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                     action = MenuAction::SaveSceneAs;
                 }
                 let nothing = (!ctx.any_unsaved).then_some("Nothing to save");
-                if ui.menu_item_blocked("Save All", None, nothing) {
+                if ui.menu_item_blocked("Save All", Some(&key(Action::SAVE_ALL)), nothing) {
                     action = MenuAction::SaveAll;
                 }
                 ui.separator();
@@ -322,11 +313,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
             });
 
             ui.menu_button("Debug", |ui| {
-                let mut on = debug.collision_grid;
-                if ui.menu_check("Collision Parts", None, &mut on) {
-                    action = MenuAction::ToggleCollisionGridDraw;
-                }
-                ui.separator();
                 let not_prefab = in_prefab.then_some("Not for a prefab");
                 if ui.menu_item_blocked("Build Collision", None, not_prefab) {
                     action = MenuAction::CookCollision;
@@ -339,6 +325,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
             ui.menu_button("Help", |ui| {
                 if ui.menu_item_shortcut("Component Help", key(Action::COMPONENT_HELP), true) {
                     action = MenuAction::OpenComponentHelp;
+                }
+                if ui.menu_item("Keyboard Shortcuts\u{2026}") {
+                    action = MenuAction::OpenKeyboardShortcuts;
                 }
                 ui.separator();
                 if ui.menu_item(format!("About {PROGRAM}")) {

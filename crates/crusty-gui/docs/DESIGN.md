@@ -10,7 +10,7 @@ tokens, and if nothing fits, extend this doc first.
 
 1. **Flat and opaque.** Depth comes from a lighter fill + a 1px border. No shadows, no gradients
    on base widgets. The only alpha in the system: `accent_soft` (~15%), `popover_alpha` (0.96,
-   transient surfaces only), the modal scrim (0.45), and status tints (8–15%).
+   transient surfaces only), the modal scrim (0.55), and status tints (8–15%).
 2. **Semantic tokens only.** Components never reference raw hex or preset names. If you type a
    hex value in widget code, it's a bug.
 3. **Presets swap surfaces + accents only.** `selection`, `status`, `danger`, `axis`, and
@@ -86,7 +86,7 @@ One step = adjacent surface in the stack (panel → hover → active). `text.dis
 | E1    | `panel`        | `stroke` 1px    | panel bodies                           |
 | E2    | `header`       | `stroke` 1px    | section headers, toolbars-in-panels    |
 | E3    | `elevated` × `popover_alpha` | `stroke_strong` 1px | menus, dropdowns, tooltips, palette |
-| E4    | `elevated` opaque | `stroke_strong` 1px + scrim 45% | modals — always opaque      |
+| E4    | `elevated` opaque | `stroke_strong` 1px + scrim 55% | modals — always opaque      |
 
 **On the viewport** (tools, View menu button) things float on a picture that can be any
 colour. Each group is an opaque E0 surface with a `stroke` border, so that it reads the same on a

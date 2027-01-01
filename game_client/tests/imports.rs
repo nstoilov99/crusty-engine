@@ -119,7 +119,7 @@ fn a_game_plays_an_animation_file_as_it_is_now() {
         std::fs::copy(anims.join("Idle_1.anim"), anims.join(copy)).expect("copied");
         let play = [
             r#"Tap(key: F5)"#,
-            r#"AssertWidget(widget: "status/state", text: "Playing")"#,
+            r#"AssertWidget(widget: "dock/viewport:0/play state", text: "Playing")"#,
             r#"Capture("playing")"#,
         ];
         let captures = dir.join("captures");
@@ -137,7 +137,7 @@ fn a_game_plays_an_animation_file_as_it_is_now() {
     };
     let once = [
         r#"Tap(key: F5)"#,
-        r#"AssertWidget(widget: "status/state", text: "Playing")"#,
+        r#"AssertWidget(widget: "dock/viewport:0/play state", text: "Playing")"#,
         r#"Tap(key: F5)"#,
     ];
     let swap = [

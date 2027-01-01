@@ -30,7 +30,7 @@ const BACK_ARM: f32 = 24.0;
 /// The least between a ring and the ball of an end: nearer, it is left out.
 const RING_GAP: f32 = 4.0;
 /// What a click on a ring has to hit.
-const BACK_HIT: f32 = 20.0;
+const BACK_HIT: f32 = HIT;
 /// The least between the middles of two rings: each has its whole target.
 const RINGS_APART: f32 = BACK_HIT;
 /// The letters of a ring under the pointer, which is as big as a ball then.

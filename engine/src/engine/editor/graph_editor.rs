@@ -1618,7 +1618,9 @@ pub struct GraphEditorState {
     /// chip (`Entity::to_bits`). `None` = follow the selection, which is the
     /// baseline rule. Session-only: entity handles do not survive a reload.
     pub exec_bind: Option<u64>,
-    /// The object whose run the canvas shows, while the game runs: Details says it too.
+    /// The instance that was bound without a choice, as it is the only one.
+    pub exec_only: Option<u64>,
+    /// Whose run the canvas shows, while the game runs, in words: Details says it too.
     pub running_on: Option<String>,
     /// Pinned watches (GS-3). Editor annotations, not run state — they live
     /// in the per-user sidecar and survive play/stop.
@@ -3426,6 +3428,7 @@ impl GraphEditorState {
             details_rename: None,
             locate_request: None,
             exec_bind: None,
+            exec_only: None,
             running_on: None,
             watches: Vec::new(),
             debug_request: None,
@@ -6539,6 +6542,42 @@ pub fn with_whole_nodes(
         .map_or(view, |(_, view)| view)
 }
 
+/// `view` moved up or down by the least that leaves no node under what is at the top of the
+/// canvas: none in all of its width, or else none under `tools`. `kept` stays in view, and
+/// where no such place is near it stays `view`.
+pub fn free_of_tools(
+    view: CanvasView,
+    tools: Rect,
+    viewport: Vec2,
+    kept: (Vec2, Vec2),
+    nodes: &[(Vec2, Vec2)],
+) -> CanvasView {
+    const STEP: f32 = 8.0;
+    let row = Rect::from_min_max(Pos2::ZERO, Pos2::new(viewport.x, tools.max.y));
+    let moved = |by: i32| CanvasView {
+        pan: view.pan - Vec2::new(0.0, by as f32 * STEP / view.zoom),
+        zoom: view.zoom,
+    };
+    let on_screen = |view: &CanvasView, (min, max): (Vec2, Vec2)| {
+        let at = |p: Vec2| Pos2::ZERO + (p - view.pan) * view.zoom;
+        Rect::from_min_max(at(min), at(max))
+    };
+    let steps = (viewport.y / 3.0 / STEP) as i32;
+    let tries = || (0..=steps).flat_map(|by| [by, -by]).map(moved);
+    let is_free = |view: &CanvasView, place: Rect| {
+        let kept = on_screen(view, kept);
+        kept.min.y >= place.max.y
+            && kept.max.y <= viewport.y
+            && !nodes
+                .iter()
+                .any(|node| on_screen(view, *node).intersect(place).is_valid())
+    };
+    let free_row = tries().find(|view| is_free(view, row));
+    free_row
+        .or_else(|| tries().find(|view| is_free(view, tools)))
+        .unwrap_or(view)
+}
+
 /// The view closest to `view` that has all of `kept` and cuts the fewest nodes, and how many.
 fn least_cut(
     view: CanvasView,
@@ -6611,7 +6650,7 @@ pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: 
 }
 
 /// The view a graph without a saved one opens on: all of it, below the tools of the canvas,
-/// which are `tools` high, if that fits at 100%. Else its first nodes at 100%, where their text
+/// which are `tools` high, if that fits at a size that can be read. Else its first nodes at 100%, where their text
 /// is easy to read, near the top left: `start`, which it begins with, and what is beside it.
 /// Where a pane is so narrow that `next`, the node after the start, would be cut, both are as
 /// small as that needs.
@@ -6634,9 +6673,10 @@ pub fn opening_view(
         let (size, room) = (max - min, viewport - margin * 2.0);
         (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0))
     };
-    if fit(content, Vec2::new(MARGIN, LEAST_MARGIN + tools * 0.5)) >= 1.0 {
+    let whole = fit(content, Vec2::new(LEAST_MARGIN, LEAST_MARGIN + tools * 0.5));
+    if whole >= READABLE_ZOOM {
         return below_tools(tools, viewport, |room| {
-            centered_view(content.0, content.1, room, 1.0)
+            centered_view(content.0, content.1, room, whole.min(1.0))
         });
     }
     let next = next.filter(|_| viewport.x < NARROW);
@@ -9150,6 +9190,42 @@ mod tests {
             assert!(min.x >= 48.0 && max.x <= vp.x - 48.0, "{width}: {min:?}");
             assert!(min.y >= TOOLS && max.y <= vp.y, "{height}: {min:?} {max:?}");
         }
+    }
+
+    /// It is smaller if all of it can be read then.
+    #[test]
+    fn a_graph_that_nearly_fits_opens_whole() {
+        let vp = Vec2::new(800.0, 600.0);
+        let content = (Vec2::ZERO, Vec2::new(850.0, 300.0));
+        let view = opening_view(content, content, None, &[content], vp, TOOLS);
+        assert!((READABLE_ZOOM..1.0).contains(&view.zoom), "{}", view.zoom);
+        assert!((content.1.x - view.pan.x) * view.zoom <= vp.x);
+    }
+
+    #[test]
+    fn a_jump_leaves_no_node_under_the_tools() {
+        let vp = Vec2::new(800.0, 600.0);
+        let corner = Rect::from_min_max(Pos2::new(700.0, 0.0), Pos2::new(800.0, TOOLS));
+        let node = |x: f32, y: f32| (Vec2::new(x, y), Vec2::new(x + 100.0, y + 100.0));
+        let view = CanvasView {
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+        };
+        let kept = node(350.0, 250.0);
+        // One that is under them: it is below them, or out of view, and the zoom stays.
+        let there = free_of_tools(view, corner, vp, kept, &[kept, node(650.0, 20.0)]);
+        assert_eq!((there.zoom, there.pan.x), (1.0, 0.0));
+        let top = 20.0 - there.pan.y;
+        assert!(top >= TOOLS || top + 100.0 <= 0.0, "{top}");
+        // Nothing is under them: nothing moves.
+        let same = free_of_tools(view, corner, vp, kept, &[kept, node(650.0, 200.0)]);
+        assert_eq!(same.pan, view.pan);
+        // A wall of nodes at the left is no reason to go on with the corner covered.
+        let wall: Vec<_> = (-20..40).map(|i| node(0.0, i as f32 * 100.0)).collect();
+        let nodes = [wall, vec![kept, node(650.0, 20.0)]].concat();
+        let there = free_of_tools(view, corner, vp, kept, &nodes);
+        let top = 20.0 - there.pan.y;
+        assert!(top >= TOOLS || top + 100.0 <= 0.0, "{top}");
     }
 
     /// One that does not fit at 100% opens at that size, on the nodes that it begins with.

@@ -1080,8 +1080,8 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
     // The grid has lines only where there is cooked collision.
     // The menu stays open after a tick, for the next one.
     let grid = [
-        r#"Click(widget: "menu/Debug")"#,
-        r#"Click(widget: "menu/Debug/Collision Parts")"#,
+        r#"Click(widget: "dock/viewport:0/view menu")"#,
+        r#"Click(widget: "dock/viewport:0/view menu/Collision parts")"#,
         r#"Tap(key: Escape)"#,
         r#"MoveTo(At(640, 300))"#,
     ];

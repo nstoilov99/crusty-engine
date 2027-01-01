@@ -8,7 +8,7 @@
 //! It only ever knows of one thing, the [`Handle`] in the middle of the selected entities, and
 //! these go along with that as a group.
 
-use crusty_gui::math::Color;
+use crusty_gui::math::{Color, Pos2};
 use glam::{DMat4, DQuat, DVec3, Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use transform_gizmo::{
@@ -31,8 +31,10 @@ pub const GIZMO_SIZE: f32 = 90.0;
 const LINE_W: f32 = 3.0;
 const OUTLINE_W: f32 = 1.0;
 const OUTLINE_ALPHA: f32 = 0.6;
-/// The letter of an axis beside its handle, and how far from the pointer that of a ring is.
-const LETTER: f32 = 13.0;
+/// The letter of an axis beside its handle, across its dark ground, and how far from the pointer
+/// that of a ring is.
+const LETTER: f32 = 12.0;
+const LETTER_GROUND: f32 = 16.0;
 const LETTER_OFF: f32 = 18.0;
 /// How much of the colour of its normal the square of a plane has.
 const PLANE_ALPHA: f32 = 0.35;
@@ -84,6 +86,8 @@ struct Drag {
     /// Where it has gone. The entities are rounded to where they stand: far from the origin
     /// that would swallow every small step.
     at: Handle,
+    /// By how much it has grown, along the axes of `from`.
+    scaled: DVec3,
     entities: Vec<Entity>,
     held: Vec<Held>,
 }
@@ -166,7 +170,8 @@ impl GizmoHandler {
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_down = ui.ctx().input.pointer_down;
         self.ink = ui.style().palette.text;
-        self.update_impl(camera, viewport_rect, entities, world, |gizmo, targets| {
+        let (mut name, mut marks) = (None, Vec::new());
+        let result = self.update_impl(camera, viewport_rect, entities, world, |gizmo, targets| {
             let result = gizmo.update(
                 GizmoInteraction {
                     cursor_pos: (cursor.x, cursor.y),
@@ -193,15 +198,72 @@ impl GizmoHandler {
                 })
                 .collect();
             ui.painter().mesh(vertices, draw.indices);
-            if let Some(name) = gizmo.handle_name() {
-                let beside = cursor + crusty_gui::math::Vec2::new(LETTER_OFF, -LETTER_OFF);
-                let at = name
-                    .at
-                    .map_or(beside, |at| crusty_gui::math::Pos2::new(at.x, at.y));
-                draw_letter(ui, at, name.axes);
-            }
+            (name, marks) = (gizmo.handle_name(), gizmo.axis_marks());
             result
-        })
+        });
+        let on_screen = |at: transform_gizmo::math::Pos2| crusty_gui::math::Pos2::new(at.x, at.y);
+        let axes = name.map_or("", |name| name.axes);
+        for mark in marks.iter().filter(|mark| mark.axis != axes) {
+            draw_letter(ui, on_screen(mark.at), mark.axis, mark.is_end_on);
+        }
+        let beside = cursor + crusty_gui::math::Vec2::new(LETTER_OFF, -LETTER_OFF);
+        let at = name.and_then(|name| name.at).map_or(beside, on_screen);
+        let end = draw_letters(ui, at, axes);
+        if let Some(amount) = self.amount(axes) {
+            let picture = crusty_gui::math::Rect::from_min_max(
+                on_screen(viewport_rect.min),
+                on_screen(viewport_rect.max),
+            );
+            // A letter at the left of a handle has it at its own left: not over the handle.
+            let is_left = at.x < cursor.x - LETTER_OFF;
+            draw_amount(ui, picture, at, (end, is_left), &amount);
+        }
+        result
+    }
+
+    /// How far the drag went, along those of the axes of the handle that it goes along.
+    fn amount(&self, axes: &str) -> Option<String> {
+        let drag = self.drag.as_ref()?;
+        let along = |by: DVec3| {
+            let each = [("X", by.x), ("Y", by.y), ("Z", by.z)].into_iter();
+            each.filter(|(axis, _)| axes.contains(axis)).map(|it| it.1)
+        };
+        // As it is printed, so that there is no "-0.00".
+        let rounded = |value: f64, by: f64| (value * by).round() / by + 0.0;
+        let text = match self.mode {
+            ToolMode::Select => return None,
+            ToolMode::Translate => {
+                let by = drag.at.position - drag.from.position;
+                let by = drag.from.rotation.inverse() * by;
+                let each: Vec<String> = along(by)
+                    .map(|it| format!("{:+.2}", rounded(it, 100.0)))
+                    .collect();
+                match each.is_empty() {
+                    true => format!("{:.2} m", by.length()),
+                    false => format!("{} m", each.join("  ")),
+                }
+            }
+            ToolMode::Rotate => {
+                let by = drag.at.rotation * drag.from.rotation.inverse();
+                let unit = match axes {
+                    "X" => DVec3::X,
+                    "Y" => DVec3::Y,
+                    "Z" => DVec3::Z,
+                    // Around no axis of its own.
+                    _ => drag.from.rotation.inverse() * by.xyz().normalize_or_zero(),
+                };
+                let angle = 2.0 * by.xyz().dot(drag.from.rotation * unit).atan2(by.w);
+                let angle = angle.to_degrees();
+                // Half a turn to each side.
+                let angle = angle - 360.0 * (angle / 360.0).round();
+                format!("{}\u{b0}", rounded(angle, 10.0))
+            }
+            ToolMode::Scale => {
+                let by = along(drag.scaled).next().unwrap_or(drag.scaled.x);
+                format!("\u{d7}{:.2}", rounded(by, 100.0))
+            }
+        };
+        Some(text.replace('-', "\u{2212}"))
     }
 
     fn update_impl(
@@ -281,10 +343,14 @@ impl GizmoHandler {
             origin,
             from: handle,
             at: handle,
+            scaled: DVec3::ONE,
             entities: entities.to_vec(),
             held: hold(world, entities),
         });
         let vector = |Vector3 { x, y, z }: Vector3<f64>| DVec3::new(x, y, z);
+        if self.mode == ToolMode::Scale {
+            drag.scaled = vector(moved.scale);
+        }
         let (from, at) = (drag.from, &mut drag.at);
         let held = drag.held.iter();
         let to = match self.mode {
@@ -572,30 +638,90 @@ impl Default for GizmoHandler {
     }
 }
 
-/// The axes of a handle with their middle at `at`, each in its colour, with the dark edge of the
-/// handles.
+/// The letters of a handle with their middle at `at`. Returns how far they go from there to
+/// each side.
 #[cfg(feature = "editor")]
-fn draw_letter(ui: &mut crusty_gui::context::Ui, at: crusty_gui::math::Pos2, axes: &str) {
-    use crusty_gui::{math::Vec2, text::FontFamily};
-    let colors = Palette::invariant_axis();
-    let text = ui.style().palette.text;
-    let (mut painter, font) = (ui.painter(), FontFamily::Medium);
-    let size = painter.measure_text_family(axes, LETTER, None, font);
-    let mut at = at - size * 0.5;
-    for letter in axes.split_inclusive(|_| true) {
-        let color = match letter {
-            "X" => colors.x,
-            "Y" => colors.y,
-            _ => colors.z,
-        };
-        let edge = Color::BLACK.with_alpha(OUTLINE_ALPHA);
-        for way in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-            let at = at + Vec2::new(way.0, way.1);
-            painter.text_family(at, letter, LETTER, edge, None, font);
-        }
-        let color = color.lerp(text, HIGHLIGHT_MIX);
-        at.x += painter.text_family(at, letter, LETTER, color, None, font).x;
+fn draw_letters(ui: &mut crusty_gui::context::Ui, at: crusty_gui::math::Pos2, axes: &str) -> f32 {
+    const APART: f32 = LETTER_GROUND + 2.0;
+    let half = (axes.len() as f32 - 1.0) * APART * 0.5;
+    for (i, letter) in axes.split_inclusive(|_| true).enumerate() {
+        let x = at.x - half + i as f32 * APART;
+        draw_letter(ui, crusty_gui::math::Pos2::new(x, at.y), letter, false);
     }
+    half + LETTER_GROUND * 0.5
+}
+
+/// The letter of an axis in its colour on a dark round ground. In a ring it stands for the axis
+/// itself, which points at the viewer.
+#[cfg(feature = "editor")]
+fn draw_letter(
+    ui: &mut crusty_gui::context::Ui,
+    at: crusty_gui::math::Pos2,
+    letter: &str,
+    is_end_on: bool,
+) {
+    use crusty_gui::{math::Rect, math::Vec2, text::FontFamily};
+    let colors = Palette::invariant_axis();
+    let color = match letter {
+        "X" => colors.x,
+        "Y" => colors.y,
+        _ => colors.z,
+    };
+    let ground = ui.style().palette.window;
+    let radius = LETTER_GROUND * 0.5;
+    let at = Pos2::new(at.x.round(), at.y.round());
+    let mut painter = ui.painter();
+    if is_end_on {
+        painter.circle_filled(at, radius + 2.0, ground);
+        painter.circle_stroke(at, radius + 1.0, 1.5, color);
+    } else {
+        painter.circle_filled(at, radius, ground);
+    }
+    let font = FontFamily::Medium;
+    let size = painter.measure_text_family(letter, LETTER, None, font);
+    painter.text_family(at - size * 0.5, letter, LETTER, color, None, font);
+    if is_end_on {
+        let place = Rect::from_center_size(at, Vec2::splat(LETTER_GROUND + 4.0));
+        let tip = format!("{letter} points at you\nTurn the view to use its handle");
+        crusty_gui::widgets::show_tooltip_for(ui, place, &tip);
+    }
+}
+
+/// How far a drag went, on the ground of a tooltip right behind the letters of its handle, which
+/// go `beside` far from `at`. It is before them where that `is_left` of the handle, and at the
+/// edge of the picture.
+#[cfg(feature = "editor")]
+fn draw_amount(
+    ui: &mut crusty_gui::context::Ui,
+    picture: crusty_gui::math::Rect,
+    at: crusty_gui::math::Pos2,
+    (beside, is_left): (f32, bool),
+    amount: &str,
+) {
+    use crusty_gui::math::{Rect, Vec2};
+    use crusty_gui::text::FontFamily;
+    const FONT: f32 = 12.0;
+    const PAD: f32 = 6.0;
+    const GAP: f32 = 4.0;
+    let style = ui.style();
+    let mono = FontFamily::Mono;
+    let text = ui.painter().measure_text_family(amount, FONT, None, mono);
+    let size = Vec2::new(text.x.ceil() + 2.0 * PAD, 20.0);
+    let mut x = at.x + beside + GAP;
+    if is_left || x + size.x > picture.max.x - GAP {
+        x = at.x - beside - GAP - size.x;
+    }
+    let min = Pos2::new(x.round(), (at.y - size.y * 0.5).round());
+    let rect = Rect::from_min_size(min, size);
+    let mut painter = ui.painter();
+    painter.rect_filled(rect, style.rounding.small, style.palette.elevated);
+    let line = style.metrics.border;
+    painter.rect_stroke(rect, style.rounding.small, line, style.palette.stroke);
+    let at = Pos2::new(min.x + PAD, rect.center().y - text.y * 0.5);
+    painter.text_family(at, amount, FONT, style.palette.text, None, mono);
+    let id = crusty_gui::id::Id::new("vp_drag_amount");
+    ui.name_next("drag amount");
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, amount, rect);
 }
 
 /// Convert a crusty screen-space [`Rect`](crusty_gui::math::Rect) into the

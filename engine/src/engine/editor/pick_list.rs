@@ -394,7 +394,12 @@ impl PickList<'_> {
             });
             below(ui, found.len());
             ui.separator();
-            let enter = at.is_some_and(is_free).then_some("Select");
+            // What is picked is a value, or what is added.
+            let does = match self.hint.ends_with(" to add") {
+                true => "Add",
+                false => "Select",
+            };
+            let enter = at.is_some_and(is_free).then_some(does);
             list_footer(ui, &self.count(found.len(), picks.len()), enter);
         });
         let memory = &mut ui.ctx_mut().memory;

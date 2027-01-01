@@ -41,10 +41,13 @@ pub struct StatusBarCtx<'a> {
     /// A build runs that was not told to end yet: it can be ended here.
     pub stops_build: bool,
     pub unsaved: &'a [UnsavedItem],
-    pub save: SaveTarget<'a>,
-    /// Project Settings already has links to the errors in its footer.
-    pub settings_open: bool,
+    /// `None` while a window of settings is in front, which has a Save of its own.
+    pub save: Option<&'a SaveOffer>,
+    /// The key of Save All, when it has one.
+    pub save_all_key: Option<&'a str>,
     pub play: PlayView,
+    /// A 3D view is in sight, which says itself how the game runs.
+    pub shows_scene: bool,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
 }
@@ -58,24 +61,52 @@ pub struct UnsavedItem {
     pub show: Option<MenuAction>,
 }
 
-/// What the Save button and its key write now.
-pub struct SaveTarget<'a> {
-    pub name: &'a str,
+/// What Save writes now: the document in front, and nothing else. The button here, the menu and
+/// the command palette all ask it what it can do.
+#[derive(Default)]
+pub struct SaveOffer {
+    /// Of that document.
+    pub name: String,
     pub unsaved: bool,
-    /// Why it can not be saved now, in a few words.
-    pub blocked: Option<&'a str>,
+    /// What is wrong with it, in a few words.
+    pub blocked: Option<String>,
     /// The shortcut, when it has one.
-    pub key: Option<&'a str>,
+    pub key: Option<String>,
     /// It is a model whose file is read again with the settings that are saved.
     pub reimports: bool,
+    /// A scene without a file: it is asked for a name first, also while it is empty.
+    pub is_untitled: bool,
 }
 
-impl SaveTarget<'_> {
+pub const NOTHING_TO_SAVE: &str = "Nothing to save";
+
+impl SaveOffer {
     fn word(&self) -> &'static str {
-        match self.reimports {
-            true => "Save and Reimport",
-            false => "Save",
+        match (self.is_untitled, self.reimports) {
+            (true, _) => "Save As\u{2026}",
+            (_, true) => "Save and Reimport",
+            _ => "Save",
         }
+    }
+
+    /// Why it does nothing now.
+    pub fn refused(&self) -> Option<&str> {
+        match self.unsaved || self.is_untitled {
+            true => self.blocked.as_deref(),
+            false => Some(NOTHING_TO_SAVE),
+        }
+    }
+
+    /// It names what it writes.
+    fn tooltip(&self) -> String {
+        let key = self.key.as_ref().map(|key| format!(" ({key})"));
+        let key = key.unwrap_or_default();
+        let mut tooltip = format!("{}{key}\n{}", self.word(), self.name);
+        if let Some(why) = self.refused() {
+            tooltip.push('\n');
+            tooltip.push_str(why);
+        }
+        tooltip
     }
 }
 
@@ -99,14 +130,14 @@ const COUNT_PAD: f32 = 6.0;
 const UNSAVED_DOT: f32 = 6.0;
 /// Unsaved items in the list before it only counts the rest.
 const LISTED: usize = 12;
-/// And in the tooltip of Save All.
-const NAMED: usize = 6;
 /// The most that the reason why Save is off takes.
 const REASON_MAX_W: f32 = 260.0;
 /// The most that the name of the only unsaved file takes.
 const NAME_MAX_W: f32 = 160.0;
 /// The least room the running task needs.
 const TASK_MIN_W: f32 = 60.0;
+/// Between two buttons beside each other.
+const BUTTON_GAP: f32 = 8.0;
 /// Between the hints and what is beside them.
 const HINTS_GAP: f32 = 16.0;
 
@@ -140,10 +171,13 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
 
     // ── right clusters (right-to-left): Save · unsaved · state or problem · messages · what runs
     let right = rect.max.x - 6.0;
-    let (left, mut action) = save_button(ui, right, cy, &ctx);
-    let left = save_reason(ui, left - 8.0, cy, &ctx);
-    let left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
-    let mut left = left - PART_GAP + 4.0;
+    let mut action = MenuAction::None;
+    let mut left = right;
+    if let Some(save) = ctx.save {
+        let save_left = save_button(ui, right, cy, save, &mut action);
+        left = save_reason(ui, save_left - BUTTON_GAP, cy, &ctx, save);
+    }
+    left = unsaved_button(ui, left, cy, &ctx, &mut action) - PART_GAP + BUTTON_GAP;
 
     let has_problem = problem(ui).text.is_some();
     if has_problem {
@@ -155,10 +189,8 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
         && !ctx.builds
         && ctx.task.is_none()
         && ctx.unsaved.is_empty()
-        && !ctx.save.unsaved
-        && ctx.save.blocked.is_none()
         && warnings + errors == 0;
-    if ctx.play.mode != PlayMode::Edit || is_quiet {
+    if !ctx.shows_scene && (ctx.play.mode != PlayMode::Edit || is_quiet) {
         left = state_text(ui, left, cy, ctx.play) - PART_GAP;
     }
     left = message_counts(ui, &mut ctx, left, cy);
@@ -344,14 +376,17 @@ fn task_text(ui: &mut Ui, left: f32, right: f32, cy: f32, task: &str) -> Option<
 }
 
 /// How much is unsaved, with its right edge at `right`: a click lists it.
-/// Returns the left edge.
+/// Returns the left edge of what is beside it, with the gap.
 fn unsaved_button(
     ui: &mut Ui,
     right: f32,
-    y: f32,
+    cy: f32,
     ctx: &StatusBarCtx,
     action: &mut MenuAction,
 ) -> f32 {
+    /// As much as a button has at its ends.
+    const PAD: f32 = 8.0;
+    const CARET_W: f32 = 14.0;
     let style = ui.style();
     let count = ctx.unsaved.len();
     let id = ui.alloc_id("unsaved");
@@ -370,45 +405,42 @@ fn unsaved_button(
         }
         _ => format!("{count} unsaved"),
     };
-    // With the dot of the tabs.
-    let words_from = 6.0 + UNSAVED_DOT + 6.0;
-    let width = words_from + word_width(ui, &text) + 6.0;
-    let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
-    let resp = ui.interact(id, rect);
-    ui.name_next("unsaved");
-    ui.record(id, WidgetKind::Button, &text, rect);
-    if resp.clicked {
+    // With the dot of the tabs, as far from the words, which are in the middle, as the caret.
+    let words_from = PAD + CARET_W;
+    let words_w = word_width(ui, &text).ceil();
+    let size = Vec2::new(words_from + words_w + CARET_W + PAD, SAVE_SIZE.y);
+    let at = Pos2::new(right - size.x, (cy - size.y * 0.5).round());
+    let rect = Rect::from_min_size(at, size);
+    let is_open = Popup::is_open(ui, popup);
+    let files: Vec<_> = ctx.unsaved.iter().map(|item| item.text.as_str()).collect();
+    let mut button = bar_button(None, &text).name("unsaved").size(WORD_SIZE);
+    button = button.open(is_open).at(rect);
+    if !is_open {
+        button = button.tooltip(files.join("\n"));
+    }
+    let shown = button.show(ui);
+    if shown.clicked {
         Popup::toggle(ui, popup);
     }
-    let is_open = Popup::is_open(ui, popup);
-    if resp.hovered || is_open {
-        ui.painter()
-            .rect_filled(rect, style.rounding.small, style.palette.hover);
-    }
-    let color = style.palette.text;
-    let mid = rect.center().y;
     let dot = UNSAVED_DOT * 0.5;
-    let at = Pos2::new(rect.min.x + 6.0 + dot, mid);
+    let at = Pos2::new(rect.min.x + PAD + dot, rect.center().y);
     let accent = style.palette.accent_active;
     ui.painter().circle_filled(at, dot, accent);
-    let at = Pos2::new(rect.min.x + words_from, mid - WORD_SIZE * 1.25 * 0.5);
-    ui.painter().text(at, &text, WORD_SIZE, color, None);
-    if resp.hovered && !is_open {
-        let files = ctx
-            .unsaved
-            .iter()
-            .map(|item| item.text.as_str())
-            .collect::<Vec<_>>();
-        show_tooltip_for(ui, rect, &files.join("\n"));
-    }
+    let caret = Pos2::new(rect.max.x - PAD - CARET_W * 0.5 + 3.0, rect.center().y);
+    let dim = style.palette.text_secondary;
+    // It opens upwards.
+    let up = ChevronDirection::Up;
+    paint_chevron(ui.painter().paint_mut(), caret, 3.0, 1.5, up, dim);
     ui.named("unsaved", |ui| {
-        Popup::new(popup, rect, MENU_WIDTH).show(ui, |ui| unsaved_rows(ui, ctx.unsaved, action));
+        Popup::new(popup, rect, MENU_WIDTH).show(ui, |ui| {
+            unsaved_rows(ui, ctx.unsaved, ctx.save_all_key, action);
+        });
     });
-    rect.min.x
+    rect.min.x - BUTTON_GAP
 }
 
 /// Save All is last: the list opens upwards, so that is next to the pointer.
-fn unsaved_rows(ui: &mut Ui, unsaved: &[UnsavedItem], action: &mut MenuAction) {
+fn unsaved_rows(ui: &mut Ui, unsaved: &[UnsavedItem], key: Option<&str>, action: &mut MenuAction) {
     ui.named("items", |ui| {
         for item in unsaved.iter().take(LISTED) {
             if ui.menu_item_enabled(&item.text, item.show.is_some()) {
@@ -425,7 +457,7 @@ fn unsaved_rows(ui: &mut Ui, unsaved: &[UnsavedItem], action: &mut MenuAction) {
         });
     }
     ui.separator();
-    if ui.menu_item("Save All") {
+    if ui.menu_item_blocked("Save All", key, None::<&str>) {
         *action = MenuAction::SaveAll;
     }
 }
@@ -479,93 +511,27 @@ pub fn reason_shows_where(ui: &mut Ui) -> bool {
 /// Why nothing of the scene can be saved while the game runs.
 pub const STOP_TO_SAVE: &str = "Stop the game to save";
 
-/// What the button does: it has work as soon as something is unsaved anywhere.
-struct SaveOffer<'a> {
-    /// All, since what is in front has nothing to save.
-    is_all: bool,
-    blocked: Option<&'a str>,
-}
-
-impl<'a> SaveOffer<'a> {
-    fn new(save: &SaveTarget<'a>, unsaved: &[UnsavedItem], play: PlayMode) -> Self {
-        let is_all = !save.unsaved && !unsaved.is_empty();
-        let is_playing = play != PlayMode::Edit;
-        Self {
-            is_all,
-            blocked: match is_all {
-                true => is_playing.then_some(STOP_TO_SAVE),
-                false => save.blocked,
-            },
-        }
-    }
-
-    /// It names what it writes.
-    fn tooltip(&self, save: &SaveTarget, unsaved: &[UnsavedItem]) -> String {
-        let key = save.key.map(|key| format!(" ({key})")).unwrap_or_default();
-        let mut tooltip = match self.is_all {
-            true => {
-                let mut lines = vec!["Save All".to_string()];
-                lines.extend(unsaved.iter().take(NAMED).map(|it| it.text.clone()));
-                if unsaved.len() > NAMED {
-                    lines.push(format!("and {} more", unsaved.len() - NAMED));
-                }
-                lines.join("\n")
-            }
-            false => format!("{}{key}\n{}", save.word(), save.name),
-        };
-        let note = match self.blocked {
-            Some(reason) => Some(reason),
-            None if unsaved.is_empty() && !save.unsaved => Some("Nothing to save"),
-            None => None,
-        };
-        if let Some(note) = note {
-            tooltip.push('\n');
-            tooltip.push_str(note);
-        }
-        tooltip
-    }
-}
-
-/// Save, with its right edge at `right`. Returns its left edge and what a
-/// click asks for.
-fn save_button(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> (f32, MenuAction) {
-    let save = &ctx.save;
-    let offer = SaveOffer::new(save, ctx.unsaved, ctx.play.mode);
-    let tooltip = offer.tooltip(save, ctx.unsaved);
-    let (word, does) = match offer.is_all {
-        true => ("Save All", MenuAction::SaveAll),
-        false => (save.word(), MenuAction::Save),
-    };
-    let mut button = bar_button(None, word)
-        .enabled(offer.blocked.is_none())
-        .tooltip(tooltip);
-    if !save.unsaved && !offer.is_all {
-        // As something that cannot be used, since there is nothing to save. A click still
-        // saves: a scene without a file gets its name that way.
-        button = button.text_color(ui.style().palette.text_disabled);
-    } else if offer.blocked.is_none() {
-        button = button.text_color(ui.style().palette.text);
-    }
-    let width = match save.reimports {
-        true => button.desired_size(ui).x.ceil().max(SAVE_SIZE.x),
-        false => SAVE_SIZE.x,
-    };
+/// Save, with its right edge at `right`. Returns its left edge.
+fn save_button(ui: &mut Ui, right: f32, cy: f32, save: &SaveOffer, action: &mut MenuAction) -> f32 {
+    let button = bar_button(None, save.word())
+        .enabled(save.refused().is_none())
+        .tooltip(save.tooltip());
+    let width = button.desired_size(ui).x.ceil().max(SAVE_SIZE.x);
     let at = Pos2::new(right - width, (cy - SAVE_SIZE.y * 0.5).round());
     let rect = Rect::from_min_size(at, Vec2::new(width, SAVE_SIZE.y));
     ui.name_next("save");
-    let action = match button.at(rect).show(ui).clicked {
-        true => does,
-        false => MenuAction::None,
-    };
-    (rect.min.x, action)
+    if button.at(rect).show(ui).clicked {
+        *action = MenuAction::Save;
+    }
+    rect.min.x
 }
 
-/// Why Save is off, with its right edge at `right`. Returns its left edge. While the game
-/// runs the bar says that already.
-fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> f32 {
+/// What is wrong in the document that Save is for, with its right edge at `right`. Returns its
+/// left edge, with the gap. That the game runs is seen already.
+fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx, save: &SaveOffer) -> f32 {
     let is_edited = ctx.play.mode == PlayMode::Edit;
-    let Some(reason) = ctx.save.blocked.filter(|_| is_edited && !ctx.settings_open) else {
-        return right + 4.0;
+    let Some(reason) = save.blocked.as_deref().filter(|_| is_edited) else {
+        return right;
     };
     let text = ui
         .painter()
@@ -590,7 +556,7 @@ fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> f32 {
     ui.record(id, WidgetKind::Label, reason, area);
     // It stops the save: with the sign of the field that it leads to.
     let left = at.x - 20.0;
-    left + 16.0 - super::field_errors::error_icon(ui, left, cy)
+    left + 16.0 - super::field_errors::error_icon(ui, left, cy) - BUTTON_GAP
 }
 
 /// The word on the chip of a bottom panel.
@@ -711,39 +677,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn save_has_work_whenever_something_is_unsaved() {
-        let scene = |unsaved, blocked| SaveTarget {
-            name: "Lobby",
+    fn save_is_for_the_document_in_front() {
+        let scene = |unsaved, blocked: Option<&str>| SaveOffer {
+            name: "Lobby".into(),
             unsaved,
-            blocked,
-            key: Some("Ctrl+S"),
-            reimports: false,
+            blocked: blocked.map(str::to_string),
+            key: Some("Ctrl+S".into()),
+            ..SaveOffer::default()
         };
-        let graph = [UnsavedItem {
-            text: "Graph: door".into(),
-            name: "door".into(),
-            show: None,
-        }];
-        let told = |save: SaveTarget, unsaved: &[UnsavedItem], play| {
-            let offer = SaveOffer::new(&save, unsaved, play);
-            (offer.is_all, offer.tooltip(&save, unsaved))
-        };
-        let edit = PlayMode::Edit;
-        let none = (false, "Save (Ctrl+S)\nLobby\nNothing to save".to_string());
-        assert_eq!(told(scene(false, None), &[], edit), none);
-        // What is in front goes first.
-        let own = (false, "Save (Ctrl+S)\nLobby".to_string());
-        assert_eq!(told(scene(true, None), &graph, edit), own);
-        let model = SaveTarget {
+        let clean = scene(false, None);
+        assert_eq!(clean.refused(), Some(NOTHING_TO_SAVE));
+        assert_eq!(clean.tooltip(), "Save (Ctrl+S)\nLobby\nNothing to save");
+        let changed = scene(true, None);
+        assert_eq!(changed.refused(), None);
+        assert_eq!(changed.tooltip(), "Save (Ctrl+S)\nLobby");
+        assert_eq!(
+            scene(true, Some(STOP_TO_SAVE)).refused(),
+            Some(STOP_TO_SAVE)
+        );
+        // Without changes that is no reason: it has none to save then, either.
+        let playing = scene(false, Some(STOP_TO_SAVE));
+        assert_eq!(playing.refused(), Some(NOTHING_TO_SAVE));
+        let model = SaveOffer {
             reimports: true,
             ..scene(true, None)
         };
-        let model = told(model, &[], edit).1;
-        assert_eq!(model, "Save and Reimport (Ctrl+S)\nLobby");
-        let all = (true, "Save All\nGraph: door".to_string());
-        assert_eq!(told(scene(false, None), &graph, edit), all);
-        let (_, playing) = told(scene(false, Some(STOP_TO_SAVE)), &graph, PlayMode::Playing);
-        assert!(playing.ends_with(STOP_TO_SAVE));
+        assert_eq!(model.tooltip(), "Save and Reimport (Ctrl+S)\nLobby");
+        // A scene without a file gets one that way, even if nothing is in it.
+        let untitled = SaveOffer {
+            is_untitled: true,
+            ..scene(false, None)
+        };
+        assert_eq!(untitled.refused(), None);
+        assert_eq!(untitled.word(), "Save As\u{2026}");
     }
 
     #[test]

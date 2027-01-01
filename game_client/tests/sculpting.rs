@@ -135,7 +135,7 @@ fn a_stroke_can_be_taken_back_and_the_mode_left() {
         &[
             SCULPT,
             play,
-            r#"AssertWidget(widget: "status/state", text: "Playing")"#,
+            r#"AssertWidget(widget: "dock/viewport:0/play state", text: "Playing")"#,
             play,
             SAVED,
         ],

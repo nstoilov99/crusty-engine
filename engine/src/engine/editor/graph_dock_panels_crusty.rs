@@ -237,6 +237,9 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
         padding: Vec2::ZERO,
         spacing: 0.0,
     };
+    // As the variables have it: without the edges of the panel beside the rows.
+    let ground = ui.style().palette.panel;
+    ui.painter().rect_filled(area, 0.0, ground);
     ui.run_at(
         area,
         Direction::TopDown,
@@ -503,11 +506,9 @@ fn summary_body(
     );
     let found = ctx.problems(state);
     if found.is_empty() {
-        let now = match &state.running_on {
-            Some(name) => format!("Running on {name}"),
-            None => "Ready to run".to_string(),
-        };
-        paragraph(ui, &now, st.palette.text, st);
+        if let Some(now) = &state.running_on {
+            paragraph(ui, now, st.palette.text, st);
+        }
     } else {
         section(ui, "Problems", st);
     }

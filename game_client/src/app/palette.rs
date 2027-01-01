@@ -6,6 +6,8 @@ use rust_engine::engine::editor::command_palette::{
 };
 use rust_engine::engine::editor::command_palette_crusty;
 use rust_engine::engine::editor::menu_bar_crusty::EditMenu;
+use rust_engine::engine::editor::status_bar_crusty::NOTHING_TO_SAVE;
+use std::borrow::Cow;
 use std::path::Path;
 
 const STOP: &str = "Stop the game first";
@@ -106,8 +108,16 @@ impl App {
         }
         self.editor.ui.start_screen = None;
         let assets = self.palette_assets(None);
+        let save = self.save_offer();
+        let nothing = self.unsaved_work().is_empty().then_some(NOTHING_TO_SAVE);
         let keymap = &self.editor.services.keymap;
-        let mut all = command_palette::commands(keymap, self.save_name(), |it| self.why_not(it));
+        // As the menus have it.
+        let why_not = |action: &EditorAction| match action {
+            EditorAction::Menu(MenuAction::Save) => save.refused().map(|it| it.to_string().into()),
+            EditorAction::SaveAll => nothing.map(Cow::from),
+            _ => self.why_not(action).map(Cow::from),
+        };
+        let mut all = command_palette::commands(keymap, self.save_name(), why_not);
         let stop = (self.play_mode() != PlayMode::Edit).then_some(STOP);
         let registry = &self.editor.scene.asset_browser.registry;
         let world = self.core.game_world.hecs();
@@ -201,10 +211,7 @@ impl App {
             Do::NewScene(_) | Do::OpenScene | Do::SaveScene | Do::SaveSceneAs(_) if is_playing => {
                 Some(STOP)
             }
-            Do::Menu(MenuAction::Save) if is_playing => {
-                let target = self.save_target(self.key_owner());
-                matches!(target, SaveTarget::Scene(_)).then_some(STOP)
-            }
+            Do::Menu(MenuAction::CookCollision) if self.in_prefab() => Some("Not for a prefab"),
             Do::SaveSceneAs(_) if self.in_prefab() => Some("Not for a prefab"),
             Do::FocusSelection if self.editor.scene.selection.is_empty() => {
                 Some("Select an entity first")

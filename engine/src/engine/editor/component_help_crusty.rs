@@ -21,12 +21,16 @@ use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
 use super::component_looks::icon_of;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::quaternion_to_euler_degrees;
+use super::menu_bar::MenuAction;
 use super::pick_list::{found_text, group_row, line_text, GROUP_H};
 use super::row_layout::{in_words, label_of, sentence};
 use super::rows::{field_label, numbers};
+use super::settings_crusty::PAGE_TITLE;
 use crate::engine::ecs::{ComponentRegistry, ComponentType};
 
 const SIZE: Vec2 = Vec2::new(720.0, 600.0);
+/// In a small window of the editor, which it would hide.
+const SMALL_SIZE: Vec2 = Vec2::new(640.0, 520.0);
 /// Between the window and the edges of the panels that it opens over.
 const AROUND: f32 = 24.0;
 /// Between the window and the Inspector.
@@ -51,7 +55,6 @@ const LINK_H: f32 = 24.0;
 const FADE_H: f32 = 16.0;
 /// A field of a field is this much further right.
 const INDENT: f32 = 16.0;
-const TITLE: f32 = 16.0;
 const TITLE_H: f32 = 40.0;
 /// The name of a group of fields: larger than the fields under it.
 const GROUP: f32 = 14.0;
@@ -306,8 +309,12 @@ impl HelpPlace {
                 false => from = inspector.max.x + BESIDE,
             }
         }
-        let width = SIZE.x.min((to - from).max(MIN_SIZE.x));
-        let size = Vec2::new(width, SIZE.y.min(area.height()));
+        let most = match area.height() < SIZE.y {
+            true => SMALL_SIZE,
+            false => SIZE,
+        };
+        let width = most.x.min((to - from).max(MIN_SIZE.x));
+        let size = Vec2::new(width, most.y.min(area.height()));
         let x = match self.inspector {
             Some(_) if is_left => to - width,
             Some(_) => from,
@@ -321,7 +328,7 @@ impl HelpPlace {
 /// The window with the list of all components, and the page of one. `now`: the component of
 /// that kind that the selected entity has, whose values the page says beside the defaults, and
 /// the name of that entity.
-/// Returns whether somebody asks for the keyboard shortcuts.
+/// Returns what somebody asks for: the keyboard shortcuts, or the commands with these words.
 pub fn component_help_window(
     ui: &mut Ui,
     help: &mut ComponentHelp,
@@ -329,9 +336,9 @@ pub fn component_help_window(
     icons: &HashMap<String, TextureId>,
     place: HelpPlace,
     now: impl Fn(&ComponentType) -> Option<(Value, String)>,
-) -> bool {
+) -> MenuAction {
     if !help.is_open {
-        return false;
+        return MenuAction::None;
     }
     let is_known = |key: &Name| registry.get(key).is_some();
     if !help.component.as_ref().is_some_and(is_known) {
@@ -339,7 +346,7 @@ pub fn component_help_window(
     }
     let mut is_open = true;
     let place = place.rect();
-    let mut asks_shortcuts = false;
+    let mut asks = MenuAction::None;
     let alt = |ui: &mut Ui, key| {
         let keys = Shortcut::new(Modifiers::ALT, key);
         ui.ctx_mut().input.consume_shortcut(keys)
@@ -350,7 +357,7 @@ pub fn component_help_window(
         help.step(false);
     }
     let Some(ty) = help.component.as_ref().and_then(|key| registry.get(key)) else {
-        return false;
+        return MenuAction::None;
     };
     let (now, object) = now(ty).unzip();
     let ty = ty.ty;
@@ -388,8 +395,10 @@ pub fn component_help_window(
             let foot =
                 Rect::from_min_max(Pos2::new(list.min.x, list.max.y - SHORTCUTS_H), list.max);
             let list = Rect::from_min_max(list.min, Pos2::new(list.max.x, foot.min.y));
-            let chosen = component_list(ui, list, help, ty, registry, icons);
-            asks_shortcuts = shortcuts_button(ui, foot);
+            let chosen = component_list(ui, list, help, ty, registry, icons, &mut asks);
+            if shortcuts_button(ui, foot) {
+                asks = MenuAction::OpenKeyboardShortcuts;
+            }
             // The pointer may still be on what F1 was pressed over.
             if help.has_keys && !ui.ctx().input.pointer_in(room) {
                 ui.ctx_mut().hold_tooltips();
@@ -398,7 +407,12 @@ pub fn component_help_window(
                 ui,
                 page,
                 help,
-                (ty, now.as_ref(), object.as_deref()),
+                // Nothing to show there for words that are nowhere.
+                (
+                    ty,
+                    now.as_ref(),
+                    object.as_deref().filter(|_| !help.finds_nothing),
+                ),
                 registry,
                 icons,
             );
@@ -409,7 +423,7 @@ pub fn component_help_window(
             }
         });
     help.is_open = is_open;
-    asks_shortcuts
+    asks
 }
 
 /// The keys of the editor are explained elsewhere: the way there.
@@ -435,6 +449,7 @@ fn component_list(
     current: &Type,
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
+    asks: &mut MenuAction,
 ) -> Option<(Name, Vec<Step>, bool)> {
     let options = UiOptions {
         padding: Vec2::new(0.0, SEARCH_PAD),
@@ -461,6 +476,14 @@ fn component_list(
             let size = Vec2::new(ui.available_size().x, NOTHING_H);
             let rest = ui.allocate(size);
             nothing_found(ui, rest, help);
+            // They may be the name of a command, or of an entity.
+            let button = Button::new("Search Commands");
+            let size = button.desired_size(ui);
+            let at = Pos2::new(rest.center().x - size.x * 0.5, rest.max.y - 10.0);
+            ui.name_next("search commands");
+            if button.at(Rect::from_min_size(at, size)).show(ui).clicked {
+                *asks = MenuAction::SearchCommands(help.search.trim().to_string());
+            }
             return;
         }
         let rows = || groups.iter().flat_map(|(_, rows)| rows);
@@ -546,15 +569,6 @@ fn component_list(
     chosen
 }
 
-/// What of `search` to mark in `label`: nothing where all of it was found, in a row that is
-/// marked itself.
-fn marked_in<'a>(label: &str, search: &'a str, is_open: bool) -> &'a str {
-    match is_open && label.eq_ignore_ascii_case(search.trim()) {
-        true => "",
-        false => search,
-    }
-}
-
 /// Where the list is scrolled to for the row from `top` to `bottom`: what comes before it is in
 /// view too, and the first thing in view is a whole row. `heights` are those of all rows and
 /// captions, and `room` that of the view.
@@ -619,7 +633,6 @@ fn entry_row(
     } else if response.hovered {
         ui.painter().hovered_row(inside, 0.0, &style);
     }
-    let search = marked_in(&entry.label, search, is_open);
     let color = match is_open {
         true => style.palette.selection_text,
         false => style.palette.text,
@@ -733,11 +746,16 @@ fn component_page(
                 // What is under the fade cannot be read.
                 let faded = if goes_on { FADE_H } else { 0.0 };
                 let view = [page_top + covered, page_top + height - faded];
-                is_in_view = asked.is_some_and(|field| is_within(field, view));
+                // One looks for it at the top.
+                let third = height / 3.0;
+                is_in_view =
+                    asked.is_some_and(|it| is_within(it, view) && it.0 <= page_top + third);
                 // From the name of what it is in, if both have room. Else close to the top, and
                 // below the band that has that name then.
                 place = asked.map(|(y, end)| match page.group {
-                    Some(group) if end - group <= height - PAD => group - LANDS - top,
+                    Some(group) if y - group <= third - LANDS && end - group <= height - PAD => {
+                        group - LANDS - top
+                    }
                     Some(_) => y - LANDS - PARENT_H - top,
                     None => y - LANDS - top,
                 });
@@ -957,10 +975,10 @@ fn page_title(
     let (title, medium) = (label_of(&ty.key), FontFamily::Medium);
     let size = ui
         .painter()
-        .measure_text_family(&title, TITLE, None, medium);
+        .measure_text_family(&title, PAGE_TITLE, None, medium);
     let at = Pos2::new(x, middle - size.y * 0.5);
     ui.painter()
-        .text_family(at, &title, TITLE, palette.text, None, medium);
+        .text_family(at, &title, PAGE_TITLE, palette.text, None, medium);
     if let Some(object) = object {
         // Whose values the page has, and the way to them.
         let room = row.max.x - PAD - (at.x + size.x + 12.0) - 2.0 * PAD;
@@ -1154,7 +1172,7 @@ impl Page<'_> {
             ui,
             name.min,
             &label,
-            marked_in(&label, self.search, is_asked),
+            self.search,
             TEXT,
             palette.text,
             medium,
@@ -1387,9 +1405,9 @@ fn facts_of(field: &Field, now: Option<&Value>) -> Facts {
         _ => limit,
     };
     let limits = match (field.range.min.map(shown), field.range.max.map(shown)) {
-        (Some(min), Some(max)) => Some(format!("{min} to {max}")),
-        (Some(min), None) => Some(format!("{min} or more")),
-        (None, Some(max)) => Some(format!("Up to {max}")),
+        (Some(min), Some(max)) => Some(format!("from {} to {}", minus(min), minus(max))),
+        (Some(min), None) => Some(format!("{} or more", minus(min))),
+        (None, Some(max)) => Some(format!("up to {}", minus(max))),
         (None, None) => None,
     };
     let now = now.and_then(|now| words_of(field, now));
@@ -1402,6 +1420,11 @@ fn facts_of(field: &Field, now: Option<&Value>) -> Facts {
         has_now,
         range: limits.map(|text| with_unit_of(&text, unit)),
     }
+}
+
+/// A limit with a minus, which is as wide as a digit, and not with a hyphen.
+fn minus(limit: f64) -> String {
+    limit.to_string().replace('-', "\u{2212}")
 }
 
 /// To one decimal.
@@ -1570,11 +1593,11 @@ mod tests {
             min: Some(0.0),
             max: Some(std::f64::consts::FRAC_PI_2),
         };
-        assert_eq!(about_field(&angle), "Default 28.648° · 0 to 90°");
+        assert_eq!(about_field(&angle), "Default 28.648° · from 0 to 90°");
 
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
-        assert_eq!(about_field(fov), "Default 60.0° · 30 to 120°");
+        assert_eq!(about_field(fov), "Default 60.0° · from 30 to 120°");
     }
 
     #[test]

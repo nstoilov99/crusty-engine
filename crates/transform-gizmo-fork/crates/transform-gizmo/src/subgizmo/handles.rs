@@ -35,6 +35,12 @@ const FADE_FROM: f64 = 0.28;
 const FADE_TO: f64 = 0.2;
 /// A square that is seen from its edge is only a line.
 const FLATTEST: f64 = 0.3;
+/// Two handles closer to each other than this, in degrees on the screen, are told by letters.
+const NEAR: f32 = 12.0;
+/// From the side of a head to the middle of such a letter, and from the middle of the gizmo to
+/// that of an axis without a handle.
+const LETTER_BESIDE: f64 = 13.0;
+const LETTER_END_ON: f64 = 24.0;
 /// How much of its colour a square has under the pointer.
 const SQUARE_FOCUSED: f32 = 0.7;
 /// How far from a handle the pointer still has it: 22 points for the smallest.
@@ -57,6 +63,15 @@ pub struct HandleName {
     pub direction: GizmoDirection,
     /// The middle of the place for it on the screen. None where that is beside the pointer.
     pub at: Option<Pos2>,
+}
+
+/// The letter of an axis that one could not tell without it, while nothing is dragged.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct AxisMark {
+    pub axis: &'static str,
+    pub at: Pos2,
+    /// It points at the viewer, or away, so that its handle is not there: the mark stands for it.
+    pub is_end_on: bool,
 }
 
 /// That of a ring.
@@ -261,16 +276,68 @@ impl<'a> Handles<'a> {
     pub(crate) fn name(&self, direction: GizmoDirection, is_axis: bool) -> Option<HandleName> {
         let axis = index(direction)?;
         let from = self.at(DVec3::ZERO)?;
-        let (to, room) = match is_axis {
-            true => (self.tip(axis)?, 12.0),
-            false => (center(&self.square(axis)), 24.0),
+        let beyond = |to: Pos2, room: f32| to + (to - from).normalized() * room;
+        let at = match is_axis {
+            true => match self.beside_end(axis) {
+                Some(at) => at,
+                None => beyond(self.tip(axis)?, 14.0 * self.large as f32),
+            },
+            false => beyond(center(&self.square(axis)), 26.0 * self.large as f32),
         };
-        let at = to + (to - from).normalized() * (room * self.large as f32);
         Some(HandleName {
             axes: if is_axis { AXIS_NAMES } else { SQUARE_NAMES }[axis],
             direction,
             at: Some(at),
         })
+    }
+
+    /// The way of an axis on the screen, if it has a handle there.
+    fn way(&self, axis: usize) -> Option<Vec2> {
+        let is_there = self.opacity(axis) > 0.0;
+        let (from, to) = self.at(DVec3::ZERO).zip(self.at(self.neck(axis)))?;
+        is_there.then(|| (to - from).normalized())
+    }
+
+    /// Where the letter of an axis has room that has another one close beside it: at the side
+    /// of its end that is turned away from that.
+    fn beside_end(&self, axis: usize) -> Option<Pos2> {
+        let own = self.way(axis)?;
+        let near = (0..3).filter(|&it| it != axis).find_map(|it| {
+            let way = self.way(it)?;
+            (own.dot(way) > NEAR.to_radians().cos()).then(|| (it, cross(own, way)))
+        });
+        let (other, side) = near?;
+        let is_left = side > 0.0 || side == 0.0 && axis < other;
+        // `rot90` of a way is at its left on the screen, where y is down.
+        let out = if is_left { own.rot90() } else { -own.rot90() };
+        let room = (HEAD_RADIUS * self.large + LETTER_BESIDE) as f32;
+        Some(center(&self.end(axis)) + out * room)
+    }
+
+    /// The letters that are there without a pointer on a handle.
+    pub(crate) fn axis_marks(&self) -> Vec<AxisMark> {
+        let ways = [0, 1, 2].map(|axis| self.way(axis));
+        let Some(middle) = self.at(DVec3::ZERO) else {
+            return Vec::new();
+        };
+        let mark = |axis: usize| match ways[axis] {
+            Some(_) => self.beside_end(axis).map(|at| (at, false)),
+            None => {
+                // Across from the two others, where nothing else is.
+                let others = ways.iter().flatten().fold(Vec2::ZERO, |sum, way| sum + *way);
+                let out = match others.length() > 0.1 {
+                    true => -others.normalized(),
+                    false => ways.iter().flatten().next()?.rot90(),
+                };
+                Some((middle + out * (LETTER_END_ON * self.large) as f32, true))
+            }
+        };
+        let marks = (0..3).filter_map(|axis| {
+            let (at, is_end_on) = mark(axis)?;
+            let axis = AXIS_NAMES[axis];
+            Some(AxisMark { axis, at, is_end_on })
+        });
+        marks.collect()
     }
 
     /// How far the pointer is from a handle, in points. None if it is not there.
@@ -641,6 +708,30 @@ mod tests {
             assert_eq!(taken(middle), Some((GizmoDirection::View, false)));
             assert_eq!(taken(middle + Vec2::new(300.0, 0.0)), None);
         }
+    }
+
+    /// A letter tells two handles apart that go the same way, and stands for one that is gone.
+    #[test]
+    fn what_cannot_be_told_has_its_letter() {
+        let (mut beside, mut end_on) = (0, 0);
+        for config in all_views() {
+            for mode in [GizmoMode::TranslateX, GizmoMode::ScaleX] {
+                let all = Handles::of(&config, mode);
+                let marks = all.axis_marks();
+                let gone = (0..3).filter(|&it| all.opacity(it) <= 0.0).count();
+                assert_eq!(marks.iter().filter(|it| it.is_end_on).count(), gone);
+                let near = marks.len() - gone;
+                assert!(near != 1, "one alone has nothing to be told from");
+                (beside, end_on) = (beside + near, end_on + gone);
+                for (i, a) in marks.iter().enumerate() {
+                    for b in &marks[i + 1..] {
+                        let far = a.at.distance(b.at);
+                        assert!(far > 16.0, "{far} {marks:?}");
+                    }
+                }
+            }
+        }
+        assert!(beside > 0 && end_on > 0, "{beside} {end_on}");
     }
 
     #[test]

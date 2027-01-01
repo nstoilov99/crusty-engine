@@ -14,11 +14,13 @@ use super::keymap::Keymap;
 use super::menu_bar::MenuAction;
 use super::new_entity;
 use crate::engine::assets::asset_source::with_slashes;
+use crate::engine::assets::import::asset_label;
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::ecs::SceneView;
 use crate::engine::input::input_file::INPUT_FILE;
+use std::borrow::Cow;
 
 /// Rows at most: more than a project of an ordinary size has, so that all of
 /// them can be scrolled through. Who does not see it there types one letter more.
@@ -29,6 +31,8 @@ const SAVE_ID: &str = "command:file.save";
 
 /// Choices that the user's preferences remember.
 const RECENT: usize = 8;
+/// And those that are above all others until somebody types.
+const LAST_USED: usize = 5;
 
 /// What a row stands for. Of two that match as well the first kind comes first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,14 +49,20 @@ pub struct Entry {
     /// Names it in the list of recent ones.
     id: String,
     pub(crate) name: String,
-    /// What tells it from another one of that name.
+    /// What a script calls its row.
+    pub(crate) widget: String,
+    /// Of a file: `Mesh`, behind its name, which has no ending.
+    pub(crate) what: &'static str,
+    /// Where it is: the menu of a command, the folder of a file, what an entity is under.
     pub(crate) detail: String,
+    /// The heading that it is under until somebody types.
+    group: &'static str,
     /// A file stem in `engine/icons`.
     pub(crate) icon: &'static str,
     /// The keys that do the same.
     pub(crate) keys: String,
     /// Why it cannot be done now.
-    pub(crate) refused: Option<&'static str>,
+    pub(crate) refused: Option<Cow<'static, str>>,
     action: EditorAction,
     /// Its place among the recent ones.
     recent: usize,
@@ -83,6 +93,7 @@ impl Entry {
                 "Show"
             }
             EditorAction::OpenAsset(_) => "Open",
+            EditorAction::Menu(MenuAction::AddEntity(_)) => "Add",
             _ => "Run",
         };
         self.refused.is_none().then_some(does)
@@ -91,10 +102,6 @@ impl Entry {
     /// The other rows have an icon each.
     pub(crate) fn is_command(&self) -> bool {
         self.kind == Kind::Command
-    }
-
-    pub(crate) fn is_recent(&self) -> bool {
-        self.recent != usize::MAX
     }
 
     /// The words of `query` that are not in its name.
@@ -136,8 +143,15 @@ impl Entry {
             id,
             name_key: name.to_lowercase(),
             rest_key: detail.to_lowercase(),
+            widget: name.clone(),
             name,
+            what: "",
             detail,
+            group: match kind {
+                Kind::Command => "",
+                Kind::Entity => "Entities",
+                Kind::Asset => "Assets",
+            },
             icon: "",
             keys: String::new(),
             refused: None,
@@ -152,7 +166,7 @@ impl Entry {
 pub fn commands(
     keymap: &Keymap,
     save: &str,
-    refused: impl Fn(&EditorAction) -> Option<&'static str>,
+    refused: impl Fn(&EditorAction) -> Option<Cow<'static, str>>,
 ) -> Vec<Entry> {
     let all = commands::commands(save).into_iter().map(|command| {
         let (id, group) = (format!("command:{}", command.id), command.group);
@@ -166,6 +180,7 @@ pub fn commands(
         );
         Entry {
             keys: command.keys.label(keymap),
+            group,
             refused,
             rest_key: format!("{} {}", entry.rest_key, command.keywords),
             ..entry
@@ -182,16 +197,16 @@ pub fn additions(
 ) -> Vec<Entry> {
     let all = new_entity::additions(assets, world).into_iter().map(|it| {
         let id = format!("add:{}", it.entity.label());
-        // The name says already that it adds something.
         let detail = match &it.entity {
             new_entity::NewEntity::Prefab(_) => "Prefab",
-            _ => "",
+            _ => "Hierarchy",
         };
         let action = EditorAction::Menu(MenuAction::AddEntity(it.entity));
         let name = format!("Add {}", it.name);
         let entry = Entry::new(Kind::Command, id, name, detail.into(), action);
         Entry {
-            refused: refused.or(it.blocked),
+            group: "Add",
+            refused: refused.or(it.blocked).map(Cow::from),
             rest_key: format!("{} new create object entity", entry.rest_key),
             ..entry
         }
@@ -231,18 +246,21 @@ pub fn assets(
     let all = known.map(|asset| {
         let path = with_slashes(&asset.path);
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
-        let (folder, name) = (folder.to_string(), name.to_string());
+        let (folder, widget) = (folder.to_string(), name.to_string());
+        let name = asset_label(name).to_string();
         let id = format!("asset:{path}");
         Entry {
+            widget,
+            what: AssetType::name_of(&path),
             icon: AssetType::icon_of(&path),
-            refused: refused(asset.asset_type),
+            refused: refused(asset.asset_type).map(Cow::from),
             // Also for one who pastes all of it.
             rest_key: path.to_lowercase(),
             ..Entry::new(Kind::Asset, id, name, folder, EditorAction::OpenAsset(path))
         }
     });
     let mut all: Vec<Entry> = all.collect();
-    all.sort_by(|a, b| (&a.detail, &a.name_key).cmp(&(&b.detail, &b.name_key)));
+    all.sort_by(|a, b| (&a.detail, &a.widget).cmp(&(&b.detail, &b.widget)));
     all
 }
 
@@ -286,6 +304,10 @@ pub struct CommandPalette {
     pub(crate) takes_keys: bool,
     entries: Vec<Entry>,
     found: Vec<usize>,
+    /// So many of them, the first, are there because they were used last.
+    last_used: usize,
+    /// Nobody typed yet: the rows are in groups.
+    has_groups: bool,
     /// How many are found beside those.
     pub(crate) more: usize,
 }
@@ -309,6 +331,12 @@ impl CommandPalette {
             entries,
             ..Self::default()
         };
+        self.search();
+    }
+
+    /// As if `text` was typed.
+    pub fn search_for(&mut self, text: String) {
+        self.query = text;
         self.search();
     }
 
@@ -352,11 +380,14 @@ impl CommandPalette {
             })
         };
         let is_empty = words.is_empty();
+        let mut recent: Vec<_> = self.entries.iter().map(|entry| entry.recent).collect();
+        recent.sort_unstable();
+        // Those that are not there any more, or are off, leave their place to the next.
+        let last_used = recent.get(LAST_USED).copied().unwrap_or(usize::MAX);
         let rank = |(at, entry): (usize, &Entry)| {
             // Commands that match as well stay in the order of the menus.
             let length = match entry.kind {
                 Kind::Command => 0,
-                _ if is_empty => 0,
                 _ => entry.name_key.len(),
             };
             let is_refused = entry.refused.is_some();
@@ -364,6 +395,15 @@ impl CommandPalette {
             // Of all that saves, the document in front is what one mostly means.
             let is_save = !is_empty && !is_refused && entry.id == SAVE_ID;
             let (recent, kind) = (entry.recent, entry.kind);
+            if is_empty {
+                // In the groups nothing changes its place, also what cannot be done now.
+                let recent = if recent < last_used {
+                    recent
+                } else {
+                    usize::MAX
+                };
+                return Some((matched, false, recent, false, kind, 0, at));
+            }
             Some((matched, !is_save, recent, is_refused, kind, length, at))
         };
         let mut found: Vec<_> = self.entries.iter().enumerate().filter_map(rank).collect();
@@ -378,12 +418,37 @@ impl CommandPalette {
             found.truncate(MOST);
         }
         found.sort_unstable();
-        self.found = found.into_iter().map(|(.., at)| at).collect();
-        self.selected = 0;
+        let found = found.into_iter();
+        let (recent, found): (Vec<_>, Vec<_>) =
+            found.map(|(_, _, recent, .., at)| (recent, at)).unzip();
+        self.found = found;
+        self.last_used = match is_empty {
+            true => recent.iter().filter(|at| **at != usize::MAX).count(),
+            false => 0,
+        };
+        self.has_groups = is_empty;
+        // Where Enter does something, if that is anywhere.
+        let free = self.rows().position(|entry| entry.refused.is_none());
+        self.selected = free.filter(|_| is_empty).unwrap_or(0);
     }
 
     pub(crate) fn rows(&self) -> impl ExactSizeIterator<Item = &Entry> {
         self.found.iter().map(|&at| &self.entries[at])
+    }
+
+    /// The heading above a row, for the first of each group.
+    pub(crate) fn heading(&self, row: usize) -> Option<&'static str> {
+        let group = |row: usize| match row < self.last_used {
+            true => "Last used",
+            false => self.entries[self.found[row]].group,
+        };
+        let is_first = row == 0 || group(row - 1) != group(row);
+        (self.has_groups && is_first).then(|| group(row))
+    }
+
+    /// Whether the keys have a column. It stays while one types.
+    pub(crate) fn has_keys(&self) -> bool {
+        self.entries.iter().any(|entry| !entry.keys.is_empty())
     }
 
     /// Takes a row, and closes. `None` for one that cannot be done now: that stays open.
