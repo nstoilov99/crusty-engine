@@ -77,6 +77,11 @@ jobs:
       - name: Format check
         run: cargo fmt --all -- --check
 
+      # The tests above imported the models. `verify` has to pass from a fresh checkout too.
+      - name: Remove the import cache
+        shell: bash
+        run: rm -rf .cache
+
       # Counters, and each capture drawn at its size: images are compared on
       # Linux only, the reference platform.
       # Last, as in the Linux job, so that a failure never hides the lints.
@@ -247,6 +252,11 @@ jobs:
       # The SPIR-V in Git is that of the GLSL beside it. Linux only: another glslc writes other code.
       - name: Compiled shaders
         run: cargo xtask shaders --check
+
+      # The tests above imported the models. `verify` has to pass from a fresh checkout too.
+      - name: Remove the import cache
+        shell: bash
+        run: rm -rf .cache
 
       # Golden images and counters (tests/visual). This job's lavapipe is the
       # reference platform, so it is where images are compared. Last, so

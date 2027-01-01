@@ -200,7 +200,8 @@ Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, b
 - **Skirt**: a strip that hangs from the edge of a terrain mesh and closes the gap to a
   neighbour of another level of detail.
 - **Detail radius**: the 5 × 5 cells around the camera (M16). A **missing cell** is one of them
-  that is not wholly in use in a frame. What that takes is in `ROADMAP.md` ▸ M16 ▸ What the gate's words mean.
+  whose own ground (not its sector's), props, textures and collision are not all in use in a frame.
+  All 25 count, also those behind the camera and, near the world's edge, those that do not exist.
 - **Near radius**: the 3 × 3 cells around a player that the client subscribes to (M17).
 - **Rule**: a step of the import or the cook. It turns inputs into outputs, says what it
   read, and runs again only when that changed (M16.2).
