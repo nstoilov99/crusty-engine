@@ -885,7 +885,10 @@ impl<'a> Rows<'a> {
         }
         if self.goes_to.as_ref() == Some(&here) {
             self.goes_to = None;
-            let end = Pos2::new(top.x + ui.available().width(), ui.cursor().y);
+            // With what is beside it: what was asked for is not at the edge of the panel.
+            let beside = 2.0 * ui.style().metrics.row_height;
+            let end = Pos2::new(top.x + ui.available().width(), ui.cursor().y + beside);
+            let top = Pos2::new(top.x, top.y - beside);
             ui.scroll_to(Rect::from_min_max(top, end));
             ui.ctx_mut().memory.focus_from(tab_place);
         }
