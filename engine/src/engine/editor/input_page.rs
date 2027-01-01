@@ -367,7 +367,11 @@ impl InputPage {
                     });
                 }
                 if users.rename && !users.open.is_empty() {
-                    self.rename = Some(InputRename { from, to });
+                    self.rename = Some(InputRename {
+                        from,
+                        to,
+                        scene: None,
+                    });
                 }
             }
         }

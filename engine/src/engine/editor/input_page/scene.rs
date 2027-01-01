@@ -198,12 +198,17 @@ impl SettingsState {
 }
 
 pub struct InputRename {
+    /// A repair from the warning opens and changes this scene alone.
+    pub scene: Option<String>,
     pub(in crate::engine::editor) from: Selected,
     pub(in crate::engine::editor) to: String,
 }
 
 impl InputRename {
-    pub fn command(&self, doc: &SceneDocument) -> Option<ChangeCommand> {
+    pub fn command(&self, doc: &SceneDocument) -> Option<(ChangeCommand, hecs::Entity)> {
+        if self.scene.as_deref().is_some_and(|path| path != doc.path) {
+            return None;
+        }
         let old = match &self.from {
             Selected::Action(old) | Selected::Context(old) => old,
         };
@@ -211,11 +216,13 @@ impl InputRename {
             return None;
         }
         let mut changes = Vec::new();
+        let mut first = None;
         self.from
             .visit(doc.registry, doc.world, |entity, key, fields| {
                 let Some(id) = crate::engine::ecs::hierarchy::id_of(doc.world, entity) else {
                     return;
                 };
+                first.get_or_insert(entity);
                 for field in fields {
                     changes.push(Change {
                         id,
@@ -225,8 +232,10 @@ impl InputRename {
                     });
                 }
             });
-        (!changes.is_empty())
-            .then(|| ChangeCommand::new(changes, format!("Rename input “{old}” to “{}”", self.to)))
+        Some((
+            ChangeCommand::new(changes, format!("Rename input “{old}” to “{}”", self.to)),
+            first?,
+        ))
     }
 }
 
@@ -257,11 +266,15 @@ mod tests {
         };
         doc.sync();
         let mut history = CommandHistory::new(10);
-        let rename = InputRename {
+        let mut rename = InputRename {
+            scene: Some("scenes/other.scene".into()),
             from: Selected::Action("jump".into()),
             to: "spring".into(),
         };
-        let command = rename.command(&doc).unwrap();
+        assert!(rename.command(&doc).is_none());
+        rename.scene = Some(doc.path.into());
+        let (command, selected) = rename.command(&doc).unwrap();
+        assert!([first, second].contains(&selected));
         history.execute(Box::new(command), &mut doc).unwrap();
         let read =
             |doc: &SceneDocument, entity| (*doc.world.get::<&PlayerInput>(entity).unwrap()).clone();

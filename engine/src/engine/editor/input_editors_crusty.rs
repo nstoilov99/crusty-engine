@@ -26,7 +26,9 @@ use super::input_labels::{
     value_type_label, VALUE_TYPES,
 };
 use super::input_modifiers::{modifier_list, trigger_list, ModifiersOf};
-use super::input_page::{BindingAt, InputPage, Named, Place, Selected, CHANGED_OUTSIDE};
+use super::input_page::{
+    BindingAt, InputPage, InputRename, Named, Place, Selected, CHANGED_OUTSIDE,
+};
 use super::settings_crusty::scrolling;
 use super::settings_rows::{below, choice, group_is_open, label_toggles};
 use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet};
@@ -130,13 +132,11 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                 };
                 let ([renames, deletes], used) =
                     ui.run_at(head, Direction::TopDown, id.with("head"), options, |ui| {
-                        if renaming {
-                            return [false, false];
-                        }
-                        heading(ui, name, icons)
+                        heading(ui, name, icons, renaming)
                     });
                 if renames
-                    || (!ui.ctx().text_focused()
+                    || (!renaming
+                        && !ui.ctx().text_focused()
                         && page.listening.is_none()
                         && ui.ctx().input.key_pressed(Key::F(2)))
                 {
@@ -149,9 +149,7 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                     page.users = None;
                     page.deleting = Some(row.clone());
                 }
-                if !renaming {
-                    detail.min.y += head_h.max(used.height() + PAD);
-                }
+                detail.min.y += head_h.max(used.height() + PAD);
                 scrolling(ui, detail, id.with(renaming), |ui| {
                     if renaming {
                         inline_name(ui, page);
@@ -161,10 +159,18 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                                 continue;
                             }
                             let (Selected::Action(old) | Selected::Context(old)) = &usage.from;
-                            if below(ui, LABEL_W, f32::MAX, |ui| {
-                                other_file(ui, &usage.path, Some(old))
-                            }) {
-                                page.open_file = Some(usage.path.clone());
+                            let path = &usage.path;
+                            let repair = !crate::engine::scene::is_prefab(path);
+                            if other_file(ui, path, Some(old)) {
+                                if repair {
+                                    page.rename = Some(InputRename {
+                                        scene: Some(path.clone()),
+                                        from: usage.from.clone(),
+                                        to: name.clone(),
+                                    });
+                                } else {
+                                    page.open_file = Some(path.clone());
+                                }
                             }
                         }
                     }
@@ -196,44 +202,40 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
     }
 }
 
-/// The file name is a link. Leave enough room to read what still needs doing.
+/// A closed file is never edited silently. A repair opens a normal unsaved scene tab.
 fn other_file(ui: &mut Ui, path: &str, old: Option<&str>) -> bool {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let width = ui.available_size().x;
-    let suffix = match old {
-        Some(old) => format!(
-            " still uses “{}”.\nOpen it to rename it there.",
-            pretty_name(old)
-        ),
-        None => " uses it too.\nOpen it to rename it there.".into(),
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let name = stem
+        .split(['_', '-'])
+        .map(pretty_name)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = match old {
+        Some(old) => format!("{file} still uses “{}”.", pretty_name(old)),
+        None => format!("{file} uses it too."),
     };
-    let shown = super::row_layout::cut_path(ui, path, font, width);
-    let name = ui.painter().measure_text(&shown, font, None);
-    let words = format!("{shown}{suffix}");
-    let size = ui.painter().measure_text(&words, font, Some(width));
-    let line = ui.allocate(Vec2::new(width, size.y.max(ROW_H)));
-    let id = ui.alloc_id(("input use", path));
-    ui.name_next(path);
-    let (link, focus) = ui.interact_focusable(id, line);
-    ui.record(id, WidgetKind::Button, &words, line);
-    let at = Pos2::new(line.min.x, line.center().y - size.y * 0.5);
-    let color = style.palette.text;
-    ui.painter().text(at, &words, font, color, Some(width));
-    let start = at + Vec2::new(0.0, name.y - 1.0);
-    ui.painter().line_segment(
+    let verb = if old.is_some() && !crate::engine::scene::is_prefab(path) {
+        "Update in"
+    } else {
+        "Open"
+    };
+    let font = ui.style().fonts.body;
+    let room = ui.available_size().x - 30.0;
+    let button = ui
+        .painter()
+        .elide(&format!("{verb} {name}"), font, room, Elide::Middle);
+    let start = ui.cursor();
+    let clicked = Note::new(&text).warning().button(Some(&button)).show(ui);
+    let area = Rect::from_min_max(
         start,
-        start + Vec2::new(name.x, 0.0),
-        style.metrics.border,
-        color,
+        Pos2::new(start.x + ui.available_size().x, ui.cursor().y),
     );
-    if focus {
-        ui.painter().focus_ring(line, style.rounding.widget, &style);
+    if ui.contains_pointer(area) {
+        show_tooltip_for(ui, area, path);
     }
-    if link.hovered {
-        show_tooltip_for(ui, line, &format!("Open {path}"));
-    }
-    link.clicked
+    ui.add_space(PAD);
+    clicked
 }
 
 fn inline_name(ui: &mut Ui, page: &mut InputPage) {
@@ -382,7 +384,10 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage, icons: &Icon
             Selected::Context(name) => ("Context", name),
         };
         let title = format!("Delete {kind}?");
-        let why = format!("Delete “{}” and its keys?", pretty_name(name));
+        let why = format!(
+            "Delete “{}” and its keys? You can undo this.",
+            pretty_name(name)
+        );
         let more = |ui: &mut Ui| {
             if let Some(users) = &page.users {
                 let names: Vec<_> = users
@@ -793,7 +798,13 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                     .x
                     .ceil();
                 right -= width;
-                line_at(ui, Pos2::new(right, middle), label, dim, width);
+                line_at(
+                    ui,
+                    Pos2::new(right, middle),
+                    label,
+                    palette.text_secondary,
+                    width,
+                );
             }
             if resp.hovered || focused {
                 let keys = match sources.is_empty() {
@@ -844,7 +855,7 @@ pub(super) fn line_at(ui: &mut Ui, at: Pos2, text: &str, color: Color, room: f32
 
 /// The name as the title of the page, with the buttons for the whole of it. Returns whether
 /// it gets another name, and whether it goes away.
-fn heading(ui: &mut Ui, name: &str, icons: &Icons) -> [bool; 2] {
+fn heading(ui: &mut Ui, name: &str, icons: &Icons, renaming: bool) -> [bool; 2] {
     let title = pretty_name(name);
     let style = ui.style();
     let height = style.metrics.control_height;
@@ -855,20 +866,33 @@ fn heading(ui: &mut Ui, name: &str, icons: &Icons) -> [bool; 2] {
     );
     let room = place.min.x - PAD - row.min.x;
     let (large, medium) = (super::settings_crusty::PAGE_TITLE, FontFamily::Medium);
-    let mut painter = ui.painter();
-    let shown = painter.elide(&title, large, room, Elide::End);
-    let size = painter.measure_text_family(&shown, large, None, medium);
-    let at = Pos2::new(row.min.x, row.center().y - size.y * 0.5);
-    painter.text_family(at, &shown, large, style.palette.text, None, medium);
     let title_area = Rect::from_min_size(row.min, Vec2::new(room, height));
     let id = ui.alloc_id("input title");
     ui.name_next("title");
-    let press = ui.interact(id, title_area);
-    ui.record(id, WidgetKind::Label, &title, title_area);
-    if press.hovered {
+    let (press, focus) = if renaming {
+        (ui.interact(id, title_area), false)
+    } else {
+        ui.interact_focusable(id, title_area)
+    };
+    ui.record(id, WidgetKind::Button, &title, title_area);
+    if press.hovered && !renaming {
+        ui.painter()
+            .hovered_row(title_area, style.rounding.widget, &style);
         show_tooltip_for(ui, title_area, &format!("Rename   F2\n{name}"));
     }
-    let mut renames = press.double_clicked(ui);
+    if focus {
+        ui.painter()
+            .focus_ring(title_area, style.rounding.widget, &style);
+    }
+    let mut painter = ui.painter();
+    let shown = painter.elide_family(&title, large, room, Elide::Middle, medium);
+    let size = painter.measure_text_family(&shown, large, None, medium);
+    let at = Pos2::new(row.min.x, row.center().y - size.y * 0.5);
+    painter.text_family(at, &shown, large, style.palette.text, None, medium);
+    if renaming {
+        return [false, false];
+    }
+    let mut renames = press.clicked;
     let mut deletes = false;
     let menu = id.with("actions");
     ui.name_next("more");

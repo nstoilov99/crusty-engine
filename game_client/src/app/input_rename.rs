@@ -31,25 +31,41 @@ impl App {
         let Some(rename) = self.editor.ui.settings.take_input_rename() else {
             return;
         };
+        if let Some(path) = &rename.scene {
+            if !self.open_scene(path) {
+                return;
+            }
+        }
         if self.play_mode() != PlayMode::Edit {
             return;
         }
         self.interrupt_edit();
         let mut errors = Vec::new();
         let mut apply = |mut doc: SceneDocument, history: &mut CommandHistory| {
-            if let Some(command) = rename.command(&doc) {
+            if let Some((command, entity)) = rename.command(&doc) {
                 if let Err(why) = history.execute(Box::new(command), &mut doc) {
                     errors.push(format!("Couldn’t rename input in {}. {why}", doc.path));
+                } else {
+                    return Some(entity);
                 }
             }
+            None
         };
-        let (doc, history, _) = self.document_parts();
-        apply(doc, history);
+        let (doc, history, selection) = self.document_parts();
+        let changed = apply(doc, history);
+        if rename.scene.is_some() {
+            if let Some(entity) = changed {
+                selection.select(entity);
+            }
+        }
         let scene = &mut self.editor.scene;
-        for parked in &mut scene.registry.dormant {
-            let (doc, history, _) = parts_of(parked, &scene.components, &scene.files);
-            apply(doc, history);
-            parked.dirty = parked.command_history.is_dirty() || parked.roots.has_unsaved_ground();
+        if rename.scene.is_none() {
+            for parked in &mut scene.registry.dormant {
+                let (doc, history, _) = parts_of(parked, &scene.components, &scene.files);
+                apply(doc, history);
+                parked.dirty =
+                    parked.command_history.is_dirty() || parked.roots.has_unsaved_ground();
+            }
         }
         for error in errors {
             self.editor.services.toasts.error(error.clone());
