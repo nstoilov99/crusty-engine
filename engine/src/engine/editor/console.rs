@@ -253,6 +253,8 @@ impl LogFilter {
 pub(crate) struct LogRun {
     pub first: u64,
     pub last: u64,
+    /// Of the text of one of them.
+    pub lines: usize,
 }
 
 #[derive(Default)]
@@ -321,6 +323,7 @@ impl LogIndex {
                 self.runs.push_back(LogRun {
                     first: id,
                     last: id,
+                    lines: message.parts().0.split('\n').count(),
                 });
             }
         }

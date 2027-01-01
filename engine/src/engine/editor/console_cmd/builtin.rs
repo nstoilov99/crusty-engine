@@ -14,8 +14,8 @@ impl ConsoleCommand for HelpCommand {
         CommandMeta {
             name: "help",
             aliases: &["?", "h"],
-            description: "Show available commands or help for a specific command",
-            help: "Usage: help [command]\n\nWithout arguments, lists all commands.\nWith a command name, shows detailed help.",
+            description: "List the commands, or explain one",
+            help: "Usage: help [command]\n\nLists all commands, or explains the one that is named.",
             args: &[ArgSpec {
                 name: "command",
                 description: "Command to get help for",
@@ -25,24 +25,12 @@ impl ConsoleCommand for HelpCommand {
         }
     }
 
-    fn execute(&self, ctx: &mut CommandContext, args: &[&str]) -> CommandResult {
-        // Note: For specific command help, the caller needs to provide registry access
-        // via the output. For now we show a basic help message.
-        if args.is_empty() {
-            ctx.log_info("Available commands:");
-            ctx.log_info("  help [cmd]     - Show help (aliases: ?, h)");
-            ctx.log_info("  clear          - Clear console (alias: cls)");
-            ctx.log_info("  echo <text>    - Print text to console");
-            ctx.log_info("  entity.count   - Show entity count (alias: ec)");
-            ctx.log_info("  stat <type>    - Display statistics (e.g., stat fps)");
-            ctx.log_info("");
-            ctx.log_info("Type 'help <command>' for detailed help.");
-            CommandResult::Success(None)
-        } else {
-            let cmd_name = args[0];
-            // Return a marker that the system should look up detailed help
-            CommandResult::Success(Some(format!("__HELP__:{}", cmd_name)))
-        }
+    fn execute(&self, _ctx: &mut CommandContext, args: &[&str]) -> CommandResult {
+        // The system, which has the commands, answers these.
+        CommandResult::Success(Some(match args.first() {
+            Some(name) => format!("__HELP__:{name}"),
+            None => "__HELP__".to_string(),
+        }))
     }
 }
 
@@ -54,8 +42,8 @@ impl ConsoleCommand for ClearCommand {
         CommandMeta {
             name: "clear",
             aliases: &["cls"],
-            description: "Clear console output",
-            help: "Usage: clear\n\nClears all messages from the console.",
+            description: "Clear the log",
+            help: "Usage: clear\n\nClears all messages. Undo is in the bar of the log.",
             args: &[],
             category: "General",
         }
@@ -75,8 +63,8 @@ impl ConsoleCommand for EchoCommand {
         CommandMeta {
             name: "echo",
             aliases: &[],
-            description: "Print text to console",
-            help: "Usage: echo <text...>\n\nPrints the given text to the console.",
+            description: "Print text in the log",
+            help: "Usage: echo <text...>\n\nPrints the text in the log.",
             args: &[ArgSpec {
                 name: "text",
                 description: "Text to print",
@@ -103,8 +91,8 @@ impl ConsoleCommand for EntityCountCommand {
         CommandMeta {
             name: "entity.count",
             aliases: &["ec"],
-            description: "Show number of entities in the world",
-            help: "Usage: entity.count\n\nDisplays the current entity count in the ECS world.",
+            description: "Count the entities",
+            help: "Usage: entity.count\n\nSays how many entities the scene has now.",
             args: &[],
             category: "Debug",
         }
@@ -129,8 +117,8 @@ impl ConsoleCommand for StatCommand {
         CommandMeta {
             name: "stat",
             aliases: &[],
-            description: "Display various statistics",
-            help: "Usage: stat <type>\n\nTypes:\n  fps - Toggle FPS/frame time overlay in viewport",
+            description: "Show statistics, such as fps",
+            help: "Usage: stat <type>\n\nfps   Show or hide the frame rate in the viewport",
             args: &[ArgSpec {
                 name: "type",
                 description: "Statistic type (fps)",
@@ -153,10 +141,8 @@ impl ConsoleCommand for StatCommand {
                 }
                 None => CommandResult::Error("stat fps not available in this context".to_string()),
             },
-            Some(other) => {
-                CommandResult::Error(format!("Unknown stat type: '{}'. Available: fps", other))
-            }
-            None => CommandResult::Error("Usage: stat <type> (e.g., 'stat fps')".to_string()),
+            Some(other) => CommandResult::Error(format!("Unknown type “{}”. There is: fps", other)),
+            None => CommandResult::Error("Usage: stat <type>, such as “stat fps”".to_string()),
         }
     }
 }
@@ -195,7 +181,7 @@ impl ConsoleCommand for AnimStatusCommand {
         CommandMeta {
             name: "anim.status",
             aliases: &["anim"],
-            description: "Show every animated entity's graph runtime state",
+            description: "Show how each animated entity is doing",
             help: "Usage: anim.status\n\nFor each entity with an Anim Graph Runner: whether a runtime armed \
                    (and why not), its evaluation gate, the machine's state, and how many palette \
                    bones differ from the bind pose (0 = T-pose).",

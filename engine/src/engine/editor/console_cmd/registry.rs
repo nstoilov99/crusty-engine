@@ -75,6 +75,28 @@ impl CommandRegistry {
         self.commands.values().map(|c| c.as_ref())
     }
 
+    /// All commands with what they take, and what each one does in a second column.
+    pub fn list(&self) -> String {
+        let commands = self.all_commands().map(|it| it.meta());
+        let mut rows: Vec<(String, &str)> = commands
+            .map(|meta| {
+                let takes = meta.args.iter().map(|it| match it.required {
+                    true => format!(" <{}>", it.name),
+                    false => format!(" [{}]", it.name),
+                });
+                let takes: String = takes.collect();
+                (format!("{}{takes}", meta.name), meta.description)
+            })
+            .collect();
+        rows.sort();
+        let wide = rows.iter().map(|(name, _)| name.len()).max().unwrap_or(0) + 3;
+        let rows = rows
+            .iter()
+            .map(|(name, does)| format!("{name:wide$}{does}"));
+        let last = std::iter::once("Type “help <command>” for more".to_string());
+        rows.chain(last).collect::<Vec<_>>().join("\n")
+    }
+
     /// Get commands matching a namespace prefix (e.g., "render.")
     pub fn commands_in_namespace(&self, prefix: &str) -> Vec<&dyn ConsoleCommand> {
         self.commands

@@ -72,7 +72,8 @@ struct LogView {
     keyboard: bool,
     cleared: Option<(f64, VecDeque<LogMessage>)>,
     completion: Completion,
-    below: bool,
+    /// What is further down than the log shows, if something is: how many errors.
+    below: Option<usize>,
     /// "Newest" was clicked.
     jumps: bool,
     wrapped: HashMap<u64, Wrapped>,
@@ -163,37 +164,43 @@ impl LogView {
     }
 }
 
-/// How wide a filter is with its icon and count alone.
+/// The picture of a filter, with the gap after it.
+const FILTER_ICON: f32 = 20.0;
+
+/// How wide a filter is with its count alone.
 fn filter_width(ui: &mut Ui, count: usize) -> f32 {
     let (font, count) = (ui.style().fonts.body, group_digits(count as u64));
     let mono = FontFamily::Mono;
-    ui.painter().measure_text_family(&count, font, None, mono).x + 32.0
+    ui.painter().measure_text_family(&count, font, None, mono).x + 12.0
 }
 
 /// The levels, in `room`. On is the ground and the line, also for a level without messages:
-/// there only its number is quiet.
+/// there only its number is quiet. Info has a picture only where its word has no room: its
+/// messages have none.
 fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
     let (info, warn, err) = ctx.messages.counts();
     let style = ui.style();
     let font = style.fonts.body;
     let limit = (room - 8.0) / 3.0;
     for (name, stem, label, count, on) in [
-        ("Errors", "error", "Error", err, &mut ctx.filter.show_error),
+        ("Errors", "error", "Errors", err, &mut ctx.filter.show_error),
         (
             "Warnings",
             "warning",
-            "Warn",
+            "Warnings",
             warn,
             &mut ctx.filter.show_warning,
         ),
         ("Info", "info", "Info", info, &mut ctx.filter.show_info),
     ] {
-        let bare = filter_width(ui, count);
+        let bare = filter_width(ui, count) + FILTER_ICON;
         let is_empty = count == 0;
         let count = group_digits(count as u64);
         let lw = ui.painter().measure_text(label, font, None).x + 6.0;
         let lw = if lw + bare > limit { 0.0 } else { lw };
-        let width = (lw + bare).min(limit).max(24.0);
+        let has_icon = name != "Info" || lw == 0.0;
+        let icon_w = if has_icon { FILTER_ICON } else { 0.0 };
+        let width = (lw + bare - FILTER_ICON + icon_w).min(limit).max(24.0);
         let row = ui.allocate(Vec2::new(width, style.metrics.control_height));
         let id = Id::new("log filter").with(name);
         ui.name_next(name);
@@ -221,7 +228,7 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
         if focus && view.keyboard {
             ui.painter().focus_ring(row, style.rounding.small, &style);
         }
-        if let Some(&icon) = ctx.icons.get(stem) {
+        if let Some(&icon) = ctx.icons.get(stem).filter(|_| has_icon) {
             paint_icon(
                 ui,
                 icon,
@@ -232,7 +239,7 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
         }
         let ink = if *on { p.text } else { p.text_secondary };
         let number = if is_empty { p.text_secondary } else { ink };
-        let at = Pos2::new(x + 20.0, row.center().y - font * 0.625);
+        let at = Pos2::new(x + icon_w, row.center().y - font * 0.625);
         if lw > 0.0 {
             ui.painter().text(at, label, font, ink, None);
         }
@@ -321,6 +328,7 @@ fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow
         Popup::new(id, more.rect, 160.0).show(ui, |ui| {
             ui.name_next("copy");
             copy = ui.menu_item_blocked(&label, Some("Ctrl+C"), no_copy);
+            ui.separator();
             ui.name_next("clear");
             if ui.menu_item_blocked("Clear Log", None, no_clear) {
                 view.clear(ctx.messages, now);
@@ -500,10 +508,10 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         let width = ui.available_size().x;
         let chosen = chosen.filter(|_| width >= COMPACT);
         let rest = chosen.and_then(|id| rest_of(ui, ctx.messages.message(id), width));
-        let detail_h = chosen.map_or(0.0, |_| detail_height(room, rest.is_some()));
+        let detail_h = rest.as_ref().map_or(0.0, |_| detail_height(room));
         // One line stands right under the last whole row.
-        let rest = rest.filter(|_| detail_h == MORE_H);
-        let detail_h = match rest.is_some() {
+        let is_one_line = detail_h == MORE_H;
+        let detail_h = match is_one_line {
             true => room - ((room - MORE_H) / ROW).floor() * ROW,
             false => detail_h,
         };
@@ -517,7 +525,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         let log_rect = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, log_h));
         ui.painter()
             .rect_filled(log_rect, 0.0, style.palette.window);
-        let was_at_end = !std::mem::take(&mut view.below);
+        let was_at_end = std::mem::take(&mut view.below).is_none();
         if view.index.runs.is_empty() {
             let empty = ctx.messages.iter().next().is_none();
             let cleared = view.cleared.as_ref().filter(|_| empty).map(|(_, saved)| {
@@ -535,7 +543,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                 ui.name_next("undo clear");
                 EmptyState::new(title).button(bar_button(ctx.icons.get("undo"), "Undo Clear"))
             } else if empty {
-                EmptyState::new("No messages yet").hint("Enter help to list commands")
+                EmptyState::new("No messages yet").hint("Type “help” for the commands")
             } else if view.query.is_empty() {
                 EmptyState::new("The filters hide all messages")
             } else {
@@ -579,15 +587,16 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                 list = list.reveal(f32::MAX, f32::MAX);
             } else if let (true, true, Some(id)) = (fixed, is_new, chosen) {
                 // The details took the place of the last rows: the chosen one stays in view.
-                let mut runs = view.index.runs.iter();
-                if let Some(at) = runs.position(|run| run.first == id) {
-                    list = list.reveal(at as f32 * ROW, (at + 1) as f32 * ROW);
-                }
+                let runs = view.index.runs.iter();
+                let above = runs.take_while(|run| run.first != id);
+                let at: usize = above.map(|run| run.lines).sum();
+                list = list.reveal(at as f32 * ROW, (at + 1) as f32 * ROW);
             }
             list.show(ui, |ui| {
                 let width = ui.available_size().x;
                 if fixed {
-                    let count = view.index.runs.len();
+                    // Each line of a message is as high as a row: none is ever cut in half.
+                    let count: usize = view.index.runs.iter().map(|run| run.lines).sum();
                     let clip = ui.clip_rect();
                     let offset = clip.min.y - ui.cursor().y;
                     let first =
@@ -595,19 +604,27 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                     ui.allocate(Vec2::new(width, count as f32 * ROW));
                     // On whole pixels, or the line between two selected rows is blurred.
                     let top = Pos2::new(clip.min.x, clip.min.y.round());
-                    for (line, i) in (first..count).take(visible).enumerate() {
-                        let rect = Rect::from_min_size(
-                            top + Vec2::new(0.0, line as f32 * ROW),
-                            Vec2::new(width, ROW),
-                        );
+                    let mut line = 0;
+                    for i in 0..view.index.runs.len() {
                         let run = view.index.runs[i];
+                        let from = line;
+                        line += run.lines;
+                        if line <= first || from >= first + visible {
+                            continue;
+                        }
+                        let y = (from as f32 - first as f32) * ROW;
+                        let size = Vec2::new(width, run.lines as f32 * ROW);
+                        let rect = Rect::from_min_size(top + Vec2::new(0.0, y), size);
                         message_row(ui, rect, &mut ctx, &mut view, run);
                     }
-                    view.below = first + visible < count;
+                    if first + visible < count {
+                        view.below = Some(errors_after(&view.index, ctx.messages, first + visible));
+                    }
                     return;
                 }
                 let heights = row_heights(ui, &ctx, &mut view, width);
                 let clip = ui.clip_rect();
+                let mut errors = 0;
                 for (i, height) in heights.into_iter().enumerate() {
                     let run = view.index.runs[i];
                     let row = ui.allocate(Vec2::new(width, height));
@@ -620,21 +637,24 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                     let fills = row.min.y <= clip.min.y && row.max.y >= clip.max.y;
                     if is_whole || fills {
                         message_row(ui, row, &mut ctx, &mut view, run);
+                    } else if row.max.y > clip.max.y {
+                        let level = ctx.messages.message(run.first).level;
+                        errors += usize::from(level == LogLevel::Error);
                     }
                 }
-                view.below = ui.cursor().y > clip.max.y + 1.0;
+                view.below = (ui.cursor().y > clip.max.y + 1.0).then_some(errors);
             });
             ui.add_space(log_h - list_h);
         }
         if hidden > 0 {
             say_hidden(ui, &mut ctx, &mut view, hidden);
         }
-        if let Some(id) = chosen {
+        if let (Some(id), Some([line, rest])) = (chosen, rest) {
             let size = Vec2::new(ui.available_size().x, detail_h);
             let area = ui.allocate(size);
-            match rest {
-                Some(rest) => one_line_more(ui, area, &rest),
-                None => details(ui, area, &mut ctx, &view, id),
+            match is_one_line {
+                true => one_line_more(ui, area, &rest),
+                false => details(ui, area, &mut ctx, &view, (id, &line)),
             }
         }
         let popup = command_id.with("suggestions");
@@ -683,13 +703,33 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
     ui.ctx_mut().memory.data_insert(id, view);
 }
 
-/// At the end of the command line while the log is scrolled up: the way to the last message.
-fn newest_button(ui: &Ui) -> Button {
+/// How many errors begin at this line of a wide log or below it.
+fn errors_after(index: &LogIndex, log: &ConsoleLog, line: usize) -> usize {
+    if log.counts().2 == 0 {
+        return 0;
+    }
+    let mut at = 0;
+    let is_below = |run: &&LogRun| {
+        let from = at;
+        at += run.lines;
+        from >= line && log.message(run.first).level == LogLevel::Error
+    };
+    index.runs.iter().filter(is_below).count()
+}
+
+/// At the end of the command line while the log is scrolled up: the way to the last message,
+/// and how many `errors` are on that way.
+fn newest_button(ui: &Ui, errors: usize) -> Button {
     let label = match ui.available_size().x < SIDE {
         true => "Newest",
         false => "Jump to Newest",
     };
-    bar_button(None, label)
+    let label = match errors {
+        0 => label.to_string(),
+        1 => format!("{label} · 1 error"),
+        count => format!("{label} · {} errors", group_digits(count as u64)),
+    };
+    bar_button(None, &label)
         .takes_focus(false)
         .tab_stop()
         .tooltip("Go to the newest message")
@@ -719,7 +759,7 @@ fn row_heights(ui: &mut Ui, ctx: &ConsolePanelCtx, view: &mut LogView, width: f3
         }
         let lines = match chosen == Some(&run.first) {
             true => wrapped.lines.len() + about_lines(source, chars),
-            false => wrapped.lines.len().min(3),
+            false => wrapped.at_rest.len(),
         };
         ROW + lines.saturating_sub(1) as f32 * LINE
     };
@@ -808,6 +848,9 @@ fn level_name(msg: &LogMessage) -> &'static str {
 struct Wrapped {
     chars: usize,
     lines: Vec<String>,
+    /// What is shown while it is not chosen: three lines of a long message, and the beginning of
+    /// each line of an answer that has several.
+    at_rest: Vec<String>,
 }
 
 impl Wrapped {
@@ -824,7 +867,31 @@ impl Wrapped {
             }
             lines.push(line.to_string());
         }
-        Self { chars, lines }
+        let cut = |line: &str| {
+            let begin: String = line.chars().take(chars.saturating_sub(1)).collect();
+            format!("{}…", begin.trim_end())
+        };
+        let at_rest = if text.contains('\n') {
+            let is_long = |line: &str| line.chars().count() > chars;
+            // Of two columns the first one: of the second there would be a letter or two.
+            let line = |line: &str| match line.split_once("   ").filter(|_| is_long(line)) {
+                Some((name, _)) => name.to_string(),
+                None if is_long(line) => cut(line),
+                None => line.to_string(),
+            };
+            text.split('\n').map(line).collect()
+        } else {
+            let mut first: Vec<_> = lines.iter().take(3).cloned().collect();
+            if let Some(last) = first.last_mut().filter(|_| lines.len() > 3) {
+                *last = cut(last);
+            }
+            first
+        };
+        Self {
+            chars,
+            lines,
+            at_rest,
+        }
     }
 }
 
@@ -843,7 +910,8 @@ fn level_sign(ui: &mut Ui, icons: &Icons, msg: &LogMessage, center: Pos2) {
     let icon = match msg.level {
         LogLevel::Error => "error",
         LogLevel::Warning => "warning",
-        LogLevel::Info => "info",
+        // Most are: what is wrong stands out from them.
+        LogLevel::Info => return,
     };
     if let Some(&picture) = icons.get(icon) {
         paint_icon(ui, picture, center, 16.0, own_colors(false));
@@ -880,7 +948,9 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     };
     // The files are a column of their own at the right, so that both have a straight edge.
     let source_w = SOURCE_W.min(row.width() * 0.33);
-    let link = source.filter(|_| !compact).map(|name| {
+    // A line of the engine's own code says nothing to most: the tooltip has it.
+    let is_code = |name: &&str| name.contains(".rs:");
+    let link = source.filter(|it| !compact && !is_code(it)).map(|name| {
         let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
         let label = ui
             .painter()
@@ -892,17 +962,13 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     if !compact {
         end -= source_w + 16.0;
     }
-    let line = if compact {
-        String::new()
-    } else {
-        ui.painter().elide_family(
-            &message.replace('\n', "  "),
-            font,
-            (end - left).max(0.0),
-            Elide::End,
-            FontFamily::Mono,
-        )
-    };
+    let mut lines = message.split('\n').filter(|_| !compact).map(|line| {
+        let room = (end - left).max(0.0);
+        let mut painter = ui.painter();
+        painter.elide_family(line, font, room, Elide::End, FontFamily::Mono)
+    });
+    let line = lines.next().unwrap_or_default();
+    let more_lines: Vec<String> = lines.collect();
     // How often it came, right after the message.
     let badge_x = match compact {
         true => row.max.x - 18.0 - count_w,
@@ -980,9 +1046,8 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     }
     let color = p.text;
     if let Some(wrapped) = view.wrapped.get(&run.first).filter(|_| compact) {
-        let lines = if is_chosen { wrapped.lines.len() } else { 3 };
         if is_chosen {
-            let at = Pos2::new(left, label_y + lines as f32 * LINE);
+            let at = Pos2::new(left, label_y + wrapped.lines.len() as f32 * LINE);
             let is_alone = source.is_none() || about_lines(source, wrapped.chars) > 1;
             let when = if is_alone {
                 time.clone()
@@ -993,22 +1058,19 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
             ui.painter()
                 .text_family(at, &when, font, p.text_secondary, None, mono);
         }
-        for (i, line) in wrapped.lines.iter().take(lines).enumerate() {
+        let lines = match is_chosen {
+            true => &wrapped.lines,
+            false => &wrapped.at_rest,
+        };
+        for (i, line) in lines.iter().enumerate() {
             let at = Pos2::new(left, label_y + i as f32 * LINE);
             let line = if i == 0 && msg.origin == Origin::Command {
                 line.strip_prefix("> ").unwrap_or(line)
             } else {
                 line
             };
-            if i + 1 == lines && wrapped.lines.len() > lines {
-                let mut last: String = line.chars().take(wrapped.chars.saturating_sub(1)).collect();
-                last.push('…');
-                ui.painter()
-                    .text_family(at, &last, font, color, None, FontFamily::Mono);
-            } else {
-                ui.painter()
-                    .text_family(at, line, font, color, None, FontFamily::Mono);
-            }
+            ui.painter()
+                .text_family(at, line, font, color, None, FontFamily::Mono);
         }
     } else {
         ui.painter().text_family(
@@ -1019,6 +1081,10 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
             None,
             FontFamily::Mono,
         );
+        for (i, line) in more_lines.iter().enumerate() {
+            let at = Pos2::new(left, label_y + (i + 1) as f32 * ROW);
+            ui.painter().text_family(at, line, font, color, None, mono);
+        }
     }
     if let Some(count) = count {
         let badge =
@@ -1107,13 +1173,13 @@ fn source_link(
     }
 }
 
-/// How high the details of the chosen message are in a wide log with `room` above the command
-/// line: all of it where four rows stay in view, or one line if its row `is_cut`.
-fn detail_height(room: f32, is_cut: bool) -> f32 {
+/// How high the details of the chosen message, whose row is cut, are in a wide log with `room`
+/// above the command line: all of it where four rows stay in view, or one line.
+fn detail_height(room: f32) -> f32 {
     const ALL: f32 = 56.0;
     if room - ALL >= ROWS_ABOVE * ROW {
         ALL
-    } else if is_cut && room - MORE_H >= 2.0 * ROW {
+    } else if room - MORE_H >= 2.0 * ROW {
         MORE_H
     } else {
         0.0
@@ -1125,23 +1191,29 @@ fn words_at(glyph: f32) -> f32 {
     30.0 + "00:00:00".len() as f32 * glyph + 12.0
 }
 
-/// The words of a message for which its row in a log of this `width` has no room.
-fn rest_of(ui: &mut Ui, msg: &LogMessage, width: f32) -> Option<String> {
+/// The line of a message for which a log of this `width` has no room, and what its row leaves
+/// out of it.
+fn rest_of(ui: &mut Ui, msg: &LogMessage, width: f32) -> Option<[String; 2]> {
     let font = ui.style().fonts.body;
     let mono = FontFamily::Mono;
     let glyph = ui.painter().measure_text_family("0", font, None, mono).x;
     let room = width - ScrollArea::GUTTER - words_at(glyph) - 24.0 - SOURCE_W.min(width / 3.0);
-    rest_after(msg.parts().0, (room / glyph.max(1.0)).max(2.0) as usize)
+    let chars = (room / glyph.max(1.0)).max(2.0) as usize;
+    let text = msg.parts().0;
+    let line = cut_line(text, chars)?.to_string();
+    Some([line, rest_after(text, chars)?])
 }
 
-/// What follows the first `chars` letters, from the start of a word on.
+/// The first line of a message that has more than `chars` letters.
+fn cut_line(text: &str, chars: usize) -> Option<&str> {
+    text.split('\n').find(|line| line.chars().count() > chars)
+}
+
+/// What follows the first `chars` letters of it, from the start of a word on.
 fn rest_after(text: &str, chars: usize) -> Option<String> {
-    let text = text.replace('\n', "  ");
-    if text.chars().count() <= chars {
-        return None;
-    }
+    let text = cut_line(text, chars)?;
     // The last letter that fits is the "…" of the row.
-    let first = Wrapped::new(&text, chars - 1).lines.first()?.len();
+    let first = Wrapped::new(text, chars - 1).lines.first()?.len();
     Some(text[first..].trim_start().to_owned())
 }
 
@@ -1172,12 +1244,17 @@ fn about_lines(source: Option<&str>, chars: usize) -> usize {
     1 + usize::from(source.is_some_and(|it| time + it.chars().count() > chars))
 }
 
-/// The message with this `id` in whole: its text, and below it when it came, what it is
-/// and the file that it is about.
-fn details(ui: &mut Ui, area: Rect, ctx: &mut ConsolePanelCtx, view: &LogView, id: u64) {
+/// The line of the message with this `id` that its row cuts, in whole, and below it when it
+/// came, what it is and the file that it is about.
+fn details(
+    ui: &mut Ui,
+    area: Rect,
+    ctx: &mut ConsolePanelCtx,
+    view: &LogView,
+    (id, text): (u64, &str),
+) {
     let msg = ctx.messages.message(id);
-    let (text, source) = msg.parts();
-    let (text, source) = (text.to_string(), source.map(str::to_string));
+    let source = msg.parts().1.map(str::to_string);
     let command = msg.origin == Origin::Command;
     let level = level_name(msg);
     let (time, utc) = (msg.time(), msg.utc_time());
@@ -1203,7 +1280,7 @@ fn details(ui: &mut Ui, area: Rect, ctx: &mut ConsolePanelCtx, view: &LogView, i
     let lines = ((area.height() - 8.0) / LINE).floor() as usize - 1;
     let glyph = ui.painter().measure_text_family("0", font, None, mono).x;
     let chars = ((right - left) / glyph.max(1.0)).floor().max(1.0) as usize;
-    let shown = text.strip_prefix("> ").filter(|_| command).unwrap_or(&text);
+    let shown = text.strip_prefix("> ").filter(|_| command).unwrap_or(text);
     let wrapped = Wrapped::new(shown, chars);
     let is_cut = wrapped.lines.len() > lines;
     for (i, line) in wrapped.lines.iter().take(lines).enumerate() {
@@ -1392,8 +1469,8 @@ fn command(
     picked: Option<String>,
     height: f32,
 ) {
-    let newest = newest_button(ui);
-    let is_below = view.below;
+    let newest = newest_button(ui, view.below.unwrap_or(0));
+    let is_below = view.below.is_some();
     let (out, jumps) = ui.row(height, |ui| {
         let newest_w = newest.desired_size(ui).x;
         let room = ui.available_size().x - if is_below { newest_w + 4.0 } else { 0.0 };
@@ -1512,15 +1589,19 @@ mod tests {
     fn wrap_handles_long_unicode_tokens_and_blank_lines() {
         let w = Wrapped::new("one two\n\nééééé", 4);
         assert_eq!(w.lines, ["one", "two", "", "éééé", "é"]);
+        assert_eq!(w.at_rest, ["one…", "", "ééé…"]);
+        let columns = Wrapped::new("echo     Print\nstat", 6);
+        assert_eq!(columns.at_rest, ["echo", "stat"]);
+        let long = Wrapped::new("one two six ten", 4);
+        assert_eq!(long.at_rest, ["one", "two", "six…"]);
     }
 
     #[test]
     fn the_details_of_a_message_leave_rows_in_view() {
-        assert_eq!(detail_height(4.0 * ROW + 56.0, false), 56.0);
+        assert_eq!(detail_height(4.0 * ROW + 56.0), 56.0);
         // A low dock has one line for the rest of a message that its row cuts.
-        assert_eq!(detail_height(75.0, true), MORE_H);
-        assert_eq!(detail_height(75.0, false), 0.0);
-        assert_eq!(detail_height(60.0, true), 0.0);
+        assert_eq!(detail_height(75.0), MORE_H);
+        assert_eq!(detail_height(60.0), 0.0);
     }
 
     #[test]
@@ -1529,7 +1610,8 @@ mod tests {
         let rest = |chars| rest_after("one two three", chars);
         assert_eq!(rest(12).as_deref(), Some("three"));
         assert_eq!(rest(5).as_deref(), Some("two three"));
-        assert_eq!(rest_after("one\ntwo", 5).as_deref(), Some("two"));
+        assert!(rest_after("one\ntwo", 5).is_none(), "each has a row");
+        assert_eq!(rest_after("one\ntwo three", 5).as_deref(), Some("three"));
     }
 
     #[test]
@@ -1557,6 +1639,21 @@ mod tests {
     }
 
     #[test]
+    fn the_way_to_the_newest_counts_the_errors_below() {
+        let mut log = ConsoleLog::new();
+        log.push(LogMessage::error("a"));
+        log.push(LogMessage::info("one\ntwo\nthree"));
+        log.push(LogMessage::error("b"));
+        let mut index = LogIndex::default();
+        index.update(&log, &LogFilter::default(), "");
+        assert_eq!(index.runs[1].lines, 3);
+        assert_eq!(errors_after(&index, &log, 0), 2);
+        assert_eq!(errors_after(&index, &log, 1), 1);
+        assert_eq!(errors_after(&index, &log, 4), 1);
+        assert_eq!(errors_after(&index, &log, 5), 0);
+    }
+
+    #[test]
     fn a_filter_says_how_many_it_hides() {
         let mut log = ConsoleLog::new();
         log.extend(["a", "a", "b"].map(LogMessage::info));
@@ -1578,6 +1675,7 @@ mod tests {
             view.index.runs.push_back(LogRun {
                 first: id,
                 last: id,
+                lines: 1,
             });
         }
         view.select(2, Modifiers::empty());
