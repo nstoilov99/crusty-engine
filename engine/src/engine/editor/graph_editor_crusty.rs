@@ -423,6 +423,12 @@ struct ErrorIndex {
     ordered: Vec<IndexedError>,
 }
 
+/// Whether the value `key` of a node is what stops the graph, as the red edge on its card says.
+pub(super) fn is_field_wrong(state: &GraphEditorState, node: u64, key: &str) -> bool {
+    let errors = ErrorIndex::build(&state.errors, &state.ref_errors, &state.domain_errors);
+    errors.nodes.contains(&node) && errors.fields.contains(&(node, key.to_string()))
+}
+
 impl ErrorIndex {
     fn build(
         doc_errors: &[GraphError],
