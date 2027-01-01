@@ -1658,7 +1658,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   part of the file name into `dock/assets/search`, then
   `DoubleClick` the asset. Assets and folders are named by their path
   under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
-  `dock/assets/folders/graphs`. The tab is then
+  `dock/assets/folders/graphs`. A narrow panel has no folder tree: only there
+  are the folders among the `items`. The tab is then
   `dock/graph:graphs|runner_demo.graph`. `default.input` opens Project Settings.
   Or by the command palette: `Tap(key: KeyP, with: [ControlLeft, ShiftLeft])`, the name, Enter.
 - **At 1280x720 the bottom panel covers the end of a long Hierarchy.** Scroll

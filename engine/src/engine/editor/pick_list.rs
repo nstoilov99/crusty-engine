@@ -18,7 +18,7 @@ use super::row_layout::FIELD_H;
 
 pub(super) const ROW_H: f32 = 24.0;
 /// The name above those of one group, with what keeps it off the row before it.
-pub(super) const GROUP_H: f32 = 26.0;
+pub(super) const GROUP_H: f32 = ROW_H;
 /// From the edge of a row to what is in it, also of the rows below the list.
 pub(super) const ROW_PAD: f32 = 8.0;
 const ICON: f32 = 16.0;

@@ -1180,8 +1180,7 @@ impl App {
             console: ConsoleState {
                 messages: {
                     let mut log = ConsoleLog::new();
-                    let started = LogMessage::info("Engine initialized successfully");
-                    log.push(started.with_source(format!("{}:{}", file!(), line!())));
+                    log.push(LogMessage::info("Engine ready"));
                     log.push(LogMessage::info("Scene loaded").with_source(&startup_scene));
                     for message in plugin_diagnostics {
                         log.push(message);
@@ -8693,25 +8692,22 @@ impl App {
             );
         }
         if let Some(reason) = &report.disabled {
-            let message = if reason.starts_with("no world manifest") {
-                "No streamed world for this scene. Loading all collision at once.".into()
-            } else {
-                format!("Streaming disabled ({reason}). Loading all collision at once.")
-            };
-            self.editor
-                .console
-                .messages
-                .push(LogMessage::info(message).with_source(scene_relative));
+            // Most scenes have no streamed world, and that is nothing to tell.
+            if !reason.starts_with("no world manifest") {
+                let message = format!("The world is not streamed: {reason}");
+                let message = LogMessage::info(message).with_source(scene_relative);
+                self.editor.console.messages.push(message);
+            }
             self.reload_collision_world(scene_relative);
             return;
         }
         let world = self.core.world_streamer.world().expect("just loaded");
         self.editor.console.messages.push(
             LogMessage::info(format!(
-                "Streaming '{}': {} cell(s), {} collision chunk(s) available",
+                "Streaming “{}” ({}, {})",
                 world.name,
-                world.manifest.cells.len(),
-                world.cooked_chunks.len()
+                counted(world.manifest.cells.len(), "cell"),
+                counted(world.cooked_chunks.len(), "collision part")
             ))
             .with_source(scene_relative),
         );
@@ -8742,19 +8738,15 @@ impl App {
                 LogMessage::warning(format!("Collision: {reason}")).with_source(scene_relative),
             );
         } else {
-            let unit = if report.loaded == 1 {
-                "chunk"
-            } else {
-                "chunks"
-            };
+            let parts = counted(report.loaded, "part");
             let skipped = match report.skipped {
                 0 => String::new(),
                 n => format!(", {n} skipped"),
             };
             self.editor.console.messages.push(
                 LogMessage::info(format!(
-                    "Loaded {} collision {unit}{skipped} ({:.1} ms)",
-                    report.loaded, report.elapsed_ms
+                    "Collision loaded ({parts}{skipped}, {:.1} ms)",
+                    report.elapsed_ms
                 ))
                 .with_source(scene_relative),
             );
@@ -10429,6 +10421,12 @@ impl App {
         // Re-insert InputManager into resources
         self.core.game_world.resources_mut().insert(input_manager);
     }
+}
+
+/// `1 part`, `4 parts`.
+fn counted(count: usize, one: &str) -> String {
+    let more = if count == 1 { "" } else { "s" };
+    format!("{count} {one}{more}")
 }
 
 /// Bind open graph tabs to running instances (45-A P7).

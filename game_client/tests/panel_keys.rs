@@ -10,7 +10,9 @@ use common::project::{content, editor_on, project, run};
 use common::{scratch, stderr, vulkan_support};
 
 /// The asset is in it, and the browser shows one folder at a time.
-const OPEN_THE_FOLDER: &str = r#"Click(widget: "dock/assets/items/models")"#;
+const OPEN_THE_FOLDER: &str = r#"Click(widget: "dock/assets/folders/models")"#;
+/// Without the tree, where the panel is narrow, the folders are among the files.
+const OPEN_THE_FOLDER_NARROW: &str = r#"Click(widget: "dock/assets/items/models")"#;
 const CLICK_THE_ASSET: &str = r#"Click(widget: "dock/assets/items/models|Duck.glb")"#;
 const CLICK_THE_DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
 
@@ -507,7 +509,7 @@ fn a_long_prefab_list_scrolls() {
         &[
             r#"Click(widget: "dock/hierarchy/add")"#,
             r#"MoveTo(Widget("dock/hierarchy/add/Cube"))"#,
-            "Scroll(-60)",
+            "Scroll(-120)",
             r#"Click(widget: "dock/hierarchy/add/prefabs|graph_cube.prefab")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
         ],
@@ -530,7 +532,7 @@ fn the_bottom_panel_is_found_where_it_was_moved() {
             r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/inspector"))"#,
             r#"Drag(from: Widget("dock/tabs/profiler"), to: Widget("dock/tabs/hierarchy"))"#,
             r#"Drag(from: Widget("dock/tabs/assets"), to: Widget("dock/tabs/profiler"))"#,
-            OPEN_THE_FOLDER,
+            OPEN_THE_FOLDER_NARROW,
             CLICK_THE_ASSET,
             r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
             HIDE_THE_PANEL,
@@ -837,8 +839,9 @@ fn a_hidden_field_does_not_keep_the_keyboard() {
     let dir = project("keys-hidden-field", &[]);
     let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
     // Back through the tabs of the panel, the toolbar, the menus, the status
-    // bar, and the buttons and the slider of the asset browser: a bar is one stop.
-    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 9]);
+    // bar, the button that opens the first folder, and the buttons and the
+    // slider of the asset browser: a bar is one stop.
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 10]);
     steps.extend([
         r#"Type("Du")"#,
         r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,

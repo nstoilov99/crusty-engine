@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crusty_gui::context::Context;
-use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
+use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput, DOUBLE_CLICK_TIME};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::style::Style;
 use crusty_gui::text::{FontFamily, TextRenderer};
@@ -336,12 +336,16 @@ fn a_search_without_the_selected_one_has_the_way_back_to_it() {
     screen.frame(vec![]);
     screen.frame(vec![]);
     let reveal = screen.says("show selection");
-    assert_eq!(reveal.as_deref(), Some("Reveal Other"));
-    // The row that is clicked stays where it is, also when nothing is lost any more.
+    assert_eq!(reveal.as_deref(), Some("Show Other"));
+    // The row that is clicked stays where it is for a second click, and then goes up.
     let before = screen.on_row("Root", 0.5);
-    screen.click("entities/Root");
+    screen.selection.select(root);
+    screen.frame(vec![]);
     assert!(screen.says("show selection").is_none());
     assert_eq!(screen.on_row("Root", 0.5), before);
+    screen.time += DOUBLE_CLICK_TIME;
+    screen.frame(vec![]);
+    assert!(screen.on_row("Root", 0.5).y < before.y);
     screen.selection.select(other);
     screen.frame(vec![]);
     screen.click("show selection");
@@ -581,6 +585,11 @@ fn a_name_is_cut_in_the_middle_and_keeps_what_tells_it_apart() {
     assert_eq!(cut("gym_step_0_down_1", &step, 14), "gym…0_down_1");
     assert_eq!(cut("gym_step_0_down_1", &step, 9), "gym…own_1");
     assert_eq!(cut("Defeated", &[], 5), "De…ed");
+    // Without room for a whole last word and what tells them apart, that they differ comes first.
+    for room in [7, 9] {
+        let cut = |name: &str| cut(name, &beside, room);
+        assert_ne!(cut("Ramp 15 Landing"), cut("Ramp 30 Landing"));
+    }
 }
 
 /// The names of the scene with the most that are alike, and those of ramps.
