@@ -1,7 +1,7 @@
 # ADR 0006 — One database for each zone, and how a player gets from one to the next
 
 **Status:** accepted (2026-12-28) with the plan of M17, after three rounds of council review.
-Decisions 1 to 8 are built (M17.1 to M17.4); M17.5 to M17.7 in [the roadmap](../roadmap/ROADMAP.md)
+Decisions 1 to 8 are built (M17.1 to M17.5); M17.6 and M17.7 in [the roadmap](../roadmap/ROADMAP.md)
 do the rest. What building them changed is marked in the text.
 
 ## Context
@@ -52,6 +52,8 @@ again if the reducer for it fails; and some 900 calls a second are far too few t
    many it has, so only it has to know its limit. `border` says only open or closed, and so changes
    seldom: every client of the zone gets each change. The wall is inside the step and not after it,
    or a player who slides along it would hang in the air or stand in a slope.
+   *Changed 2027-01-01 (M17.5):* `border` also says why it is closed, full or silent, so that the
+   client can tell the player.
 4. **`epoch` and the input numbers travel along,** and the client keeps predicting. When it sees
    its player in the new zone, it calls `take_over`, which brings every input without an answer,
    up to the 40 that it keeps, and all of them are queued and applied in order, past the queue's

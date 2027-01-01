@@ -2391,6 +2391,19 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   one likes. A column more can only be had once.
 - **`spacetime sql` starts a program and takes some 50 ms.** To look at something that lasts that long, ask over HTTP (`Asker` in `xtask::spacetime`).
 
+## Crossing Gotchas (M17.5)
+
+- **The two zones' changes come over two connections, in any order.** For a moment there are two rows of a player who crosses, or none. Take people
+  from the snapshot, where `Sight` has chosen, and never from the rows of a `Link`.
+- **Times of two zones must not be compared or mixed.** Whatever keeps samples of somebody starts anew when their row is another zone's.
+- **Code that predicts has to call `set_walls` after each `poll`,** before it handles the events. Without walls it runs through a closed border and is
+  corrected with every answer.
+- **A border that closes while somebody is in the strip before it costs up to 1 m once:** the server lets those past the wall walk on to the line, and the client
+  learns of it later.
+- **The place of a resting player is written again about once a second** in `entity_coarse`, or it could name the cell before for good.
+- **For delay use `slow_way` in `game_client_net/tests/common`,** a TCP relay, and not `tc netem`: that needs root and slows the whole machine.
+- **The client tests of a zone's limit restore it in a drop guard** (`Alone` in `crossing.rs`). One that fails would otherwise leave a full zone behind, and all after it fail too.
+
 ## Inter-database Call Gotchas (M17)
 
 A module can call a reducer of another database (`spacetimedb::outbox!`, `#[reducer(on_result(..))]`).

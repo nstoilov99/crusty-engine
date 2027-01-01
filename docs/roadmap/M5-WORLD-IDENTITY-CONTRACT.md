@@ -181,8 +181,8 @@ row of the same actor (§ 2.1), with proxy generation `g`:
 - otherwise → **out of scope** (left my near-ring subscription): despawn the
   proxy, no destruction effects. (An older-generation tombstone does NOT
   classify a newer incarnation as destroyed.) A player who may be under way to another zone is
-  held for a while first, because the old zone's delete can arrive before the new zone's row; how
-  long is M17.5's to measure.
+  held first, because the old zone's delete can arrive before the new zone's row: for 5 s, where
+  they were last seen, if that was at most 10 m from a border (M17.5).
 
 When the diff finds a *live* row whose `generation` differs from the
 proxy's: treat as despawn (no effects) + fresh spawn — reset the proxy

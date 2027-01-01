@@ -5982,7 +5982,7 @@ and `benchmarks/baseline-5080.json` holds them.
 
 - **A server that takes a connection and never answers** keeps that neighbour closed until the program ends. After 15 s the client says so. The SDK's
   `build()` cannot be stopped.
-- **`NetEvent::Neighbour` is only printed.** The player is not told that a neighbour is gone.
+- **`NetEvent::Neighbour` is only printed.** The player is not told that a neighbour is gone. ✅ They are at its border, since [M17.5](#m175-handoff-in-the-client).
 - **Who dies in the moment in which one goes out of range** is out of sight and not dead.
 - **`dev_new_character`** still makes the characters of tests in the other zones, until M17.4. ✅ Gone since [M17.4](#m174-handoff-on-the-server).
 
@@ -6028,11 +6028,52 @@ and `benchmarks/baseline-5080.json` holds them.
 
 **Deferred ledger**
 
-- **What a player sees of it** is M17.5: the prediction at the walls and over a handoff, one proxy for somebody who crosses, and what the client says at a full zone.
+- **What a player sees of it** is M17.5: the prediction at the walls and over a handoff, one proxy for somebody who crosses, and what the client says at a full zone. ✅ Done in [M17.5](#m175-handoff-in-the-client).
 - **A handoff to a zone that goes silent in that moment** leaves the player in transit until it answers. The border closes 2 s after the last sign of life, and a call cannot be taken back (ADR 0006, decision 1).
 - **After a start of the server a zone sleeps until somebody asks it,** and its handoffs wait with it. `host` wakes all zones. A server elsewhere needs something that does.
 - **The reducers for tests** (`dev_teleport`, `dev_damage`, …) can still be called by anybody. They go before a server is public.
 - **A player who touches a low ledge diagonally slides along it** and does not step up, older than this task: CRU-279.
+
+---
+
+### M17.5 Handoff in the client
+**Status:** ✅ **Complete** (2027-01-01), in [#227](https://github.com/nstoilov99/crusty-engine/pull/227) (the plan, and what the reviews of M17.4 left), [#228](https://github.com/nstoilov99/crusty-engine/pull/228) (the prediction) and [#229](https://github.com/nstoilov99/crusty-engine/pull/229) (what others see, and the notices). Closes CRU-181.
+
+**Goal:** a player crosses a border and notices nothing.
+
+**What changed**
+
+- **The prediction goes over a border without a jump,** and stops at a closed one where the server does.
+- **Others see one player who walks on.** Their figure stays, whichever zone's change comes first, near and far.
+- **The game says why one cannot go on or join:** the area ahead is full or not available, the server is full or does not answer, the connection was lost, somebody joined with the same login, or the
+  game's version does not fit.
+- **A server that never answers does not stop the game any more.** The connection is opened on a thread.
+- **The bots of `server-gate seams-<bots>` measure the position error around each handoff,** with a bar of 0.5 m for the worst.
+- `PROTOCOL_VERSION` is 12: databases have to be wiped.
+
+**Decisions**
+
+- **The client works out the walls by the server's own rule,** with the same code, and gives them to the prediction before it handles the frame's answers.
+- **The inputs go to the new zone right behind `take_over`.** To wait for the session costs a round trip, and with 450 ms of delay more inputs than the queue holds: 3.6 m of error in a control.
+- **One row for each player leaves `game_client_net`.** So nothing in the game has to know that there are zones.
+- **A player who may be under way is shown where they were last seen,** for up to 5 s. Without that, both observers with a late zone lose the figure, in a control.
+- **The interpolation starts anew from the pose on the screen.** Rejected: to shift the old samples by the difference of two clocks, each of which can be unknown.
+
+| Acceptance | |
+|---|---|
+| At most 0.5 m off in the bots' handoffs | @GATE@ |
+| At most 0.5 m off at a sprint, in a jump, while stopping, and with 400 to 500 ms of delay | ✅ Live, `crossing.rs` (`cargo xtask zones-check`), each also with 450 ms: 0.00 m in nearly all cases, 0.32 m at most |
+| An observer's proxy is neither removed nor made anew, whichever zone's change comes first, and when the player stops in the strip | ✅ Live, the same: observers near and far, with the old zone late and with the new one late. Unit tests of `Replication` for both orders, a rollback, a death, back at once, and far to near |
+| 10 s against a full zone's border without corrections over 0.5 m, and in when there is room | ✅ Live, the same: 0.20 m at most |
+| A recording of two clients | ✅ Two real games on the agent machine, over the border and back: the one that watches made the other's figure once and never removed it |
+| The notices | ✅ Seen in the real game: area full, area not available, server full, no answer, login replaced. The others (connection lost, a version that does not fit) use the same code and were not looked at |
+| Over a real network | **Not run.** The delay in the tests comes from a relay |
+
+**Deferred ledger**
+
+- **A border that closes just as somebody is in the strip before it** costs up to 1 m once.
+- **A neighbour that is late by more than the delay with which others are drawn** shows a player who crosses as standing for that long, and then further on.
+- **Somebody who crosses at the far end of the far ring can disappear there,** if the client has no connection to the other zone yet (since M17.3).
 
 ---
 

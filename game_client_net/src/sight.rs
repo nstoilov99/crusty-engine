@@ -1,6 +1,6 @@
 //! Who is seen, of all that the links have: one row for each player. Around a handoff two
 //! zones have a row of them, or none for a moment, because their changes come over two
-//! connections and in any order (contract § 9).
+//! connections and in any order (contract § 2.1).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
