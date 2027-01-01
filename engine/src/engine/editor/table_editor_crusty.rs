@@ -69,15 +69,23 @@ const TILE: f32 = 24.0;
 const TILE_W: f32 = TILE + 6.0;
 /// The least of the column of the names, with the picture: a name is typed there.
 const NAME_LEAST: f32 = 160.0;
+/// The names get what is free in the tab up to this. The other columns grow after that, each
+/// to this many times its own width at most: a number does not stand far from the next one.
+const NAME_MOST: f32 = 320.0;
+const GROW: f32 = 1.5;
 /// How much of the ground of a field a cell has at rest: it says that the cell can be
 /// changed, and a grid full of fields would be louder than the row that is edited.
 const REST_GROUND: f32 = 0.5;
+/// How strong the arrow of a list is in a row that is not marked.
+const REST_ARROW: f32 = 0.5;
 /// The least of the field that searches the rows, and from where on its hint is whole.
 const SEARCH_LEAST: f32 = 88.0;
 const SEARCH_WHOLE: f32 = 116.0;
 
 /// The rows of the details are no wider: a number needs no slider across the screen.
-const DETAILS_W: f32 = 560.0;
+const DETAILS_W: f32 = 555.0;
+/// Of the field of a number in the details.
+const NUMBER_W: f32 = 160.0;
 /// The rows of a list in a dialog that are to be seen at once.
 const LIST_ROWS: usize = 12;
 const IMPORT_W: f32 = 520.0;
@@ -198,13 +206,12 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 color: *color,
                 menu: Some(of_row),
             }),
+            // Four at most. That a heading sorts is seen under the pointer.
             hints: &[
                 ("F2", "Edit"),
                 ("Tab", "Next cell"),
                 ("Ctrl+D", "Duplicate row"),
-                ("Ctrl+Del", "Delete row"),
                 ("", "Drag a number to change it"),
-                ("", "Click a heading to sort"),
             ],
         };
         let acts = if state.is_one_row() {
@@ -346,7 +353,7 @@ fn toolbar(
     // Its tooltip, and why it is off.
     let publish = state.publish.as_ref().map(|can| {
         let why = match can {
-            _ if state.is_dirty() || state.is_editing() => Some("Save the table first"),
+            _ if state.is_dirty() || state.is_editing() => Some("Save first"),
             _ if state.disk().is_some() => {
                 Some("The file has changed: choose above the rows first")
             }
@@ -695,6 +702,32 @@ fn column_widths(ui: &mut Ui, state: &mut TableEditorState) -> Vec<f32> {
     fields.iter().map(width).collect()
 }
 
+/// The widths of the columns in a tab of `room`. What is free goes to the names first, up to
+/// [`NAME_MOST`], and then evenly to the others, each up to [`GROW`] times its own. What is
+/// left after that is free at the right end. Without room for all, none changes: they scroll.
+fn spread(widths: &[f32], name: Option<usize>, room: f32) -> Vec<f32> {
+    let mut widths = widths.to_vec();
+    let mut free = room - widths.iter().sum::<f32>();
+    if free <= 0.0 {
+        return widths;
+    }
+    let name = name.filter(|at| *at < widths.len());
+    if let Some(name) = name {
+        let more = free.min((NAME_MOST - widths[name]).max(0.0));
+        widths[name] += more;
+        free -= more;
+    }
+    let others = widths.len() - usize::from(name.is_some());
+    let each = free / others.max(1) as f32;
+    for (at, width) in widths.iter_mut().enumerate() {
+        if Some(at) != name {
+            *width += each.min(*width * (GROW - 1.0));
+        }
+        *width = width.floor();
+    }
+    widths
+}
+
 /// How wide the column of the keys is, by the same rule.
 fn key_width(ui: &mut Ui, state: &mut TableEditorState) -> f32 {
     let font = ui.style().fonts.body;
@@ -1003,6 +1036,8 @@ fn grid(
         columns.insert(usize::from(joined), (None, key_width(ui, state)));
     }
     let (columns, widths): (Vec<Option<&Field>>, Vec<f32>) = columns.into_iter().unzip();
+    let room = ui.available_size().x - ScrollArea::GUTTER;
+    let widths = spread(&widths, joined.then_some(0), room);
     let place_of = |name: &Name| {
         columns
             .iter()
@@ -1089,7 +1124,8 @@ fn grid(
         .max_width(room.width())
         .sort(sort)
         .reveal_row(reveal_row)
-        .reveal_column(column);
+        .reveal_column(column)
+        .foot_rows(usize::from(has_add));
     for (field, width) in columns.iter().zip(&widths) {
         let column = match field {
             None => sortable("Key", *width).help("The name of the row in the game's code"),
@@ -1129,7 +1165,8 @@ fn grid(
                     let is_marked = marked.as_ref().is_some_and(|(marked, _)| marked == key);
                     row.background(|ui, rect| {
                         if let Some(at) = context_menu_opens(ui, rect) {
-                            menu = Some((key.clone(), at));
+                            // Under its row: the cells that it is about stay to be read.
+                            menu = Some((key.clone(), Pos2::new(at.x, rect.max.y)));
                         }
                         // No lines between the rows: the fields of the cells say where
                         // one ends.
@@ -1266,6 +1303,10 @@ fn grid(
         in_grid: true,
     });
     let typed = in_cell.or(in_key);
+    // A key that is typed here is no part of the table yet: it is unsaved from now on.
+    if let Some(key) = typed.as_ref().filter(|typed| typed.field.is_none()) {
+        state.types(key);
+    }
     let has_open = open.is_some();
     // Nobody can type in one that is not to be seen: it was scrolled or filtered away.
     let is_gone = has_open && !is_drawn;
@@ -1519,9 +1560,9 @@ fn key_field(
     typed
 }
 
-/// What somebody types for this cell in the details, before it is taken: to read, on the
-/// ground of what cannot be changed here, where the value was. `unit`: it is a number, with
-/// this after it.
+/// What somebody types for this cell in the details, before it is taken. It follows that
+/// field and keeps the look of the field that it is: nothing flickers between two looks.
+/// `unit`: it is a number, with this after it.
 fn typed_cell(ui: &mut Ui, room: Rect, text: &str, unit: Option<&str>) {
     let style = ui.style();
     // First: it has the name of the cell, and the ground under it has none.
@@ -1529,10 +1570,11 @@ fn typed_cell(ui: &mut Ui, room: Rect, text: &str, unit: Option<&str>) {
     if let Some(node) = ui.record(id, WidgetKind::Label, text, room) {
         node.value = Some(text.into());
     }
-    // The details are those of the marked row, which has the ground of what is selected.
-    ReadSlot::new("")
-        .over(style.palette.selection_fill)
-        .show_in(ui, room);
+    // As the other cells of the marked row, which the details are about.
+    let round = style.rounding.widget;
+    ui.painter().rect_filled(room, round, style.palette.input);
+    ui.painter()
+        .rect_stroke(room, round, style.metrics.border, style.palette.stroke);
     let family = match unit {
         Some(_) => FontFamily::Mono,
         None => FontFamily::Ui,
@@ -1718,9 +1760,15 @@ fn cell(
         };
         ui.tooltip_for(room, &format!("{text}\n{tip}"));
     }
-    // The arrow of a list comes with the field.
-    if is_in_marked_row && !options(field).is_empty() {
-        crusty_gui::widgets::paint_field_chevron(ui, room, false);
+    // The arrow of a list is there in every row, so that a list is told from a text before
+    // a click; quieter where the row is not the marked one.
+    if !options(field).is_empty() {
+        let color = style.palette.text_secondary;
+        let color = match is_in_marked_row {
+            true => color,
+            false => color.with_alpha(color.a * REST_ARROW),
+        };
+        crusty_gui::widgets::paint_field_chevron_in(ui, room, false, color);
     }
     if response.clicked {
         ui.ctx_mut().clear_focus();
@@ -2072,6 +2120,7 @@ fn details(
     rows.in_file = true;
     rows.whole = &whole;
     rows.least_digits = Some(LEAST_DIGITS);
+    rows.most_number = Some(NUMBER_W);
     // What is typed in the grid for this row stands here to read, until it is taken. What
     // is typed here is for the grid of the next frame.
     let in_grid = state.typed.take().filter(|typed| typed.row == row);
@@ -2160,10 +2209,15 @@ fn details(
         }
     }
     unknown_fields(ui, icons, state, &row);
+    // A key or a number that is typed here is unsaved from its first letter on.
+    if let Some(typed) = &typed {
+        state.types(typed);
+    }
     state.typed = typed;
 }
 
-/// A row of the details for what is typed in the grid: to read, until the grid takes it.
+/// A row of the details for what is typed in the grid, until the grid takes it: it follows
+/// the cell, and keeps the look and the width of the field that it is.
 /// It has the name of the field that it stands for: `name`, or else that of the row.
 /// `unit`: it is a number, with this after it.
 fn read_row(ui: &mut Ui, label: &str, name: Option<&str>, text: &str, unit: Option<&str>) {
@@ -2171,13 +2225,19 @@ fn read_row(ui: &mut Ui, label: &str, name: Option<&str>, text: &str, unit: Opti
         Some(unit) => ReadSlot::number(text, unit),
         None => ReadSlot::new(text),
     };
+    let slot = slot.as_field();
     FormRow::new(label)
         .label_width(super::row_layout::label_width(ui.available_size().x))
         .show(ui, |ui| {
             if let Some(name) = name {
                 ui.name_next(name);
             }
-            let rect = slot
+            let width = ui.available_size().x;
+            let rect = match unit {
+                Some(_) => slot.width(width.min(NUMBER_W)),
+                None => slot,
+            };
+            let rect = rect
                 .why("Typed in the grid: Enter applies it, Esc cancels")
                 .show(ui);
             // With no name of its own it is the field of the row, and has the row's name:
@@ -2569,7 +2629,22 @@ fn line_list(ui: &mut Ui, header: &str, lines: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{kind_icon_for, Fit, Room, Tile};
+    use super::{kind_icon_for, spread, Fit, Room, Tile, NAME_MOST};
+
+    #[test]
+    fn free_room_goes_to_the_names_first_and_then_evenly_to_the_others() {
+        let widths = [160.0, 80.0, 100.0];
+        // No room to give: nothing changes, and the table scrolls.
+        assert_eq!(spread(&widths, Some(0), 300.0), widths);
+        // A little: all of it to the names.
+        assert_eq!(spread(&widths, Some(0), 400.0), [220.0, 80.0, 100.0]);
+        // More than the names take: they stop, and the others share the rest evenly.
+        assert_eq!(spread(&widths, Some(0), 540.0), [NAME_MOST, 90.0, 110.0]);
+        // A number does not stand far from the next one: the rest stays free at the end.
+        assert_eq!(spread(&widths, Some(0), 2000.0), [NAME_MOST, 120.0, 150.0]);
+        // Without a column of names all grow.
+        assert_eq!(spread(&[80.0, 100.0], None, 200.0), [90.0, 110.0]);
+    }
     use crate::engine::editor::theme::tokens::contrast_ratio;
     use crusty_gui::math::Color;
 
