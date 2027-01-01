@@ -31,6 +31,31 @@ pub(super) struct Tile {
     pub color: Color,
 }
 
+impl Tile {
+    /// What is behind the picture of a tile in `color`, in a panel with the ground `panel`.
+    pub fn ground(panel: Color, color: Color) -> Color {
+        panel.lerp(color, 0.22)
+    }
+
+    /// On `rect`, with a picture of `icon` px. A row of a list that has its own picture draws
+    /// it with this too: it is the one of the header, smaller.
+    pub fn paint(self, ui: &mut Ui, rect: Rect, icon: f32) {
+        let style = ui.style();
+        let panel = style.palette.panel;
+        let (ground, edge) = (
+            Self::ground(panel, self.color),
+            panel.lerp(self.color, 0.45),
+        );
+        let rounding = style.rounding.widget;
+        ui.painter().rect_filled(rect, rounding, ground);
+        ui.painter()
+            .rect_stroke(rect, rounding, style.metrics.border, edge);
+        if let Some(texture) = self.icon {
+            paint_icon(ui, texture, rect.center(), icon, own_colors(false));
+        }
+    }
+}
+
 /// Where the header of a panel is, for what it says about its thing.
 pub(super) struct Header {
     /// For the name, beside the tile.
@@ -43,24 +68,13 @@ pub(super) struct Header {
 /// [`Header::say`].
 pub(super) fn header(ui: &mut Ui, tile: impl Into<Option<Tile>>) -> Header {
     let style = ui.style();
-    let palette = style.palette;
     let room = ui.available();
     let at = Pos2::new(room.min.x + MARGIN, ui.cursor().y + 4.0);
     ui.allocate(Vec2::new(room.width(), TILE + 10.0));
     let rect = Rect::from_min_size(at, Vec2::splat(TILE));
     let tile = tile.into();
     if let Some(tile) = tile {
-        let (ground, edge) = (
-            palette.panel.lerp(tile.color, 0.22),
-            palette.panel.lerp(tile.color, 0.45),
-        );
-        let rounding = style.rounding.widget;
-        ui.painter().rect_filled(rect, rounding, ground);
-        ui.painter()
-            .rect_stroke(rect, rounding, style.metrics.border, edge);
-        if let Some(icon) = tile.icon {
-            paint_icon(ui, icon, rect.center(), 24.0, own_colors(false));
-        }
+        tile.paint(ui, rect, 24.0);
     }
     let left = match tile {
         Some(_) => rect.max.x + 8.0,
