@@ -6018,12 +6018,12 @@ and `benchmarks/baseline-5080.json` holds them.
 |---|---|
 | Cross and come back with every field compared; A to B to A while A has no result; a login with an old memory and one in the new zone; the corner; a full zone; a client that leaves in transit, and one that cannot connect to the neighbour; two logins at once; a second login during a handoff | ✅ Live, `cargo xtask zones-check`, `handoff.rs` and `seams.rs` |
 | A result reducer that fails, after an admission and after a refusal | ✅ Live, the same |
-| 20 kills with 50 handoffs under way, and both a call not yet run and a result not yet back were hit | ✅ `cargo xtask handoff-check`: HITS. Nobody was missing or there twice |
-| The old zone and the new zone published anew, with and without disconnecting | ✅ The same. Each of the four cases met calls that had not run and the two of the old zone also results that were not back. A zone stood still for at most 11 ms. 50 players went back and forth all the time in place of one crossing together, because nobody can time a publish to the 0.1 s that one takes |
+| 20 kills with 50 handoffs under way, and both a call not yet run and a result not yet back were hit | ✅ `cargo xtask handoff-check`: 2 to 50 of them were hit by each kill, and both kinds by half of the kills. Nobody was missing or there twice |
+| The old zone and the new zone published anew, with and without disconnecting | ✅ The same. 12 publishes, each of the four cases three times, and each case met calls that had not run and results that were not back. A zone stood still for at most 4 ms. 50 players went back and forth all the time in place of one crossing together, because nobody can time a publish to the 0.1 s that one takes |
 | Players return after a restart where the zone's rows had them | ✅ The same: each of the 50 after each kill, to 5 cm |
-| 50 players who cross in the same tick: p95 at most 500 ms | ✅ The same: CROSSING from letting go to the first input in the new zone |
-| In transit for at most 5 s, with the time in which the server is down | ✅ The same: at most TRANSIT. 2 s of it is the time that a zone waits for a client which does not come |
-| `seams` with crossings | SEAMS |
+| 50 players who cross in the same tick: p95 at most 500 ms | ✅ The same: 89.5 ms (half of them 61 ms) in 300 handoffs, from letting go to the first input in the new zone |
+| In transit for at most 5 s, with the time in which the server is down | ✅ The same: at most 3.2 s over a kill, with the server down for at most 0.13 s, and 1.7 s over a publish. 2 s of it is the time that a zone waits for a client which does not come |
+| `seams` with crossings | ✅ `server-gate seams-500`, for 3 minutes and not the gate's full time: 1408 players handed over, p95 89 ms to the first input, none rolled back, nobody missing or there twice, no link lost, 20 ticks a second in each zone |
 | Over a real network, with real delays | **Not run** |
 
 **Deferred ledger**

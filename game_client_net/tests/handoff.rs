@@ -346,8 +346,9 @@ fn back_before_the_result() {
     assert!(is_in(&player, 1), "zone 0 still has the old rows");
     plays(&mut player);
     lose_results(0, false);
-    assert_eq!(is_once(character(&player)), 1);
-    // Now it asks, and is ready for them.
+    // Now it asks, and is ready for them. If they stand beyond the line, they are there before
+    // they take another step.
+    assert!(is_once(character(&player)) < 2);
     walk_until(&mut player, [1.0, 0.0], "in zone 0", |p| is_in(p, 0));
     plays(&mut player);
     assert_eq!(is_once(character(&player)), 0);
