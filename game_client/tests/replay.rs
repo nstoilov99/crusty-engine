@@ -198,7 +198,7 @@ mod editor {
             [
                 step(0, &format!("MoveTo({from})")),
                 step(1, "MouseDown(Right)"),
-                step(3, "MoveTo(At(600.0, 300.0))"),
+                step(3, "MoveTo(At(850.0, 300.0))"),
                 step(4, "KeyDown(KeyD)"),
                 step(8, "KeyUp(KeyD)"),
                 step(9, "MouseUp(Right)"),
@@ -208,7 +208,8 @@ mod editor {
         let menu = |frame: u64| {
             format!("(frame: {frame}, do: Click(widget: \"dock/viewport:0/view menu\")),")
         };
-        let picture = "At(500.0, 300.0)";
+        // Beside the menu.
+        let picture = "At(750.0, 300.0)";
         let run = |name: &str, steps: &str| {
             let text = format!("(steps: [{steps} (frame: 40, do: MoveTo(At(500.0, 400.0))),])");
             let replay = write(&dir, &format!("{name}.replay.ron"), &text);
@@ -437,7 +438,7 @@ mod editor {
             "dock/hierarchy/entities/Floor/visible",
             "dock/viewport:0/view",
             "dock/viewport:0/translate",
-            "dock/viewport:0/grid snap/value",
+            "dock/viewport:0/snap menu",
             "dock/hide tabs/viewport:0",
             "dock/hide bottom panel",
         ] {
