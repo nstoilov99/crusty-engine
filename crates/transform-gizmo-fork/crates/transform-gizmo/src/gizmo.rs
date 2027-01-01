@@ -16,7 +16,7 @@ use crate::subgizmo::scale::ScaleParams;
 use crate::subgizmo::translation::TranslationParams;
 use crate::subgizmo::{
     ArcballSubGizmo, RotationSubGizmo, ScaleSubGizmo, SubGizmo, SubGizmoControl,
-    TranslationSubGizmo, common::TransformKind,
+    TranslationSubGizmo, common::TransformKind, handles::HandleName,
 };
 
 /// A 3D transformation gizmo.
@@ -188,13 +188,23 @@ impl Gizmo {
         }
 
         let mut draw_data = GizmoDrawData::default();
-        for subgizmo in &self.subgizmos {
-            if self.active_subgizmo_id.is_none() || subgizmo.is_active() {
-                draw_data += subgizmo.draw();
-            }
+        let mut shown: Vec<_> = self
+            .subgizmos
+            .iter()
+            .filter(|subgizmo| self.active_subgizmo_id.is_none() || subgizmo.is_active())
+            .collect();
+        shown.sort_by(|a, b| a.order().total_cmp(&b.order()));
+        for subgizmo in shown {
+            draw_data += subgizmo.draw();
         }
 
         draw_data
+    }
+
+    /// What the handle under the pointer, or the one that is dragged, is called.
+    pub fn handle_name(&self) -> Option<HandleName> {
+        let pointed = self.subgizmos.iter().find(|subgizmo| subgizmo.is_focused());
+        pointed.and_then(|subgizmo| subgizmo.name())
     }
 
     /// Checks all sub-gizmos for intersections with the cursor. If there is one, return true.

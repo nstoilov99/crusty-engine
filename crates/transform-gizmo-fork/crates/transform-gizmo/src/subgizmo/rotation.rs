@@ -14,6 +14,7 @@ use crate::subgizmo::{SubGizmoConfig, SubGizmoKind};
 use crate::{GizmoDirection, GizmoDrawData, GizmoResult, gizmo::Ray};
 
 use super::Picked;
+use super::handles::{HandleName, ring_name};
 
 pub(crate) type RotationSubGizmo = SubGizmoConfig<Rotation>;
 
@@ -184,6 +185,10 @@ impl SubGizmoKind for Rotation {
             total: subgizmo.state.current_delta,
             is_view_axis: subgizmo.direction == GizmoDirection::View,
         })
+    }
+
+    fn name(subgizmo: &SubGizmoConfig<Self>) -> Option<HandleName> {
+        ring_name(subgizmo.direction)
     }
 
     fn draw(subgizmo: &RotationSubGizmo) -> GizmoDrawData {

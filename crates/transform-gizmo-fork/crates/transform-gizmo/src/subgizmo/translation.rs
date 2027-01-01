@@ -1,13 +1,10 @@
-use crate::math::{DVec3, intersect_plane, ray_to_ray, round_to_interval};
+use crate::math::{DVec3, round_to_interval};
 
-use crate::subgizmo::common::{
-    draw_arrow, draw_circle, draw_plane, gizmo_color, gizmo_normal, inner_circle_radius,
-    pick_arrow, pick_circle, pick_plane, plane_bitangent, plane_global_origin, plane_tangent,
-};
+use crate::subgizmo::common::{gizmo_normal, plane_bitangent, plane_tangent};
 use crate::subgizmo::{SubGizmoConfig, SubGizmoKind, common::TransformKind};
 use crate::{GizmoDirection, GizmoDrawData, GizmoMode, GizmoOrientation, GizmoResult, gizmo::Ray};
 
-use super::common::PickResult;
+use super::handles::{HandleName, Handles, PickResult, point_on_axis, point_on_plane};
 
 pub(crate) type TranslationSubGizmo = SubGizmoConfig<Translation>;
 
@@ -35,18 +32,8 @@ impl SubGizmoKind for Translation {
     type PickPreview = PickResult;
 
     fn pick_preview(subgizmo: &TranslationSubGizmo, ray: Ray) -> PickResult {
-        match (subgizmo.transform_kind, subgizmo.direction) {
-            (TransformKind::Plane, GizmoDirection::View) => pick_circle(
-                &subgizmo.config,
-                ray,
-                inner_circle_radius(&subgizmo.config),
-                true,
-            ),
-            (TransformKind::Plane, _) => pick_plane(&subgizmo.config, ray, subgizmo.direction),
-            (TransformKind::Axis, _) => {
-                pick_arrow(&subgizmo.config, ray, subgizmo.direction, subgizmo.mode)
-            }
-        }
+        let all = Handles::of(&subgizmo.config, subgizmo.mode);
+        all.pick(ray, subgizmo.direction, is_axis(subgizmo))
     }
 
     fn pick(subgizmo: &mut TranslationSubGizmo, ray: Ray) -> Option<f64> {
@@ -74,13 +61,9 @@ impl SubGizmoKind for Translation {
         }
 
         let mut new_point = if subgizmo.transform_kind == TransformKind::Axis {
-            point_on_axis(subgizmo, ray)
+            point_on_axis(&subgizmo.config, ray, subgizmo.direction)?
         } else {
-            point_on_plane(
-                gizmo_normal(&subgizmo.config, subgizmo.direction),
-                plane_global_origin(&subgizmo.config, subgizmo.direction),
-                ray,
-            )?
+            point_on_plane(&subgizmo.config, ray, subgizmo.direction)?
         };
 
         let mut new_delta = new_point - subgizmo.state.start_point;
@@ -113,49 +96,23 @@ impl SubGizmoKind for Translation {
     }
 
     fn draw(subgizmo: &TranslationSubGizmo) -> GizmoDrawData {
-        match (subgizmo.transform_kind, subgizmo.direction) {
-            (TransformKind::Axis, _) => draw_arrow(
-                &subgizmo.config,
-                subgizmo.focused,
-                subgizmo.direction,
-                subgizmo.mode,
-            ),
-            (TransformKind::Plane, GizmoDirection::View) => draw_circle(
-                &subgizmo.config,
-                gizmo_color(&subgizmo.config, subgizmo.focused, subgizmo.direction),
-                inner_circle_radius(&subgizmo.config),
-                false,
-            ),
-            (TransformKind::Plane, _) => {
-                draw_plane(&subgizmo.config, subgizmo.focused, subgizmo.direction)
-            }
-        }
+        let all = Handles::of(&subgizmo.config, subgizmo.mode);
+        all.draw(subgizmo.direction, is_axis(subgizmo), subgizmo.focused)
+    }
+
+    fn order(subgizmo: &TranslationSubGizmo) -> f64 {
+        let all = Handles::of(&subgizmo.config, subgizmo.mode);
+        all.order(subgizmo.direction, is_axis(subgizmo))
+    }
+
+    fn name(subgizmo: &TranslationSubGizmo) -> Option<HandleName> {
+        let all = Handles::of(&subgizmo.config, subgizmo.mode);
+        all.name(subgizmo.direction, is_axis(subgizmo))
     }
 }
 
-/// Finds the nearest point on line that points in translation subgizmo direction
-fn point_on_axis(subgizmo: &SubGizmoConfig<Translation>, ray: Ray) -> DVec3 {
-    let origin = subgizmo.config.translation;
-    let direction = gizmo_normal(&subgizmo.config, subgizmo.direction);
-
-    let (_ray_t, subgizmo_t) = ray_to_ray(ray.origin, ray.direction, origin, direction);
-
-    origin + direction * subgizmo_t
-}
-
-fn point_on_plane(plane_normal: DVec3, plane_origin: DVec3, ray: Ray) -> Option<DVec3> {
-    let mut t = 0.0;
-    if !intersect_plane(
-        plane_normal,
-        plane_origin,
-        ray.origin,
-        ray.direction,
-        &mut t,
-    ) {
-        None
-    } else {
-        Some(ray.origin + ray.direction * t)
-    }
+fn is_axis(subgizmo: &TranslationSubGizmo) -> bool {
+    subgizmo.transform_kind == TransformKind::Axis
 }
 
 fn snap_translation_vector(subgizmo: &SubGizmoConfig<Translation>, new_delta: DVec3) -> DVec3 {

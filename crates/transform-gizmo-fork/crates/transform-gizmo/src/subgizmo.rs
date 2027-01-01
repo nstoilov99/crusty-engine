@@ -5,6 +5,8 @@ use std::ops::Deref;
 
 use enum_dispatch::enum_dispatch;
 
+use handles::HandleName;
+
 use crate::{GizmoDrawData, GizmoResult, config::PreparedGizmoConfig, gizmo::Ray};
 
 pub(crate) use arcball::ArcballSubGizmo;
@@ -14,6 +16,7 @@ pub(crate) use translation::TranslationSubGizmo;
 
 pub(crate) mod arcball;
 pub(crate) mod common;
+pub(crate) mod handles;
 pub(crate) mod rotation;
 pub(crate) mod scale;
 pub(crate) mod translation;
@@ -43,13 +46,17 @@ pub(crate) trait SubGizmoControl {
     /// Returns true if this subgizmo is currently active.
     fn is_active(&self) -> bool;
     /// Pick the subgizmo based on pointer ray. If it is close enough to
-    /// the mouse pointer, distance from camera to the subgizmo is returned.
+    /// the mouse pointer, a number is returned: the subgizmo with the least is taken.
     fn pick(&mut self, ray: Ray) -> Option<f64>;
     /// Update the subgizmo based on pointer ray and interaction.
     fn update(&mut self, ray: Ray) -> Option<GizmoResult>;
     /// Draw the subgizmo.
     fn draw(&self) -> GizmoDrawData;
     fn pick_preview(&self, ray: Ray) -> bool;
+    /// What is drawn later is on top: the subgizmo with the larger number.
+    fn order(&self) -> f64;
+    /// What it is called, if it has an axis.
+    fn name(&self) -> Option<HandleName>;
 }
 
 pub(crate) trait SubGizmoKind: 'static {
@@ -70,6 +77,20 @@ pub(crate) trait SubGizmoKind: 'static {
     fn pick_preview(subgizmo: &SubGizmoConfig<Self>, ray: Ray) -> Self::PickPreview
     where
         Self: Sized;
+
+    fn order(_: &SubGizmoConfig<Self>) -> f64
+    where
+        Self: Sized,
+    {
+        0.0
+    }
+
+    fn name(_: &SubGizmoConfig<Self>) -> Option<HandleName>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 pub trait Picked {
@@ -162,5 +183,13 @@ where
 
     fn pick_preview(&self, ray: Ray) -> bool {
         T::pick_preview(self, ray).picked()
+    }
+
+    fn order(&self) -> f64 {
+        T::order(self)
+    }
+
+    fn name(&self) -> Option<HandleName> {
+        T::name(self)
     }
 }
