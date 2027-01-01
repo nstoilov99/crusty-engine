@@ -438,7 +438,7 @@ mod editor {
             "dock/hierarchy/entities/Floor/visible",
             "dock/viewport:0/view",
             "dock/viewport:0/translate",
-            "dock/viewport:0/snap menu",
+            "dock/viewport:0/grid snap",
             "dock/hide tabs/viewport:0",
             "dock/hide bottom panel",
         ] {

@@ -17,7 +17,7 @@ mod settings;
 
 pub use camera_controller::{CameraControlMode, CameraPose, EditorCamera};
 pub use gizmo_handler::{middle_of, GizmoHandler, GizmoInteractionResult, GIZMO_SIZE};
-pub use marks::{mark_at, marks, reach_of, seen_parts, Mark, MARK_HIT};
+pub use marks::{fan_out, mark_at, mark_names, marks, reach_of, seen_parts, Mark, MARK_HIT};
 pub use pick::{in_box, pick, PickGeometry, PickSource};
 pub use settings::{
     GizmoMode, GizmoOrientation, Shading, ToolMode, ViewportSettings, CAMERA_SPEED_VALUES,

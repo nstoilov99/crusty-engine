@@ -30,7 +30,10 @@ use super::settings::{GizmoMode, GizmoOrientation, ToolMode};
 pub const GIZMO_SIZE: f32 = 90.0;
 const LINE_W: f32 = 3.0;
 const OUTLINE_W: f32 = 1.0;
-const OUTLINE_ALPHA: f32 = 0.85;
+const OUTLINE_ALPHA: f32 = 0.6;
+/// The letter of an axis beside its handle, and how far from the pointer that of a ring is.
+const LETTER: f32 = 13.0;
+const LETTER_OFF: f32 = 18.0;
 /// How much of the colour of its normal the square of a plane has.
 const PLANE_ALPHA: f32 = 0.35;
 /// How much lighter a handle is under the pointer: it keeps its colour.
@@ -102,8 +105,8 @@ pub struct GizmoHandler {
     pub snap_scale: f32,
     /// From the middle to the tip of an arrow, in points.
     pub gizmo_size: f32,
-    /// Of the thin line around the handles, and of the one in the middle.
-    inks: [Color; 2],
+    /// Of the one in the middle.
+    ink: Color,
     drag: Option<Drag>,
     /// See [`take_released`](Self::take_released).
     released: bool,
@@ -121,7 +124,7 @@ impl GizmoHandler {
             snap_rotate: 15.0,
             snap_scale: 0.1,
             gizmo_size: GIZMO_SIZE,
-            inks: [Color::BLACK, Color::WHITE],
+            ink: Color::WHITE,
             drag: None,
             released: false,
         }
@@ -162,8 +165,7 @@ impl GizmoHandler {
         let cursor = ui.ctx().input.pointer_pos.unwrap_or_default();
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_down = ui.ctx().input.pointer_down;
-        let palette = ui.style().palette;
-        self.inks = [palette.window, palette.text];
+        self.ink = ui.style().palette.text;
         self.update_impl(camera, viewport_rect, entities, world, |gizmo, targets| {
             let result = gizmo.update(
                 GizmoInteraction {
@@ -191,6 +193,13 @@ impl GizmoHandler {
                 })
                 .collect();
             ui.painter().mesh(vertices, draw.indices);
+            if let Some(name) = gizmo.handle_name() {
+                let beside = cursor + crusty_gui::math::Vec2::new(LETTER_OFF, -LETTER_OFF);
+                let at = name
+                    .at
+                    .map_or(beside, |at| crusty_gui::math::Pos2::new(at.x, at.y));
+                draw_letter(ui, at, name.axes);
+            }
             result
         })
     }
@@ -310,7 +319,7 @@ impl GizmoHandler {
             Color32::from_rgba_unmultiplied(r, g, b, a)
         };
         let axis = Palette::invariant_axis();
-        let [edge, middle] = self.inks;
+        let middle = self.ink;
         GizmoVisuals {
             x_color: color(axis.x),
             y_color: color(axis.y),
@@ -321,7 +330,7 @@ impl GizmoHandler {
             highlight_color: Some(color(middle)),
             highlight_mix: HIGHLIGHT_MIX,
             stroke_width: LINE_W,
-            outline_color: color(edge.with_alpha(OUTLINE_ALPHA)),
+            outline_color: color(Color::BLACK.with_alpha(OUTLINE_ALPHA)),
             outline_width: OUTLINE_W,
             plane_alpha: PLANE_ALPHA,
             gizmo_size: self.gizmo_size,
@@ -560,6 +569,32 @@ impl Held {
 impl Default for GizmoHandler {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The axes of a handle with their middle at `at`, each in its colour, with the dark edge of the
+/// handles.
+#[cfg(feature = "editor")]
+fn draw_letter(ui: &mut crusty_gui::context::Ui, at: crusty_gui::math::Pos2, axes: &str) {
+    use crusty_gui::{math::Vec2, text::FontFamily};
+    let colors = Palette::invariant_axis();
+    let text = ui.style().palette.text;
+    let (mut painter, font) = (ui.painter(), FontFamily::Medium);
+    let size = painter.measure_text_family(axes, LETTER, None, font);
+    let mut at = at - size * 0.5;
+    for letter in axes.split_inclusive(|_| true) {
+        let color = match letter {
+            "X" => colors.x,
+            "Y" => colors.y,
+            _ => colors.z,
+        };
+        let edge = Color::BLACK.with_alpha(OUTLINE_ALPHA);
+        for way in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+            let at = at + Vec2::new(way.0, way.1);
+            painter.text_family(at, letter, LETTER, edge, None, font);
+        }
+        let color = color.lerp(text, HIGHLIGHT_MIX);
+        at.x += painter.text_family(at, letter, LETTER, color, None, font).x;
     }
 }
 

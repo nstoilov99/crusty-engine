@@ -30,10 +30,10 @@ use super::snap::{
     Opens, SnapTool, SNAP_GAP, TOOL_H,
 };
 use super::viewport::{
-    mark_at, marks, reach_of, seen_parts, CameraControlMode, EditorCamera, GizmoHandler,
-    GizmoInteractionResult, GizmoOrientation, Mark, Shading, ToolMode, ViewportSettings,
-    GRID_SNAP_RANGE, GRID_SNAP_VALUES, MARK_HIT, RENDER_SCALE_VALUES, ROTATION_SNAP_RANGE,
-    ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
+    fan_out, mark_at, mark_names, marks, reach_of, seen_parts, CameraControlMode, EditorCamera,
+    GizmoHandler, GizmoInteractionResult, GizmoOrientation, Mark, Shading, ToolMode,
+    ViewportSettings, GRID_SNAP_RANGE, GRID_SNAP_VALUES, MARK_HIT, RENDER_SCALE_VALUES,
+    ROTATION_SNAP_RANGE, ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::{bar_button, play_color, play_dot, PLAY_DOT};
@@ -52,11 +52,6 @@ const GROUP_GAP: f32 = 6.0;
 /// Around the buttons of a group.
 pub(super) const GROUP_PAD: f32 = 3.0;
 const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
-/// In a picture narrower than this the three kinds of snapping are one button: the picture is
-/// what one came for, and a chip has room beside the tools.
-const SNAP_MENU_UNDER: f32 = 760.0;
-/// The menu that has all three kinds of snapping, where there is no room for them side by side.
-const SNAP_MENU_W: f32 = 168.0;
 const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
@@ -209,8 +204,6 @@ struct Overlay {
     space: Option<f32>,
     /// The three kinds of snapping side by side.
     snap: Option<Rect>,
-    /// Or all of them in a menu, where that is too wide.
-    snap_menu: Option<Rect>,
     view: Option<Rect>,
     speed: Option<Rect>,
     full_size: Rect,
@@ -233,7 +226,6 @@ struct Widths {
     space: f32,
     /// The three kinds of snapping, each with its value.
     snaps: [f32; 3],
-    snap_menu: f32,
     view: f32,
     speed: f32,
 }
@@ -247,7 +239,6 @@ impl Overlay {
         };
         let tools_w = padded(4.0 * BUTTON_W + 3.0 * BUTTON_GAP + sculpt_w);
         let snap_w = padded(widths.snaps.iter().sum::<f32>() + 2.0 * SNAP_GAP);
-        let snap_menu_w = padded(widths.snap_menu);
         let view_w = padded(widths.view);
         let speed_w = padded(widths.speed);
         let full_w = padded(BUTTON_W);
@@ -272,8 +263,7 @@ impl Overlay {
             yes
         };
         let view_fits = fits(view_w);
-        let snap_fits = image.width() >= SNAP_MENU_UNDER && fits(snap_w);
-        let snap_menu_fits = !snap_fits && fits(snap_menu_w);
+        let snap_fits = fits(snap_w);
         let speed_fits = fits(speed_w);
 
         let top = image.min.y + MARGIN;
@@ -281,8 +271,7 @@ impl Overlay {
         let tools = group(left, tools_w);
         let mut x = tools.max.x + GROUP_GAP;
         let snap = snap_fits.then(|| group(x, snap_w));
-        let snap_menu = snap_menu_fits.then(|| group(x, snap_menu_w));
-        if let Some(snap) = snap.or(snap_menu) {
+        if let Some(snap) = snap {
             x = snap.max.x + GROUP_GAP;
         }
         let view = view_fits.then(|| group(x, view_w));
@@ -298,7 +287,6 @@ impl Overlay {
             tools,
             space,
             snap,
-            snap_menu,
             view,
             speed,
             full_size,
@@ -310,31 +298,14 @@ impl Overlay {
         }
     }
 
-    /// Where a chip `width` wide goes: in the row of the tools, between those at the left and
-    /// those at the right, in the middle of the picture if it is free there. Without the room
-    /// under that row, in the middle. `None` in a picture too small.
-    fn chip(&self, image: Rect, width: f32) -> Option<Rect> {
-        let left = [Some(self.tools), self.snap, self.snap_menu, self.view]
-            .into_iter()
-            .flatten();
-        let right = [self.speed, Some(self.full_size)].into_iter().flatten();
-        let from = left.map(|group| group.max.x).fold(image.min.x, f32::max) + GROUP_GAP;
-        let to = right.map(|group| group.min.x).fold(image.max.x, f32::min) - GROUP_GAP;
-        let middle = image.center().x - width * 0.5;
-        if to - from < width {
-            return self.chip_below(image, width);
-        }
-        let at = Pos2::new(middle.clamp(from, to - width).round(), self.tools.min.y);
-        self.chip_at(image, at, width)
-    }
-
     /// Under the tools, at their left edge: for what is there as long as a tool is.
     fn chip_under_tools(&self, image: Rect, width: f32) -> Option<Rect> {
         let at = Pos2::new(self.tools.min.x, self.tools.max.y + GROUP_GAP);
         self.chip_at(image, at, width)
     }
 
-    /// Under the row of the tools, in the middle of the picture.
+    /// Under the row of the tools, in the middle of the picture: for what is said while the game
+    /// runs and after it. It has one place, whatever there is room for in that row.
     fn chip_below(&self, image: Rect, width: f32) -> Option<Rect> {
         let x = (image.center().x - width * 0.5).round();
         self.chip_at(image, Pos2::new(x, self.tools.max.y + GROUP_GAP), width)
@@ -351,7 +322,6 @@ impl Overlay {
         let arrow = self.arrow.map(|(rect, _)| rect);
         let groups = [
             self.snap,
-            self.snap_menu,
             self.view,
             self.speed,
             self.show_tabs,
@@ -407,7 +377,6 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let widths = Widths {
         space: space_width(ui),
         snaps: snap_tools_of(ctx.settings).map(|(tool, _, step)| tool.width(ui, *step)),
-        snap_menu: snap_button(ctx.settings, None).desired_size(ui).x,
         view: view_button.desired_size(ui).x,
         speed: split_width(ui, SPEED_ICON_W, &speed),
     };
@@ -428,7 +397,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
     if ctx.play.mode != PlayMode::Edit {
         let width = play_chip(ctx.play).width(ui);
-        overlay.play = overlay.chip(image_rect, width);
+        overlay.play = overlay.chip_below(image_rect, width);
     }
     let changes = ctx.changes.filter(|_| ctx.play.mode == PlayMode::Edit);
     if let Some(changes) = changes {
@@ -489,7 +458,9 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let marks = match shows_marks {
         true => {
             let world = ctx.scene.world();
-            marks(world, &ctx.camera.view(), &ctx.selection.outlined(world))
+            let mut marks = marks(world, &ctx.camera.view(), &ctx.selection.outlined(world));
+            fan_out(&mut marks, glam::Vec2::new(w, h));
+            marks
         }
         false => Vec::new(),
     };
@@ -743,7 +714,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
 
     if let Some((rect, away)) = overlay.arrow {
-        let key = ctx.focus_key.map(|key| format!(" ({key})"));
+        let key = ctx.focus_key.map(|key| format!("  {key}"));
         let tooltip = format!("Frame selection{}", key.unwrap_or_default());
         action.frame_selection = selection_arrow(ui, rect, away, &tooltip);
     }
@@ -768,8 +739,10 @@ const MARK_ICON: f32 = 16.0;
 const MARK_GROUND: [f32; 2] = [0.85, 0.95];
 /// The lines that show how far the selected light, camera or sound reaches: weaker than the
 /// line around what is selected.
-const REACH_LINE: f32 = 1.0;
-const REACH_ALPHA: f32 = 0.6;
+const REACH_LINE: f32 = 1.5;
+/// Of the dark line under it, without which it is lost on a bright ground.
+const REACH_EDGE: f32 = 3.0;
+const REACH_EDGE_ALPHA: f32 = 0.4;
 /// Between those lines and a mark or the compass, through which none goes.
 const REACH_GAP: f32 = 4.0;
 
@@ -784,8 +757,8 @@ fn draw_reach(
 ) {
     let view = camera.view();
     let yellow = super::theme::Palette::invariant_selection().outline;
-    let color = yellow.with_alpha(REACH_ALPHA);
     let size = image.size();
+    let mut free = Vec::new();
     for &entity in selection.all() {
         if !is_editor_visible(world, entity) {
             continue;
@@ -795,10 +768,14 @@ fn draw_reach(
                 let to_picture =
                     |at: glam::Vec2| image.min + Vec2::new(at.x * size.x, at.y * size.y);
                 let part: Vec<Pos2> = part.into_iter().map(to_picture).collect();
-                for free in around(&part, taken) {
-                    ui.painter().polyline(&free, REACH_LINE, color);
-                }
+                free.extend(around(&part, taken));
             }
+        }
+    }
+    let edge = Color::BLACK.with_alpha(REACH_EDGE_ALPHA);
+    for (width, color) in [(REACH_EDGE, edge), (REACH_LINE, yellow)] {
+        for line in &free {
+            ui.painter().polyline(line, width, color);
         }
     }
 }
@@ -857,15 +834,15 @@ fn draw_marks(
     let palette = ui.style().palette;
     let yellow = super::theme::Palette::invariant_selection().outline;
     let size = image.size();
+    let names = mark_names(scene, marks);
     ui.named("marks", |ui| {
-        for mark in marks {
+        for (mark, name) in marks.iter().zip(&names) {
             let at = image.min + Vec2::new(mark.at.x * size.x, mark.at.y * size.y);
             let rect = Rect::from_center_size(at, Vec2::splat(MARK_HIT));
-            let name = scene.name_of(mark.entity);
             let id = Id::new(("vp_mark", mark.entity));
-            ui.name_next(&name);
+            ui.name_next(name);
             let kind = crusty_gui::ui_tree::WidgetKind::Button;
-            if let Some(node) = ui.record(id, kind, &name, rect) {
+            if let Some(node) = ui.record(id, kind, name, rect) {
                 node.checked = Some(mark.is_selected);
                 node.enabled = !mark.is_locked;
             }
@@ -884,7 +861,7 @@ fn draw_marks(
                 paint_icon(ui, icon, at, MARK_ICON, color.with_alpha(mark.alpha));
             }
             if is_pointed {
-                show_tooltip_for(ui, rect, &name);
+                show_tooltip_for(ui, rect, name);
             }
         }
     });
@@ -1386,15 +1363,12 @@ fn draw_overlay(
     if let Some(rect) = overlay.snap {
         snap_tools(ui, rect, settings, icons, off);
     }
-    if let Some(rect) = overlay.snap_menu {
-        snap_menu(ui, rect, settings, icons, off);
-    }
     if let Some(rect) = overlay.view {
         // What has no place of its own is in this menu.
         let has = ViewMenuHas {
             wireframe: ctx.can_show_wireframe,
             space: overlay.space.is_none() && off.is_none(),
-            snap: overlay.snap.or(overlay.snap_menu).is_none() && off.is_none(),
+            snap: overlay.snap.is_none() && off.is_none(),
             speed: overlay.speed.is_none(),
         };
         view_menu(ui, rect, view_button, settings, icons, has);
@@ -1419,7 +1393,7 @@ fn draw_overlay(
     let mode = ctx.camera.current_mode();
     camera_mode_chip(ui, overlay.full_size, mode, settings.camera_speed);
 
-    let key = ctx.full_size_key.map(|key| format!(" ({key})"));
+    let key = ctx.full_size_key.map(|key| format!("  {key}"));
     let tooltip = format!(
         "{}{}",
         if ctx.full_size {
@@ -1510,10 +1484,10 @@ fn transform_tools(
     let Pos2 { mut x, y } = group(ui, rect);
     let sculpts = sculpt.as_ref().is_some_and(|it| it.is_on());
     let tools = [
-        (ToolMode::Select, "select", "select", "Q", "Select (Q)"),
-        (ToolMode::Translate, "translate", "move", "W", "Move (W)"),
-        (ToolMode::Rotate, "rotate", "rotation", "E", "Rotate (E)"),
-        (ToolMode::Scale, "scale", "scale", "R", "Scale (R)"),
+        (ToolMode::Select, "select", "select", "Q", "Select  Q"),
+        (ToolMode::Translate, "translate", "move", "W", "Move  W"),
+        (ToolMode::Rotate, "rotate", "rotation", "E", "Rotate  E"),
+        (ToolMode::Scale, "scale", "scale", "R", "Scale  R"),
     ];
     for (mode, name, stem, fallback, tooltip) in tools {
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
@@ -1645,42 +1619,6 @@ fn snap_tools(
     }
 }
 
-/// On as soon as one of the three is.
-fn snap_button(settings: &ViewportSettings, off: Option<&str>) -> Button {
-    Button::new("Snap")
-        .caret()
-        .ghost()
-        .toggled(settings.any_snap_enabled())
-        .tooltip("Snapping\nMove, rotate and scale in steps. Hold Ctrl for the opposite.")
-        .blocked(off)
-}
-
-/// The three kinds of snapping in the menu of one button.
-fn snap_menu(
-    ui: &mut Ui,
-    rect: Rect,
-    settings: &mut ViewportSettings,
-    icons: &HashMap<String, TextureId>,
-    off: Option<&str>,
-) {
-    let at = group(ui, rect);
-    let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
-    let button = snap_button(settings, off).at(Rect::from_min_size(at, size));
-    ui.name_next("snap menu");
-    let button = button.show(ui);
-    let opens = Opens::by(ui, button.clicked);
-    popup(
-        ui,
-        Id::new("vp_snap_menu"),
-        &button,
-        SNAP_MENU_W,
-        opens,
-        |ui, _| {
-            ui.named("snap menu", |ui| snap_rows(ui, settings, icons, 4.0));
-        },
-    );
-}
-
 /// Each kind of snapping as a checkbox with its word, and its step at the right. `left`: free
 /// before the boxes, which are in line with those of the menu that they stand in.
 fn snap_rows(
@@ -1723,6 +1661,9 @@ struct ViewMenuHas {
     speed: bool,
 }
 
+/// The words of the render scale side by side.
+const VIEW_MENU_W: f32 = 172.0;
+
 /// The View button and its menu: how the scene is drawn, and what is drawn
 /// with it.
 fn view_menu(
@@ -1739,11 +1680,7 @@ fn view_menu(
     ui.name_next("view menu");
     let button = button.at(Rect::from_min_size(at, size)).show(ui);
     let opens = Opens::by(ui, button.clicked);
-    let width = match (has.speed, has.snap) {
-        (true, _) => SPEED_MENU_W,
-        (false, true) => SNAP_MENU_W,
-        (false, false) => 150.0,
-    };
+    let width = if has.speed { SPEED_MENU_W } else { VIEW_MENU_W };
     popup(ui, id, &button, width, opens, |ui, _| {
         ui.named("view menu", |ui| {
             ui.menu_group_header("Shading");
@@ -1753,14 +1690,7 @@ fn view_menu(
             }
             ui.menu_group_header("Render scale");
             let picked = &mut settings.render_scale_percent;
-            if has.snap || has.speed {
-                // In one line: with all that is here the menu is as high as a small window.
-                render_scale_row(ui, picked);
-            } else {
-                for &percent in RENDER_SCALE_VALUES {
-                    ui.menu_radio(&format!("{percent}%"), picked, percent);
-                }
-            }
+            render_scale_row(ui, picked);
             ui.menu_group_header("Show");
             ui.menu_check("Grid", Some("G"), &mut settings.grid_visible);
             ui.menu_check("Gizmos", Some("Shift+G"), &mut settings.gizmos_visible);
@@ -1788,6 +1718,7 @@ fn view_menu(
     });
 }
 
+/// In one line: with all that can be here the menu is as high as a small window.
 fn render_scale_row(ui: &mut Ui, picked: &mut u32) {
     let words: Vec<String> = RENDER_SCALE_VALUES
         .iter()
@@ -2056,14 +1987,13 @@ mod tests {
             let widths = Widths {
                 space: 96.0,
                 snaps: [76.0, 60.0, 60.0],
-                snap_menu: 62.0,
                 view: 78.0,
                 speed: 60.0,
             };
             let overlay = Overlay::new(image, false, widths, true, can_sculpt);
             let groups = [
                 Some(overlay.tools),
-                overlay.snap.or(overlay.snap_menu),
+                overlay.snap,
                 overlay.view,
                 overlay.speed,
                 Some(overlay.full_size),
@@ -2076,8 +2006,9 @@ mod tests {
             assert!(width < 672 + extra || groups.len() == 5, "at {width}");
             let has_space = overlay.space.is_some();
             assert!(width < 400 + extra || has_space, "at {width}");
-            let has_all = overlay.snap.is_some();
-            assert_eq!(has_all, width as f32 >= SNAP_MENU_UNDER, "at {width}");
+            // What is left out is in the View menu, which goes last.
+            let is_left = overlay.snap.is_some() || overlay.view.is_some() || width < 300 + extra;
+            assert!(is_left, "at {width}");
         }
     }
 
