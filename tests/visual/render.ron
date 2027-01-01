@@ -385,6 +385,16 @@
         size: (960, 540),
         args: ["--supersample"],
     ),
+    // Gold, silver and red paint, from smooth to rough.
+    (
+        name: "sky_light",
+        scene: "scenes/sky_light.scene",
+        project: "tests/visual/project",
+        frames: 8,
+        capture: [7],
+        size: (960, 540),
+        args: ["--camera-path", "sky_light.camera.ron"],
+    ),
     // Leaves, and wires that are 2, 1 and half a pixel wide.
     (
         name: "wires",

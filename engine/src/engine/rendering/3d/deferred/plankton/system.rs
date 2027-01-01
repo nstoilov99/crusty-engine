@@ -1,4 +1,5 @@
 use super::super::deferred_renderer::SceneLight;
+use super::super::sky_pass::DrawnSky;
 use super::emit_pass::{EmitPushConstants, PlanktonEmitPass};
 use super::init_pass::PlanktonInitPass;
 use super::pool::PlanktonPool;
@@ -135,6 +136,7 @@ impl PlanktonSystem {
         emitters: &[PlanktonEmitterFrameData],
         camera: &CameraView,
         light: &SceneLight,
+        sky: Option<&DrawnSky>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         // Fast path: no emitters this frame and no pools to evict or drain.
         // Skips profile scope, counter bumps, and the HashMap iteration below.
@@ -274,7 +276,7 @@ impl PlanktonSystem {
                 screen_down: screen_down.extend(emitter.visual.soft_fade_distance).into(),
                 emitter: (position - camera.position).extend(0.0).into(),
                 light: if emitter.visual.lit {
-                    light_on_a_particle(light).extend(0.0).into()
+                    light_on_a_particle(light, sky).extend(0.0).into()
                 } else {
                     [1.0; 4]
                 },
@@ -373,12 +375,13 @@ fn noise_origin(emitter: Vec3, forces: &ForceParameters, elapsed: f64) -> Vec3 {
 }
 
 /// The light that a rough white surface facing the sun sends to the eye (`lighting.frag`):
-/// a particle has no side of its own, so it takes the sun fully and the light from above
-/// and below by halves. No shadow falls on it.
-fn light_on_a_particle(light: &SceneLight) -> Vec3 {
+/// a particle has no side of its own, so it takes the sun fully and of the other light the
+/// mean of all directions. No shadow falls on it.
+fn light_on_a_particle(light: &SceneLight, sky: Option<&DrawnSky>) -> Vec3 {
     let sun = Vec3::from(light.directional_light_color) * light.directional_light_intensity;
-    let ambient = Vec3::from(light.ambient_above) + Vec3::from(light.ambient_below);
-    sun / std::f32::consts::PI + ambient / 2.0
+    let two_colors = Vec3::from(light.ambient_above) + Vec3::from(light.ambient_below);
+    let ambient = sky.map_or(two_colors / 2.0, |sky| sky.light.all);
+    sun / std::f32::consts::PI + ambient
 }
 
 impl super::super::pass::DeferredPass for PlanktonSystem {

@@ -90,7 +90,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 to M17.5 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2), [#212](https://github.com/nstoilov99/crusty-engine/pull/212), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (M17.3), [#220](https://github.com/nstoilov99/crusty-engine/pull/220), [#221](https://github.com/nstoilov99/crusty-engine/pull/221) and [#223](https://github.com/nstoilov99/crusty-engine/pull/223) (M17.4), [#227](https://github.com/nstoilov99/crusty-engine/pull/227), [#228](https://github.com/nstoilov99/crusty-engine/pull/228) and [#229](https://github.com/nstoilov99/crusty-engine/pull/229) (M17.5) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | ✅ | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#194](https://github.com/nstoilov99/crusty-engine/pull/194), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (M18.10), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12), [#200](https://github.com/nstoilov99/crusty-engine/pull/200) (M18.13) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
-| M20 | Global illumination | Render/World | M16 | 🚧 M20.1 done, the rest in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan), [#222](https://github.com/nstoilov99/crusty-engine/pull/222) (M20.1) |
+| M20 | Global illumination | Render/World | M16 | 🚧 M20.1, M20.3 and M20.4 done, M20.2 in progress, the rest in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan), [#222](https://github.com/nstoilov99/crusty-engine/pull/222) (M20.1), [#224](https://github.com/nstoilov99/crusty-engine/pull/224) (M20.2), [#226](https://github.com/nstoilov99/crusty-engine/pull/226) (M20.3, M20.4) |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 | M22 | Traced light: what moves, glows and mirrors, for cards with ray tracing | Render/World | M20 | in Linear | |
 
@@ -810,7 +810,7 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 - The sky's colour for 128 × 128 directions of the upper half is worked out each frame on the GPU (`sky_pass.rs`).
 - The cascades are boxes around the camera, not around what it sees. So the shadow map also answers for what is behind it, up to about 470 m away. But its filter is 8 texels wide: 16 cm, 47 cm, 1.4 m and 4.2 m. From the second
   cascade on that is more than a wall of 20 cm.
-- The G-buffer's only normal has the normal map in it (CRU-159). Its target has four half floats and uses three, so two normals fit.
+- The G-buffer's only normal had the normal map in it (CRU-159). Since M20.3 its target has two.
 - The cook of collision is no source for what a probe sees: 64 of the 80 props in a cell of the big world have no collision, and a collider may have no picture.
 - The ground's colour comes from painted weights where a world has them (M18.10), not from one material.
 - No lamp casts a shadow, so its light goes through walls today. The lamps' clusters are cut from the view: behind the camera there are none.
@@ -840,7 +840,7 @@ the ground, and every metre around what is built; 2 m instead of one outside the
 
 In the package the ground's probes alone would be 6.4 GB for the 8 km world. So probes are captured while a cell loads, as its ground is made, and are not in the package.
 
-**Order:** by number. M20.3 and M20.4 need nothing of the spike and may go first or beside it. **The PR with ADR 0009 rewrites the later tasks** wherever the choice or its numbers differ from what is written here, and their issues. If nothing holds the
+**Order:** by number. M20.4 needs nothing of the spike and may go first or beside it. **The PR with ADR 0009 rewrites the later tasks** wherever the choice or its numbers differ from what is written here, and their issues. If nothing holds the
 gate, work stops and the owner decides. A task that makes a pass slower on purpose says by how much, and the baseline is taken anew with the owner's yes when it merges, so that `bench --check` keeps its worth.
 
 **Hot paths:** `FramePacket` (M20.4, M20.6, M20.7, M20.9), the ECS components with the scene format (M20.9), `game_client/` (M20.6). The Editor/Data track reviews M20.10. M19 may run at the same time.
@@ -871,43 +871,6 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 - The chosen one holds the gate's lines for time, memory, indoors and outdoors, with 0.35 ms and 30 MB kept free for the reflections. One that misses a line cannot be chosen.
 
 **Verify:** the table with the commands that made it; the owner's PC.
-
-### M20.3 The surface's own normal
-
-**Goal:** a normal map shades a surface, and does not shadow it. Takes in CRU-159.
-
-**Scope:** the normal before the map goes beside the one after it into the G-buffer's target, each as two half floats; the sun's shadow offset and ambient occlusion read the first, and so will the probes.
-
-**Out of scope:** a further target; CRU-246.
-
-**Depends on:** nothing.
-
-**Acceptance:**
-- On a flat floor whose normal map tilts by 30°, shadow and ambient occlusion each give what they give without the map, within 1 of 255, while the light on it does change. A box on that floor still throws both.
-- Scenes without normal maps differ from their goldens by at most the golden tolerance.
-
-**Verify:** `cargo xtask verify`, with ambient occlusion on.
-
-### M20.4 The sky as a light
-
-**Goal:** metal and gloss show the sky, and every surface gets the sky's light by what it faces.
-
-**Scope:**
-- The sky's picture in rougher and rougher steps, made by compute as the sky itself is, and how much of it a surface reflects, as a formula.
-- Diffuse light from any direction instead of a mix of two colours. Below the horizon it is that of a lit ground, as `ambient_below` has it, and the extra light at night stays. Metal gets no diffuse light any more.
-- A scene without a `Sky` keeps its two colours, for the reflection too. Particles get the mean of all directions.
-
-**Out of scope:** what hides the sky: indoors, metal shows it until M20.6.
-
-**Depends on:** nothing.
-
-**Acceptance:**
-- The reflection equals a sum of 10,000 weighted samples through the same surface model that the sun has (`reflected` in `lighting.frag`), within 5% of the mean, at five values of roughness, three hours, and up to 45° from straight on.
-- The diffuse light equals such a sum within 2%, for what faces up, down and to four sides.
-- On a flat field in the open the light from above is that of before, within 5%, by day and by night.
-- Goldens change once in this PR, with a word for each reason.
-
-**Verify:** tests on a device; `verify`.
 
 ### M20.5 Probes: where they are, and what they see
 

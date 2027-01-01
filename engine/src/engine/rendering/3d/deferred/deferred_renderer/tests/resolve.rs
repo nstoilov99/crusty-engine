@@ -488,6 +488,7 @@ fn a_turning_camera_keeps_the_picture_sharp() {
         let sky = Sky::default();
         let air = Arc::new(Atmosphere::new(&sky));
         scene.stage.sky = Some(DrawnSky::new(air, &sky, Vec3::ONE));
+        scene.stage.leave_out_indirect_light();
         let turned = |frame: i32| {
             let angle = frame as f32 * 0.004;
             let mut camera = front();

@@ -151,7 +151,7 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    │   ├── still_depth (anti-aliased, with grid, outline or debug lines): the meshes' depth
    │   │   once more without the jitter, which those three read
    │   ├── light_clusters (with point or spot lights): writes which lights reach what
-   │   ├── sky (with a `Sky`): writes the sky's colour by direction
+   │   ├── sky (with a `Sky`): writes the sky's colour by direction, and its light on surfaces
    │   ├── lighting: reads gbuffer, light clusters and sky, writes the HDR picture
    │   ├── composite: reads the HDR picture, writes target
    │   │   (or debug_view: reads gbuffer, writes target)
@@ -1296,7 +1296,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   sunlight that is left at each height, and of what light that was scattered more than once
   adds there. Making them takes about 10 ms, only when the sky's `air` or `haze` changes.
   `Atmosphere::color` is the colour towards a direction, `light` that of an hour: the sun,
-  and the light from everywhere else for what faces up and what faces down.
+  and the light from everywhere else for what faces up and what faces down, and its mean.
 - **The sun goes around one axis,** `SunPath::axis`. The shadow maps have it as their up,
   so they do not flip when the sun passes overhead (`shadow::cascades_around`). It fades to
   nothing at the horizon, and then casts no shadow.
@@ -1304,8 +1304,17 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   `sun_disc(towards)` the sun itself, to add to it. The compute pass `sky`
   (`deferred/sky_pass.rs`) works it out for 128×128 directions each frame, from the tables
   of the `Atmosphere`; the lighting pass reads that where nothing is drawn, and for
-  the fog. Reflections are to read the same function. The shader has the formula of
+  the fog. The shader has the formula of
   `Atmosphere::color` once more, and a test on a device holds the two against each other.
+- **The sky lights what is drawn** (`sky_light.glsl`, since M20.4). The second step of the pass
+  `sky` adds up, for 24×32 directions, what a white surface that faces there sends back, and what
+  surfaces of five values of roughness mirror from there. Below the horizon comes `SkyLight::below`, the
+  light of sunny ground, and on top of the sky `SkyLight::extra`, which is too little to see by day. `indirect_reflected`
+  (`indirect_light.glsl`) makes of it what a surface sends to the eye, with the surface model of
+  the sun; how much is mirrored is a formula, `mirrored_share`. Metal has nothing but what it mirrors. A
+  scene without a `Sky` has its two colours instead, for both. Particles take the mean of all
+  directions, `SkyLight::all`. Nothing hides the sky yet but ambient occlusion: indoors, metal
+  shows it too, until the probes of M20.6.
 - **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
   it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
   height; the sum along the ray is a formula, which a test holds against small steps. The
@@ -2462,7 +2471,7 @@ Hearth, the indirect light of M20, is held against a path tracer on the CPU. Not
 | The tracer | `crates/light_trace` | `Tree` over triangles with a colour each; `direct`, `indirect` and `reference` for points and a `Light` (a sky, a sun, lamps); `points`, spread evenly over what is not covered |
 | What light meets | `engine/src/engine/world/still.rs` | `read(files, scene, cells)`: visible meshes without bones on entities with `StaticCollision` or a static body; of the cells the ground with its paint, and the props |
 | A surface's colour | `read_material`, and `mean` in a cooked texture | The mean of the texture times the material's factor, and none of it where it is metal |
-| The sky | `Atmosphere::onto_surfaces` | What a surface gets from a direction; over all directions it comes to `ambient_above` and `ambient_below` |
+| The sky | `Atmosphere::onto_surfaces` | What a surface gets from a direction; the same as `from_around` in `sky_light.glsl` |
 | What the frame says | `deferred/light_at_points.comp` with `deferred_renderer/tests/points.rs` | Calls the lighting pass's own `sun_shadow` and `indirect_light` at points, and gives floats |
 | The comparison | `deferred_renderer/tests/light.rs` | The scenes `closed_rooms`, `window_room` and `houses` at the five hours of the gate |
 | The village | `tools/big_world/src/village.rs` | 1,053 houses as entities in the middle 9 × 9 cells, for the times and the memory |
