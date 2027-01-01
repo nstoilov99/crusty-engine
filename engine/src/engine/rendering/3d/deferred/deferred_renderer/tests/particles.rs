@@ -1,5 +1,6 @@
 //! What a particle does in the world and how it looks, by the light it adds to the picture.
 
+use super::sky::drawn;
 use super::{Stage, SIZE};
 use crate::engine::camera::{world_to_screen, Camera3D};
 use crate::engine::ecs::components::Sky;
@@ -153,5 +154,26 @@ fn a_lit_particle_has_the_colour_of_the_sun_and_the_sky() {
     stage.emitters = vec![lit];
     stage.draw(&eye().view(), &[]);
     let (is, expected) = (light_at(&stage, PLACE), COLOR * Vec3::new(1.25, 0.5, 0.5));
+    assert!(is.abs_diff_eq(expected, 0.002), "{is} for {expected}");
+}
+
+/// And not of the two colors.
+#[test]
+fn a_lit_particle_under_a_sky_has_its_mean_color() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    stage.light.directional_light_intensity = 0.0;
+    stage.light.ambient_above = [1.0; 3];
+    let sky = drawn(Sky::default(), Vec3::ONE);
+    let all = sky.light.all;
+    stage.sky = Some(sky);
+    stage.draw(&eye().view(), &[]);
+    let without = light_at(&stage, PLACE);
+    let mut lit = emitter(PLACE);
+    lit.visual.lit = true;
+    stage.emitters = vec![lit];
+    stage.draw(&eye().view(), &[]);
+    let (is, expected) = (light_at(&stage, PLACE) - without, COLOR * all);
     assert!(is.abs_diff_eq(expected, 0.002), "{is} for {expected}");
 }

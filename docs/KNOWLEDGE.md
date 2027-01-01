@@ -246,8 +246,12 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   `dot(ahead, relative_position(…))` in `ssao.frag` is the distance along the view.
 - **A floor seen at a low angle is metres nearer in the next pixel.** A bias along
   the view cannot tell that from a step, so SSAO asks how far something rises out of
-  the plane through the pixel. That plane has the normal map's direction: a map that
-  tilts it by 20° or more darkens a flat surface as much as a contact does.
+  the plane through the pixel.
+- **A pixel has two normals** (`normals.glsl`): `xy` of the target is the one that the
+  normal map bends, for what light does on the surface, and `zw` the surface's own, for
+  where the surface is. Where a shadow is looked up, or what rises above a surface, goes
+  by the second. With the first, a map that tilts a flat floor by 30° can take a third
+  of the sun from it, and darkens it like a corner.
 - **The sun's shadow has four cascades** (`shadow::cascades_around`): cubes around the
   camera, 40 to 1,080 m wide, each a layer of 2,048² and a view of the cull. A point
   takes the smallest cube that holds it and fades into the next over 128 texels
@@ -282,10 +286,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   rasterizer's slope bias does the rest. Below 4 a slope at 45° to the map's axes
   shades itself. Things thinner than that, 8 cm near the camera, lose their shadow
   where the sun is low.
-- **Two known faults of that offset.** At the foot of a lit wall the filter reaches
-  into the wall, so the floor gets about a quarter less sun within 4 texels. And the
-  normal is the one with the normal map in it, as for SSAO: tilted by 20° towards a
-  high sun, a flat floor loses about a tenth of it.
+- **A known fault of that offset.** At the foot of a lit wall the filter reaches into
+  the wall, so the floor gets about a quarter less sun within 4 texels.
 - **Test shadows through `Probe`** (`deferred_renderer/tests/shadow.rs`): it asks the lighting
   shader's own function about a list of points, without pixels.
 - **Every light ends at exactly zero** at its radius, and a spot light at its outer angle.
@@ -346,7 +348,7 @@ change; the other passes need a build.
   (`VULKAN_SDK`), of any version. Without one the Console says what to install.
   A reload writes no `.spv`: `cargo xtask shaders` does.
 - **A change to a file that passes share** (`frame_uniforms.glsl`,
-  `local_lights.glsl`, `sky.glsl`, `props.glsl`) is refused with a message: the
+  `local_lights.glsl`, `normals.glsl`, `sky.glsl`, `sky_light.glsl`, `props.glsl`) is refused with a message: the
   passes that are not reloaded would read the old layout.
 
 ## Editor Patterns
@@ -2043,12 +2045,30 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 
   Where the room stands on the grid changes hardly anything. It is more than 100% as a wall that faces a low sun gets more light than flat ground. The points lie along the corners
   of the room. The table comes from `cargo test -p rust_engine --lib what_the_suns_shadow -- --nocapture`. It is written down and not held.
-- **Irradiance is given over π,** so a value compares with `ambient_above` directly. A path tracer from elsewhere gives π times as much.
+- **Irradiance is given over π,** so a value compares with `indirect_light` directly. A path tracer from elsewhere gives π times as much.
 - **Two surfaces in one plane flicker on the screen, and in the tracer the first in the list counts** (up to 0.05 mm apart). Let boxes of different colours overlap by a centimetre instead.
 - **A path that carries more than 5% of its light ends by chance only once in 100 times.** More often, and a white closed room needs many times the samples for the same noise.
-- **The reference gives metal no light to send on,** while today's frame lights metal like paint. They differ there for a reason.
+- **The reference gives metal no light to send on.** In the frame, metal has only what it mirrors. They differ there for a reason.
+- **Metal beside paint within one triangle of the ground,** or within one texture, has a wrong colour in the reference: the mean colour times the mean share that is no metal. Bright metal beside dark paint
+  comes out too bright, the other way round too dark.
 - **The rocks of the test scenes are copies of the big world's.** A test in `tools/big_world` says so when that makes other ones.
 - **The camera path of the village is made by a test,** `the_camera_path_of_the_bench_goes_along_a_street`. When the village changes, the test fails with the new text of the file.
+
+## Sky Light Gotchas (M20.4)
+
+- **What is mirrored is one patch of the sky,** looked up once. That is off by 2 to 4% of the mean on average, and by as much as the whole mean for a smooth surface that
+  mirrors the very edge of the horizon at a low sun: the patch is either sky or ground there.
+- **A rough surface does not look where a mirror would.** It gets most of its light from straight ahead, so the lookup turns from the mirrored direction to the normal with the cube of
+  the roughness. The usual formula (Frostbite's) is twice as far off with this surface model.
+- **A rough surface may be lit from behind itself.** The table knows no surface, only a direction, so at a flat angle part of its blurred patch lies below the surface. In the default air
+  it stays within the numbers above. Without any air, where the sky is black but for the sun's side, the worst place came out 71% too bright.
+- **Add up the sky over cells that get smaller at the horizon, at the sun and straight above.** With as many directions spread evenly, the light from above was up to 11% too dark.
+- **Half of above and below is not the mean of all directions:** it was up to 29% too dark, as the sky is brightest at the horizon. `SkyLight::all` is the mean.
+- **The surface model loses light at a flat angle,** as it does for the sun: a smooth metal ball has a thin dark rim. `mirrored_share` is fitted to it, so change both together.
+- **A metal needs no texture.** Without one the factor alone says how much is metal. Before M20.4 such a material was drawn as paint.
+  A `.matinst` that leaves the factor out is no metal, whatever its base is.
+- **At night metal is brighter than the sky it mirrors.** It gets the extra light too that all surfaces get so that one sees something; without it, it would be black.
+- **A test of something else under a sky** calls `Stage::leave_out_indirect_light`, or the sky lights its black wall.
 
 ## Material Table and Synchronisation Gotchas (M14.4)
 
@@ -2192,9 +2212,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the zones with the collision (`use_world`). Take another name than `rust-engine-dev`, where you have a
   world of one zone: a world may only grow. Before it publishes, `host` refuses to turn one zone into four,
   to drop a zone and to take a cell from one. `cargo xtask zones-check` tries this on a server of its own.
-- **Playing in another zone than the first:** `--connect <address> <world>-2 --world <world> --net-id <name>`. Without
-  `--net-id` that zone refuses you, because a real player begins in zone 0. Without `--world` you get a login of
-  your own for that database, which no other zone knows.
+- **Playing in another zone than the first:** walk there. A login that begins in zone 0 is led to the zone that
+  has its player. A test calls `dev_teleport`, or `SpacetimeNetClient::dev_go`, which tries
+  until the player is there. Both reach a neighbour and no zone beyond it. `--connect <address> <world>-2 --world <world>` works only for a player who is already there.
 - **In the client, key by who and not by number** (`game_shared::net::protocol`): `ActorId` for a player or an NPC,
   `ActorRef` for one life of them, `NetId` for a row. Two zones give out the same `entity_id`s, and a player gets another one
   in each. Only a call to the server still takes a bare `entity_id`, until M17.6.
@@ -2203,8 +2223,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   leaves a world that `host` refuses until you wipe again. By hand (`spacetime delete`) take the
   start zone last: it lists the others, and a database that is published again under the old name also has the old
   identity, so a mix of old and new zones is not noticed by the server.
-- **A zone has only its cells and those around them.** Beyond that is no ground, and whoever walks
-  there falls, until M17.4 builds a wall. To get a fallen player back, damage them until they die
+- **A zone has only its cells and those around them.** Beyond that is no ground, and a wall a metre before it
+  (`game_shared::border`). Nothing holds an NPC or a `dev_teleport`. To get a fallen player back, damage them until they die
   (`spacetime call --server http://127.0.0.1:3100 <database> dev_damage <entity_id> 10000.0`): they come
   back at the zone's spawn point.
 - **NPCs walk at the height of the zone's spawn point,** so it needs flat ground for 10 m around
@@ -2248,7 +2268,10 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   Publish under a new name, or wipe it and lose its players.
 - **The bindings follow the module.** After a change to a table or a reducer:
   `spacetime generate --lang rust --module-path server/game_module --out-dir
-  game_client_net/src/module_bindings`.
+  game_client_net/src/module_bindings`. After a change to `admit_player`, `ask_transfer` or `report_to_neighbour`,
+  also those with which the module calls another copy of itself:
+  `spacetime generate --bindings module --lang rust --module-path server/game_module --out-dir server/game_module/src/neighbour`.
+  The module only compiles with the old ones in place, so change the reducer, generate, and then change its callers.
 - **To upgrade SpacetimeDB:** first stop every server that `host` started, with
   `cargo xtask host --stop`: a running one stays on its old version. Set the `=`
   version in `server/game_module`, both modules of `server/idc_check` and `game_client_net`.
@@ -2368,7 +2391,25 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A login is stored for each server address,** port included. Through a proxy one is somebody else.
 - **The greybox's camera stands still** at (−24, 0, 14) and looks along +X. For a picture of players put them in front of it.
 - **`seam-250` and `seams-500` of `server-gate` are not part of the gate,** and are run by name. The first has everybody in sight of everybody, over one
-  border; in the second the bots walk along four borders, so that links open and close.
+  border; in the second the bots walk along four borders, so that links open and close, and cross them.
+
+## Handoff Gotchas (M17.4)
+
+- **`cargo xtask handoff-check` is the test of faults,** about 7 minutes on a server of its own. `--kills 2` is a look. It fails
+  if its faults did not hit both a call that had not run and a result that was not back: then it proved nothing.
+- **Fifty players cross in one tick** if a closed border holds them first: `set_player_limit` 0 in the next zone, let them walk, then 250. All
+  stand at the same wall then. The change takes up to a second, until the next report.
+- **A player in transit is not in `held_intent`.** So a loop over those online leaves them out by itself. Code that finds a player another way
+  (`dev_damage`, a target by number) has to ask `handoff::in_transit`.
+- **While a result is under way the player is in both zones,** once with a session or an `arrival` and once frozen. Look for the row with more `handoffs`, and never
+  for the only one.
+- **The result of a call comes even if its reducer fails, and then it is gone.** To hold a handoff open in a test, call `fail_results(true)` in the old zone as the owner: it
+  asks again each second and never learns the answer, until you turn it off.
+- **Nobody is handed over before their client has said to which zones it is connected** (`connected_to`). A test that calls reducers by itself meets a closed border.
+- **After a handoff that was rolled back the player is where they were before the step over the border,** not where they stood when they were let go.
+- **An empty private table more leaves the clients connected, and to take it away disconnects them.** So one Cargo feature (`another_build`) makes both kinds of publish, as often as
+  one likes. A column more can only be had once.
+- **`spacetime sql` starts a program and takes some 50 ms.** To look at something that lasts that long, ask over HTTP (`Asker` in `xtask::spacetime`).
 
 ## Inter-database Call Gotchas (M17)
 

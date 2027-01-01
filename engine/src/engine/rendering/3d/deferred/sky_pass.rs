@@ -10,12 +10,13 @@ use std::sync::Arc;
 use vulkano::command_buffer::{AutoCommandBufferBuilder, PrimaryAutoCommandBuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::descriptor_set::DescriptorSet;
-use vulkano::device::Device;
+use vulkano::device::{Device, DeviceOwned};
 use vulkano::pipeline::compute::ComputePipelineCreateInfo;
 use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
 use vulkano::pipeline::{
     ComputePipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
 };
+use vulkano::shader::ShaderModule;
 
 pub mod sky_view_cs {
     vulkano_shaders::shader! {
@@ -23,11 +24,22 @@ pub mod sky_view_cs {
     }
 }
 pub use sky_view_cs::{Sky as SkyUniforms, SkyTables, SkyView};
+mod sky_light_cs {
+    vulkano_shaders::shader! {
+        bytes: "src/engine/rendering/shaders/spirv/sky_light.comp.spv",
+    }
+}
+pub use sky_light_cs::SkyLight as SkyLightLayers;
 
-/// `SKY_VIEW` of `sky.glsl`, and how many of it a group of `sky_view.comp` works out.
+/// `SKY_VIEW` of `sky.glsl`, and how many of it a group of the shaders works out.
 const VIEW: [u32; 2] = [128, 128];
 const GROUP: [u32; 2] = [8, 8];
 const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16);
+
+/// `SKY_LIGHT` and `SKY_LIGHT_LAYERS` of `sky_light.glsl`.
+const LIGHT: [u32; 3] = [24, 32, 6];
+const _: () =
+    assert!(size_of::<SkyLightLayers>() == (LIGHT[0] * LIGHT[1] * LIGHT[2]) as usize * 16);
 
 /// The sky of a frame, as its packet carries it.
 #[derive(Debug, Clone)]
@@ -85,6 +97,8 @@ impl DrawnSky {
             fog_base: self.fog.base,
             ozone_absorbs: air.ozone_absorbs.into(),
             fog_falloff: self.fog.falloff,
+            extra: light.extra.to_array().into(),
+            ground: light.below.into(),
         }
     }
 }
@@ -105,23 +119,25 @@ impl SkyTables {
     }
 }
 
-pub struct SkyPass {
+/// A shader that works something out of the frame's set.
+struct Step {
     pipeline: Arc<ComputePipeline>,
     layout: Arc<PipelineLayout>,
     /// For each slot of the frame uniforms.
     sets: Vec<Arc<DescriptorSet>>,
+    groups: [u32; 3],
 }
 
-impl SkyPass {
-    pub fn new(
-        device: Arc<Device>,
+impl Step {
+    fn new(
+        shader: Arc<ShaderModule>,
+        groups: [u32; 3],
         frame: &FrameSetRing,
         descriptor_sets: &Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn Error>> {
-        let main = sky_view_cs::load(device.clone())?
-            .entry_point("main")
-            .ok_or("sky_view: no shader")?;
-        let stage = PipelineShaderStageCreateInfo::new(main);
+        let device = shader.device().clone();
+        let stage =
+            PipelineShaderStageCreateInfo::new(shader.entry_point("main").ok_or("no shader")?);
         let layout = PipelineLayout::new(
             device.clone(),
             PipelineDescriptorSetLayoutCreateInfo::from_stages([&stage])
@@ -132,6 +148,31 @@ impl SkyPass {
             pipeline: ComputePipeline::new(device, None, info)?,
             sets: frame.sets(descriptor_sets, &layout, 0)?,
             layout,
+            groups,
+        })
+    }
+}
+
+/// The sky by direction, and then its light on surfaces.
+pub struct SkyPass {
+    steps: [Step; 2],
+}
+
+impl SkyPass {
+    pub fn new(
+        device: Arc<Device>,
+        frame: &FrameSetRing,
+        descriptor_sets: &Arc<StandardDescriptorSetAllocator>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let view = sky_view_cs::load(device.clone())?;
+        let light = sky_light_cs::load(device)?;
+        let [x, y] = GROUP;
+        let of_light = [LIGHT[0] / x, LIGHT[1] / y, LIGHT[2]];
+        Ok(Self {
+            steps: [
+                Step::new(view, [VIEW[0] / x, VIEW[1] / y, 1], frame, descriptor_sets)?,
+                Step::new(light, of_light, frame, descriptor_sets)?,
+            ],
         })
     }
 
@@ -140,28 +181,42 @@ impl SkyPass {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         slot: usize,
     ) -> Result<(), Box<dyn Error>> {
-        let set = self.sets[slot].clone();
-        builder
-            .bind_pipeline_compute(self.pipeline.clone())?
-            .bind_descriptor_sets(PipelineBindPoint::Compute, self.layout.clone(), 0, set)?;
-        // SAFETY: each invocation writes the colour with its own number, and the buffer
-        // has one for each: the groups cover `VIEW` exactly.
-        unsafe { builder.dispatch([VIEW[0] / GROUP[0], VIEW[1] / GROUP[1], 1]) }?;
+        for step in &self.steps {
+            let (layout, set) = (step.layout.clone(), step.sets[slot].clone());
+            builder
+                .bind_pipeline_compute(step.pipeline.clone())?
+                .bind_descriptor_sets(PipelineBindPoint::Compute, layout, 0, set)?;
+            // SAFETY: each invocation writes the colour with its own number, and the buffer
+            // has one for each: the groups cover `VIEW` and `LIGHT` exactly.
+            unsafe { builder.dispatch(step.groups) }?;
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{GROUP, VIEW};
+    use super::{GROUP, LIGHT, VIEW};
 
     /// With larger groups the dispatch would write past the end of the view.
     #[test]
     fn the_shader_has_the_same_sizes() {
-        let sky_view = include_str!("../../shaders/deferred/sky_view.comp");
         let [x, y] = GROUP;
         let line = format!("layout(local_size_x = {x}, local_size_y = {y}) in;");
-        assert!(sky_view.contains(&line), "{line}");
+        for shader in [
+            include_str!("../../shaders/deferred/sky_view.comp"),
+            include_str!("../../shaders/deferred/sky_light.comp"),
+        ] {
+            assert!(shader.contains(&line), "{line}");
+        }
+        let sky_light = include_str!("../../shaders/deferred/sky_light.glsl");
+        let [x, y, layers] = LIGHT;
+        for line in [
+            format!("const uvec2 SKY_LIGHT = uvec2({x}, {y});"),
+            format!("const uint SKY_LIGHT_LAYERS = {layers};"),
+        ] {
+            assert!(sky_light.contains(&line), "{line}");
+        }
         let sky = include_str!("../../shaders/deferred/sky.glsl");
         let [x, y] = VIEW;
         let line = format!("const uvec2 SKY_VIEW = uvec2({x}, {y});");

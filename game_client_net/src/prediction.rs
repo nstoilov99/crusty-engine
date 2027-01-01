@@ -9,12 +9,11 @@
 use game_shared::collision::ChunkStore;
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent, MOVE_DT};
 use game_shared::net::protocol::ClientInput;
+use game_shared::net::schema::MAX_UNANSWERED;
 use glam::Vec3;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-/// Bounded record buffer: 40 steps = 2 s at 20 Hz, far beyond ack RTT.
-const MAX_RECORDS: usize = 40;
 /// Catch-up cap per frame; excess accumulated time is dropped (hitch, not
 /// spiral).
 const MAX_CATCHUP_STEPS: u32 = 5;
@@ -35,7 +34,7 @@ struct Record {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AckCheck {
     /// Whether it answered an input that was still open. Otherwise the server
-    /// moved the player on without one, or is more than `MAX_RECORDS` behind,
+    /// moved the player on without one, or is more than `MAX_UNANSWERED` behind,
     /// and the newest state is compared.
     pub on_record: bool,
     /// How far the newest predicted position moved, if it was corrected.
@@ -270,7 +269,7 @@ impl Prediction {
             let seq = self.next_seq;
             self.next_seq += 1;
             self.records.push_back(Record { seq, intent, state });
-            if self.records.len() > MAX_RECORDS {
+            if self.records.len() > MAX_UNANSWERED {
                 self.records.pop_front();
             }
             out.push(ClientInput {

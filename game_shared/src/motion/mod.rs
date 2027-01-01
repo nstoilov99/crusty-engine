@@ -157,6 +157,19 @@ pub fn step(
     intent: &MoveIntent,
     store: &ChunkStore,
 ) -> MotionState {
+    step_within(cfg, state, intent, store, |_, to| to)
+}
+
+/// [`step`] between walls that are no geometry: `hold` says how far somebody who goes from one
+/// place to another gets, and keeps the height (`border::Place::hold`). It limits each
+/// horizontal move before the cast, so that whoever it stops still stands on the ground there.
+pub fn step_within(
+    cfg: &MotionConfig,
+    state: &MotionState,
+    intent: &MoveIntent,
+    store: &ChunkStore,
+    hold: impl Fn(Vec3, Vec3) -> Vec3,
+) -> MotionState {
     debug_assert!(cfg.skin >= 4.0 * MIN_GAP, "skin {}", cfg.skin);
     let cap = capsule(cfg);
     let rot = Quat::IDENTITY;
@@ -215,6 +228,7 @@ pub fn step(
     let mut delta = Vec3::new(vel.x, vel.y, 0.0) * MOVE_DT;
     let mut stepped_up = false;
     for _ in 0..MAX_SLIDE_ITERATIONS {
+        delta = held(&hold, pos, delta);
         let len = delta.length();
         if len < MIN_MOVE {
             break;
@@ -256,6 +270,7 @@ pub fn step(
                         // Steep landing: slide the remainder once (checked).
                         let remaining = vdelta - Vec3::new(0.0, 0.0, dz.signum() * travelled);
                         let slide = remaining - hit.normal * remaining.dot(hit.normal);
+                        let slide = held(&hold, pos, slide);
                         let slen = slide.length();
                         if slen > MIN_MOVE {
                             match store.cast_shape(&cap, pos, rot, slide) {
@@ -293,6 +308,16 @@ pub fn step(
         // M6: static world only; M6.5 platforms will set this from the hit.
         ground_ref: None,
     }
+}
+
+/// What `hold` leaves of a move, which rises or falls less if it is shorter.
+fn held(hold: impl Fn(Vec3, Vec3) -> Vec3, pos: Vec3, delta: Vec3) -> Vec3 {
+    let end = hold(pos, pos + delta);
+    if end == pos + delta {
+        return delta;
+    }
+    let along = (end - pos).truncate();
+    along.extend(delta.z * along.length() / delta.truncate().length())
 }
 
 /// One step-up attempt: headroom check, re-cast the remaining horizontal

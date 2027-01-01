@@ -102,6 +102,9 @@ pub enum NetEvent {
         zone_id: u32,
         what: NeighbourEvent,
     },
+    /// The player was handed over, and plays in this zone from now on. The one before is a
+    /// neighbour now.
+    ZoneChanged(u32),
     /// Server/client build stamps differ (M9 D4). Advisory only — protocol
     /// version stays the hard gate; this catches stale deploys of the same
     /// protocol version.

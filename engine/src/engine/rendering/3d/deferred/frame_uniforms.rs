@@ -20,7 +20,7 @@ use vulkano::pipeline::PipelineLayout;
 /// shader that reads it includes.
 pub use super::geometry_pass::gbuffer_vs::FrameUniforms;
 use super::light_clusters::{LightCluster, LocalLights, CLUSTER_COUNT};
-use super::sky_pass::{DrawnSky, SkyTables, SkyUniforms, SkyView};
+use super::sky_pass::{DrawnSky, SkyLightLayers, SkyTables, SkyUniforms, SkyView};
 
 impl FrameUniforms {
     /// `cascades` are those of the sun's shadow, `None` when the light casts none.
@@ -87,6 +87,7 @@ pub const LIGHT_CLUSTERS_BINDING: u32 = 2;
 pub const SKY_BINDING: u32 = 3;
 pub const SKY_VIEW_BINDING: u32 = 4;
 pub const SKY_TABLES_BINDING: u32 = 5;
+pub const SKY_LIGHT_BINDING: u32 = 6;
 
 /// What the passes share in a frame, one of each for each slot.
 pub struct FrameSetRing {
@@ -98,6 +99,8 @@ pub struct FrameSetRing {
     sky: Vec<Subbuffer<SkyUniforms>>,
     /// The sky by direction. `SkyPass` writes it.
     sky_views: Vec<Subbuffer<SkyView>>,
+    /// What it sends onto surfaces. `SkyPass` writes this too.
+    sky_lights: Vec<Subbuffer<SkyLightLayers>>,
     /// What it is worked out from, and the air that each is of.
     sky_tables: Vec<(Subbuffer<SkyTables>, Option<Arc<Atmosphere>>)>,
 }
@@ -161,6 +164,11 @@ impl FrameSetRing {
             clusters: (0..FRAME_SLOTS).map(clusters).collect::<Result<_, _>>()?,
             sky: sized(allocator, BufferUsage::UNIFORM_BUFFER, WRITTEN)?,
             sky_views: sized(
+                allocator,
+                BufferUsage::STORAGE_BUFFER,
+                MemoryTypeFilter::PREFER_DEVICE,
+            )?,
+            sky_lights: sized(
                 allocator,
                 BufferUsage::STORAGE_BUFFER,
                 MemoryTypeFilter::PREFER_DEVICE,
@@ -246,6 +254,7 @@ impl FrameSetRing {
                 WriteDescriptorSet::buffer(SKY_BINDING, self.sky[slot].clone()),
                 WriteDescriptorSet::buffer(SKY_VIEW_BINDING, self.sky_views[slot].clone()),
                 WriteDescriptorSet::buffer(SKY_TABLES_BINDING, self.sky_tables[slot].0.clone()),
+                WriteDescriptorSet::buffer(SKY_LIGHT_BINDING, self.sky_lights[slot].clone()),
             ];
             let used =
                 |write: &WriteDescriptorSet| layout.bindings().contains_key(&write.binding());

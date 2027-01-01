@@ -20,6 +20,9 @@ game_shared = { path = "../../game_shared" }
 # The `[Shared]` and `[Server]` functions of `content/scripts` (M21.1). Off
 # while Claw is a prototype, so that a script cannot break the module.
 claw = ["dep:claw"]
+# An empty table more, for `cargo xtask handoff-check`: to add it leaves the clients
+# connected, to take it away again does not.
+another_build = []
 
 [build-dependencies]
 claw = { path = "../../crates/claw", optional = true }

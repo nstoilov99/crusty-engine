@@ -36,7 +36,11 @@ fn emit_build_id(workspace_root: &Path) {
     let build_id = match git(&["rev-parse", "--short", "HEAD"]).filter(|h| !h.is_empty()) {
         Some(hash) => {
             let dirty = git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
-            if dirty { format!("{hash}-dirty") } else { hash }
+            if dirty {
+                format!("{hash}-dirty")
+            } else {
+                hash
+            }
         }
         None => "unknown".to_string(),
     };
@@ -75,8 +79,13 @@ fn emit_scripts(content: &Path) {
         if script.server.is_empty() {
             continue;
         }
-        let name = path.strip_prefix(&root).expect("below its root").with_extension("");
-        let name = name.to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        let name = path
+            .strip_prefix(&root)
+            .expect("below its root")
+            .with_extension("");
+        let name = name
+            .to_string_lossy()
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
         if let Some(other) = names.insert(name.clone(), path.clone()) {
             println!(
                 "cargo:error={} and {} need names that differ in more than punctuation",

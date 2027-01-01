@@ -181,7 +181,7 @@ Use **deferred rendering** with G-buffer.
 
 | Attachment | Format | Contents |
 |------------|--------|----------|
-| RT0 | RGBA16F | World normal XYZ |
+| RT0 | RGBA16F | Two world normals, each folded into two numbers (`normals.glsl`): XY the one with the normal map, ZW the surface's own (since M20.3) |
 | RT1 | RGBA8 | Albedo RGB, roughness A |
 | RT2 | RGBA8 | Metallic R, ambient occlusion G, receives shadows B (0 or 1, since M15.2) |
 | RT3 | R11G11B10F | Emissive |

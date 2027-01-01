@@ -343,7 +343,7 @@ fn surface_of(
 ) -> Result<Vec4, Box<dyn Error>> {
     let (material, beside) = read_material(files, path, &mut Vec::new())?;
     let textures = material.textures(&beside);
-    // Without one: white, and no metal.
+    // Without one the factors alone say it.
     let mut mean = |slot: Option<(String, Holds)>, without: Vec3| match slot {
         None => Some(without),
         Some((file, holds)) => match texture::read(files, &clean(&file), holds) {
@@ -358,7 +358,7 @@ fn surface_of(
         Some(mean) => mean * Vec3::from_slice(&material.base_color_factor),
         None => Vec3::from_slice(&MISSING_COLOR),
     };
-    let metal = mean(textures.metallic_roughness, Vec3::ZERO).map_or(0.0, |mean| mean.z);
+    let metal = mean(textures.metallic_roughness, Vec3::ONE).map_or(1.0, |mean| mean.z);
     Ok(color.extend(metal * material.metallic_factor))
 }
 
@@ -440,12 +440,13 @@ mod tests {
         save("half.png", [[255, 255, 255, 255], [0, 255, 0, 255]]);
         // Metal is in blue: a quarter of it, on average.
         save("metal.png", [[0, 255, 0, 255], [0, 255, 128, 255]]);
-        folder.material("plain", [0.8, 0.4, 0.2], 1.0, ["", ""]);
+        folder.material("plain", [0.8, 0.4, 0.2], 0.0, ["", ""]);
+        folder.material("all_metal", [0.8, 0.4, 0.2], 1.0, ["", ""]);
         folder.material("half", [0.8, 0.4, 0.2], 0.0, ["half.png", ""]);
         folder.material("metal", [0.8, 0.4, 0.2], 1.0, ["", "metal.png"]);
         folder.material("bright", [3.0, 0.5, 0.5], 0.0, ["", ""]);
         folder.material("broken", [1.0; 3], 0.0, ["none.png", ""]);
-        folder.material("no_metal", [0.8, 0.4, 0.2], 1.0, ["", "none.png"]);
+        folder.material("lost_metal", [0.8, 0.4, 0.2], 1.0, ["", "none.png"]);
         folder.write(
             "other.matinst",
             "(base_material: \"half.material\", base_color_factor: (0.1, 0.2, 0.3, 1.0), \
@@ -455,21 +456,22 @@ mod tests {
         let mut surfaces = Surfaces::new(&files);
         let quarter = 1.0 - 128.0 / 255.0 / 2.0;
         for (material, expected) in [
-            // Without a texture nothing is metal, whatever the factor.
             ("plain.material", Vec3::new(0.8, 0.4, 0.2)),
+            // Without a texture the factor alone says how much is metal.
+            ("all_metal.material", Vec3::ZERO),
             ("half.material", Vec3::new(0.4, 0.4, 0.1)),
             ("metal.material", Vec3::new(0.8, 0.4, 0.2) * quarter),
             ("bright.material", Vec3::new(1.0, 0.5, 0.5)),
-            ("other.matinst", Vec3::new(0.05, 0.2, 0.15)),
+            ("other.matinst", Vec3::new(0.05, 0.2, 0.15) / 2.0),
             ("", Vec3::ONE),
         ] {
             let color = surfaces.color(Some(&material.to_string()));
             assert!(color.abs_diff_eq(expected, 1e-5), "{material}: {color}");
         }
         assert_eq!(surfaces.still.missing, BTreeSet::new());
-        // The game keeps the colour of one whose metal is missing.
-        let no_metal = surfaces.color(Some(&"no_metal.material".into()));
-        assert!(no_metal.abs_diff_eq(Vec3::new(0.8, 0.4, 0.2), 1e-6));
+        // One whose texture is missing is drawn as without it.
+        let lost = surfaces.color(Some(&"lost_metal.material".into()));
+        assert_eq!(lost, Vec3::ZERO);
         assert_eq!(std::mem::take(&mut surfaces.still.missing).len(), 1);
         for (i, material) in ["broken.material", "none.material"].iter().enumerate() {
             let color = surfaces.color(Some(&material.to_string()));

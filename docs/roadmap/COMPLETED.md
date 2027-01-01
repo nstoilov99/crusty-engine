@@ -4855,8 +4855,7 @@ editor's interface reached the renderer a frame late. The new scenario
 
 - `ssao_intensity` is in the settings and the presets, and nothing reads it.
 - A normal map that tilts the normal by 20° or more darkens a flat surface as much as a
-  contact does. The old shader did too, within its 1.5 m. A normal from the geometry for
-  the comparison would end it.
+  contact does. The old shader did too, within its 1.5 m. Done with M20.3.
 
 ### M15.2 Cascaded shadows
 **Status:** ✅ **Complete** (2026-12-27), in [#81](https://github.com/nstoilov99/crusty-engine/pull/81)
@@ -4907,7 +4906,7 @@ switches changed none.
 **Deferred ledger**
 
 - At the foot of a lit wall the floor gets about a quarter less sun, within 4 texels.
-- The offset follows the normal with the normal map in it, as SSAO does (CRU-159).
+- The offset follows the normal with the normal map in it, as SSAO does (CRU-159, done with M20.3).
 - Skinned meshes that cast shadows are drawn into all four cascades.
 
 ---
@@ -5936,7 +5935,7 @@ and `benchmarks/baseline-5080.json` holds them.
 
 **Deferred ledger**
 
-- **`dev_new_character`** goes away with M17.4, which starts with wiped databases.
+- **`dev_new_character`** goes away with M17.4, which starts with wiped databases. ✅ Gone since [M17.4](#m174-handoff-on-the-server).
 - **Beyond its margin a zone has no ground,** and whoever walks there falls, until M17.4 builds the wall.
 - **Two clients that start for the first time with one login at the same moment** each become a player, and one login is stored, as before.
 - **A zone's database that somebody deletes and publishes by hand** has its old identity and looks as if it had never been filled. `host`
@@ -5984,7 +5983,55 @@ and `benchmarks/baseline-5080.json` holds them.
   `build()` cannot be stopped.
 - **`NetEvent::Neighbour` is only printed.** The player is not told that a neighbour is gone.
 - **Who dies in the moment in which one goes out of range** is out of sight and not dead.
-- **`dev_new_character`** still makes the characters of tests in the other zones, until M17.4.
+- **`dev_new_character`** still makes the characters of tests in the other zones, until M17.4. ✅ Gone since [M17.4](#m174-handoff-on-the-server).
+
+---
+
+### M17.4 Handoff on the server
+**Status:** ✅ **Complete** (2027-01-01), in [#220](https://github.com/nstoilov99/crusty-engine/pull/220) (the walls), [#221](https://github.com/nstoilov99/crusty-engine/pull/221) (the handoff) and [#223](https://github.com/nstoilov99/crusty-engine/pull/223) (faults and load). Closes CRU-180.
+
+**Goal:** no crash and no publish loses a player or doubles one.
+
+**What changed**
+
+- **A player who walks 4 m out of their zone is handed over to the next one,** by decisions 1 to 6 of [ADR 0006](../adr/0006-zone-databases-and-handoff.md): one call, whose result ends it, and a
+  question if the result got lost. With them go the account, the place and the speed, hp, mana, cooldowns, `epoch` and the last applied input.
+- **A border is open or closed.** A closed one is a wall 3 m outside. There is another wall a metre before the end of a zone's collision. Both are in the movement step.
+- **The limit of players in a zone is a setting,** 250 by default (`set_player_limit`). Whoever lost the connection keeps their place for a minute.
+- **The client follows its player** and brings the inputs that have no answer. A login is led to the zone that has the player.
+- **`cargo xtask handoff-check`** kills and updates zones while 50 players cross, and audits the logs and rows of all zones. The bots of `server-gate seams-<bots>` cross too, and end
+  with the same audit.
+- `dev_teleport` into a neighbour is a handoff. `PROTOCOL_VERSION` is 11: databases have to be wiped.
+
+**Decisions**
+
+- **The player travels as bytes with a version.** SpacetimeDB compares the whole type of a parameter, so with typed ones two zones that are updated one after the other could not hand over in between.
+- **A public row, `arrival`, tells the client which zone waits for it.** The `transit` row can come and go between two of its frames.
+- **The old zone's rows stay as they were before the step over the border,** so a rollback needs nothing but to delete the `transit` row.
+- **The client takes the row with the most handoffs** while both zones have one.
+- **The wall is inside the step and not after it,** or a player who slides along it would hang in the air.
+- **A zone tells its neighbours for how many players it has room,** and not how many it has.
+- **The client's part came here from M17.5:** keeping the inputs and following the player. The bots needed it, and a second client only for tests would have been thrown away.
+
+| Acceptance | |
+|---|---|
+| Cross and come back with every field compared; A to B to A while A has no result; a login with an old memory and one in the new zone; the corner; a full zone; a client that leaves in transit, and one that cannot connect to the neighbour; two logins at once; a second login during a handoff | ✅ Live, `cargo xtask zones-check`, `handoff.rs` and `seams.rs` |
+| A result reducer that fails, after an admission and after a refusal | ✅ Live, the same |
+| 20 kills with 50 handoffs under way, and both a call not yet run and a result not yet back were hit | ✅ `cargo xtask handoff-check`: 2 to 50 of them were hit by each kill, and both kinds by half of the kills. Nobody was missing or there twice |
+| The old zone and the new zone published anew, with and without disconnecting | ✅ The same. 12 publishes, each of the four cases three times, and each case met calls that had not run and results that were not back. A zone stood still for at most 4 ms. 50 players went back and forth all the time in place of one crossing together, because nobody can time a publish to the 0.1 s that one takes |
+| Players return after a restart where the zone's rows had them | ✅ The same: each of the 50 after each kill, to 5 cm |
+| 50 players who cross in the same tick: p95 at most 500 ms | ✅ The same: 89.5 ms (half of them 61 ms) in 300 handoffs, from letting go to the first input in the new zone |
+| In transit for at most 5 s, with the time in which the server is down | ✅ The same: at most 3.2 s over a kill, with the server down for at most 0.13 s, and 1.7 s over a publish. 2 s of it is the time that a zone waits for a client which does not come |
+| `seams` with crossings | ✅ `server-gate seams-500`, for 3 minutes and not the gate's full time: 1408 players handed over, p95 89 ms to the first input, none rolled back, nobody missing or there twice, no link lost, 20 ticks a second in each zone |
+| Over a real network, with real delays | **Not run** |
+
+**Deferred ledger**
+
+- **What a player sees of it** is M17.5: the prediction at the walls and over a handoff, one proxy for somebody who crosses, and what the client says at a full zone.
+- **A handoff to a zone that goes silent in that moment** leaves the player in transit until it answers. The border closes 2 s after the last sign of life, and a call cannot be taken back (ADR 0006, decision 1).
+- **After a start of the server a zone sleeps until somebody asks it,** and its handoffs wait with it. `host` wakes all zones. A server elsewhere needs something that does.
+- **The reducers for tests** (`dev_teleport`, `dev_damage`, …) can still be called by anybody. They go before a server is public.
+- **A player who touches a low ledge diagonally slides along it** and does not step up, older than this task: CRU-279.
 
 ---
 
@@ -6572,13 +6619,66 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 **Found on the way**
 
 - **Today's shadow lets sun into a closed room** once the camera is 30 m away. From 100 m it comes to 11% of the light outside on average at half past five. M20 does not change it (approved with the plan).
-- **`ambient_above` is up to 8% darker than the sky it is made from,** for it adds up 36 directions, and these miss some of the glow around the sun.
+- **`ambient_above` is up to 8% darker than the sky it is made from,** for it adds up 36 directions, and these miss some of the glow around the sun. Done with M20.4.
 
 **Deferred ledger**
 
 - **The times of the two new bench scenes** on the RTX 5080: with M20.2, which needs that PC anyway. Then `by_name` goes, and the baseline is made anew.
 - **`still::read` keeps the editor's save waiting** until it has read everything, also the textures. Only tests call it. Before M20.5 uses it beside an editor, it has to let go earlier.
 - **Lamps reach the reference without a falloff of the engine's own:** no test scene has one before M20.7.
+
+### M20.3 The surface's own normal
+**Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-266, CRU-159.
+
+**Goal:** a normal map shades a surface, and does not shadow it.
+
+**What there is now:** the G-buffer's first target has two normals, the one with the normal map and the surface's own (`normals.glsl`). Light is reflected by the first. The sun's shadow and ambient occlusion go by the second, and so will the probes.
+
+**Decisions**
+
+- **Each normal is a place on an unfolded octahedron,** as two half floats. So the target keeps its size. The other way, a plane from the depth of the pixels beside, is wrong at edges.
+- **The debug view `normal` shows the first,** as before.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| A map tilted by 30° on a flat floor with a box: shadow and ambient occlusion within 1 of 255, and other light | Proven by `a_normal_map_changes_no_shadow` on lavapipe, for four ways to tilt: shadow off by 0.3, occlusion by 0. With the old normal it fails, by 80 and by 42 |
+| Scenes without normal maps keep their goldens, up to the tolerance | Accepted by the owner (2027-01-01): 13 pictures differ more, in up to 0.56% of their pixels and by at most 21 of 255. The flat default normal map tilted every surface by 0.3°, which shadow and occlusion no longer see. The others differ by rounding |
+
+**Deferred ledger**
+
+- **The time of the two passes** on the RTX 5080: with M20.2, as for the other tasks.
+
+### M20.4 The sky as a light
+**Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-267.
+
+**Goal:** metal and gloss show the sky, and every surface gets the sky's light by what it faces.
+
+**What there is now:** after the sky itself, compute adds it up into a table of 24 by 32 directions: one layer for white surfaces, five for what is mirrored at a roughness of 1/5 to 1 (`sky_light.comp`).
+The lighting pass reads it (`sky_light.glsl`), with a formula for how much a surface mirrors (`indirect_light.glsl`). Without a `Sky` the two colours stay, for what is mirrored too. Metal gets no diffuse light any more, and particles get the sky's mean.
+
+**Decisions**
+
+- **A table in a buffer and not a picture with steps.** It goes into the frame's own descriptor set, as the lighting pass has all four that Vulkan guarantees. It takes 72 KB for each frame in flight.
+- **The white surfaces' layer adds up cells** that are small where the sky changes fast. 256 directions spread evenly were 6% off at a low sun.
+- **The share that is mirrored is fitted to our own surface model,** for metal and for paint. The published formulas are for another model, and off by up to 12%.
+- **The metal factor of a material counts without a texture,** and is 0 where a `.matinst` leaves it out. Until now such a material was drawn as paint.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| What is mirrored is within 5% of the mean of a sum of 10,000 samples | On average, yes: at most 4.1% for white metal and 4.8% for black paint, at five values of roughness and three hours. Nine of ten places are within 11%. One place is off by 70%: a smooth surface that mirrors the edge of the horizon at half past five. The owner accepted this (2027-01-01). Proven on lavapipe by `surfaces_send_the_sum_over_the_suns_surface_model` |
+| Diffuse light within 2% of such a sum, for six directions | Proven by `a_white_surface_gets_the_sum_over_the_sky`, for nine hours, and with the sun straight above |
+| Light from above as before, within 5% | Accepted by the owner (2027-01-01): 4.4% brighter at noon, 6% at 9:00, 8 to 11% at 7:00 and 17:30, the same at night. The old sum was too dark by as much; the new one is within 2% of the exact one |
+| Goldens change once, with a word for each reason | Together with M20.3: 397 pictures in 99 folders of `tests/visual/golden`. What is lit by a sky has its colour by direction; metal mirrors instead of being lit like paint; gloss and flat angles mirror the sky, without one the two colours; the light from above is a little brighter; the table takes 369 KB |
+
+**Deferred ledger**
+
+- **Metal and gloss indoors show the sky** until M20.6 knows what hides it.
+- **The time of the table and of the lighting pass** on the RTX 5080: with M20.2. The sky's budget is 0.15 ms.
+- **At night metal is brighter than the sky it mirrors,** as all surfaces get extra light at night. It goes with the nights themselves, if the owner wants other ones.
 
 ---
 

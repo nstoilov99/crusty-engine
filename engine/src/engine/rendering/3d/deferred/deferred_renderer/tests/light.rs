@@ -167,7 +167,7 @@ fn mean(values: &[Vec3]) -> f32 {
 }
 
 #[test]
-fn the_frame_gives_todays_two_colors_at_any_point() {
+fn a_frame_without_a_sky_gives_its_two_colors_at_any_point() {
     let Some(mut stage) = Stage::new() else {
         return;
     };
@@ -187,6 +187,9 @@ fn the_frame_gives_todays_two_colors_at_any_point() {
     });
     for hour in HOURS {
         scene.draw(&mut stage, &meshes, hour, Vec3::new(0.0, 0.0, 1.6));
+        stage.sky = None;
+        let camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+        stage.draw(&camera.view(), &[]);
         let (_, light) = scene.sky_at(hour);
         for (shade, point) in probe.shades(&stage, &points).iter().zip(&points) {
             let expected = light.below.lerp(light.above, point.normal.z * 0.5 + 0.5);
@@ -208,8 +211,7 @@ fn the_sky_sends_what_the_two_colors_say() {
             let point = Point { position, normal };
             let found = scene.lit(hour, |light| nothing.indirect(light, &point, 4096, 1));
             let off = (found / expected - 1.0).abs().max_element();
-            // `above` is a sum over 36 directions, which miss some of the glow around the sun.
-            assert!(off < 0.1, "{hour} {normal}: {found}, not {expected}");
+            assert!(off < 0.03, "{hour} {normal}: {found}, not {expected}");
         }
     }
 }
