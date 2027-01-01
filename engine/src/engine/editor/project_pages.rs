@@ -380,6 +380,15 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     if rows.is_fixed() {
         c.stream_r_unload = least;
     }
+    let cell = game_shared::world_grid::CHUNK_SIZE;
+    rows.note(
+        ui,
+        &format!(
+            "Loads within {} m, unloads beyond {} m",
+            c.stream_r_load as f32 * cell,
+            c.stream_r_unload as f32 * cell
+        ),
+    );
     let words = [
         "Loading time per frame",
         "Time per frame for loading. Higher loads faster but may stutter",
@@ -418,7 +427,7 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
     ];
     rows.text(ui, words, &mut c.net_module, &saved.net_module);
     let words = [
-        "Connect on launch",
+        "Online game",
         "Auto-connect when starting the exported online game",
     ];
     let connects = &mut c.net_auto_connect;
@@ -431,7 +440,8 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
         |ui| {
             // The checkbox is still the field itself in replays.
             ui.name_next("");
-            crusty_gui::widgets::Checkbox::new(connects, "Online game builds").show(ui);
+            crusty_gui::widgets::Checkbox::new(connects, "Connect to this server at the start")
+                .show(ui);
             *connects != default
         },
     );
@@ -452,6 +462,7 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
             .show(ui);
         false
     });
+    rows.note(ui, "The server module sets this world.");
     if rows.is_searching() {
         rows.section("Networking");
     }

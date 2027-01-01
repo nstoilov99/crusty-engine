@@ -2122,7 +2122,7 @@ impl App {
             MenuAction::ResetAllLayouts => self.editor.services.dialogs.confirm(
                 "reset all layouts",
                 "Reset All Layouts?",
-                "Restore the default panel positions for all document types? Named layouts will be kept."
+                "Restore the default panel positions for the whole editor? Named layouts will be kept.\n\nThis cannot be undone."
                     .to_string(),
                 DialogButtons::Does("Reset All Layouts"),
                 DialogActions::confirm(EditorAction::ResetAllLayouts),
@@ -4826,6 +4826,12 @@ impl App {
                                             net_status: net_status.clone(),
                                         },
                                     );
+                                    settings.back_to_input(
+                                        ui,
+                                        rect,
+                                        scene_settings.file,
+                                        self.editor.scene.command_history.state(),
+                                    );
                                 }
                                 Some(EditorTab::Viewport(_)) => {
                                     dock_crusty::placeholder_panel(ui, "Activating scene...")
@@ -5209,11 +5215,7 @@ impl App {
                 }
                 // After the other dialogs, so that a question about closing the
                 // editor is not hidden behind the one that is open.
-                crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(
-                    ui,
-                    dialog_stack,
-                    icons,
-                ));
+                crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
                 {
                     use rust_engine::engine::editor::component_help_crusty;
                     let place = component_help_crusty::HelpPlace {

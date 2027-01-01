@@ -55,6 +55,7 @@ pub(crate) struct Pick<K> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Picture {
+    KeyCaps,
     Icon(Option<TextureId>),
     /// Of an asset: its image, or else the icon, over the colour of its type.
     Framed {
@@ -149,7 +150,7 @@ impl PickField<'_> {
                 framed(ui, center, image, icon, color);
                 x += ICON + 8.0;
             }
-            Some(Picture::Icon(None)) | None => {}
+            Some(Picture::Icon(None) | Picture::KeyCaps) | None => {}
         }
         let caret = rect.max.x - 16.0 * scale;
         let dim = style.palette.text_secondary;
@@ -512,6 +513,10 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, search: &str, marks: (bool, 
     let mut x = rect.min.x + ROW_PAD;
     let center = Pos2::new(x + ICON * 0.5, rect.center().y);
     match pick.picture {
+        Picture::KeyCaps => {
+            crusty_gui::widgets::KeyCaps::new(&pick.name).paint(ui, Pos2::new(x, rect.center().y));
+            return clicked;
+        }
         Picture::Icon(Some(icon)) => paint_icon(ui, icon, center, ICON, own_colors(false)),
         // Nothing to make room for.
         Picture::Icon(None) => x -= ICON + 8.0,

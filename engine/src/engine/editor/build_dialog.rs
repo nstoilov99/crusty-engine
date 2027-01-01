@@ -78,7 +78,7 @@ impl BuildProfile {
 
     pub fn about(self) -> &'static str {
         match self {
-            BuildProfile::Release => "Optimized, builds faster. For testing.",
+            BuildProfile::Release => "Builds an optimized game for testing.",
             BuildProfile::Shipping => "The smallest program, for players. Takes longer to build.",
         }
     }

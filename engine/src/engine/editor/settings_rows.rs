@@ -22,19 +22,16 @@ use game_shared::net::protocol::ModuleAddr;
 use super::field_errors::FieldError;
 use super::widgets::segmented_control;
 
-/// A group that can fold, with the same heading as the fixed groups.
+/// Keep the same field alignment inside and outside a fold.
 pub(super) fn group_is_open(ui: &mut Ui, id: Id, name: &str, title: &str, initially: bool) -> bool {
-    let left = ui.cursor().x;
-    let mut row = ui.horizontal(|ui| {
-        ui.add_space(14.0);
-        SectionTitle::new(title)
-            .max_width(SECTION_W - 14.0)
-            .show(ui)
-    });
-    row.min.x = left;
+    let style = ui.style();
+    let row = ui.allocate(Vec2::new(
+        ui.available_size().x,
+        style.metrics.control_height,
+    ));
     let first = ui.ctx().memory.get(id).is_none();
     ui.name_next(name);
-    let (response, _) = ui.interact_focusable(id, row);
+    let (response, focused) = ui.interact_focusable(id, row);
     let memory = ui.ctx_mut().memory.get_or_default(id);
     if first {
         memory.bool_state = initially;
@@ -44,9 +41,23 @@ pub(super) fn group_is_open(ui: &mut Ui, id: Id, name: &str, title: &str, initia
     if let Some(node) = ui.record(id, WidgetKind::Header, title, row) {
         node.checked = Some(open);
     }
+    if response.hovered {
+        ui.painter().hovered_row(row, style.rounding.widget, &style);
+    }
+    if focused {
+        ui.painter().focus_ring(row, style.rounding.widget, &style);
+    }
+    super::pick_list::name_text(
+        ui,
+        row.min.x + 18.0,
+        row,
+        row.width() - 18.0,
+        title,
+        style.palette.text,
+    );
     super::property_panel::chevron(
         ui,
-        Pos2::new(left + 6.0, row.max.y - 9.0),
+        Pos2::new(row.min.x + 6.0, row.center().y),
         open,
         response.hovered,
     );
@@ -59,7 +70,7 @@ pub(super) const FIELD_W: f32 = 460.0;
 /// Of a number, however long its range: the unit is at its end, and near.
 pub(super) const NUMBER_W: f32 = 160.0;
 /// Of a list, a path or a short text.
-pub(super) const LIST_W: f32 = 240.0;
+pub(super) const LIST_W: f32 = CHOICE_W;
 pub(super) const CHOICE_W: f32 = 360.0;
 const SECTION_W: f32 = LABEL_W + CHOICE_W + 32.0;
 /// Between two rows.
@@ -380,7 +391,7 @@ impl<'a> Rows<'a> {
         let mut leads = false;
         highlight_target(ui, label, goes_here);
         let script = match label {
-            "Connect on launch" => "Connect at the start",
+            "Online game" => "Connect at the start",
             "Play in editor" => "Play as",
             "Loading time per frame" => "Streaming budget",
             _ => label,
@@ -504,20 +515,18 @@ impl<'a> Rows<'a> {
             // A file can have one that is out of the range.
             let mut now = (*value).try_into().unwrap_or(*range.end());
             let steps = f64::from(range.end() - range.start()) / f64::from(width);
-            let suffix = if unit == "cells" {
-                let meters = now as f32 * game_shared::world_grid::CHUNK_SIZE;
-                let cells = if now == 1 { "cell" } else { "cells" };
-                format!("{cells} = {meters} m")
+            let suffix = if unit == "cells" && now == 1 {
+                "cell"
             } else {
-                unit.to_owned()
+                unit
             };
             let field = DragValue::int(&mut now, range)
                 .speed(steps.clamp(0.05, 10.0))
-                .unit(&suffix)
+                .unit(suffix)
                 .range_line(false)
                 .width(width)
                 .show_full(ui);
-            limits_beside(ui, &field, &limits, unit, is_changed, &say());
+            limits_beside(ui, &field, &limits, unit, is_changed, Some(&say()));
             if let (true, Ok(now)) = (field.changed, now.try_into()) {
                 *value = now;
             }
@@ -663,7 +672,16 @@ pub(super) fn number(
 ) {
     let width = ui.available_size().x.min(NUMBER_W);
     let (from, to) = (*span.range.start(), *span.range.end());
-    let quiet = step.as_deref() == Some(&false);
+    let is_step = step.is_some();
+    let quiet = if let Some(on) = step {
+        ui.set_spacing(0.0);
+        Checkbox::new(on, "").show(ui);
+        ui.add_space((8.0 - ui.style().spacing.box_label_gap).max(0.0));
+        ui.name_next("value");
+        !*on
+    } else {
+        false
+    };
     let field = DragValue::new(value).quiet(quiet);
     let field = match decimals_of(span.unit) {
         Some(_) => field,
@@ -680,22 +698,20 @@ pub(super) fn number(
         .speed(f64::from(to - from) / f64::from(width))
         .range(span.range.clone())
         .unit(span.unit)
+        .keep_unit(is_step)
         // Of a long range it says next to nothing, and with a sign the least is not the left.
         .range_line(from >= 0.0 && to - from <= RANGE_LINE_MOST)
         .width(width)
         .show_full(ui);
     let digits = decimals_of(span.unit).map_or(span.decimals, |(_, most)| most);
     let limits = [from, to].map(|it| format_number(it, 0, digits));
-    if let Some(on) = step {
-        Checkbox::new(on, "").show(ui);
-    }
     limits_beside(
         ui,
         &field,
         &limits,
         span.unit,
         is_changed,
-        &span.words(default),
+        (!is_step).then(|| span.words(default)).as_deref(),
     );
 }
 
@@ -707,7 +723,7 @@ fn limits_beside(
     [from, to]: &[String; 2],
     unit: &str,
     is_changed: bool,
-    default: &str,
+    default: Option<&str>,
 ) {
     let from = with_unit_of(from, unit);
     let to = with_unit_of(to, unit);
@@ -715,20 +731,23 @@ fn limits_beside(
         let why = format!("Has to be from {from} to {to}.");
         ui.is_typed_wrong(why, format!("Use {becomes}"));
     }
-    let limits = &format!("{from} to {to} · Reset to {default}");
+    let limits = match default {
+        Some(default) => format!("{from} to {to} · Reset to {default}"),
+        None => format!("{from} to {to}"),
+    };
     let is_wrong = field.becomes.is_some();
     let field = &field.response;
     ui.is_the_field(field.rect);
     // A field that is typed in answers with its text, which has the keyboard itself.
-    if ui.ctx().memory.focused_widget != Some(field.id) {
+    if default.is_none() || ui.ctx().memory.focused_widget != Some(field.id) {
         if field.hovered {
-            show_tooltip_for(ui, field.rect, limits);
+            show_tooltip_for(ui, field.rect, &limits);
         }
         return;
     }
     let style = ui.style();
     let font = style.fonts.small;
-    let size = ui.painter().measure_text(limits, font, None);
+    let size = ui.painter().measure_text(&limits, font, None);
     let gap = 2.0 * GAP + if is_changed { RESET_BESIDE_W } else { 0.0 };
     // The line below the field says it then.
     if is_wrong || ui.available_size().x < size.x + gap {
@@ -736,7 +755,7 @@ fn limits_beside(
     }
     let at = Pos2::new(ui.cursor().x + gap, field.rect.center().y - size.y * 0.5);
     let dim = style.palette.text_secondary;
-    ui.painter().text(at, limits, font, dim, None);
+    ui.painter().text(at, &limits, font, dim, None);
 }
 
 /// See [`Rows::choice`]: as wide as there is room. The value can be none of the options.

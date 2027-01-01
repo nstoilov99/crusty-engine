@@ -23,13 +23,11 @@ use crusty_gui::widgets::{
 use super::dialogs_crusty::confirm_dialog;
 use super::icons::{own_colors, paint_icon};
 use super::project_config::ProjectConfig;
-use super::settings_crusty::scrolling;
 use super::widgets::segmented_control_named;
 use crate::engine::plugins::{
     PluginCounts, PluginEntry, PluginKind, PluginOrigin, PluginSet, RegistrationPhase,
 };
 
-const LIST_W: f32 = 340.0;
 const ROW_H: f32 = 44.0;
 const BANNER_H: f32 = 36.0;
 const ICON: f32 = 16.0;
@@ -484,7 +482,7 @@ pub(super) fn plugin_dialog(
     state.pending_cascade = None;
 }
 
-/// The page in `content`: the plugins at the left, the chosen one at the right.
+/// Each plugin opens its details under the row.
 pub(super) fn plugin_manager_page(
     ui: &mut Ui,
     content: Rect,
@@ -545,15 +543,7 @@ pub(super) fn plugin_manager_page(
         Vec2::new(content.width(), line),
     );
     ui.painter().rect_filled(rule, 0.0, style.palette.stroke);
-    let split = content.min.x + LIST_W;
-    let list = Rect::from_min_max(
-        rule.min + Vec2::new(0.0, line),
-        Pos2::new(split, content.max.y),
-    );
-    let detail = Rect::from_min_max(Pos2::new(split + line, list.min.y), content.max);
-    let edge = Rect::from_min_size(Pos2::new(split, list.min.y), Vec2::new(line, list.height()));
-    ui.painter().rect_filled(edge, 0.0, style.palette.stroke);
-
+    let list = Rect::from_min_max(rule.min + Vec2::new(0.0, line), content.max);
     let mut visible = model.visible(state.filter);
     visible.sort_by_key(|row| !model.passes(row, ManagerFilter::Enabled));
     if visible.is_empty() {
@@ -561,13 +551,7 @@ pub(super) fn plugin_manager_page(
         let title = format!("No plugins under {}", state.filter.label());
         EmptyState::new(&title).hint(hint).show(ui, list);
     }
-    // One is always chosen, so that the right side is never empty.
-    let chosen = state.selected.as_deref().and_then(|id| model.get(id));
-    let Some(chosen) = chosen.or(visible.first().copied()) else {
-        return;
-    };
-    plugin_list(ui, list, &visible, &chosen.id, state, project, model, icons);
-    plugin_detail(ui, detail, chosen, model, icons);
+    plugin_list(ui, list, &visible, state, project, model, icons);
 }
 
 fn restart_banner(
@@ -611,7 +595,6 @@ fn plugin_list(
     ui: &mut Ui,
     list: Rect,
     visible: &[&PluginRow],
-    chosen: &str,
     state: &mut PluginManagerState,
     project: &mut ProjectConfig,
     model: &PluginManagerModel,
@@ -644,11 +627,14 @@ fn plugin_list(
                         let title = SectionTitle::new(&title);
                         if at == 0 { title.first() } else { title }.show(ui);
                     }
-                    let is_chosen = row.id == chosen;
-                    let Some(is_on) = plugin_row(ui, row, is_chosen, state, icons) else {
+                    let is_chosen = state.selected.as_deref() == Some(&row.id);
+                    let toggle = plugin_row(ui, row, is_chosen, state, icons);
+                    if is_chosen {
+                        ui.named_in(&["plugins", &row.id], |ui| plugin_detail(ui, row, model));
+                    }
+                    let Some(is_on) = toggle else {
                         continue;
                     };
-                    state.selected = Some(row.id.clone());
                     let prompt = model.cascade_for(&row.id);
                     if is_on || prompt.is_empty() {
                         set_manifest_enabled(project, &row.id, is_on);
@@ -660,7 +646,7 @@ fn plugin_list(
     });
 }
 
-/// The list has room for this much. The rest is at the right.
+/// The remaining sentences appear in the expanded row.
 fn first_sentence(text: &str) -> &str {
     text.split_inclusive(". ").next().unwrap_or(text).trim_end()
 }
@@ -678,13 +664,14 @@ fn plugin_row(
     let rect = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
     // A script finds a plugin by its id: `plugins/physics_rapier`, and in it `enabled`.
     let id = Id::new("plugin_row").with(&row.id);
-    let resp = ui.named("plugins", |ui| {
+    let (resp, focused) = ui.named("plugins", |ui| {
         ui.name_next(&row.id);
-        let resp = ui.interact(id, rect);
-        if let Some(node) = ui.record(id, WidgetKind::Selectable, &row.id, rect) {
+        let title = Rect::from_min_max(rect.min, rect.max - Vec2::new(36.0, 0.0));
+        let (resp, focused) = ui.interact_focusable(id, title);
+        if let Some(node) = ui.record(id, WidgetKind::Selectable, &row.name, title) {
             node.checked = Some(is_chosen);
         }
-        resp
+        (resp, focused)
     });
     let round = style.rounding.widget;
     if is_chosen {
@@ -692,15 +679,24 @@ fn plugin_row(
     } else if resp.hovered {
         ui.painter().hovered_row(rect, round, &style);
     }
-    if resp.clicked {
-        state.selected = Some(row.id.clone());
+    if focused {
+        ui.painter().focus_ring(resp.rect, round, &style);
     }
+    if resp.clicked {
+        state.selected = (!is_chosen).then(|| row.id.clone());
+    }
+    super::property_panel::chevron(
+        ui,
+        Pos2::new(rect.min.x + 12.0, rect.center().y),
+        is_chosen,
+        resp.hovered,
+    );
 
     let is_locked = row.state.toggle_locked();
     let was_on = row.state.manifest_on() && !is_locked;
     let mut is_on = was_on;
     let size = Vec2::splat(style.metrics.control_height);
-    let at = Pos2::new(rect.min.x + 6.0, rect.center().y - size.y * 0.5);
+    let at = Pos2::new(rect.max.x - 26.0, rect.center().y - size.y * 0.5);
     let options = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,
@@ -721,8 +717,8 @@ fn plugin_row(
 
     let (icon, color) = state_look(&row.state, ui);
     let says_more = row.state.says_more();
-    let left = rect.min.x + 34.0;
-    let mut right = rect.max.x - 8.0;
+    let left = rect.min.x + 28.0;
+    let mut right = rect.max.x - 36.0;
     if let Some(icon) = icon.filter(|_| says_more).and_then(|icon| icons.get(icon)) {
         let center = Pos2::new(right - ICON * 0.5, rect.min.y + 13.0);
         paint_icon(ui, *icon, center, ICON, color);
@@ -755,19 +751,13 @@ fn plugin_row(
         ),
     };
     let at = Pos2::new(left, rect.min.y + 30.0);
-    line_at(ui, at, &text, color, rect.max.x - 8.0 - left);
+    line_at(ui, at, &text, color, right - left);
     (is_on != was_on).then_some(is_on)
 }
 
-fn plugin_detail(
-    ui: &mut Ui,
-    detail: Rect,
-    row: &PluginRow,
-    model: &PluginManagerModel,
-    icons: &HashMap<String, TextureId>,
-) {
+fn plugin_detail(ui: &mut Ui, row: &PluginRow, model: &PluginManagerModel) {
     let id = Id::new("plugin detail").with(&row.id);
-    scrolling(ui, detail, id, |ui| {
+    super::settings_rows::below(ui, 28.0, f32::MAX, |ui| {
         let style = ui.style();
         let palette = style.palette;
         let status = super::theme::Palette::invariant_status();
@@ -777,23 +767,10 @@ fn plugin_detail(
         ];
         let made_by: Vec<String> = made_by.into_iter().flatten().collect();
         let made_by = made_by.join(" ");
-        super::settings_crusty::page_title(ui, &row.name);
+
+        ui.add_space(6.0);
         Label::new(made_by).color(palette.text_secondary).show(ui);
 
-        if row.state.says_more() {
-            let (icon, color) = state_look(&row.state, ui);
-            let line = ui.allocate(Vec2::new(
-                ui.available_size().x,
-                style.metrics.control_height,
-            ));
-            let mut at = Pos2::new(line.min.x, line.center().y);
-            if let Some(icon) = icon.and_then(|icon| icons.get(icon)) {
-                let center = Pos2::new(at.x + ICON * 0.5, at.y);
-                paint_icon(ui, *icon, center, ICON, color);
-                at.x += ICON + 6.0;
-            }
-            line_at(ui, at, &state_text(row), palette.text, line.max.x - at.x);
-        }
         ui.add_space(4.0);
         let dim = palette.text_secondary;
         let first = first_sentence(&row.description);
@@ -820,7 +797,12 @@ fn plugin_detail(
 
         if let Some(ships) = row.ships() {
             ui.add_space(8.0);
-            fact(ui, "In the built game", ships, palette.text);
+            let text = if ships == "Yes" {
+                "Included in the built game"
+            } else {
+                "Excluded from the built game"
+            };
+            Label::new(text).color(dim).show(ui);
         }
         if !row.depends_on.is_empty() {
             ui.add_space(8.0);

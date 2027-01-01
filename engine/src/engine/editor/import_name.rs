@@ -22,11 +22,11 @@ pub(crate) struct ReplacePrompt {
 }
 
 impl ReplacePrompt {
-    pub fn confirmed(&mut self, ui: &mut Ui, width: f32, icons: &Icons) -> bool {
+    pub fn confirmed(&mut self, ui: &mut Ui, icons: &Icons) -> bool {
         let Some(review) = &self.pending else {
             return false;
         };
-        match self.users.review(ui, width, review.asset(), icons) {
+        match self.users.review(ui, review.asset(), icons) {
             Some(true) => true,
             Some(false) => {
                 self.pending = None;
@@ -69,7 +69,11 @@ impl NameRow<'_> {
             .help("What the copy is called in Content. Its ending stays")
             .label_width(self.label_w)
             .no_reset()
-            .show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}")))
+            .show(ui, |ui| {
+                name_field(ui, &mut text, &format!(".{ending}"), false)
+                    .response
+                    .rect
+            })
             .inner;
         // It can have been typed for another folder.
         let problem = place.name_problem(&text, &ending);
@@ -131,16 +135,26 @@ impl NameRow<'_> {
 }
 
 /// The ending is in the field, as a unit is, and cannot be changed.
-fn name_field(ui: &mut Ui, name: &mut String, ending: &str) -> crusty_gui::math::Rect {
+pub(super) fn name_field(
+    ui: &mut Ui,
+    name: &mut String,
+    ending: &str,
+    focus: bool,
+) -> crusty_gui::widgets::TextEditOutput {
     let style = ui.style();
     let font = style.fonts.body;
     let size = ui.painter().measure_text(ending, font, None);
     let field = TextEdit::new(name).width(ui.available_size().x);
-    let rect = field.inert_end(size.x + 2.0 * PAD).show(ui).rect;
+    let out = field
+        .request_focus(focus)
+        .keep_focus_on_submit(true)
+        .inert_end(size.x + 2.0 * PAD)
+        .show_full(ui);
+    let rect = out.response.rect;
     let at = Pos2::new(rect.max.x - PAD - size.x, rect.center().y - size.y * 0.5);
     let dim = style.palette.text_secondary;
     ui.painter().text(at, ending, font, dim, None);
-    rect
+    out
 }
 
 const TAKEN: &str = "This name is taken";

@@ -33,7 +33,7 @@ use crate::engine::assets::asset_source;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::utils::file_manager::{reveal, REVEAL_LABEL};
 
-const WIDTH: f32 = 540.0;
+const WIDTH: f32 = 520.0;
 const LABEL_W: f32 = 110.0;
 const ICON: f32 = 16.0;
 /// Space for progress and the log once there are messages.
@@ -62,9 +62,26 @@ pub fn build_window(
         .open(&mut open)
         .show(ui, |ui| {
             let before = built_with(build);
-            what_and_where(ui, build, is_running);
-            if build.settings.target != BuildTarget::MpServer {
-                from_the_project(ui, build, project, assets, icons, is_running);
+            if is_running {
+                let settings = &build.settings;
+                let summary = if settings.target == BuildTarget::MpServer {
+                    format!("{} · {}", settings.target.label(), settings.module)
+                } else {
+                    format!(
+                        "{} · {} · {}",
+                        settings.target.label(),
+                        settings.profile.label(),
+                        platform()
+                    )
+                };
+                Label::new(summary)
+                    .color(ui.style().palette.text_secondary)
+                    .show(ui);
+            } else {
+                what_and_where(ui, build);
+                if build.settings.target != BuildTarget::MpServer {
+                    from_the_project(ui, build, project, assets, icons);
+                }
             }
             if before != built_with(build) {
                 build.forget_result();
@@ -129,6 +146,7 @@ fn footer(ui: &mut Ui, build: &mut BuildDialog, error: Option<&str>) {
             };
             let stop = Button::new(name).danger_outline().blocked(ends);
             let hide = Button::new("Run in Background")
+                .primary()
                 .name("Hide")
                 .tooltip("The build goes on. The status bar shows it");
             (vec![(stop, Does::Stop)], vec![(hide, Does::Close)])
@@ -169,7 +187,18 @@ fn footer(ui: &mut Ui, build: &mut BuildDialog, error: Option<&str>) {
     let bar = right
         .into_iter()
         .fold(bar, |bar, (button, _)| bar.right(button));
-    match bar.show(ui).map(|at| does[at]) {
+    let choice = bar.show(ui).map(|at| does[at]);
+    if choice.is_none()
+        && build.running().is_some()
+        && ui.ctx().memory.focused_widget.is_none()
+        && ui
+            .ctx_mut()
+            .input
+            .consume_key(crusty_gui::input::Key::Enter)
+    {
+        build.open = false;
+    }
+    match choice {
         None => {}
         Some(Does::Close) => build.open = false,
         Some(Does::Build) => build.start_build(),
@@ -199,50 +228,42 @@ fn says(ui: &mut Ui, text: &str) {
     below(ui, LABEL_W, f32::MAX, |ui| Note::new(text).show(ui));
 }
 
-fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
+fn what_and_where(ui: &mut Ui, build: &mut BuildDialog) {
     let settings = &mut build.settings;
-    let text = |ui: &mut Ui, value: &mut String| match is_running {
-        true => fixed(ui, value, Elide::End),
-        false => {
-            let width = ui.available_size().x;
-            TextEdit::new(value).width(width).show(ui);
-        }
+    let text = |ui: &mut Ui, value: &mut String| {
+        let width = ui.available_size().x;
+        TextEdit::new(value).width(width).show(ui);
     };
 
-    row("Target", "").show(ui, |ui| match is_running {
-        true => fixed(ui, settings.target.label(), Elide::End),
-        false => {
-            let named = BuildTarget::ALL.map(|target| {
-                let name = match target {
-                    BuildTarget::Standalone => "Single-player game",
-                    BuildTarget::MpClient => "Online game",
-                    _ => target.label(),
-                };
-                (name, target.label())
-            });
-            let active = BuildTarget::ALL
-                .iter()
-                .position(|target| *target == settings.target)
-                .unwrap_or_default();
-            let rect = ui.allocate(Vec2::new(
-                ui.available_size().x,
-                ui.style().metrics.control_height,
-            ));
-            if let Some(at) = crusty_gui::widgets::segmented_control_named(
-                ui,
-                "build target",
-                rect,
-                &named,
-                active,
-                true,
-            ) {
-                settings.target = BuildTarget::ALL[at];
-            }
+    row("Target", "").show(ui, |ui| {
+        let named = BuildTarget::ALL.map(|target| {
+            let name = match target {
+                BuildTarget::Standalone => "Single-player game",
+                BuildTarget::MpClient => "Online game",
+                _ => target.label(),
+            };
+            (name, target.label())
+        });
+        let active = BuildTarget::ALL
+            .iter()
+            .position(|target| *target == settings.target)
+            .unwrap_or_default();
+        let rect = ui.allocate(Vec2::new(
+            ui.available_size().x,
+            ui.style().metrics.control_height,
+        ));
+        if let Some(at) = crusty_gui::widgets::segmented_control_named(
+            ui,
+            "build target",
+            rect,
+            &named,
+            active,
+            true,
+        ) {
+            settings.target = BuildTarget::ALL[at];
         }
     });
-    if !is_running {
-        says(ui, settings.target.about());
-    }
+    says(ui, settings.target.about());
 
     let target = settings.target;
     if target != BuildTarget::Standalone {
@@ -290,17 +311,12 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
         shipping.label(),
         shipping.about()
     );
-    row("Profile", &help).show(ui, |ui| match is_running {
-        true => fixed(ui, settings.profile.label(), Elide::End),
-        false => {
-            let label = |profile: BuildProfile| profile.label();
-            let profiles = [release, shipping];
-            choice(ui, "build profile", &mut settings.profile, &profiles, label);
-        }
+    row("Profile", &help).show(ui, |ui| {
+        let label = |profile: BuildProfile| profile.label();
+        let profiles = [release, shipping];
+        choice(ui, "build profile", &mut settings.profile, &profiles, label);
     });
-    if !is_running {
-        says(ui, settings.profile.about());
-    }
+    says(ui, settings.profile.about());
     row("Platform", "Builds only for this system").show(ui, |ui| {
         fixed(ui, platform(), Elide::End);
     });
@@ -308,22 +324,11 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
         "Output folder",
         "Where the game goes, from the folder of the project",
     )
-    .show(ui, |ui| match is_running {
-        true => {
-            let path = Path::new(&settings.output_dir);
-            let dir = std::env::current_dir().ok();
-            let relative = dir
-                .as_ref()
-                .and_then(|dir| path.strip_prefix(dir).ok())
-                .unwrap_or(path);
-            fixed(ui, &relative.to_string_lossy(), Elide::Middle);
-        }
-        false => {
-            PathField::new("build output", &mut settings.output_dir, Browse::Folder)
-                .relative_to(Path::new("."))
-                .whole_path()
-                .show(ui);
-        }
+    .show(ui, |ui| {
+        PathField::new("build output", &mut settings.output_dir, Browse::Folder)
+            .relative_to(Path::new("."))
+            .whole_path()
+            .show(ui);
     });
 }
 
@@ -334,7 +339,6 @@ fn from_the_project(
     project: &mut SettingsState,
     assets: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
-    is_running: bool,
 ) {
     const NAME: &str = "Start scene";
     let scene = &mut project.project.default_scene;
@@ -350,7 +354,6 @@ fn from_the_project(
                 can_be_none: false,
                 is_compact: true,
                 in_window: true,
-                is_read_only: is_running,
                 ..AssetSlot::new(Id::new("scene of the build"), NAME, &[AssetType::Scene])
             };
             chosen = slot.show(ui, scene, assets, icons);
@@ -366,10 +369,6 @@ fn from_the_project(
         false => names.join(", "),
     };
     row("Plugins", "What goes into the game").show(ui, |ui| {
-        // A build that runs has read them: a button here would promise what it cannot do.
-        if is_running {
-            return fixed(ui, &names, Elide::End);
-        }
         let button =
             Button::new("Change\u{2026}").tooltip("Opens Project Settings \u{25b8} Plugins");
         let width = button.desired_size(ui).x;
@@ -441,7 +440,13 @@ fn how_far(
         }
         BuildState::Building | BuildState::Packing => {
             let width = ui.available_size().x;
-            Label::new(build.running().unwrap_or_default()).show(ui);
+            let progress = match (build.settings.target, &build.state) {
+                _ if build.is_stopping() => build.running().unwrap_or_default(),
+                (BuildTarget::MpServer, _) => build.running().unwrap_or_default(),
+                (_, BuildState::Packing) => "Step 2 of 2 · Packing".into(),
+                _ => "Step 1 of 2 · Compiling".into(),
+            };
+            Label::new(progress).show(ui);
             ui.add_space(GAP);
             ProgressBar::new(0.0).indeterminate().width(width).show(ui);
         }
@@ -529,11 +534,11 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
         return;
     }
     ui.add_space(GAP);
-    let count = ((room - 8.0 - height - 2.0 * GAP - style.spacing.item) / LINE)
+    let count = ((room - 24.0 - height - 2.0 * GAP - style.spacing.item) / LINE)
         .floor()
-        .max(5.0);
+        .max(if build.running().is_some() { 8.0 } else { 5.0 });
     let log_h = count * LINE;
-    let slot = Rect::from_min_size(ui.cursor(), Vec2::new(width, log_h));
+    let slot = Rect::from_min_size(ui.cursor(), Vec2::new(width, log_h + 16.0));
     ui.painter()
         .rect_filled(slot, style.rounding.widget, style.read_ground());
     let is_running = build.running().is_some();
@@ -545,7 +550,10 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
     let was_shown = ui.ctx().memory.data_get(shown).copied();
     let is_new = was_shown != Some(goes_to);
     ui.ctx_mut().memory.data_insert(shown, goes_to);
+    ui.add_space(8.0);
     ScrollArea::new(log_h)
+        // The first scroll to an error needs the same wrap width as the next frame.
+        .keep_gutter()
         .auto_shrink(false)
         .inset(8.0)
         .rows(LINE)
@@ -561,13 +569,10 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
                 let error = is_error_line(line) || build.recent_lines().is_empty();
                 let color = style.palette.text;
                 let mut rest = line.as_str();
+                let start = ui.cursor();
                 let mut first = true;
                 loop {
-                    let end = rest
-                        .char_indices()
-                        .nth(columns)
-                        .map_or(rest.len(), |(i, _)| i);
-                    let (text, tail) = rest.split_at(end);
+                    let (text, tail) = log_row(rest, columns);
                     let row = ui.allocate(Vec2::new(width, LINE));
                     if error && first {
                         super::field_errors::error_icon(ui, row.min.x, row.center().y);
@@ -575,10 +580,11 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
                     let pos = Pos2::new(row.min.x + 20.0, row.center().y - glyph.y * 0.5);
                     ui.painter()
                         .text_family(pos, text, font, color, None, family);
-                    if is_new && first && goes_to == Some(at) {
-                        ui.scroll_to(row);
-                    }
                     if tail.is_empty() {
+                        if is_new && goes_to == Some(at) {
+                            // Include the end of a wrapped error.
+                            ui.scroll_to(Rect::from_min_max(start, row.max));
+                        }
                         break;
                     }
                     rest = tail;
@@ -586,4 +592,34 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
                 }
             }
         });
+    ui.add_space(8.0);
+}
+
+/// Prefer a word boundary. Paths and other long words can fill a row by themselves.
+fn log_row(line: &str, columns: usize) -> (&str, &str) {
+    let Some((end, next)) = line.char_indices().nth(columns.max(1)) else {
+        return (line, "");
+    };
+    let head = &line[..end];
+    if !next.is_whitespace() {
+        if let Some(space) = head.rfind(' ') {
+            if !head[..space].trim().is_empty() {
+                return line.split_at(space + 1);
+            }
+        }
+    }
+    line.split_at(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::log_row;
+
+    #[test]
+    fn log_rows_keep_whole_words_and_split_long_paths_at_character_boundaries() {
+        assert_eq!(log_row("left on device", 12), ("left on ", "device"));
+        assert_eq!(log_row("   module", 6), ("   mod", "ule"));
+        assert_eq!(log_row("scène/abc", 5), ("scène", "/abc"));
+        assert_eq!(log_row("", 5), ("", ""));
+    }
 }

@@ -2320,16 +2320,16 @@ fn render_delete_confirmation(
 
     let message = match &confirmation.target {
         DeleteTarget::Asset { .. } => {
-            format!("Content/{path}\n\nThis deletes the file from disk. This cannot be undone.")
+            format!("Content/{path}\n\nThis deletes the file from disk.")
         }
         DeleteTarget::Folder { .. } => format!(
-            "Content/{path}\n\nThis deletes the folder and everything in it from disk ({}). This cannot be undone.",
+            "Content/{path}\n\nThis deletes the folder and everything in it from disk ({}).",
             item_count(confirmation.file_count)
         ),
     };
     let more = |ui: &mut Ui| asset_users(ui, users, icons);
     ui.name_next(called);
-    let texts = [title.as_str(), &message, "Delete Permanently"];
+    let texts = [title.as_str(), &message, "Delete"];
     match confirm_dialog_with(ui, texts, icons, more) {
         Some(true) => confirm_delete(panel),
         Some(false) => panel.delete_confirmation = None,

@@ -396,7 +396,7 @@ fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
     }
     let mut open = true;
     let mut close = ui.ctx().input.key_pressed(Key::Escape);
-    let window = dialog_window(&format!("About {PROGRAM}"), 380.0).open(&mut open);
+    let window = dialog_window(&format!("About {PROGRAM}"), 400.0).open(&mut open);
     window.show(ui, |ui| {
         ui.horizontal(|ui| {
             if let Some(&logo) = icons.get("logo") {

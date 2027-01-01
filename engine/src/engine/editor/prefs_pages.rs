@@ -296,7 +296,6 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
         };
         // The step can be set before it is used: the box only turns it on.
         let back = rows.row(ui, words, is_changed, say, |ui| {
-            ui.name_next("value");
             number(ui, step, &span, is_changed, step_default, Some(on));
             *on != on_default || *step != step_default
         });

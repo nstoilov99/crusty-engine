@@ -83,16 +83,15 @@ pub fn play_changes_window(
     window.show(ui, |ui| {
         let list = ScrollArea::new(LIST_H).inset(0.0);
         list.show(ui, |ui| {
+            if let Some(is_kept) = heads(ui, changes) {
+                answer = Some(ChangesAnswer::CheckAll(is_kept));
+            }
             let mut last = None;
             for (at, change) in changes.iter().enumerate() {
                 let of = (&change.object, &change.component);
                 if last.replace(of) != Some(of) {
                     let title = format!("{} / {}", change.object, change.component);
-                    if at > 0 {
-                        SectionTitle::new(&title).show(ui);
-                    } else if let Some(is_kept) = heads(ui, changes, &title) {
-                        answer = Some(ChangesAnswer::CheckAll(is_kept));
-                    }
+                    SectionTitle::new(&title).show(ui);
                 }
                 if let Some(is_kept) = row(ui, &objects, change) {
                     answer = Some(ChangesAnswer::Check { row: at, is_kept });
@@ -103,11 +102,12 @@ pub fn play_changes_window(
         let discard = Button::new(format!("Discard All {}", changes.len())).name("Discard");
         let bar = ButtonBar::new()
             .left(discard.tooltip(DISCARD).danger_outline())
-            .note(match changes.kept() {
-                kept if kept == changes.can_keep() => "The next Play discards them",
-                _ => "Keep discards those without a check",
+            .note(match changes.can_keep() - changes.kept() {
+                0 => String::new(),
+                1 => "1 unchecked change will be lost".into(),
+                n => format!("{n} unchecked changes will be lost"),
             })
-            .right(Button::new("Decide Later"))
+            .right(Button::new("Decide Later").tooltip("You can choose until the next Play"))
             .right(keep_button(changes).primary());
         match bar.show(ui) {
             Some(0) => answer = Some(ChangesAnswer::Discard),
@@ -152,52 +152,34 @@ fn columns(ui: &mut Ui, width: f32) -> [Rect; 3] {
     ]
 }
 
-/// The title of the first group, and on its line what the two columns are and a box for all rows
-/// at the left of them. Returns whether all are to be kept, when somebody clicked that.
-fn heads(ui: &mut Ui, changes: &PlayChanges, title: &str) -> Option<bool> {
+/// Keep the master check in the same column as the individual checks.
+fn heads(ui: &mut Ui, changes: &PlayChanges) -> Option<bool> {
     let width = ui.available_size().x;
     let [name, old, new] = columns(ui, width);
     let style = ui.style();
-    let side = style.sizes.checkbox;
-    let no_room = UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 0.0,
-    };
-    let of_title = Rect::from_min_max(
-        Pos2::new(name.min.x, name.min.y + 3.0),
-        Pos2::new(old.min.x - side - 2.0 * GAP, name.max.y),
-    );
-    let id = ui.alloc_id("first group");
-    ui.run_at(of_title, Direction::TopDown, id, no_room, |ui| {
-        SectionTitle::new(title).first().show(ui)
-    });
-    if ui.contains_pointer(of_title) {
-        show_tooltip_for(ui, of_title, title);
-    }
     let color = style.palette.text_secondary;
     for (rect, text) in [(old, "Before"), (new, "While playing")] {
         super::pick_list::line_text(ui, rect.min.x, rect, rect.width(), text, color);
     }
     let (kept, most) = (changes.kept(), changes.can_keep());
-    if most < 2 {
-        // That of the one row does the same.
+    if most == 0 {
         return None;
     }
     let mut is_kept = kept == most;
-    let at = Pos2::new(
-        old.min.x - side - GAP,
-        name.min.y + ((FIELD_H - side) * 0.5).round(),
-    );
-    let place = Rect::from_min_size(at, Vec2::splat(side));
     let id = ui.alloc_id("keep all");
-    let (clicked, _) = ui.run_at(place, Direction::LeftToRight, id, no_room, |ui| {
-        ui.name_next("Keep all");
-        let all = Checkbox::new(&mut is_kept, "").mixed(kept > 0 && kept < most);
-        all.show(ui).clicked
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let (clicked, _) = ui.run_at(name, Direction::TopDown, id, options, |ui| {
+        ui.row(FIELD_H, |ui| {
+            ui.name_next("Keep all");
+            Checkbox::new(&mut is_kept, "Keep all")
+                .mixed(kept > 0 && kept < most)
+                .show(ui)
+                .clicked
+        })
     });
-    if ui.contains_pointer(place) {
-        show_tooltip_for(ui, place, "Keep all of them, or none");
-    }
     clicked.then_some(is_kept)
 }
 

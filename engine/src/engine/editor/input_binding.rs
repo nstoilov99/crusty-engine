@@ -5,18 +5,16 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::MouseButton as CMouseButton;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     paint_chevron, paint_field_chevron, show_tooltip_for, Button, ChevronDirection, FormRow,
     KeyCaps, Note, Popup,
 };
 
-use super::icons::{own_colors, paint_icon};
 use super::input_editors_crusty::{line_at, trash_button, Icons, FIELD_W, GAP, LABEL_W, PAD};
 use super::input_errors::modifier_problem;
 use super::input_labels::{
-    all_sources, modifier_label, modifier_words, pretty_name, source_label, ways, Way,
+    all_sources, device_label, modifier_words, pretty_name, source_label, ways, Way,
 };
 use super::input_modifiers::{modifier_list, small_number, ModifiersOf};
 use super::input_page::{BindingAt, InputPage, Place, Selected};
@@ -24,22 +22,13 @@ use super::pick_list::{toggle, Pick, PickField, PickList, Picked, Picture};
 use super::settings_rows::below;
 use crate::engine::input::action::{InputSource, MouseButton};
 use crate::engine::input::enhanced_action::EnhancedBinding;
-use crate::engine::input::modifier::InputModifier;
 use crate::engine::input::value::InputValueType;
 
-/// Of the button that opens the details.
-const FOLD_W: f32 = 24.0;
-/// From the left edge to the middle of its chevron, as in the headers on the page.
-const FOLD_X: f32 = 10.0;
-
-/// For the longest name of a stick, and the arrow of its list.
-const SLOT_W: f32 = 140.0;
+const OPTIONS_W: f32 = 76.0;
 /// The part of the slot that opens the list of all keys.
 const LIST_W: f32 = 24.0;
 const WAY_W: f32 = 140.0;
 const ARROW_W: f32 = 14.0;
-/// Of the picture of a warning in a closed row.
-const WARNING: f32 = 16.0;
 /// The way of a key that has numbers of its own.
 const CUSTOM: &str = "Custom";
 
@@ -73,26 +62,38 @@ pub(super) fn binding_row(
         page.goes_to = None;
         is_open = true;
     }
-    if binding.is_some() {
-        ui.name_next("details");
-        let button = Button::new("").ghost();
-        let button = button.tooltip("Modifiers and axis settings for this key");
-        let rect = place(row.min.x, FOLD_W);
-        is_open ^= button.at(rect).show(ui).clicked;
-        let toward = ChevronDirection::disclosure(is_open);
-        let color = palette.text_secondary;
-        let mut painter = ui.painter();
-        let at = Pos2::new(rect.min.x + FOLD_X, middle);
-        paint_chevron(painter.paint_mut(), at, 4.0, 1.5, toward, color);
-    }
-    let has_direction = binding
-        .as_ref()
-        .is_some_and(|b| !ways(&b.source, value_type).is_empty());
-    let slot = place(
-        row.min.x + FOLD_W,
-        if has_direction { SLOT_W } else { FIELD_W },
-    );
     let source = binding.as_ref().map(|it| it.source.clone());
+    let device = source.as_ref().map_or("Key", device_label);
+    let at_label = Pos2::new(row.min.x, middle);
+    line_at(ui, at_label, device, palette.label(), LABEL_W);
+    let contexts = &page.edited().contexts;
+    if (0..contexts.len()).any(|other| {
+        other != at.context
+            && !super::input_editors_crusty::bindings_in(page.edited(), other, &at.action)
+                .is_empty()
+    }) {
+        let context = pretty_name(&contexts[at.context].name);
+        let width = ui.painter().measure_text(device, style.fonts.body, None).x + PAD;
+        line_at(
+            ui,
+            Pos2::new(row.min.x + width, middle),
+            &context,
+            palette.text_secondary,
+            LABEL_W - width - PAD,
+        );
+        if ui.contains_pointer(place(row.min.x, LABEL_W)) {
+            show_tooltip_for(ui, row, &format!("{device} · {context}"));
+        }
+    }
+    let has_direction = source
+        .as_ref()
+        .is_some_and(|s| !ways(s, value_type).is_empty());
+    let slot_w = if has_direction && !waits {
+        FIELD_W - PAD - WAY_W
+    } else {
+        FIELD_W
+    };
+    let slot = place(row.min.x + LABEL_W, slot_w);
     match source_slot(ui, slot, id, source.as_ref(), waits) {
         SlotDoes::Nothing => {}
         SlotDoes::Listen => page.listen(at.clone()),
@@ -138,20 +139,34 @@ pub(super) fn binding_row(
         is_open |= field.show(ui, binding);
         x += WAY_W + PAD;
     }
-    let trash = place(x, height);
-    if !is_open {
-        let room = Rect::from_min_max(Pos2::new(trash.max.x + GAP, row.min.y), row.max);
-        first_mark(ui, id, room, &binding.modifiers, icons);
+    let options = place(x, OPTIONS_W);
+    let count =
+        binding.modifiers.len() + usize::from(!all.is_empty() && is_custom(ui, id, all, binding));
+    let label = if count == 0 {
+        "Options".into()
+    } else {
+        format!("Options · {count}")
+    };
+    let modifiers: Vec<_> = binding.modifiers.iter().map(modifier_words).collect();
+    let why = binding.modifiers.iter().find_map(modifier_problem);
+    let tip = match why {
+        Some(problem) => problem.to_string(),
+        None if modifiers.is_empty() => "Modifiers and axis settings for this key".into(),
+        None => modifiers.join(", "),
+    };
+    ui.name_next("details");
+    is_open ^= Button::new(label)
+        .toggled(is_open)
+        .tooltip(tip)
+        .at(options)
+        .show(ui)
+        .clicked;
+    if why.is_some() && !is_open {
+        crusty_gui::widgets::warning_sign(ui, options);
     }
     ui.ctx_mut().memory.data_insert(fold, is_open);
-    let removes = trash_button(
-        ui,
-        (!is_open).then_some(row),
-        trash,
-        "remove",
-        "Remove this key",
-        icons,
-    );
+    let trash = place(options.max.x + PAD, height);
+    let removes = trash_button(ui, None, trash, "remove", "Remove this key", icons);
     ui.add_space(GAP);
 
     if let Some(other) = first_other {
@@ -161,7 +176,7 @@ pub(super) fn binding_row(
         let others = others.join(" and ");
         let text = format!("{key} also triggers {others} in {context}, which is allowed.");
         let shows = format!("Show {}", pretty_name(&other));
-        let shows = below(ui, FOLD_W, SLOT_W + PAD + WAY_W + 126.0, |ui| {
+        let shows = below(ui, LABEL_W, f32::MAX, |ui| {
             Note::new(&text).button(Some(&shows)).show(ui)
         });
         if shows {
@@ -171,54 +186,11 @@ pub(super) fn binding_row(
     }
     if is_open {
         ui.named("details", |ui| {
-            below(ui, FOLD_W, f32::MAX, |ui| {
-                details(ui, id, binding, value_type, icons, goes_to)
-            })
+            details(ui, id, binding, value_type, icons, goes_to)
         });
         ui.add_space(PAD);
     }
     removes
-}
-
-/// What happens to the value first, in a row that is closed: words and no button, as the
-/// arrow at the left opens it.
-fn first_mark(ui: &mut Ui, id: Id, room: Rect, modifiers: &[InputModifier], icons: &Icons) {
-    let text = match modifiers {
-        [] => return,
-        [InputModifier::DeadZone { lower, .. }] => format!("Dead zone {lower}"),
-        [InputModifier::Smooth { speed, .. }] => format!("Smooth {speed}"),
-        [one] => modifier_label(one).to_string(),
-        several => format!("{} modifiers", several.len()),
-    };
-    let style = ui.style();
-    let wrong = modifiers.iter().find_map(modifier_problem);
-    let middle = room.center().y;
-    let mut x = room.min.x;
-    if let (Some(_), Some(icon)) = (wrong, icons.get("error")) {
-        let center = Pos2::new(x + WARNING * 0.5, middle);
-        paint_icon(ui, *icon, center, WARNING, own_colors(false));
-        x += WARNING + 4.0;
-    }
-    let font = style.fonts.body;
-    let mut painter = ui.painter();
-    let shown = painter.elide(&text, font, room.max.x - x, Elide::End);
-    let size = painter.measure_text(&shown, font, None);
-    let at = Pos2::new(x, middle - size.y * 0.5);
-    painter.text(at, &shown, font, style.palette.text_secondary, None);
-    let rect = Rect::from_min_max(
-        Pos2::new(room.min.x, room.min.y),
-        Pos2::new(x + size.x, room.max.y),
-    );
-    ui.name_next("what happens first");
-    ui.record(id.with("mark"), WidgetKind::Label, &text, rect);
-    if ui.contains_pointer(rect) {
-        let all: Vec<String> = modifiers.iter().map(modifier_words).collect();
-        let tip = match wrong {
-            Some(wrong) => wrong.to_string(),
-            None => format!("Happens to its value first\n{}", all.join(", ")),
-        };
-        show_tooltip_for(ui, rect, &tip);
-    }
 }
 
 /// Whether the key has numbers that the list of the ways does not have, or the user asked
@@ -288,7 +260,8 @@ fn slot_id() -> Id {
 pub(super) struct KeyField<'a> {
     pub id: Id,
     pub rect: Rect,
-    pub labels: &'a [String],
+    pub label: Option<&'a str>,
+    pub shortcut: Option<&'a str>,
     pub waits: bool,
     pub enabled: bool,
     pub name: &'a str,
@@ -301,7 +274,8 @@ impl KeyField<'_> {
         let Self {
             id,
             rect,
-            labels,
+            label: binding,
+            shortcut,
             waits,
             enabled,
             name,
@@ -324,6 +298,11 @@ impl KeyField<'_> {
                 style.read_ground()
             },
         );
+        let none = if shortcut.is_some() {
+            "No shortcut"
+        } else {
+            "No key"
+        };
         let mut listen = false;
         let mut opens = false;
         for (part, key, label, kind) in [
@@ -342,7 +321,14 @@ impl KeyField<'_> {
                 (ui.interact(key, part), false)
             };
             if let Some(node) = ui.record(key, kind, label, part) {
-                node.value = Some(labels.join(", "));
+                if let Some(action) = shortcut {
+                    node.text = if part == main {
+                        format!("{action}: {}", binding.unwrap_or(none))
+                    } else {
+                        format!("Choose a shortcut for {action}")
+                    };
+                }
+                node.value = Some(binding.unwrap_or_default().into());
                 node.enabled = enabled;
             }
             if enabled && response.hovered && !waits {
@@ -380,41 +366,24 @@ impl KeyField<'_> {
                 .rect_stroke(rect, round, style.metrics.border, border);
             paint_field_chevron(ui, rect, open);
         }
-        let mut x = rect.min.x + 6.0;
+        let x = rect.min.x + 6.0;
         let middle = rect.center().y;
-        if waits || labels.is_empty() {
-            let (text, color) = if waits {
-                ("Press a key…", palette.text)
+        let left = Pos2::new(x, middle);
+        let room = main.max.x - x;
+        if waits {
+            line_at(ui, left, "Press a key…", palette.text, room);
+        } else if let Some(label) = binding {
+            let caps = KeyCaps::new(label);
+            if caps.width(ui) <= room {
+                caps.paint(ui, left);
             } else {
-                ("No key", palette.text_secondary)
-            };
-            line_at(ui, Pos2::new(x, middle), text, color, main.max.x - x);
-        } else {
-            for (at, label) in labels.iter().enumerate() {
-                let caps = KeyCaps::new(label);
-                let width = caps.width(ui);
-                let gap = if at > 0 { 20.0 } else { 0.0 };
-                if x + gap + width > main.max.x {
-                    let rest = labels[at..].join(" or ");
-                    line_at(
-                        ui,
-                        Pos2::new(x, middle),
-                        &rest,
-                        palette.text_secondary,
-                        main.max.x - x,
-                    );
-                    if ui.contains_pointer(main) {
-                        show_tooltip_for(ui, main, &labels.join(" or "));
-                    }
-                    break;
+                line_at(ui, left, label, palette.text, room);
+                if ui.contains_pointer(main) {
+                    show_tooltip_for(ui, main, label);
                 }
-                if at > 0 {
-                    line_at(ui, Pos2::new(x, middle), "or", palette.text_secondary, 18.0);
-                    x += 20.0;
-                }
-                caps.paint(ui, Pos2::new(x, middle));
-                x += width + 8.0;
             }
+        } else {
+            line_at(ui, left, none, palette.text_secondary, room);
         }
         if !enabled {
             let text = "Can’t be changed";
@@ -442,11 +411,12 @@ fn source_slot(
 ) -> SlotDoes {
     let list = id.with("list");
     let label = source.map(source_label);
-    let labels = label.as_slice();
+
     let field = KeyField {
         id,
         rect,
-        labels,
+        label: label.as_deref(),
+        shortcut: None,
         waits,
         enabled: true,
         name: "Rebind",
@@ -560,7 +530,7 @@ impl WayField<'_> {
         let is_open = Popup::is_open(ui, list);
         if ui.contains_pointer(rect) && !is_open {
             let note = current.map_or(own.as_str(), |way| way.note);
-            show_tooltip_for(ui, rect, &format!("Where it pushes the value\n{note}"));
+            show_tooltip_for(ui, rect, &format!("{shown} · {note}"));
         }
         let mut asks = false;
         let popup = Popup::new(list, rect, rect.width().max(200.0)).upward(self.upward);

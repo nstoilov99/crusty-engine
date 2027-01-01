@@ -6,20 +6,21 @@ use super::pick_list::{Pick, PickList, Picked, Picture};
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
-use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::widgets::{Button, Checkbox, FormRow, KeyCaps, Label, Note, Popup, RESET_BESIDE_W};
+use crusty_gui::math::{Rect, Vec2};
+use crusty_gui::widgets::{Button, Checkbox, FormRow, KeyCaps, Label, Note, Popup};
 
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::settings_rows::{below, Found, Rows, FIELD_W, GAP, LABEL_W};
 
-/// Of the field with the keys of an action. One with more keys is as wide as they need.
-const SLOT_W: f32 = 240.0;
+const SLOT_W: f32 = super::settings_rows::CHOICE_W;
 
 /// What the page waits for.
 #[derive(Default)]
 pub(super) struct Rebinding {
     /// The action that gets the next key.
     pub waiting: Option<Action>,
+    /// The chosen alternative. None replaces the whole list after confirmation.
+    index: Option<usize>,
     /// Before listening or applying a pick on a row with two shortcuts.
     replace: Option<(Action, BindingChange)>,
     /// The key it got, which another action has. Nobody loses a key without a yes.
@@ -43,6 +44,30 @@ enum BindingChange {
 }
 
 impl Rebinding {
+    fn change_one(&mut self, keys: &mut Keymap, action: Action, at: usize, change: BindingChange) {
+        *self = Self {
+            index: Some(at),
+            ..Self::default()
+        };
+        apply_pick(keys, self, action, change);
+    }
+
+    fn changed(&self, keys: &Keymap, action: Action, chord: Option<Chord>) -> Vec<Chord> {
+        let Some(at) = self.index else {
+            return chord.into_iter().collect();
+        };
+        let mut chords = keys.chords_for(action).to_vec();
+        if at < chords.len() {
+            chords.remove(at);
+        }
+        if let Some(chord) = chord {
+            if !chords.contains(&chord) {
+                chords.insert(at.min(chords.len()), chord);
+            }
+        }
+        chords
+    }
+
     fn request(&mut self, keys: &mut Keymap, action: Action, change: BindingChange) {
         *self = Self::default();
         if keys.chords_for(action).len() > 1 {
@@ -204,7 +229,7 @@ fn shortcut(
     let default = preset.chords_for(action);
     let chords = keymap.chords_for(action).to_vec();
     let words = |chords: &[Chord]| match chords {
-        [] => "no key".to_string(),
+        [] => "No shortcut".to_string(),
         chords => {
             let chords: Vec<_> = chords.iter().map(Chord::label).collect();
             chords.join(" or ")
@@ -220,11 +245,43 @@ fn shortcut(
         .resets_beside()
         .reset(is_own.then(|| words(default)))
         .show(ui, |ui| {
-            slot(ui, action, &chords, state.waiting == Some(action), is_own)
+            let count = chords.len().max(1);
+            let width =
+                (ui.available_size().x.min(SLOT_W) - 8.0 * (count - 1) as f32) / count as f32;
+            ui.set_spacing(8.0);
+            let mut selected = None;
+            let mut all = false;
+            for at in 0..count {
+                let waits = state.waiting == Some(action) && state.index.unwrap_or(0) == at;
+                if let Some(change) = slot(ui, action, &chords, at, waits, width, &mut all) {
+                    selected = Some((Some(at), change));
+                }
+            }
+            if all {
+                Some((None, BindingChange::Listen))
+            } else {
+                selected
+            }
         });
     ui.add_space(GAP);
-    if let Some(pick) = row.inner {
-        state.request(keymap, action, pick);
+    if let Some((at, pick)) = row.inner {
+        if let Some(at) = at {
+            state.change_one(keymap, action, at, pick);
+        } else {
+            state.request(keymap, action, pick);
+        }
+    }
+    if state.waiting == Some(action) {
+        below(ui, label_w, FIELD_W, |ui| {
+            ui.row(ui.style().metrics.control_height, |ui| {
+                ui.set_spacing(GAP);
+                for (key, does) in [("Esc", "Cancel"), ("Del", "No shortcut")] {
+                    KeyCaps::new(key).show(ui);
+                    Label::new(does).wrap(false).show(ui);
+                    ui.add_space(8.0);
+                }
+            });
+        });
     }
     if row.reset {
         keymap.reset(action);
@@ -241,10 +298,15 @@ fn shortcut(
             BindingChange::Listen => format!("{replace} shortcuts with one?"),
         };
         let buttons = below(ui, label_w, FIELD_W, |ui| {
-            Note::new(&prompt)
-                .button(Some("Cancel"))
-                .also(Some(replace))
-                .show_both(ui)
+            Note::new(&prompt).show(ui);
+            ui.add_space(GAP);
+            ui.horizontal(|ui| {
+                ui.set_spacing(8.0);
+                [
+                    Button::new("Cancel").show(ui).clicked,
+                    Button::new(replace).primary().show(ui).clicked,
+                ]
+            })
         });
         if buttons[0] || buttons[1] {
             state.replace = None;
@@ -289,18 +351,16 @@ fn ask_to_move(
     let question = format!("{keys} belongs to {} now.", other.name());
     Note::new(&question).warning().show(ui);
     ui.add_space(GAP);
-    let rest = left.first().map(Chord::label);
-    for (of, keys) in [(action, Some(&keys)), (other, rest.as_ref())] {
+    let after = state.changed(keymap, action, Some(chord));
+    for (of, chords) in [(action, &after), (other, &left)] {
         let row = FormRow::new(of.name()).label_width(140.0);
         row.no_reset().show(ui, |ui| {
             Label::new("gets").wrap(false).show(ui);
-            match keys {
-                Some(keys) => {
-                    KeyCaps::new(keys).show(ui);
-                }
-                None => {
-                    Label::new("no shortcut").wrap(false).show(ui);
-                }
+            if chords.is_empty() {
+                Label::new("No shortcut").wrap(false).show(ui);
+            }
+            for chord in chords {
+                KeyCaps::new(&chord.label()).show(ui);
             }
         });
     }
@@ -311,7 +371,7 @@ fn ask_to_move(
         if Button::new(format!("Reassign {keys}")).show(ui).clicked {
             let before = keymap.clone();
             keymap.set_chords(other, left.clone());
-            keymap.set_chords(action, vec![chord]);
+            keymap.set_chords(action, after);
             state.taken = None;
             state.moved = left.is_empty().then(|| Moved {
                 to: action,
@@ -331,60 +391,57 @@ fn slot(
     ui: &mut Ui,
     action: Action,
     chords: &[Chord],
+    at: usize,
     waits: bool,
-    is_own: bool,
+    width: f32,
+    all: &mut bool,
 ) -> Option<BindingChange> {
-    let style = ui.style();
-    let labels: Vec<_> = chords.iter().map(Chord::label).collect();
-    let caps: f32 = labels
-        .iter()
-        .map(|label| KeyCaps::new(label).width(ui))
-        .sum();
-    let needed = 36.0 + caps + 28.0 * labels.len().saturating_sub(1) as f32;
-    let width = needed.max(SLOT_W).min(ui.available_size().x);
-    let rect = ui.allocate(Vec2::new(width, style.metrics.control_height));
-    let id = Id::new(("shortcut", action.id()));
+    let label = chords.get(at).map(Chord::label);
+    let rect = ui.allocate(Vec2::new(
+        width.min(ui.available_size().x),
+        ui.style().metrics.control_height,
+    ));
+    let id = Id::new(("shortcut", action.id(), at));
     let enabled = action.status() == ActionStatus::Live;
     let field = KeyField {
         id,
         rect,
-        labels: &labels,
+        label: label.as_deref(),
+        shortcut: Some(action.name()),
         waits,
         enabled,
         name: "",
         chooser: "choose",
     };
-    let (listen, opened) = field.show(ui);
+    let (listen, opened) = if at == 0 {
+        field.show(ui)
+    } else {
+        ui.named_field(&format!("alternative {}", at + 1), |ui| field.show(ui))
+    };
     if opened {
         ui.ctx_mut()
             .memory
             .data_remove::<Modifiers>(id.with("list").with("modifiers"));
-    }
-    if waits {
-        let mut x = rect.max.x + if is_own { RESET_BESIDE_W } else { 0.0 } + 8.0;
-        for (key, does) in [("Esc", "Cancel"), ("Del", "Clear binding")] {
-            let caps = KeyCaps::new(key);
-            let w = caps.width(ui);
-            caps.paint(ui, Pos2::new(x, rect.center().y));
-            x += w + GAP;
-            let size = ui.painter().measure_text(does, style.fonts.body, None);
-            let at = Pos2::new(x, rect.center().y - size.y * 0.5);
-            ui.painter()
-                .text(at, does, style.fonts.body, style.palette.text, None);
-            x += size.x + 12.0;
-        }
     }
     if listen {
         return Some(BindingChange::Listen);
     }
     let list = id.with("list");
     if enabled && Popup::is_open(ui, list) {
-        return choose(ui, list, rect, chords.first().copied()).map(BindingChange::Pick);
+        return choose(ui, list, rect, chords.get(at).copied(), chords.len(), all)
+            .map(BindingChange::Pick);
     }
     None
 }
 
-fn choose(ui: &mut Ui, id: Id, anchor: Rect, current: Option<Chord>) -> Option<Chord> {
+fn choose(
+    ui: &mut Ui,
+    id: Id,
+    anchor: Rect,
+    current: Option<Chord>,
+    count: usize,
+    all: &mut bool,
+) -> Option<Chord> {
     let modifiers = id.with("modifiers");
     let mut mods = ui
         .ctx()
@@ -418,7 +475,7 @@ fn choose(ui: &mut Ui, id: Id, anchor: Rect, current: Option<Chord>) -> Option<C
                 key: chord,
                 name: chord.label(),
                 note: None,
-                picture: Picture::Icon(None),
+                picture: Picture::KeyCaps,
                 widget: chord.label(),
                 words: String::new(),
                 group: String::new(),
@@ -449,7 +506,19 @@ fn choose(ui: &mut Ui, id: Id, anchor: Rect, current: Option<Chord>) -> Option<C
                 mods.set(flag, on);
             }
         });
+        if count > 1 {
+            let label = if count == 2 {
+                "Replace both…"
+            } else {
+                "Replace all…"
+            };
+            *all = Button::new(label).show(ui).clicked;
+        }
     });
+    if *all {
+        Popup::close(ui, id);
+        ui.ctx_mut().clear_focus();
+    }
     ui.ctx_mut().memory.data_insert(modifiers, mods);
     match picked {
         Some(Picked::This(chord)) => Some(chord),
@@ -463,11 +532,11 @@ fn apply_pick(keymap: &mut Keymap, state: &mut Rebinding, action: Action, pick: 
         return;
     };
     let mut wanted = keymap.clone();
-    wanted.set_chords(action, vec![chord]);
+    wanted.set_chords(action, state.changed(keymap, action, Some(chord)));
     let clashes = wanted.conflicts();
     let clash = clashes
         .iter()
-        .find(|clash| clash.first == action || clash.second == action);
+        .find(|clash| clash.chord == chord && (clash.first == action || clash.second == action));
     match clash {
         Some(clash) if clash.first == action => state.taken = Some((action, chord, clash.second)),
         Some(clash) => state.taken = Some((action, chord, clash.first)),
@@ -497,7 +566,7 @@ pub(super) fn hear(ui: &mut Ui, keymap: &mut Keymap, state: &mut Rebinding) {
     state.waiting = None;
     match press.key {
         Key::Escape => {}
-        Key::Delete => keymap.set_chords(action, Vec::new()),
+        Key::Delete => keymap.set_chords(action, state.changed(keymap, action, None)),
         key => apply_pick(
             keymap,
             state,
@@ -510,6 +579,20 @@ pub(super) fn hear(ui: &mut Ui, keymap: &mut Keymap, state: &mut Rebinding) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_one_shortcut_preserves_the_other_and_never_duplicates_it() {
+        let mut keys = Keymap::default();
+        let mut state = Rebinding::default();
+        let redo = Action::REDO;
+        let first = keys.chords_for(redo)[0];
+        let chord = Chord::plain(Key::F(20));
+        state.change_one(&mut keys, redo, 1, BindingChange::Pick(chord));
+        assert_eq!(keys.chords_for(redo), &[first, chord]);
+        assert_eq!(state.changed(&keys, redo, None), &[first]);
+        state.change_one(&mut keys, redo, 0, BindingChange::Pick(chord));
+        assert_eq!(keys.chords_for(redo), &[chord]);
+    }
 
     #[test]
     fn replacing_two_chords_waits_for_confirmation_for_both_entry_points() {
@@ -528,6 +611,22 @@ mod tests {
             }
         }
         assert_eq!(keys.chords_for(Action::REDO), &[chord]);
+    }
+
+    #[test]
+    fn reassigning_the_second_chord_keeps_the_first() {
+        let mut keys = Keymap::default();
+        let before = keys.clone();
+        let mut state = Rebinding::default();
+        let save = keys.chords_for(Action::SAVE)[0];
+        let first = keys.chords_for(Action::REDO)[0];
+        state.change_one(&mut keys, Action::REDO, 1, BindingChange::Pick(save));
+        assert_eq!(keys, before);
+        assert_eq!(state.taken, Some((Action::REDO, save, Action::SAVE)));
+        assert_eq!(
+            state.changed(&keys, Action::REDO, Some(save)),
+            &[first, save]
+        );
     }
 
     #[test]
