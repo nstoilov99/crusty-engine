@@ -911,9 +911,16 @@ fn render_row(
     // field of a new name.
     let is_pointed_at = ui.contains_pointer(row_rect) && !dragging;
     let is_at = tree.has_keys && is_selected && selection.primary() == entity;
-    let has_keys = !read_only && (is_pointed_at || is_at);
     let label_x = icon_rect.max.x + ICON_GAP;
     let columns = flag_columns(row_rect.max.x - label_x);
+    // Without the pointer they would hide the end of a long name for as long as it is selected.
+    let is_at = is_at && {
+        let painter = &mut ui.painter();
+        let name_w = painter.measure_text_family(&name, style.fonts.body, None, FontFamily::Medium);
+        let mark_w = mark.map_or(0.0, |it| mark_width(it) + MARK_GAP);
+        label_x + name_w.x + mark_w <= row_rect.max.x - columns as f32 * FLAG_WIDTH
+    };
+    let has_keys = !read_only && (is_pointed_at || is_at);
     let is_shown = |flag: Flag, by: Option<usize>| {
         let column = match flag {
             Flag::Hidden => 1,
