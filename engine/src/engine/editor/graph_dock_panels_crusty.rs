@@ -133,7 +133,10 @@ fn outline(state: &GraphEditorState, registry: &NodeRegistry) -> Vec<OutlineGrou
     let mut rows = groups.map(|title| (title, Vec::new()));
     for node in &state.doc.nodes {
         if let Some(group) = destination(node, state.domain, registry) {
-            let name = node_identity(state, registry, node, &docd).0;
+            let (name, kind) = node_identity(state, registry, node, &docd);
+            // "Timeline: duck_hop" stands under Timelines.
+            let own = name.strip_prefix(&format!("{kind}: "));
+            let name = own.map_or(name.clone(), str::to_string);
             rows[usize::from(group == groups[1])]
                 .1
                 .push((node.id, name));

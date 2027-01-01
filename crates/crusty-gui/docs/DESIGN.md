@@ -109,6 +109,7 @@ disableable via `popover_alpha`.
   Replace File) is white on red: `Button::danger()`. A second button that does (Discard) is neutral
   with the words in the light `danger_text` (4.5:1 or more): `Button::danger_outline()`. In a menu it
   is the last row, after a divider, with the same words: `ui.menu_item_danger(label, keys, why)`.
+  In Edit it is the last of its block, with Duplicate and Rename.
 - An *error* cannot be saved: it breaks something (`FieldError` of the engine). The field has the
   reason below it, its page has the icon, Save and Ctrl+S are off, and the
   footer has a link to the field ("Fix World ▸ Unload radius"): `error_link`. A *warning* is advice,

@@ -6,6 +6,7 @@ mod matching;
 
 pub use action::{CloseTarget, EditorAction, SaveFile};
 
+pub(crate) use self::matching::marks;
 use self::matching::{contains, match_word, Match};
 use super::asset_browser::AssetRegistry;
 use super::hierarchy_panel::HierarchyPanel;
@@ -94,6 +95,38 @@ impl Entry {
 
     pub(crate) fn is_recent(&self) -> bool {
         self.recent != usize::MAX
+    }
+
+    /// The words of `query` that are not in its name.
+    fn beside_name(&self, query: &str) -> Vec<String> {
+        let query = query.to_lowercase();
+        let words = query.split_whitespace();
+        let rest = words.filter(|word| match_word(word, &self.name_key).is_none());
+        rest.map(str::to_string).collect()
+    }
+
+    /// Those that are in its detail.
+    pub(crate) fn found_in_detail(&self, query: &str) -> String {
+        let detail = self.detail.to_lowercase();
+        let mut words = self.beside_name(query);
+        words.retain(|word| contains(word, &detail));
+        words.join(" ")
+    }
+
+    /// The hidden words that found it: without them nobody knows why it is in the list.
+    pub(crate) fn found_by(&self, query: &str) -> Vec<&str> {
+        let detail = self.detail.to_lowercase();
+        let mut words = self.beside_name(query);
+        words.retain(|word| !contains(word, &detail));
+        let hidden = |word: &String| {
+            let mut all = self.rest_key.split_whitespace();
+            all.find(|it| contains(word, it))
+        };
+        // A path that was pasted needs no reason.
+        let mut said: Vec<&str> = words.iter().filter_map(hidden).collect();
+        said.retain(|word| !word.contains('/'));
+        said.dedup();
+        said
     }
 
     fn new(kind: Kind, id: String, name: String, detail: String, action: EditorAction) -> Self {
@@ -319,7 +352,12 @@ impl CommandPalette {
         };
         let is_empty = words.is_empty();
         let rank = |(at, entry): (usize, &Entry)| {
-            let length = if is_empty { 0 } else { entry.name_key.len() };
+            // Commands that match as well stay in the order of the menus.
+            let length = match entry.kind {
+                Kind::Command => 0,
+                _ if is_empty => 0,
+                _ => entry.name_key.len(),
+            };
             let is_refused = entry.refused.is_some();
             let matched = matched(entry)?;
             // Of all that saves, the document in front is what one mostly means.
@@ -328,6 +366,11 @@ impl CommandPalette {
             Some((matched, !is_save, recent, is_refused, kind, length, at))
         };
         let mut found: Vec<_> = self.entries.iter().enumerate().filter_map(rank).collect();
+        // A few letters here and there are a guess, for a word that is nowhere as it is typed.
+        let is_guess = |matched: Match| matched == Match::Loose;
+        if found.iter().any(|((matched, _), ..)| !is_guess(*matched)) {
+            found.retain(|((matched, _), ..)| !is_guess(*matched));
+        }
         self.more = found.len().saturating_sub(MOST);
         if self.more > 0 {
             found.select_nth_unstable(MOST);

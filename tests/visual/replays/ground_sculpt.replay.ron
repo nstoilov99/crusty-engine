@@ -19,7 +19,7 @@
     (frame: 53, do: MoveTo(At(690, 550))),
     (frame: 105, do: Capture("stroke")),
     (frame: 106, do: MouseUp(Left)),
-    (frame: 110, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
+    (frame: 110, do: AssertWidget(widget: "status/unsaved", text: "Greybox World unsaved")),
     (frame: 111, do: Tap(key: KeyZ, with: [ControlLeft])),
     // With nothing unsaved, the bar says nothing.
     (frame: 115, do: AssertWidget(widget: "status/unsaved", exists: false)),

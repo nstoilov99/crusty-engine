@@ -240,6 +240,8 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                 if ui.menu_item_blocked("Paste", Some(&key(Action::PASTE)), edit.paste) {
                     action = MenuAction::Paste;
                 }
+
+                ui.separator();
                 let duplicate = key(Action::DUPLICATE);
                 if ui.menu_item_blocked("Duplicate", Some(&duplicate), edit.duplicate) {
                     action = MenuAction::Duplicate;
@@ -248,8 +250,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                 if ui.menu_item_blocked("Rename", Some(&rename), edit.rename) {
                     action = MenuAction::Rename;
                 }
-                // What destroys is the last of its block, after a line.
-                ui.separator();
+                // With what is done to the same entity, and the last of them.
                 if ui.menu_item_danger("Delete", Some(&key(Action::DELETE)), edit.delete) {
                     action = MenuAction::Delete;
                 }
@@ -322,7 +323,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
 
             ui.menu_button("Debug", |ui| {
                 let mut on = debug.collision_grid;
-                if ui.menu_check("Collision Chunk Grid", None, &mut on) {
+                if ui.menu_check("Collision Parts", None, &mut on) {
                     action = MenuAction::ToggleCollisionGridDraw;
                 }
                 ui.separator();
@@ -338,9 +339,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
             ui.menu_button("Help", |ui| {
                 if ui.menu_item_shortcut("Component Help", key(Action::COMPONENT_HELP), true) {
                     action = MenuAction::OpenComponentHelp;
-                }
-                if ui.menu_item("Keyboard Shortcuts\u{2026}") {
-                    action = MenuAction::OpenKeyboardShortcuts;
                 }
                 ui.separator();
                 if ui.menu_item(format!("About {PROGRAM}")) {

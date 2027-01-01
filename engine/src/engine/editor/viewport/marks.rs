@@ -16,13 +16,31 @@ use crate::engine::ecs::components::{
     Transform,
 };
 use crate::engine::ecs::hierarchy::{
-    get_world_transform, is_editor_visible, is_marked, Children, NotInScene,
+    get_world_transform, is_editor_visible, is_marked, parent_of, Children, NotInScene,
 };
 use crate::engine::ecs::sky::{sky, sun_path};
 use crate::engine::ecs::SceneView;
 
 /// Across what a click has to hit.
 pub const MARK_HIT: f32 = 24.0;
+/// Two that are closer to each other than this are laid side by side, `FAN` apart.
+const TOO_CLOSE: f32 = 20.0;
+const FAN: f32 = MARK_HIT;
+/// Where there is room for one beside another, in steps of `FAN`: in a row first.
+const BESIDE: [[f32; 2]; 12] = [
+    [1.0, 0.0],
+    [-1.0, 0.0],
+    [0.0, 1.0],
+    [0.0, -1.0],
+    [1.0, 1.0],
+    [-1.0, 1.0],
+    [1.0, -1.0],
+    [-1.0, -1.0],
+    [2.0, 0.0],
+    [-2.0, 0.0],
+    [0.0, 2.0],
+    [0.0, -2.0],
+];
 /// From the camera: a mark fades from the first distance to the second, where it is gone.
 /// In a large world there would be one on each pixel of the horizon.
 const FADE: [f32; 2] = [120.0, 240.0];
@@ -109,6 +127,54 @@ pub fn marks(world: &World, camera: &CameraView, selected: &HashMap<Entity, bool
             .then(a.entity.cmp(&b.entity))
     });
     found.into_iter().map(|(_, mark)| mark).collect()
+}
+
+/// Moves marks that would cover each other apart, in a picture of `size` points. What is selected
+/// stays at its place, and who goes aside does not depend on which one is in front: they would
+/// jump while the camera moves.
+pub fn fan_out(marks: &mut [Mark], size: Vec2) {
+    let mut order: Vec<usize> = (0..marks.len()).collect();
+    order.sort_by_key(|&i| (!marks[i].is_selected, marks[i].entity));
+    let mut taken: Vec<Vec2> = Vec::with_capacity(marks.len());
+    for i in order {
+        let own = marks[i].at * size;
+        let free = |at: &Vec2| taken.iter().all(|it| it.distance(*at) >= TOO_CLOSE);
+        let beside = taken.iter().find(|it| it.distance(own) < TOO_CLOSE);
+        let at = beside.and_then(|one| {
+            let places = BESIDE.iter().map(|way| *one + Vec2::from(*way) * FAN);
+            places.into_iter().find(free)
+        });
+        // Where there are too many, the rest lie on each other.
+        let at = at.unwrap_or(own);
+        marks[i].at = at / size;
+        taken.push(at);
+    }
+}
+
+/// What tells an entity from the others that have a mark: its name, and where two have the same
+/// one the names of what they are under, as in the Hierarchy: "Left ▸ Bulb".
+pub fn mark_names(scene: SceneView<'_>, marks: &[Mark]) -> Vec<String> {
+    let name_of = |entity| scene.name_of(entity);
+    let mut names: Vec<String> = marks.iter().map(|it| name_of(it.entity)).collect();
+    let mut above: Vec<Entity> = marks.iter().map(|it| it.entity).collect();
+    loop {
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for name in &names {
+            *count.entry(name).or_default() += 1;
+        }
+        let is_twice: Vec<bool> = names.iter().map(|it| count[it.as_str()] > 1).collect();
+        let mut has_changed = false;
+        for (i, _) in is_twice.iter().enumerate().filter(|(_, &twice)| twice) {
+            if let Some(parent) = parent_of(scene.world(), above[i]) {
+                names[i] = format!("{} \u{25b8} {}", name_of(parent), names[i]);
+                above[i] = parent;
+                has_changed = true;
+            }
+        }
+        if !has_changed {
+            return names;
+        }
+    }
 }
 
 /// The mark under `at`, which is a place as [`Mark::at`], in a picture of `size` points. With
@@ -301,6 +367,48 @@ mod tests {
 
     const MIDDLE: Vec2 = Vec2::new(0.5, 0.5);
     const SIZE: Vec2 = Vec2::new(800.0, 400.0);
+
+    #[test]
+    fn marks_at_one_place_are_fanned_out_with_the_selected_one_in_its_place() {
+        let mut world = World::new();
+        let lamps: Vec<Entity> = (0..4)
+            .map(|_| world.spawn((ahead(5.0), PointLight::default())))
+            .collect();
+        world.spawn((
+            Transform::new(Vec3::new(5.0, 3.0, 0.0)),
+            PointLight::default(),
+        ));
+        let selected = HashMap::from([(lamps[2], true)]);
+        let mut all = marks(&world, &camera(), &selected);
+        let before: Vec<Vec2> = all.iter().map(|mark| mark.at).collect();
+        fan_out(&mut all, SIZE);
+        for (i, mark) in all.iter().enumerate() {
+            let is_moved = mark.at != before[i];
+            let alone = !lamps.contains(&mark.entity);
+            assert!(!is_moved || !(mark.is_selected || alone), "{i}");
+            for other in &all[i + 1..] {
+                assert!(((mark.at - other.at) * SIZE).length() >= 19.9, "{i}");
+            }
+        }
+    }
+
+    #[test]
+    fn two_marks_with_one_name_say_what_they_are_in() {
+        let mut world = World::new();
+        let named = |name: &str| (ahead(5.0), crate::engine::ecs::components::Name::new(name));
+        for side in ["Left", "Right"] {
+            let side = world.spawn(named(side));
+            let bulb = world.spawn(named("Bulb"));
+            world.insert_one(bulb, PointLight::default()).unwrap();
+            set_parent(&mut world, bulb, side);
+        }
+        let alone = world.spawn(named("Moon"));
+        world.insert_one(alone, PointLight::default()).unwrap();
+        let all = marks(&world, &camera(), &HashMap::new());
+        let mut names = mark_names(SceneView::new(&world), &all);
+        names.sort();
+        assert_eq!(names, ["Left \u{25b8} Bulb", "Moon", "Right \u{25b8} Bulb"]);
+    }
 
     #[test]
     fn what_has_no_mesh_has_a_mark() {

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
@@ -37,15 +37,10 @@ const TOP: f32 = 18.0;
 const TEMPLATE_H: f32 = 76.0;
 const TEMPLATE_GAP: f32 = 6.0;
 const TEMPLATE_PICTURE: Vec2 = Vec2::new(96.0, 54.0);
-/// A button of the rail, with the gap to the next one.
-const ACTION_H: f32 = 36.0;
-/// One of the quiet ways to another window.
-const LINK_H: f32 = 24.0;
-/// Above them.
-const LINKS_GAP: f32 = 6.0;
+/// A way to another window.
+const ACTION_H: f32 = 28.0;
+const ACTIONS: usize = 3;
 const FOOT_H: f32 = 48.0;
-/// Before the words of a row.
-const ACTION_PAD: f32 = 8.0;
 
 /// The right side, with scenes to open.
 const PAD: f32 = 24.0;
@@ -68,6 +63,8 @@ const SECTION: f32 = 14.0;
 const NAME: f32 = 14.0;
 /// What a card says about its scene, under the name.
 const ABOUT: f32 = 13.0;
+/// That one is open, in the row of its name.
+const WORD: f32 = 12.0;
 /// The lines about the project, under the name of the engine.
 const PROJECT_LINE: f32 = 18.0;
 /// The way back, at the top right: as high as a heading beside it.
@@ -75,13 +72,12 @@ const BACK_H: f32 = 28.0;
 const BACK_PAD: f32 = 8.0;
 /// The row at the bottom, where the check box of the rail is.
 const FOOT_ROW: f32 = 32.0;
+const SAMPLE_SCENES: &str = "Samples";
 /// Shown where a scene has no picture yet.
 const NO_PICTURE: &str = "No picture yet";
 const OPEN: &str = "Open Scene\u{2026}";
-const IS_OPEN: &str = "Currently open";
-/// In the place of the cards. The samples have the room below it.
-const NO_RECENT: &str = "Scenes you open appear here.";
-const NO_RECENT_H: f32 = 32.0;
+/// At the end of the name of the scene that is open.
+const IS_OPEN: &str = "Open";
 
 /// Something that comes with the engine to look at.
 #[derive(Debug, PartialEq)]
@@ -141,16 +137,14 @@ impl StartScreen {
 
     /// Lists only what `exists` says is there, and drops the rest from
     /// `recent`, where it would take the place of another scene. `open`: the path of the
-    /// scene that is open, which is not one to open.
+    /// scene that is open, which its card says.
     pub fn new(recent: &mut Vec<RecentScene>, open: &str, exists: impl Fn(&str) -> bool) -> Self {
         recent.retain(|scene| exists(&scene.path));
-        let mut shown = recent.clone();
-        shown.retain(|scene| content_key(&scene.path) != content_key(open));
         let samples = SAMPLES
             .iter()
             .filter(|sample| exists(sample.scene) && sample.graph.is_none_or(&exists));
         Self {
-            recent: shown,
+            recent: recent.clone(),
             open: open.to_string(),
             samples: samples.collect(),
             focused: None,
@@ -241,7 +235,7 @@ pub fn start_screen_panel(
 
 fn rail_height() -> f32 {
     let templates = TEMPLATE_H * SceneTemplate::ALL.len() as f32;
-    HEAD_H + TITLE_H + templates + ACTION_H + LINKS_GAP + 2.0 * LINK_H + 8.0 + FOOT_H
+    HEAD_H + TITLE_H + templates + ACTIONS as f32 * ACTION_H + 8.0 + FOOT_H
 }
 
 fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
@@ -252,7 +246,7 @@ fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
         TITLE_H + rows * (card + GAP) + LIST_GAP
     };
     let recent = match screen.recent.len() {
-        0 => TITLE_H + NO_RECENT_H,
+        0 => 0.0,
         few @ 1..=FEW => list(few, 1, row_height()),
         many => list(many, columns, card),
     };
@@ -342,16 +336,13 @@ fn rail_side(
                 *action = MenuAction::NewScene(template);
             }
         }
-        if action_row(ui, OPEN, screen.keys).clicked {
-            *action = MenuAction::OpenScene;
-        }
-        ui.add_space(LINKS_GAP);
-        let actions = [
+        let actions: [_; ACTIONS] = [
+            (OPEN, MenuAction::OpenScene),
             ("Project Settings\u{2026}", MenuAction::OpenProjectSettings),
             ("Component Help", MenuAction::OpenComponentHelp),
         ];
         for (label, does) in actions {
-            if quiet_link(ui, label, screen.keys) {
+            if action_row(ui, label, screen.keys).clicked {
                 *action = does;
             }
         }
@@ -400,8 +391,12 @@ fn scenes_side(
         rect.min + Vec2::new(0.0, TOP),
         Vec2::new(rect.width(), TITLE_H),
     );
-    // It stays where it is, with the way back beside it.
-    column(ui, "head", head, |ui| section(ui, "Recent scenes"));
+    // The first heading stays where it is, with the way back beside it.
+    let first = match screen.recent.is_empty() {
+        true => SAMPLE_SCENES,
+        false => "Recent scenes",
+    };
+    column(ui, "head", head, |ui| section(ui, first));
     let rect = Rect::from_min_max(
         Pos2::new(rect.min.x, head.max.y),
         Pos2::new(rect.max.x, rect.min.y + height),
@@ -415,16 +410,13 @@ fn scenes_side(
     let width = rect.width() - gutter;
     let mut reveal = screen.reveal[1].take();
     scrolled(ui, "scenes", rect, screen.focused, &mut reveal, |ui| {
-        if screen.recent.is_empty() {
-            let line = ui.allocate(Vec2::new(ui.available().width(), NO_RECENT_H));
-            let dim = ui.style().palette.text_secondary;
-            ui.painter().text(line.min, NO_RECENT, ABOUT, dim, None);
-        } else {
+        if !screen.recent.is_empty() {
             let now = now();
             let cards = screen.recent.iter().map(|scene| Card {
                 key: &scene.path,
                 name: scene_name(scene),
                 about: ago(now.saturating_sub(scene.used)),
+                is_open: screen.is_open(&scene.path),
                 picture: &scene.path,
                 ring: screen.keys,
             });
@@ -440,14 +432,14 @@ fn scenes_side(
         }
         if !screen.samples.is_empty() {
             let square = screen.square();
-            section(ui, "Samples");
+            if !screen.recent.is_empty() {
+                section(ui, SAMPLE_SCENES);
+            }
             let cards = screen.samples.iter().map(|sample| Card {
                 key: sample.name,
                 name: sample.name,
-                about: match sample.graph.is_none() && screen.is_open(sample.scene) {
-                    true => IS_OPEN.to_string(),
-                    false => sample.about.to_string(),
-                },
+                about: sample.about.to_string(),
+                is_open: sample.graph.is_none() && screen.is_open(sample.scene),
                 picture: match (sample.graph, square) {
                     (Some(_), true) => GRAPH_SQUARE,
                     (graph, _) => graph.unwrap_or(sample.scene),
@@ -469,6 +461,7 @@ struct Card<'a> {
     key: &'a str,
     name: &'a str,
     about: String,
+    is_open: bool,
     /// The key of its picture.
     picture: &'a str,
     /// Whether the keyboard shows where it is.
@@ -513,14 +506,19 @@ fn scene_row(
     }
     let pal = ui.style().palette;
     let dim = pal.text_secondary;
-    let used = ui.painter().measure_text(&card.about, ABOUT, None).x;
-    let end = rect.max.x - PAD * 0.5 - used;
-    let at = Pos2::new(end, rect.center().y - ABOUT * 0.625);
-    ui.painter().text(at, &card.about, ABOUT, dim, None);
+    let medium = FontFamily::Medium;
+    let (used, font, family, color) = match card.is_open {
+        true => (IS_OPEN, WORD, medium, pal.text),
+        false => (card.about.as_str(), ABOUT, FontFamily::Ui, dim),
+    };
+    let size = ui.painter().measure_text_family(used, font, None, family);
+    let end = rect.max.x - PAD * 0.5 - size.x;
+    let at = Pos2::new(end, rect.center().y - font * 0.625);
+    ui.painter()
+        .text_family(at, used, font, color, None, family);
     let (x, y) = (well.max.x + PAD * 0.5, rect.center().y - 19.0);
     let room = end - PAD - x;
     let name = ui.painter().elide(card.name, NAME, room, Elide::End);
-    let medium = FontFamily::Medium;
     ui.painter()
         .text_family(Pos2::new(x, y), &name, NAME, pal.text, None, medium);
     let file = end_of_path(ui, card.key, room);
@@ -606,8 +604,15 @@ fn scene_card(
     let body = ABOUT;
     let (x, y) = (rect.min.x + 10.0, well.max.y + 7.0);
     let room = rect.width() - 20.0;
-    let name = painter.elide(card.name, NAME, room, Elide::End);
     let medium = FontFamily::Medium;
+    let mut name_room = room;
+    if card.is_open {
+        let size = painter.measure_text_family(IS_OPEN, WORD, None, medium);
+        let at = Pos2::new(rect.max.x - 10.0 - size.x, y + (NAME - WORD) * 0.625);
+        painter.text_family(at, IS_OPEN, WORD, pal.text, None, medium);
+        name_room -= size.x + 8.0;
+    }
+    let name = painter.elide(card.name, NAME, name_room, Elide::End);
     painter.text_family(Pos2::new(x, y), &name, NAME, pal.text, None, medium);
     let about = painter.elide(&card.about, body, room, Elide::End);
     let dim = pal.text_secondary;
@@ -694,57 +699,23 @@ fn template_row(
     row
 }
 
-/// A way to another window, below the cards that make a new scene and with their edge.
+/// A way to another window, below the cards that make a new scene: only its words, in line
+/// with them, and a ground under the pointer.
 fn action_row(ui: &mut Ui, label: &str, ring: bool) -> Response {
     let rect = ui.allocate(Vec2::new(ui.available().width(), ACTION_H));
-    let rect = Rect::from_min_max(
-        Pos2::new(rect.min.x + RAIL_INSET, rect.min.y),
-        Pos2::new(rect.max.x - RAIL_INSET, rect.max.y - TEMPLATE_GAP),
-    );
-    let (row, focused) = choice(ui, "actions", label, rect, false);
-    card_ground(ui, rect, row.hovered, focused && ring);
-    action_words(ui, label, rect);
-    row
-}
-
-/// A way to another window that is not about a scene: only words, with a line under them
-/// while the pointer is there. Says whether it was clicked.
-fn quiet_link(ui: &mut Ui, label: &str, ring: bool) -> bool {
-    let line = ui.allocate(Vec2::new(ui.available().width(), LINK_H));
     let style = ui.style();
-    let (font, pal) = (style.fonts.body, style.palette);
-    let size = ui.painter().measure_text(label, font, None);
-    let at = Pos2::new(line.min.x + RAIL_INSET, line.center().y - size.y * 0.5);
-    let rect = Rect::from_min_size(
-        Pos2::new(at.x, line.min.y),
-        Vec2::new(size.x.ceil(), LINK_H),
-    );
-    let (link, focused) = choice(ui, "actions", label, rect, false);
-    let color = match link.hovered {
-        true => pal.text,
-        false => pal.text_secondary,
-    };
-    ui.painter().text(at, label, font, color, None);
-    if link.hovered {
-        let under = at.y + size.y - 1.5;
-        let (from, to) = (Pos2::new(rect.min.x, under), Pos2::new(rect.max.x, under));
-        ui.painter().line_segment(from, to, 1.0, color);
-        ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
+    let (row, focused) = choice(ui, "actions", label, rect, false);
+    let mut painter = ui.painter();
+    if row.hovered {
+        painter.hovered_row(rect, style.rounding.small, &style);
     }
     if focused && ring {
-        let around = rect.shrink2(Vec2::new(-4.0, 0.0));
-        ui.painter()
-            .focus_ring(around, style.rounding.small, &style);
+        painter.focus_ring(rect, style.rounding.small, &style);
     }
-    link.clicked
-}
-
-/// Words alone: the pictures of the rail are those of the scenes that one can make.
-fn action_words(ui: &mut Ui, label: &str, rect: Rect) {
-    let style = ui.style();
     let body = style.fonts.body;
-    let at = Pos2::new(rect.min.x + ACTION_PAD, rect.center().y - body * 0.625);
-    ui.painter().text(at, label, body, style.palette.text, None);
+    let at = Pos2::new(rect.min.x + RAIL_INSET, rect.center().y - body * 0.625);
+    painter.text(at, label, body, style.palette.text, None);
+    row
 }
 
 /// Something to click or to reach with Tab, as `list/name`. Also says whether
@@ -910,9 +881,9 @@ mod tests {
         let screen = StartScreen::new(&mut recent, "", exists);
         assert_eq!(recent.len(), 1);
         assert_eq!(screen.recent, recent);
-        // The one that is open is not one to open, and stays a recent one.
+        // The one that is open is a recent one too: a list that was used is not empty.
         let shown = StartScreen::new(&mut recent, "scenes/demo.scene", exists);
-        assert!(shown.recent.is_empty());
+        assert_eq!(shown.recent, recent);
         let shown = StartScreen::new(&mut recent, "scenes/main.scene", exists);
         assert_eq!(shown.recent, recent);
         assert!(shown.is_open(r"scenes\main.scene") && !shown.is_open("scenes/demo.scene"));

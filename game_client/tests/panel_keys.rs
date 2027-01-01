@@ -153,7 +153,7 @@ fn a_quick_ctrl_s_in_a_field_saves() {
             CLICK_THE_DUCK,
             r#"Tap(key: Delete)"#,
             r#"Click(widget: "dock/hierarchy/search")"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
             "KeyDown(ControlLeft)",
             "KeyDown(KeyS)\nKeyUp(ControlLeft)",
             "KeyUp(KeyS)",
@@ -212,7 +212,7 @@ fn a_key_pressed_with_the_enter_of_a_rename_is_the_fields() {
             "KeyUp(Delete)\nKeyUp(Enter)",
             r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
             r#"Tap(key: Delete)"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
         ],
     );
 }
@@ -230,11 +230,9 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         format!(r#"AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "{value}")"#)
     };
     // With nothing unsaved the status bar does not say so.
-    let unsaved = |n: u32| match n {
-        0 => r#"AssertWidget(widget: "status/unsaved", exists: false)"#.to_string(),
-        _ => format!(r#"AssertWidget(widget: "status/unsaved", text: "{n} unsaved")"#),
-    };
-    let (at_0, at_1, none, one) = (y("0.0"), y("1.016"), unsaved(0), unsaved(1));
+    let none = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
+    let one = r#"AssertWidget(widget: "status/unsaved", text: "Locomotion Demo unsaved")"#;
+    let (at_0, at_1) = (y("0.0"), y("1.016"));
     let steps = [
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
         r#"Tap(key: F2)"#,
@@ -255,11 +253,11 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         &at_1,
         undo,
         &at_0,
-        &one,
+        one,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Step", checked: true)"#,
         undo,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8", checked: true)"#,
-        &none,
+        none,
         // Play ends the drag, and what it did can be undone after Stop.
         r#"MoveTo(At(620, 174))"#,
         r#"MouseDown(Left)"#,
@@ -269,10 +267,10 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         r#"MouseUp(Left)"#,
         r#"Tap(key: F5)"#,
         &at_1,
-        &one,
+        one,
         undo,
         &at_0,
-        &none,
+        none,
         // Nor has an edit from the palette the rest of it: what is new stays
         // where it was made, with the button still down.
         r#"Tap(key: KeyC, with: [ControlLeft])"#,
@@ -291,7 +289,7 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         &at_0,
         undo,
         undo,
-        &none,
+        none,
         // The list went down to the copy, and its last line takes the room of a row.
         r#"MoveTo(Widget("dock/hierarchy/entities/Sky"))"#,
         "Scroll(100)",
@@ -306,9 +304,9 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         r#"MouseUp(Left)"#,
         r#"Click(widget: "dock/hierarchy/entities/Stair 7")"#,
         &at_0,
-        &one,
+        one,
         undo,
-        &none,
+        none,
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
         &at_0,
     ];

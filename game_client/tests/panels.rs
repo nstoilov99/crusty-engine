@@ -199,6 +199,7 @@ fn a_rule_opens_over_its_machine_and_in_full() {
         // It opens on its end, at a size that can be read.
         r#"Click(widget: "GRAPH/Fit all")"#,
         r#"DoubleClick(widget: "GRAPH/nodes/State Machine")"#,
+        r#"Click(widget: "GRAPH/Fit all")"#,
         r#"DoubleClick(widget: "GRAPH/nodes/Idle -> Locomotion")"#,
         r#"Click(widget: "GRAPH/open rule")"#,
         NAMED,

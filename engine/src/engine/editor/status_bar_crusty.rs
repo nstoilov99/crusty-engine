@@ -52,7 +52,7 @@ pub struct StatusBarCtx<'a> {
 /// Something with changes that are not saved.
 pub struct UnsavedItem {
     pub text: String,
-    /// Its name alone, which the bar says when it is the only one and not in front.
+    /// Its name alone, which the bar says when it is the only one.
     pub name: String,
     /// What brings it to the front, unless it is there already.
     pub show: Option<MenuAction>,
@@ -361,9 +361,9 @@ fn unsaved_button(
         Popup::close(ui, popup);
         return right;
     }
-    // One that is not in front is said by its name: nothing else in view shows it.
+    // One is always said by its name, whether it is in front or not.
     let text = match ctx.unsaved {
-        [only] if !ctx.save.unsaved && only.show.is_some() => {
+        [only] => {
             let mut painter = ui.painter();
             let name = painter.elide(&only.name, WORD_SIZE, NAME_MAX_W, Elide::Middle);
             format!("{name} unsaved")

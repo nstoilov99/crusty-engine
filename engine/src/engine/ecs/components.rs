@@ -368,7 +368,7 @@ impl Default for SpotLight {
 /// The hour sets the sun's position and the color of the daylight. The Directional Light
 /// still sets the sun's color and brightness at noon, and its shadows.
 #[derive(Debug, Clone, Copy, PartialEq, Schema)]
-#[schema(group = "Lights")]
+#[schema(group = "Environment")]
 pub struct Sky {
     /// Time of day. The sun rises at 6 and sets at 18.
     #[schema(range(0.0..=24.0), unit = "h")]

@@ -520,11 +520,11 @@ fn a_material_is_saved_from_its_tab() {
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("0.75")"#,
         r#"Tap(key: Enter)"#,
-        r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved", enabled: true)"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "floor unsaved", enabled: true)"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         saved,
         r#"Tap(key: KeyZ, with: [ControlLeft])"#,
-        r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved", enabled: true)"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "floor unsaved", enabled: true)"#,
     ];
     let before = content(&dir, "materials/floor.material");
     assert!(before.contains("metallic_factor: 0.0"), "{before}");
@@ -1077,7 +1077,7 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
     // The menu stays open after a tick, for the next one.
     let grid = [
         r#"Click(widget: "menu/Debug")"#,
-        r#"Click(widget: "menu/Debug/Collision Chunk Grid")"#,
+        r#"Click(widget: "menu/Debug/Collision Parts")"#,
         r#"Tap(key: Escape)"#,
         r#"MoveTo(At(640, 300))"#,
     ];
@@ -1222,7 +1222,7 @@ fn putting_a_project_checkbox_back_by_hand_clears_the_unsaved_marks() {
             toggle,
             r#"AssertWidget(widget: "Project Settings/Connect at the start/reset")"#,
             r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Project Settings unsaved")"#,
             toggle,
             r#"AssertWidget(widget: "Project Settings/Connect at the start/reset", exists: false)"#,
             r#"AssertWidget(widget: "Project Settings/Save", enabled: false)"#,

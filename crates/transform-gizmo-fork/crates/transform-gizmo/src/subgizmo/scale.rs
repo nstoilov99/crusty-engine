@@ -2,14 +2,11 @@ use glam::DVec3;
 
 use crate::math::{Pos2, round_to_interval, world_to_screen};
 
-use crate::subgizmo::common::{
-    draw_arrow, draw_circle, draw_plane, gizmo_color, gizmo_local_normal, inner_circle_radius,
-    pick_arrow, pick_circle, pick_plane, plane_bitangent, plane_tangent,
-};
+use crate::subgizmo::common::{gizmo_local_normal, plane_bitangent, plane_tangent};
 use crate::subgizmo::{SubGizmoConfig, SubGizmoKind, common::TransformKind};
 use crate::{GizmoDirection, GizmoDrawData, GizmoMode, GizmoResult, gizmo::Ray};
 
-use super::common::PickResult;
+use super::handles::{HandleName, Handles, PickResult};
 
 pub(crate) type ScaleSubGizmo = SubGizmoConfig<Scale>;
 
@@ -33,22 +30,9 @@ impl SubGizmoKind for Scale {
     type State = ScaleState;
     type PickPreview = PickResult;
 
-    fn pick_preview(subgizmo: &SubGizmoConfig<Self>, ray: Ray) -> super::common::PickResult
-    where
-        Self: Sized,
-    {
-        match (subgizmo.transform_kind, subgizmo.direction) {
-            (TransformKind::Plane, GizmoDirection::View) => pick_circle(
-                &subgizmo.config,
-                ray,
-                inner_circle_radius(&subgizmo.config),
-                true,  // filled like translation view handle
-            ),
-            (TransformKind::Plane, _) => pick_plane(&subgizmo.config, ray, subgizmo.direction),
-            (TransformKind::Axis, _) => {
-                pick_arrow(&subgizmo.config, ray, subgizmo.direction, subgizmo.mode)
-            }
-        }
+    fn pick_preview(subgizmo: &ScaleSubGizmo, ray: Ray) -> PickResult {
+        let all = Handles::of(&subgizmo.config, subgizmo.mode);
+        all.pick(ray, subgizmo.direction, is_axis(subgizmo))
     }
 
     fn pick(subgizmo: &mut ScaleSubGizmo, ray: Ray) -> Option<f64> {
@@ -93,24 +77,23 @@ impl SubGizmoKind for Scale {
     }
 
     fn draw(subgizmo: &ScaleSubGizmo) -> GizmoDrawData {
-        match (subgizmo.transform_kind, subgizmo.direction) {
-            (TransformKind::Axis, _) => draw_arrow(
-                &subgizmo.config,
-                subgizmo.focused,
-                subgizmo.direction,
-                subgizmo.mode,
-            ),
-            (TransformKind::Plane, GizmoDirection::View) => draw_circle(
-                &subgizmo.config,
-                gizmo_color(&subgizmo.config, subgizmo.focused, subgizmo.direction),
-                inner_circle_radius(&subgizmo.config),
-                false,  // not filled for drawing (just the ring)
-            ),
-            (TransformKind::Plane, _) => {
-                draw_plane(&subgizmo.config, subgizmo.focused, subgizmo.direction)
-            }
-        }
+        let all = Handles::of(&subgizmo.config, subgizmo.mode);
+        all.draw(subgizmo.direction, is_axis(subgizmo), subgizmo.focused)
     }
+
+    fn order(subgizmo: &ScaleSubGizmo) -> f64 {
+        let all = Handles::of(&subgizmo.config, subgizmo.mode);
+        all.order(subgizmo.direction, is_axis(subgizmo))
+    }
+
+    fn name(subgizmo: &ScaleSubGizmo) -> Option<HandleName> {
+        let all = Handles::of(&subgizmo.config, subgizmo.mode);
+        all.name(subgizmo.direction, is_axis(subgizmo))
+    }
+}
+
+fn is_axis(subgizmo: &ScaleSubGizmo) -> bool {
+    subgizmo.transform_kind == TransformKind::Axis
 }
 
 fn distance_from_origin_2d<T: SubGizmoKind>(

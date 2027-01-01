@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::command_palette::{Chosen, CommandPalette, Entry};
+use super::command_palette::{marks, Chosen, CommandPalette, Entry};
 use super::icons::{paint_icon, row_colors};
 use super::pick_list::list_footer;
 use crusty_gui::context::{Direction, Ui, UiOptions};
@@ -11,9 +11,9 @@ use crusty_gui::id::Id;
 use crusty_gui::layer::Order;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape, TextureId};
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{marked_text, EmptyState, KeyCaps, ScrollArea, TextEdit};
+use crusty_gui::widgets::{marked_parts, EmptyState, ScrollArea, TextEdit};
 
 const WIDTH: f32 = 560.0;
 const ROW_H: f32 = 26.0;
@@ -22,9 +22,9 @@ const ICON: f32 = 16.0;
 const PAD: f32 = 8.0;
 /// The list while it has no row: what says so, and its button.
 const NOTHING_H: f32 = 72.0;
-/// From the right edge of a row to the column with the group of a command, the folder of an
-/// asset or what an entity is in. The keys are after it: a row without any leaves them out.
-const GROUP_X: f32 = 230.0;
+/// The most that the group of a command, the folder of an asset or what an entity is in takes:
+/// it ends where the column of the keys begins, or at the end of the row where no row has keys.
+const GROUP_W: f32 = 220.0;
 
 /// Whether a dialog was open already when the palette opened.
 struct OverDialog(bool);
@@ -136,6 +136,7 @@ pub fn command_palette_panel(
                         let room = ui.allocate(Vec2::new(ui.available().width(), NOTHING_H));
                         clears = state.show(ui, room);
                     }
+                    let keys_w = keys_width(ui, palette);
                     let mut was_recent = false;
                     for (row, entry) in palette.rows().enumerate() {
                         let is_recent = entry.is_recent();
@@ -147,7 +148,8 @@ pub fn command_palette_panel(
                             ui.painter().line_segment(at, end, 1.0, line);
                         }
                         was_recent = is_recent;
-                        if entry_row(ui, icons, row == palette.selected, &palette.query, entry) {
+                        let is_selected = row == palette.selected;
+                        if entry_row(ui, icons, is_selected, &palette.query, keys_w, entry) {
                             chosen = Some(row);
                         }
                     }
@@ -215,12 +217,25 @@ fn footer(ui: &mut Ui, palette: &CommandPalette) {
     list_footer(ui, &count, enter);
 }
 
+/// How wide the column of the keys is: as the longest of them, all letters of which are equally
+/// wide.
+fn keys_width(ui: &mut Ui, palette: &CommandPalette) -> f32 {
+    let keys = palette.rows().map(|entry| entry.keys.as_str());
+    let longest = keys.max_by_key(|keys| keys.chars().count()).unwrap_or("");
+    let font = ui.style().fonts.mono;
+    let size = ui
+        .painter()
+        .measure_text_family(longest, font, None, FontFamily::Mono);
+    size.x
+}
+
 /// Icon, name and what tells it from others. On the right its keys, or why it cannot be done.
 fn entry_row(
     ui: &mut Ui,
     icons: &HashMap<String, TextureId>,
     is_selected: bool,
     query: &str,
+    keys_w: f32,
     entry: &Entry,
 ) -> bool {
     let style = ui.style();
@@ -254,21 +269,16 @@ fn entry_row(
         paint_icon(ui, icon, center, ICON, row_colors(false, false));
     }
 
-    let keys = KeyCaps::new(&entry.keys).dim(true);
-    let right_w = match entry.refused {
-        Some(why) => ui.painter().measure_text(why, small, None).x,
-        None if entry.keys.is_empty() => 0.0,
-        None => keys.width(ui),
+    // The keys look as in a menu.
+    let (right, font, family) = match entry.refused {
+        Some(why) => (why, small, FontFamily::Ui),
+        None => (entry.keys.as_str(), style.fonts.mono, FontFamily::Mono),
     };
+    let mut painter = ui.painter();
+    let right_w = painter.measure_text_family(right, font, None, family).x;
     let right_x = rect.max.x - PAD - right_w;
-    match entry.refused {
-        Some(why) => {
-            let at = Pos2::new(right_x, mid - small * 0.625);
-            ui.painter().text(at, why, small, dim, None);
-        }
-        None if entry.keys.is_empty() => {}
-        None => keys.paint(ui, Pos2::new(right_x, mid)),
-    }
+    let at = Pos2::new(right_x, mid - font * 0.625);
+    painter.text_family(at, right, font, dim, None, family);
 
     let color = match (is_enabled, is_selected) {
         // Nothing disabled is dark enough on the selection.
@@ -282,31 +292,38 @@ fn entry_row(
         true => rect.min.x + PAD,
         false => rect.min.x + PAD + ICON + 6.0,
     };
-    // One column for all kinds of rows, before the keys.
-    let group_x = rect.max.x - GROUP_X;
-    let room = match right_w > 0.0 {
-        true => right_x - PAD - group_x,
-        false => right_x - group_x,
-    };
-    let has_column = room >= 60.0 && !entry.detail.is_empty();
-    let name_end = if has_column { group_x } else { right_x };
+    // The end of a path says the most.
+    let mut painter = ui.painter();
+    let detail = painter.elide(&entry.detail, small, GROUP_W, Elide::Start);
+    let detail_w = painter.measure_text(&detail, small, None).x;
+    let right_w = right_w.max(keys_w);
+    let gap = if right_w > 0.0 { 2.0 * PAD } else { 0.0 };
+    let name_end = rect.max.x - PAD - right_w - gap - detail_w;
     let name_room = name_end - PAD - x;
     let name = ui.painter().elide(&entry.name, body, name_room, Elide::End);
-    marked_text(
-        ui,
-        Pos2::new(x, mid - body * 0.625),
-        &name,
-        query,
-        body,
-        color,
-    );
-    if has_column {
-        let mut painter = ui.painter();
-        // The end of a path says the most.
-        let detail = painter.elide(&entry.detail, small, room, Elide::Start);
-        let color = if is_enabled { dim } else { color };
-        let at = Pos2::new(group_x, mid - small * 0.625);
-        painter.text(at, &detail, small, color, None);
+    let at = Pos2::new(x, mid - body * 0.625);
+    // A cut name has its end in another place.
+    let parts = match name == entry.name {
+        true => marks(query, &name),
+        false => Vec::new(),
+    };
+    let ui_font = FontFamily::Ui;
+    marked_parts(ui, at, &name, &parts, body, color, ui_font);
+    let why = entry.found_by(query).join(" ");
+    if !why.is_empty() {
+        let name_w = ui.painter().measure_text(&name, body, None).x;
+        let at = Pos2::new(x + name_w + 8.0, mid - small * 0.625);
+        let room = name_end - PAD - at.x;
+        if ui.painter().measure_text(&why, small, None).x <= room {
+            marked_parts(ui, at, &why, &marks(query, &why), small, dim, ui_font);
+        }
     }
+    let color = if is_enabled { dim } else { color };
+    let at = Pos2::new(name_end, mid - small * 0.625);
+    let parts = match detail == entry.detail {
+        true => marks(&entry.found_in_detail(query), &detail),
+        false => Vec::new(),
+    };
+    marked_parts(ui, at, &detail, &parts, small, color, ui_font);
     pointer_released && is_active && hovered
 }
