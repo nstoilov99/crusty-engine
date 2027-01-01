@@ -89,6 +89,7 @@ pub struct DragValue<'a> {
     mixed: bool,
     mixed_dash: bool,
     enabled: bool,
+    quiet: bool,
     shown_decimals: Option<usize>,
     changed: bool,
     becomes: Option<String>,
@@ -161,6 +162,7 @@ impl<'a> DragValue<'a> {
             mixed: false,
             mixed_dash: false,
             enabled: true,
+            quiet: false,
             shown_decimals: None,
             changed: false,
             becomes: None,
@@ -207,6 +209,12 @@ impl<'a> DragValue<'a> {
     /// Off: the number stays there to read, and nothing changes it. Say why beside it.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Keep a step editable while the setting that uses it is off.
+    pub fn quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
         self
     }
 
@@ -891,6 +899,7 @@ impl<'a> DragValue<'a> {
         }
         let at = at(ui, left, size);
         let color = match self.enabled {
+            true if self.quiet => palette.text_secondary,
             true => palette.text,
             false => palette.text_disabled,
         };
@@ -935,7 +944,7 @@ pub fn with_unit_of(number: &str, unit: &str) -> String {
 /// What stands after a number that has this unit.
 pub fn unit_suffix(unit: &str) -> String {
     match unit {
-        "" | "\u{b0}" => unit.into(),
+        "" | "\u{b0}" | "%" => unit.into(),
         unit => format!(" {unit}"),
     }
 }
@@ -1035,6 +1044,7 @@ mod tests {
     #[test]
     fn a_quantity_looks_the_same_everywhere() {
         for (number, unit, text) in [
+            (100.0, "%", "100%"),
             (0.0, "m", "0.0 m"),
             (-6.0, "m", "-6.0 m"),
             (0.075, "m", "0.075 m"),
