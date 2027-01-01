@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::{env, login, own_home, rows, Player, Raw};
 use game_client_net::module_bindings::{
-    dev_teleport, enter_world, fail_results, set_player_limit, take_over,
+    dev_fail_results, dev_teleport, enter_world, set_player_limit, take_over,
 };
 use game_client_net::SpacetimeNetClient;
 use game_shared::border::CLOSED_AT_M;
@@ -52,7 +52,7 @@ fn owner(zone: u32) -> Raw {
 
 /// The results of handoffs from that zone get lost, or not any more.
 fn lose_results(zone: u32, lose: bool) {
-    assert_eq!(call!(owner(zone), fail_results_then, lose), Ok(()));
+    assert_eq!(call!(owner(zone), dev_fail_results_then, lose), Ok(()));
 }
 
 fn limit(zone: u32, players: u32) {

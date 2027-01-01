@@ -15,6 +15,7 @@ pub struct HandoffLog {
     pub player: __sdk::Identity,
     pub transfer: u64,
     pub what: Happened,
+    pub to_zone: Option<u32>,
 }
 
 impl __sdk::InModule for HandoffLog {
@@ -31,6 +32,7 @@ pub struct HandoffLogCols {
     pub player: __sdk::__query_builder::Col<HandoffLog, __sdk::Identity>,
     pub transfer: __sdk::__query_builder::Col<HandoffLog, u64>,
     pub what: __sdk::__query_builder::Col<HandoffLog, Happened>,
+    pub to_zone: __sdk::__query_builder::Col<HandoffLog, Option<u32>>,
 }
 
 impl __sdk::__query_builder::HasCols for HandoffLog {
@@ -43,6 +45,7 @@ impl __sdk::__query_builder::HasCols for HandoffLog {
             player: __sdk::__query_builder::Col::new(table_name, "player"),
             transfer: __sdk::__query_builder::Col::new(table_name, "transfer"),
             what: __sdk::__query_builder::Col::new(table_name, "what"),
+            to_zone: __sdk::__query_builder::Col::new(table_name, "to_zone"),
         }
     }
 }

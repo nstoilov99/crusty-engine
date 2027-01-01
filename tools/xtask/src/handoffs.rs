@@ -6,10 +6,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::project::nearest_rank;
 use crate::spacetime::Asker;
 
+/// From letting go to the first input in the new zone, for 95 of 100.
+pub const HANDOFF_MS: f64 = 500.0;
 /// A handoff whose answer got lost takes a few seconds.
-const TIMEOUT: Duration = Duration::from_secs(40);
+pub const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// `Happened` of `server/game_module/src/handoff.rs`, in its order.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,13 +29,16 @@ pub enum Happened {
 }
 
 impl Happened {
-    fn from_row(value: &Value) -> Option<Self> {
+    const ALL: [Self; 9] = {
         use Happened::*;
-        let all = [
+        [
             LoggedIn, LoggedOut, LetGo, Admitted, Committed, RolledBack, TakenOver, FirstInput,
             Lapsed,
-        ];
-        all.get(value[0].as_u64()? as usize).copied()
+        ]
+    };
+
+    fn from_row(value: &Value) -> Option<Self> {
+        Self::ALL.get(value[0].as_u64()? as usize).copied()
     }
 }
 
@@ -324,14 +330,27 @@ pub fn times(transfers: &BTreeMap<u64, Transfer>, end: fn(&Transfer) -> Option<i
 /// In ms, that which `part` of them does not exceed.
 pub fn percentile(mut micros: Vec<i64>, part: f64) -> Option<f64> {
     micros.sort_unstable();
-    let at = (micros.len() as f64 * part).ceil() as usize;
-    micros.get(at.max(1) - 1).map(|micros| *micros as f64 / 1e3)
+    nearest_rank(&micros, part).map(|micros| micros as f64 / 1e3)
 }
 
 #[cfg(test)]
 mod tests {
     use super::Happened::*;
     use super::*;
+
+    /// The log has only a number for it.
+    #[test]
+    fn what_happened_is_read_in_the_order_of_the_server() {
+        let server = include_str!("../../../server/game_module/src/handoff.rs");
+        let (_, after) = server.split_once("pub enum Happened {").expect("there");
+        let (names, _) = after.split_once('}').expect("it ends");
+        let names = names.lines().map(str::trim);
+        let names: Vec<_> = names
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .map(|line| line.trim_end_matches(','))
+            .collect();
+        assert_eq!(names, Happened::ALL.map(|what| format!("{what:?}")));
+    }
 
     /// One player who goes from zone 0 to zone 1, is refused on the way back, and is there.
     fn good() -> Zones {

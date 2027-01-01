@@ -17,10 +17,9 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
-use crate::handoff_check::HANDOFF_MS;
-use crate::handoffs::{Zones, percentile, settled, times};
+use crate::handoffs::{HANDOFF_MS, Zones, percentile, settled, times};
 use crate::process::{stop, wait};
-use crate::project::{build_tool, root, target_dir, write_json};
+use crate::project::{build_tool, nearest_rank, root, target_dir, write_json};
 use crate::spacetime::{Server, check_cli};
 use crate::world::{Database, Division, Filler};
 
@@ -319,10 +318,8 @@ impl Ticks {
         self.rates.iter().copied().fold(f64::INFINITY, f64::min)
     }
 
-    /// As in [`Counts::percentile`].
     fn percentile(&self, part: f64) -> Option<f64> {
-        let rank = (self.ms.len() as f64 * part).ceil().max(1.0) as usize;
-        self.ms.get(rank - 1).copied()
+        nearest_rank(&self.ms, part)
     }
 }
 

@@ -1292,12 +1292,8 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
         let zones = ctx.db.zone();
         let there = zones.iter().find(|zone| zone.cells.contains(&cell));
         let zone = there.ok_or("no zone is there")?.zone_id;
-        if p.session.is_none() || !p.alive {
-            return Err("only a player who is online and alive gets to another zone".into());
-        }
         let open = borders.open_for(ctx, entity_id, to);
-        let to = handoff::way_to(ctx, zone, entity_id, &open, now);
-        let to = to.ok_or_else(|| format!("the border to zone {zone} is closed"))?;
+        let to = handoff::way_to(ctx, zone, &p, &open, now)?;
         handoff::let_go(ctx, p, own, &to, now);
         return Ok(());
     }
@@ -2101,8 +2097,8 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         own.grounded = state.grounded;
         // Also of somebody who stands there since a handoff was rolled back.
         let to = crossing(pos);
-        let to = to.and_then(|zone| handoff::way_to(ctx, zone, p.entity_id, &open, now));
-        if let Some(to) = to {
+        let to = to.map(|zone| handoff::way_to(ctx, zone, &p, &open, now));
+        if let Some(Ok(to)) = to {
             handoff::let_go(ctx, p, own, &to, now);
             players_stepped += 1;
             continue;

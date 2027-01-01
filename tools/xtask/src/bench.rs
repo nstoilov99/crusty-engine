@@ -22,7 +22,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::project::{
-    Profile, build, copy_files, cpu_model, read_json, root, take_preset, target_dir, write_json,
+    Profile, build, copy_files, cpu_model, nearest_rank, read_json, root, take_preset, target_dir,
+    write_json,
 };
 use crate::{at, big_world};
 
@@ -502,8 +503,7 @@ fn busiest(loads: &str) -> Option<u32> {
 /// The smallest sample that at least `share` of them do not exceed.
 fn percentile(mut samples: Vec<f64>, share: f64) -> f64 {
     samples.sort_by(f64::total_cmp);
-    let rank = (samples.len() as f64 * share).ceil() as usize;
-    samples[rank.clamp(1, samples.len()) - 1]
+    nearest_rank(&samples, share).unwrap_or(f64::NAN)
 }
 
 /// Why `report` cannot be compared with the baseline. `all`: it has every

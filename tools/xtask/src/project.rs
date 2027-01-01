@@ -17,6 +17,12 @@ pub fn root() -> &'static Path {
     xtask.ancestors().nth(2).unwrap_or(xtask)
 }
 
+/// The value that `part` of them do not exceed. `None` if there are none.
+pub fn nearest_rank<T: Copy>(sorted: &[T], part: f64) -> Option<T> {
+    let rank = (sorted.len() as f64 * part).ceil().max(1.0) as usize;
+    sorted.get(rank - 1).copied()
+}
+
 /// What to build: the client with its debug assertions, or as it ships.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Profile {

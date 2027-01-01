@@ -34,12 +34,12 @@ pub mod connected_to_reducer;
 pub mod crossing_type;
 pub mod despawn_npc_reducer;
 pub mod dev_damage_reducer;
+pub mod dev_fail_results_reducer;
 pub mod dev_teleport_reducer;
 pub mod enter_world_reducer;
 pub mod entity_allocator_type;
 pub mod entity_coarse_table;
 pub mod entity_coarse_type;
-pub mod fail_results_reducer;
 pub mod failing_results_type;
 pub mod handoff_log_type;
 pub mod happened_type;
@@ -117,12 +117,12 @@ pub use connected_to_reducer::connected_to;
 pub use crossing_type::Crossing;
 pub use despawn_npc_reducer::despawn_npc;
 pub use dev_damage_reducer::dev_damage;
+pub use dev_fail_results_reducer::dev_fail_results;
 pub use dev_teleport_reducer::dev_teleport;
 pub use enter_world_reducer::enter_world;
 pub use entity_allocator_type::EntityAllocator;
 pub use entity_coarse_table::*;
 pub use entity_coarse_type::EntityCoarse;
-pub use fail_results_reducer::fail_results;
 pub use failing_results_type::FailingResults;
 pub use handoff_log_type::HandoffLog;
 pub use happened_type::Happened;
@@ -201,15 +201,15 @@ pub enum Reducer {
         entity_id: u64,
         amount: f32,
     },
+    DevFailResults {
+        on: bool,
+    },
     DevTeleport {
         x: f32,
         y: f32,
         z: f32,
     },
     EnterWorld,
-    FailResults {
-        on: bool,
-    },
     Ping {
         nonce: u64,
     },
@@ -263,9 +263,9 @@ impl __sdk::Reducer for Reducer {
             Reducer::ConnectedTo { .. } => "connected_to",
             Reducer::DespawnNpc { .. } => "despawn_npc",
             Reducer::DevDamage { .. } => "dev_damage",
+            Reducer::DevFailResults { .. } => "dev_fail_results",
             Reducer::DevTeleport { .. } => "dev_teleport",
             Reducer::EnterWorld => "enter_world",
-            Reducer::FailResults { .. } => "fail_results",
             Reducer::Ping { .. } => "ping",
             Reducer::PublishAbilities { .. } => "publish_abilities",
             Reducer::PutCollision { .. } => "put_collision",
@@ -318,6 +318,11 @@ impl __sdk::Reducer for Reducer {
                     amount: amount.clone(),
                 })
             }
+            Reducer::DevFailResults { on } => {
+                __sats::bsatn::to_vec(&dev_fail_results_reducer::DevFailResultsArgs {
+                    on: on.clone(),
+                })
+            }
             Reducer::DevTeleport { x, y, z } => {
                 __sats::bsatn::to_vec(&dev_teleport_reducer::DevTeleportArgs {
                     x: x.clone(),
@@ -326,9 +331,6 @@ impl __sdk::Reducer for Reducer {
                 })
             }
             Reducer::EnterWorld => __sats::bsatn::to_vec(&enter_world_reducer::EnterWorldArgs {}),
-            Reducer::FailResults { on } => {
-                __sats::bsatn::to_vec(&fail_results_reducer::FailResultsArgs { on: on.clone() })
-            }
             Reducer::Ping { nonce } => __sats::bsatn::to_vec(&ping_reducer::PingArgs {
                 nonce: nonce.clone(),
             }),

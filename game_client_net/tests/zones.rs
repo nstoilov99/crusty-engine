@@ -9,8 +9,8 @@ use std::path::Path;
 
 use common::{env, login, login_file, own_home, publisher, Player, Raw};
 use game_client_net::module_bindings::{
-    admit_player, ask_transfer, enter_world, fail_results, report_to_neighbour, set_player_limit,
-    take_over, Zone,
+    admit_player, ask_transfer, dev_fail_results, enter_world, report_to_neighbour,
+    set_player_limit, take_over, Zone,
 };
 use game_client_net::SpacetimeNetClient;
 use game_shared::collision::cooked::CookedWorld;
@@ -207,7 +207,7 @@ fn looking_changes_nothing(zone: &Zone) {
     }
     for result in [
         call!(raw, set_player_limit_then, 0),
-        call!(raw, fail_results_then, true),
+        call!(raw, dev_fail_results_then, true),
     ] {
         let refused = result.expect_err("nor the owner");
         assert!(refused.contains("only the owner"), "{refused}");

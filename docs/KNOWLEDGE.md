@@ -2383,7 +2383,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   (`dev_damage`, a target by number) has to ask `handoff::in_transit`.
 - **While a result is under way the player is in both zones,** once with a session or an `arrival` and once frozen. Look for the row with more `handoffs`, and never
   for the only one.
-- **The result of a call comes even if its reducer fails, and then it is gone.** To hold a handoff open in a test, call `fail_results(true)` in the old zone as the owner: it
+- **The result of a call comes even if its reducer fails, and then it is gone.** To hold a handoff open in a test, call `dev_fail_results(true)` in the old zone as the owner: it
   asks again each second and never learns the answer, until you turn it off.
 - **Nobody is handed over before their client has said to which zones it is connected** (`connected_to`). A test that calls reducers by itself meets a closed border.
 - **After a handoff that was rolled back the player is where they were before the step over the border,** not where they stood when they were let go.

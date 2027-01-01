@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Deserialize;
 
 use crate::at;
-use crate::handoffs::{Transfer, Zones, percentile, settled, times};
+use crate::handoffs::{HANDOFF_MS, TIMEOUT, Transfer, Zones, percentile, settled, times};
 use crate::process::stop;
 use crate::project::{build_tool, cargo, root, target_dir};
 use crate::spacetime::{Asker, Server, Throwaway, check_cli};
@@ -38,13 +38,10 @@ const CALM: u32 = 6;
 /// was hit.
 const PUBLISHES: u32 = 6;
 const HOPPING: Duration = Duration::from_secs(2);
-/// From letting go to the first input in the new zone, for 95 of 100.
-pub const HANDOFF_MS: f64 = 500.0;
 /// With the time in which the server is down.
 const IN_TRANSIT_MS: f64 = 5000.0;
 /// A player who comes back stands where the rows had them, but for a falling centimetre.
 const SAME_PLACE_M: f32 = 0.05;
-const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// As `crowd` tells it.
 #[derive(Deserialize)]

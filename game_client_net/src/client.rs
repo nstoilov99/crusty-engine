@@ -841,16 +841,11 @@ impl SpacetimeNetClient {
         }
         if let Some(arrival) = db.arrival().player().find(&p.owner_identity) {
             if arrival.transfer != self.taken_over && self.limiter.allow() {
-                let pending = self.pending_inputs.len() as u64;
-                self.unanswered.extend(self.pending_inputs.drain(..));
-                let old = self.unanswered.len().saturating_sub(MAX_UNANSWERED);
-                self.unanswered.drain(..old);
+                let pending = self.are_sent();
                 let inputs = self.unanswered.iter().map(sample).collect();
-                let take_over = own
-                    .conn
-                    .reducers
-                    .take_over(arrival.transfer, p.epoch, inputs);
-                if take_over.is_ok() {
+                let reducers = self.conn().map(|conn| &conn.reducers);
+                let sent = reducers.map(|r| r.take_over(arrival.transfer, p.epoch, inputs));
+                if matches!(sent, Some(Ok(()))) {
                     self.taken_over = arrival.transfer;
                     self.inputs_sent += pending;
                 }
@@ -952,6 +947,15 @@ impl SpacetimeNetClient {
         }
     }
 
+    /// The queued inputs are on their way, and wait for their answer. Returns how many.
+    fn are_sent(&mut self) -> u64 {
+        let count = self.pending_inputs.len() as u64;
+        self.unanswered.extend(self.pending_inputs.drain(..));
+        let old = self.unanswered.len().saturating_sub(MAX_UNANSWERED);
+        self.unanswered.drain(..old);
+        count
+    }
+
     /// Forwards the queued input samples in one call, without re-stamping or coalescing
     /// (M6 D4). A failed call is dropped, never retried (contract §5).
     fn send_inputs(&mut self, epoch: u32) {
@@ -959,10 +963,7 @@ impl SpacetimeNetClient {
             return;
         }
         let inputs: Vec<_> = self.pending_inputs.iter().map(sample).collect();
-        let count = inputs.len() as u64;
-        self.unanswered.extend(self.pending_inputs.drain(..));
-        let old = self.unanswered.len().saturating_sub(MAX_UNANSWERED);
-        self.unanswered.drain(..old);
+        let count = self.are_sent();
         let sent = self.conn().map(|c| c.reducers.submit_inputs(epoch, inputs));
         if matches!(sent, Some(Ok(()))) {
             self.inputs_sent += count;

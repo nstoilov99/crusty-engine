@@ -55,7 +55,7 @@ impl Place {
         }
         near_cells(at_cell)
             .filter(|cell| self.own.contains(&(*cell).into()))
-            .map(|cell| distance(cell, at.truncate()))
+            .map(|cell| beside(cell, at.truncate()))
             .fold(CHUNK_SIZE, f32::min)
     }
 
@@ -100,7 +100,7 @@ impl Place {
     fn past_edge(&self, at: Vec3) -> f32 {
         near_cells(chunk_coord(at))
             .filter(|cell| !self.area.contains(&(*cell).into()))
-            .map(|cell| EDGE_M - distance(cell, at.truncate()))
+            .map(|cell| EDGE_M - beside(cell, at.truncate()))
             .fold(0.0, f32::max)
     }
 }
@@ -127,7 +127,7 @@ fn furthest(from: f32, to: f32, limit: f32, allowed: impl Fn(f32) -> bool) -> f3
 }
 
 /// From a cell, seen from above, along the axis where it is more.
-fn distance(cell: IVec2, at: Vec2) -> f32 {
+fn beside(cell: IVec2, at: Vec2) -> f32 {
     let min = chunk_origin(cell);
     (at - at.clamp(min, min + CHUNK_SIZE)).abs().max_element()
 }

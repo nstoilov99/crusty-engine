@@ -177,7 +177,7 @@ pub struct HandoffLog {
     to_zone: Option<u32>,
 }
 
-/// See [`fail_results`].
+/// See [`dev_fail_results`].
 #[table(accessor = failing_results)]
 pub struct FailingResults {
     #[primary_key]
@@ -415,20 +415,24 @@ impl Borders {
     }
 }
 
-/// The zone that a player may go to now, if it is among those that are `open` for them.
+/// The zone of that number, if this player may go there now. `open` are those that
+/// [`Borders::open_for`] gives for them. The one rule for whoever walks and for `dev_teleport`.
 pub fn way_to(
     ctx: &ReducerContext,
     zone_id: u32,
-    entity_id: u64,
+    p: &Player,
     open: &[u32],
     now: i64,
-) -> Option<Zone> {
-    if !open.contains(&zone_id) {
-        return None;
+) -> Result<Zone, String> {
+    if p.session.is_none() || !p.alive {
+        return Err("only a player who is online and alive gets to another zone".into());
     }
-    let crossing = ctx.db.crossing().entity_id().find(entity_id)?;
-    let zone = ctx.db.zone().zone_id().find(zone_id);
-    zone.filter(|_| now >= crossing.not_before_micros)
+    let closed = || format!("the border to zone {zone_id} is closed");
+    let crossing = ctx.db.crossing().entity_id().find(p.entity_id);
+    crossing
+        .filter(|crossing| open.contains(&zone_id) && now >= crossing.not_before_micros)
+        .and_then(|_| ctx.db.zone().zone_id().find(zone_id))
+        .ok_or_else(closed)
 }
 
 /// The client says to which neighbours it is connected. Over a border to another one the
@@ -1010,7 +1014,7 @@ pub fn set_player_limit(ctx: &ReducerContext, players: u32) -> Result<(), String
 /// For tests: while it is on, every reducer that gets the result of a handoff fails. So a
 /// player stays in transit, with the new zone having admitted or refused them.
 #[reducer]
-pub fn fail_results(ctx: &ReducerContext, on: bool) -> Result<(), String> {
+pub fn dev_fail_results(ctx: &ReducerContext, on: bool) -> Result<(), String> {
     require_owner(ctx)?;
     ctx.db.failing_results().id().delete(0);
     if on {
