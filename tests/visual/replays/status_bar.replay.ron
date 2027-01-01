@@ -23,6 +23,6 @@
     (frame: 65, do: AssertNamed),
     (frame: 65, do: MoveTo(Widget("status/unsaved/Save All"))),
     (frame: 70, do: Capture("unsaved")),
-    (frame: 71, do: Click(widget: "status/unsaved/items/Project settings")),
+    (frame: 71, do: Click(widget: "status/unsaved/items/Project Settings: project.ron")),
     (frame: 76, do: AssertWidget(widget: "Project Settings/Save")),
 ])
