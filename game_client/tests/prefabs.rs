@@ -16,8 +16,10 @@ const CUBE: &str = "prefabs/graph_cube.prefab";
 const LAMP: &str = "prefabs/lamp.prefab";
 const SCENE: &str = "scenes/demo.scene";
 const SAVE: &str = r#"Tap(key: KeyS, with: [ControlLeft])"#;
-const ADD_THE_CUBE: [&str; 2] = [
+const ADD_THE_CUBE: [&str; 3] = [
     r#"Click(widget: "dock/hierarchy/add")"#,
+    // The list is not as long as the window: a prefab further down is searched.
+    r#"Type("graph_cube")"#,
     r#"Click(widget: "dock/hierarchy/add/prefabs|graph_cube.prefab")"#,
 ];
 
