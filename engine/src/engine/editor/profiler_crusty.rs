@@ -4,7 +4,7 @@
 
 use super::dialogs_crusty::dialog_window;
 use super::hints::leave_hints;
-use super::widgets::{bar_button, segmented_control, segmented_width};
+use super::widgets::{bar_button, segmented_control, segmented_control_named, segmented_width};
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
@@ -25,6 +25,7 @@ use super::profiler::data::{
     FrameHistoryMode, FrameStatistics, ProfileFrame, ProfileScope, ProfilerSettings, ProfilerState,
     ProfilerView, SortColumn, SortDirection,
 };
+use super::profiler::names::plain_name;
 use super::profiler::scope_colors::scope_category;
 use super::profiler::{budget, ProfilerPanel};
 use super::theme::Palette;
@@ -62,22 +63,12 @@ fn is_slow(ms: f64, budget: f64, settings: &ProfilerSettings) -> bool {
 const SIGN: f32 = 12.0;
 const SIGN_GAP: f32 = 4.0;
 
-/// The time of a call in a column that ends at the right of `cell`. Behind it a bar for its
-/// part of the frame.
-fn paint_time(ui: &mut Ui, cell: Rect, ms: f64, share: f64, is_slow: bool, color: Color) {
+/// The time of a call in a column that ends at the right of `cell`.
+fn paint_time(ui: &mut Ui, cell: Rect, ms: f64, is_slow: bool, color: Color) {
     let style = ui.style();
     let (font, mono) = (style.fonts.body, FontFamily::Mono);
     let sign = ui.ctx().icons.warning;
     let mut p = ui.painter();
-    let whole = cell.width() - 6.0;
-    let bar = Rect::from_min_max(
-        Pos2::new(
-            cell.max.x - 3.0 - whole * share.clamp(0.0, 1.0) as f32,
-            cell.min.y + 2.0,
-        ),
-        Pos2::new(cell.max.x - 3.0, cell.max.y - 2.0),
-    );
-    p.rect_filled(bar, style.rounding.small, style.palette.hover);
     let text = duration_text(ms);
     let left = cell.max.x - 6.0 - p.measure_text_family(&text, font, None, mono).x;
     let at = Pos2::new(left, text_y(cell, font));
@@ -89,11 +80,11 @@ fn paint_time(ui: &mut Ui, cell: Rect, ms: f64, share: f64, is_slow: bool, color
     }
 }
 
-/// The end of a name with its module, where the whole has no room: `render` of `App::render`.
+/// The end of a name with its module, where the whole has no room: `Render` of `App · Render`.
 fn short_name(name: &str, mut fits: impl FnMut(&str) -> bool) -> &str {
     match fits(name) {
         true => name,
-        false => name.rsplit("::").next().unwrap_or(name),
+        false => name.rsplit(" · ").next().unwrap_or(name),
     }
 }
 
@@ -194,7 +185,7 @@ fn recording(
 
 /// From this width on one bar has all tools. A narrower panel, as one at the side of the
 /// window, has two: the frame, and how it is shown.
-const ONE_BAR: f32 = 880.0;
+const ONE_BAR: f32 = 1000.0;
 
 /// How high the strip of frames is in a low dock and in a higher one, and the gaps above and
 /// below it.
@@ -259,19 +250,18 @@ fn icon_key(icons: &HashMap<String, TextureId>, stem: &str, tip: &str, size: f32
         .tooltip(tip)
 }
 
-/// Lit while the recording is paused, as Pause in the toolbar is. No triangle, which starts the
-/// game.
-fn pause_key(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
+/// Whether frames are recorded, in words. The symbols of the toolbar are for the game.
+fn live_or_paused(ui: &mut Ui, state: &mut ProfilerState) {
+    const NAMES: [(&str, &str); 2] = [("resume", "Live"), ("pause", "Paused")];
     let size = ui.style().metrics.control_height;
-    let tip = match state.is_paused {
-        true => "Resume Recording (Space)",
-        false => "Pause Recording (Space)",
-    };
-    ui.name_next("pause");
-    let key = icon_key(icons, "pause", tip, size).toggled(state.is_paused);
-    if key.show(ui).clicked {
+    let width = segmented_width(ui, &NAMES.map(|(_, label)| label));
+    let rect = ui.allocate(Vec2::new(width, size));
+    let now = usize::from(state.is_paused);
+    if segmented_control_named(ui, "recording", rect, &NAMES, now, true).is_some_and(|at| at != now)
+    {
         state.toggle_pause();
     }
+    ui.tooltip_for(rect, "Record frames, or stop at one  Space");
 }
 
 const VIEWS: [ProfilerView; 3] = [
@@ -324,8 +314,9 @@ fn bar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId
     ui.set_spacing(4.0);
     let size = ui.style().metrics.control_height;
     let is_empty = state.frame_history.is_empty();
-    pause_key(ui, state, icons);
+    live_or_paused(ui, state);
     frame_steps(ui, state, icons);
+    slowest_button(ui, state);
     frame_words(ui, state);
     ui.add_space(8.0);
     views(ui, state);
@@ -362,9 +353,15 @@ fn bar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId
 fn frame_bar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
     ui.set_spacing(4.0);
     let size = ui.style().metrics.control_height;
-    pause_key(ui, state, icons);
-    frame_steps(ui, state, icons);
+    live_or_paused(ui, state);
     let end = ui.cursor().x + ui.available_size().x - size;
+    // In a narrow panel the strip has the other frames: a click, or Left and Right over it.
+    if ui.available_size().x >= 3.0 * size + 80.0 {
+        frame_steps(ui, state, icons);
+    }
+    if ui.available_size().x >= 280.0 {
+        slowest_button(ui, state);
+    }
     frame_words(ui, state);
     ui.add_space((end - ui.cursor().x - 4.0).max(0.0));
     gear(ui, state, icons);
@@ -442,11 +439,22 @@ fn limits_id() -> Id {
     Id::new("profiler limits")
 }
 
+/// "Target 60 FPS", or the time where no preset has it.
+fn target_text(budget: f32) -> String {
+    match preset_of(budget) {
+        Some(preset) => format!("Target {}", PRESETS[preset].0),
+        None => format!("Target {} ms", (budget * 100.0).round() / 100.0),
+    }
+}
+
 fn budget_key(ui: &Ui, state: &ProfilerState) -> Button {
-    Button::new(format!("Budget {:.2} ms", state.settings.slow_threshold_ms))
+    Button::new(target_text(state.settings.slow_threshold_ms))
         .caret()
         .open(Popup::is_open(ui, limits_id()))
-        .tooltip("How long a frame may take")
+        .tooltip(format!(
+            "How long a frame may take: {:.2} ms",
+            state.settings.slow_threshold_ms
+        ))
 }
 
 /// The budget, and below it the fields that change it.
@@ -484,28 +492,23 @@ fn gear(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureI
     }
 }
 
-/// How the frame stands against the budget, and whether that is too slow.
-fn against_budget(ms: f64, limit: f64) -> (String, bool) {
-    if ms > limit {
-        (
-            format!("{} over the budget", duration_text(ms - limit)),
-            true,
-        )
-    } else {
-        ("Within the budget".to_string(), false)
+/// How a time stands against its `limit`, which is called `what`.
+fn against(ms: f64, limit: f64, what: &str) -> String {
+    match ms > limit {
+        true => format!("{} over the {what}", duration_text(ms - limit)),
+        false => format!("Within the {what}"),
     }
 }
 
-/// "Frame 1,234 · 28.35 ms · Paused", or the time alone where there is no room for more. What is
-/// right of it does not move while frames are recorded, or when they stop.
+/// "Frame 1,234 · 28.35 ms", or the time alone where there is no room for more. What is right of
+/// it does not move while frames are recorded.
 fn frame_words(ui: &mut Ui, state: &mut ProfilerState) {
-    const PAUSED: &str = "  ·  Paused";
     let stats = state.frame_statistics();
     let style = ui.style();
     let (font, size) = (style.fonts.body, style.metrics.control_height);
     let quiet = style.palette.text_secondary;
-    let most = format!("Frame 0,000  ·  000.00 ms{PAUSED}");
-    let most = ui.painter().measure_text(&most, font, None).x;
+    let most = "Frame 0,000  ·  000.00 ms";
+    let most = ui.painter().measure_text(most, font, None).x;
     let room = ui.available_size().x - size - 8.0;
     let Some(frame) = state.selected_frame().cloned() else {
         let place = ui.allocate(Vec2::new(most.min(room), size));
@@ -517,32 +520,24 @@ fn frame_words(ui: &mut Ui, state: &mut ProfilerState) {
     let is_over = ms > f64::from(state.settings.slow_threshold_ms);
     let number = format!("Frame {}  ·  ", group_digits(frame.frame_number));
     let time = duration_text(ms);
-    let paused = if state.is_paused { PAUSED } else { "" };
     let mut p = ui.painter();
-    let mut width = |text: &str| p.measure_text(text, font, None).x;
-    let forms = [(number.as_str(), paused), ("", paused), ("", "")];
-    let wide = |(number, paused): &(&str, &str)| [number, time.as_str(), paused].map(&mut width);
-    let forms: Vec<_> = forms.iter().map(wide).zip(forms).collect();
-    let fitting = forms
-        .iter()
-        .find(|(wide, _)| wide.iter().sum::<f32>() <= room);
-    let Some((widths, (number, paused))) = fitting.or(forms.last()) else {
-        return;
+    let time_w = p.measure_text(&time, font, None).x;
+    let number_w = p.measure_text(&number, font, None).x;
+    let has_number = number_w + time_w <= room;
+    let whole = if has_number {
+        number_w + time_w
+    } else {
+        time_w
     };
-    let whole: f32 = widths.iter().sum();
     let place = ui.allocate(Vec2::new(whole.max(most.min(room)), size));
     let mut at = Pos2::new(place.min.x + 4.0, text_y(place, font));
     let mut p = ui.painter();
-    let time_color = time_color(is_over, style.palette.text);
-    let parts = [
-        (*number, quiet),
-        (time.as_str(), time_color),
-        (*paused, quiet),
-    ];
-    for ((text, color), wide) in parts.into_iter().zip(widths) {
-        p.text(at, text, font, color, None);
-        at.x += wide;
+    if has_number {
+        p.text(at, &number, font, quiet, None);
+        at.x += number_w;
     }
+    let color = time_color(is_over, style.palette.text);
+    p.text(at, &time, font, color, None);
     if ui.contains_pointer(place) {
         let info = frame_info(&frame, &stats, &state.settings);
         ui.tooltip_for(place, &info);
@@ -572,9 +567,8 @@ fn path(ui: &mut Ui, state: &mut ProfilerState, content: f32, most: f32) {
             style.palette.text_secondary,
         );
         let mut painter = ui.painter();
-        let name = short_name(&item.name, |it| {
-            painter.measure_text(it, font, None).x <= room
-        });
+        let title = plain_name(&item.name);
+        let name = short_name(&title, |it| painter.measure_text(it, font, None).x <= room);
         let name = painter.elide(name, font, room, Elide::Middle);
         ui.name_next(&format!("scope {i}"));
         let time = duration_text(item.duration_ms);
@@ -602,12 +596,12 @@ fn frame_info(
     let limit = f64::from(settings.slow_threshold_ms);
     format!(
         "Frame {}  ·  {dur:.2} ms ({:.0} FPS)\n\
-        {}  ·  Budget {limit:.2} ms\n\
+        {}: {limit:.2} ms\n\
         {} threads, {} calls  ·  {:.1} KB captured\n\
         {} frames  ·  Avg {:.2} ms ({:.0} FPS)\nMin {:.2} ms  ·  Max {:.2} ms",
         group_digits(frame.frame_number),
         1000.0 / dur,
-        against_budget(dur, limit).0,
+        against(dur, limit, "target"),
         group_digits(frame.thread_count() as u64),
         group_digits(frame.total_scopes as u64),
         frame.data_size_bytes as f64 / 1024.0,
@@ -700,6 +694,7 @@ fn frame_strip(ui: &mut Ui, state: &mut ProfilerState, strip: Rect, opens_budget
     let budget_y = y_of(budget);
     let hints = [
         ("", "Click to choose a frame"),
+        ("←/→", "Step"),
         ("Wheel", "Older frames"),
         ("Right-click", "Menu"),
     ];
@@ -775,7 +770,7 @@ fn frame_strip(ui: &mut Ui, state: &mut ProfilerState, strip: Rect, opens_budget
     if let Some((orig, hit)) = hovered_bar {
         let stats = state.frame_statistics();
         let info = frame_info(&state.frame_history[orig], &stats, &state.settings);
-        let text = format!("{info}\nBlue is within the budget, red is over it");
+        let text = format!("{info}\nBlue is within the target, red is over it");
         show_tooltip_for(ui, hit, &text);
         if resp.clicked {
             state.selected_frame_index = Some(orig);
@@ -790,6 +785,18 @@ fn frame_strip(ui: &mut Ui, state: &mut ProfilerState, strip: Rect, opens_budget
             state.frame_history_scroll =
                 (state.frame_history_scroll as i64 + step).clamp(0, overflow as i64) as usize;
             state.is_paused = true;
+        }
+    }
+    if resp.hovered && ui.ctx().memory.focused_widget.is_none() {
+        let (previous, next) = frames_beside(state);
+        let input = &ui.ctx().input;
+        let to = match (Key::ArrowLeft, Key::ArrowRight) {
+            (left, _) if input.key_pressed(left) => previous,
+            (_, right) if input.key_pressed(right) => next,
+            _ => None,
+        };
+        if let Some(to) = to {
+            step_frame(state, to);
         }
     }
     ui.named("frame history", |ui| {
@@ -848,8 +855,7 @@ fn strip_labels(
         let text = format!("{} ms", (scale * 100.0).round() / 100.0);
         p.text(at, &text, font, palette.text_secondary, None);
     }
-    let about =
-        format!("Frame budget: {budget:.2} ms\nA frame that takes longer is red above this line");
+    let about = format!("Target: {budget:.2} ms\nA frame that takes longer is red above this line");
     ui.tooltip_for(label, &about);
 }
 
@@ -889,11 +895,9 @@ fn strip_menu(ui: &mut Ui, state: &mut ProfilerState) {
     }
     ui.separator();
     if ui.menu_item("Go to Slowest Frame") {
-        let frames = state.frame_history.iter().enumerate();
-        if let Some((index, _)) = frames.max_by_key(|(_, frame)| frame.duration_ns) {
-            step_frame(state, index);
-        }
+        go_to_slowest(state);
     }
+    ui.separator();
     ui.name_next("Clear");
     if ui.menu_item("Clear Recorded Frames") {
         state.clear();
@@ -919,13 +923,36 @@ fn step_frame(state: &mut ProfilerState, index: usize) {
     state.reset_flamegraph_view();
 }
 
+/// The one before the chosen frame, and the one after it.
+fn frames_beside(state: &ProfilerState) -> (Option<usize>, Option<usize>) {
+    let index = state.selected_frame_index;
+    let next = index.map(|index| index + 1);
+    (
+        index.and_then(|index| index.checked_sub(1)),
+        next.filter(|next| *next < state.frame_history.len()),
+    )
+}
+
+fn go_to_slowest(state: &mut ProfilerState) {
+    let frames = state.frame_history.iter().enumerate();
+    if let Some((index, _)) = frames.max_by_key(|(_, frame)| frame.duration_ns) {
+        step_frame(state, index);
+    }
+}
+
+fn slowest_button(ui: &mut Ui, state: &mut ProfilerState) {
+    let key = Button::new("Slowest Frame").takes_focus(false).tab_stop();
+    let is_empty = state.frame_history.is_empty();
+    let key = key.blocked(is_empty.then_some("No frames"));
+    if key.show(ui).clicked {
+        go_to_slowest(state);
+    }
+}
+
 /// The keys to the frame before and the one after.
 fn frame_steps(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
     let size = ui.style().metrics.control_height;
-    let index = state.selected_frame_index;
-    let previous = index.and_then(|index| index.checked_sub(1));
-    let next = index.map(|index| index + 1);
-    let next = next.filter(|next| *next < state.frame_history.len());
+    let (previous, next) = frames_beside(state);
     for (icon, name, to, why) in [
         (
             "arrow-left",
@@ -967,6 +994,8 @@ struct FgCtx {
     text: Color,
     secondary: Color,
     background: Color,
+    /// Of a call.
+    ground: Color,
     edge: f32,
     font: f32,
     origin_x: f32,
@@ -1280,9 +1309,14 @@ fn thread_mark(p: &mut Painter, row: Rect, thread: usize) {
     p.rect_filled(mark, 1.0, tone(thread).bright);
 }
 
-fn calls_of_thread(name: &str, count: usize) -> String {
+/// "1 call", "1,234 calls".
+fn counted_calls(count: usize) -> String {
     let word = if count == 1 { "call" } else { "calls" };
-    format!("{name} · {} {word}", group_digits(count as u64))
+    format!("{} {word}", group_digits(count as u64))
+}
+
+fn calls_of_thread(name: &str, count: usize) -> String {
+    format!("{} · {}", plain_name(name), counted_calls(count))
 }
 
 /// All calls of the frame, those of one thread together, the longest first. `is_popup`: below
@@ -1309,9 +1343,9 @@ fn call_list(
         let y = text_y(header, small);
         let mut painter = ui.painter();
         if !is_popup {
-            let heading = format!("{} CALLS", group_digits(calls.len() as u64));
+            let heading = counted_calls(calls.len());
             let at = Pos2::new(header.min.x + 8.0, y);
-            painter.text_family(at, &heading, small, quiet, None, FontFamily::Mono);
+            painter.text(at, &heading, small, quiet, None);
         }
         let end = header.max.x - ScrollArea::GUTTER - 6.0;
         for (word, end) in [("Share", end), ("Time", end - SHARE - 6.0)] {
@@ -1383,19 +1417,20 @@ fn call_list(
                 );
                 let left = row.min.x + 16.0;
                 let room = (time.min.x - SIGN - SIGN_GAP - left).max(0.0);
-                let name = short_name(&scope.name, |it| {
+                let name = short_name(&scope.title, |it| {
                     painter.measure_text(it, font, None).x <= room
                 });
                 let name = painter.elide(name, font, room, Elide::Middle);
                 marked_text(ui, Pos2::new(left, y), &name, &query, font, p.text);
                 let is_slow = is_slow(duration, budget, &state.settings);
-                paint_time(ui, time, duration, duration / ms, is_slow, p.text);
+                paint_time(ui, time, duration, is_slow, p.text);
                 let tip = format!(
-                    "{}\n{} on {}, {share} of the frame\n{}  ·  Budget {budget:.2} ms\n{}\nClick to zoom to it",
-                    scope.name,
+                    "{}\n{} on {}, {share} of the frame\n{}  ·  Budget {budget:.2} ms\n{}\n{}\nClick to zoom to it",
+                    scope.title,
                     duration_text(duration),
-                    frame.threads[call.thread].name,
+                    plain_name(&frame.threads[call.thread].name),
                     pace_words(duration, budget, is_slow),
+                    scope.name,
                     scope.location,
                 );
                 Tooltip::new(tip).show_for(ui, row);
@@ -1412,7 +1447,7 @@ fn call_list(
 fn pace_words(ms: f64, budget: f64, is_slow: bool) -> String {
     match is_slow && ms <= budget {
         true => "Slow, but within the budget".into(),
-        false => against_budget(ms, budget).0,
+        false => against(ms, budget, "budget"),
     }
 }
 
@@ -1562,6 +1597,7 @@ fn timeline(ui: &mut Ui, state: &mut ProfilerState, frame: &ProfileFrame) {
         text: style.palette.text,
         secondary: style.palette.text_secondary,
         background: style.palette.window,
+        ground: style.palette.elevated,
         edge: style.metrics.edge_accent,
         font: style.fonts.body,
         origin_x: content.min.x + LANES_LEFT,
@@ -1671,7 +1707,7 @@ fn timeline(ui: &mut Ui, state: &mut ProfilerState, frame: &ProfileFrame) {
                 let label = calls_of_thread(&thread.name, thread.scope_count());
                 let label = match p.measure_text(&label, font, None).x <= room {
                     true => label,
-                    false => p.elide(&thread.name, font, room, Elide::Middle),
+                    false => p.elide(&plain_name(&thread.name), font, room, Elide::Middle),
                 };
                 let at = Pos2::new(header.min.x + 24.0, text_y(header, font));
                 let end = at.x + p.text(at, &label, font, fg.text, None).x;
@@ -1975,11 +2011,12 @@ fn draw_scopes(
         let is_small = !is_wide(first, fg.zoom);
         let stop_ns = last.start_ns + last.duration_ns;
         let start = x(first.start_ns);
-        // Small ones take the room of their words, up to the next call.
+        let drawn = x(stop_ns).max(start + TICK);
+        // The words of small ones stand after them, up to the next call.
         let next = rest.first().map_or(end, |next| x(next.start_ns).min(end));
-        let words = is_small.then(|| small_words(p, fg, bar, next - 2.0 - start));
-        let least = words.as_ref().map_or(1.0, |(_, wide)| wide.max(SMALL));
-        let stop = x(stop_ns).max(start + least);
+        let room = next.min(fg.content.max.x) - drawn;
+        let words = is_small.then(|| small_words(p, fg, bar, room));
+        let stop = drawn + words.as_ref().map_or(0.0, |(_, wide)| *wide);
         if stop < fg.content.min.x || start > fg.content.max.x {
             continue;
         }
@@ -2013,7 +2050,7 @@ fn draw_scopes(
                     Some(one) if bar.len() == 1 || is_all => {
                         (one.name.to_string(), ms_of(one.start_ns), one.duration_ms())
                     }
-                    _ => (format!("{} small", bar.len()), span.0, span.1),
+                    _ => (counted_calls(bar.len()), span.0, span.1),
                 };
                 *hovered = Some(HoveredBar {
                     rect,
@@ -2023,30 +2060,39 @@ fn draw_scopes(
             }
         }
         if rect.max.y >= fg.content.min.y {
-            let mut fill = fg
-                .background
-                .lerp(hue.deep, if is_small { 0.25 } else { 0.5 });
-            if faded {
-                fill = fill.lerp(fg.background, 0.75);
-            }
-            if is_lit {
-                fill = fill.lerp(fg.text, 0.08);
-            }
-            let edge_color = if faded { fill } else { hue.bright };
-            let color = if faded { fg.secondary } else { fg.text };
+            let mark = match faded {
+                true => fg.background.lerp(hue.bright, 0.3),
+                false => hue.bright,
+            };
             p.paint_mut().push(PaintCmd::PushClip(clip));
             if let Some((words, _)) = &words {
-                p.rect_filled(rect, 2.0, fill);
-                stripes(p, clip, fill.lerp(hue.deep, 0.4));
-                let at = Pos2::new(clip.min.x + 6.0, text_y(rect, fg.font));
-                p.text(at, words, fg.font, color, None);
-            } else if clip.width() < 40.0 {
-                p.rect_filled(clip, 0.0, edge_color);
+                if is_lit {
+                    p.rect_filled(rect, 2.0, fg.ground);
+                }
+                // Each one as long as it is, and none so thin that it is not seen.
+                for call in bar {
+                    let from = x(call.start_ns);
+                    let to = x(call.start_ns + call.duration_ns).max(from + TICK);
+                    let tick = Rect::from_min_max(Pos2::new(from, y), Pos2::new(to, rect.max.y));
+                    p.rect_filled(tick, 0.0, fg.ground);
+                    let edge = Vec2::new(TICK, tick.height());
+                    p.rect_filled(Rect::from_min_size(tick.min, edge), 0.0, mark);
+                }
+                let at = Pos2::new(drawn + WORDS_GAP, text_y(rect, fg.font));
+                p.text(at, words, fg.font, fg.secondary, None);
             } else {
+                let fill = match (faded, is_lit) {
+                    (true, _) => fg.background.lerp(fg.ground, 0.4),
+                    (false, true) => fg.ground.lerp(fg.text, 0.08),
+                    (false, false) => fg.ground,
+                };
                 p.rect_filled(rect, 2.0, fill);
                 let edge = Rect::from_min_size(rect.min, Vec2::new(fg.edge, rect.height()));
-                p.rect_filled(edge, 0.0, edge_color);
-                paint_call(p, fg, first, rect, color, !faded);
+                p.rect_filled(edge, 0.0, mark);
+                if clip.width() >= 40.0 {
+                    let color = if faded { fg.secondary } else { fg.text };
+                    paint_call(p, fg, first, rect, color, !faded);
+                }
             }
             p.paint_mut().push(PaintCmd::PopClip);
             if fg.selected.as_ref().is_some_and(|(name, start)| {
@@ -2071,16 +2117,20 @@ fn draw_scopes(
     }
 }
 
-/// What a bar of small calls says, and how wide it has to be for that: nothing where it has less
-/// than that `room`.
+/// How wide the shortest call is drawn, and the gap between small ones and their words.
+const TICK: f32 = 2.0;
+const WORDS_GAP: f32 = 5.0;
+
+/// What stands after small calls, and how wide it is with its gaps: nothing where it has more than
+/// that `room`.
 fn small_words(p: &mut Painter, fg: &FgCtx, bar: &[ProfileScope], room: f32) -> (String, f32) {
     let all = duration_text(bar.iter().map(ProfileScope::duration_ms).sum());
     let name = match bar {
-        [one] => one.name.to_string(),
-        _ => format!("{} small", bar.len()),
+        [one] => one.title.to_string(),
+        _ => counted_calls(bar.len()),
     };
     let words = format!("{name} · {all}");
-    let wide = p.measure_text(&words, fg.font, None).x + 12.0;
+    let wide = p.measure_text(&words, fg.font, None).x + 2.0 * WORDS_GAP;
     match wide <= room {
         true => (words, wide),
         false => (String::new(), 0.0),
@@ -2091,12 +2141,13 @@ fn about_call(scope: &ProfileScope, settings: &ProfilerSettings) -> String {
     let ms = scope.duration_ms();
     let budget = scope_budget(&scope.name, settings);
     format!(
-        "{}\n{}\n{}  ·  Budget {budget:.2} ms\n{}\n{} calls inside\nClick to zoom",
-        scope.name,
+        "{}\n{}\n{}  ·  Budget {budget:.2} ms\n{}\n{}\n{} inside\nClick to zoom",
+        scope.title,
         duration_text(ms),
         pace_words(ms, budget, is_slow(ms, budget, settings)),
+        scope.name,
         scope.location,
-        scope.children.len(),
+        counted_calls(scope.children.len()),
     )
 }
 
@@ -2105,7 +2156,7 @@ fn about_small(bar: &[ProfileScope]) -> String {
     let mut longest: Vec<_> = bar.iter().collect();
     longest.sort_by_key(|it| std::cmp::Reverse(it.duration_ns));
     let mut lines = vec![format!("{} small calls", bar.len())];
-    let line = |it: &&ProfileScope| format!("{} · {}", it.name, duration_text(it.duration_ms()));
+    let line = |it: &&ProfileScope| format!("{} · {}", it.title, duration_text(it.duration_ms()));
     lines.extend(longest.iter().take(6).map(line));
     if bar.len() > 6 {
         lines.push(format!("and {} more", bar.len() - 6));
@@ -2126,7 +2177,7 @@ fn paint_call(
     const INSET: f32 = 6.0;
     let clip = rect.intersect(fg.content);
     let room = (clip.width() - INSET - 2.0).max(0.0);
-    let name = short_name(&scope.name, |it| {
+    let name = short_name(&scope.title, |it| {
         p.measure_text(it, fg.font, None).x <= room
     });
     let name = p.elide(name, fg.font, room, Elide::End);
@@ -2201,8 +2252,9 @@ fn sort_by(state: &mut ProfilerState, key: SortColumn) {
 
 // ── table view ──────────────────────────────────────────────────────────────
 
-/// Of the name of a call, as most: the numbers stand near it.
-const NAME: f32 = 360.0;
+/// Of the place in the source, and the least that the name keeps beside it.
+const LOCATION: f32 = 240.0;
+const NAME: f32 = 240.0;
 /// Of a time, and of the number of calls.
 const TIME: f32 = 108.0;
 const COUNT: f32 = 64.0;
@@ -2210,24 +2262,23 @@ const COUNT: f32 = 64.0;
 const INDENT: f32 = 14.0;
 
 /// The columns of a table that is `width` wide: what it says, its width, whether it ends at the
-/// right, and the order that a click on it makes. Those without a width have no room. What is
-/// left goes to the place in the source, at the end.
+/// right, and the order that a click on it makes. Those without a width have no room. The name has
+/// what the others leave, and the numbers end at the right.
 fn table_columns(width: f32, repeats: bool) -> [(&'static str, f32, bool, SortColumn); 7] {
     let when = |is_shown: bool, wide: f32| if is_shown { wide } else { 0.0 };
     let own = when(width >= 440.0, TIME);
     let calls = when(width >= 520.0, COUNT);
     let more = when(repeats && width >= 860.0, TIME);
     let room = width - TIME - own - calls - 2.0 * more;
-    let name = room.min(NAME);
-    let location = when(room - name >= 140.0, room - name);
+    let location = when(room >= NAME + LOCATION, LOCATION);
     [
-        ("Name", name, false, SortColumn::Name),
+        ("Name", room - location, false, SortColumn::Name),
+        ("Location", location, false, SortColumn::Location),
         ("Total", TIME, true, SortColumn::TotalTime),
         ("Self", own, true, SortColumn::SelfTime),
         ("Calls", calls, true, SortColumn::CallCount),
         ("Mean", more, true, SortColumn::MeanTime),
         ("Max", more, true, SortColumn::MaxTime),
-        ("Location", location, false, SortColumn::Location),
     ]
 }
 
@@ -2267,7 +2318,6 @@ fn table_view(ui: &mut Ui, state: &mut ProfilerState) {
         area = ScrollArea::new((room / ROW).floor() * ROW).rows(ROW);
     }
     let table = Table {
-        frame: &frame,
         columns: &columns,
         two_lines,
     };
@@ -2350,7 +2400,6 @@ fn table_header(ui: &mut Ui, state: &mut ProfilerState, width: f32, columns: &Co
         let sorted_w = if sorted { 13.0 } else { 0.0 };
         let left = match right {
             true => cell.max.x - w - 6.0 - sorted_w,
-            false if key == SortColumn::Location => cell.min.x + 18.0,
             false => cell.min.x + 6.0,
         };
         let at = Pos2::new(left, text_y(cell, font));
@@ -2376,7 +2425,6 @@ fn table_header(ui: &mut Ui, state: &mut ProfilerState, width: f32, columns: &Co
 }
 
 struct Table<'a> {
-    frame: &'a ProfileFrame,
     columns: &'a Columns,
     two_lines: bool,
 }
@@ -2410,10 +2458,11 @@ impl Table<'_> {
         }
         if ui.contains_pointer(row) {
             let info = format!(
-                "{}\n{}\n{} calls  ·  Mean {}  ·  Max {}\nTotal {}  ·  Self {}\n{}  ·  Budget {budget:.2} ms",
+                "{}\n{}\n{}\n{}  ·  Mean {}  ·  Max {}\nTotal {}  ·  Self {}\n{}  ·  Budget {budget:.2} ms",
+                call.title,
                 call.name,
                 call.location,
-                group_digits(call.calls as u64),
+                counted_calls(call.calls),
                 duration_text(ms(call.mean_ns())),
                 duration_text(ms(call.longest_ns)),
                 duration_text(ms(call.total_ns)),
@@ -2438,19 +2487,18 @@ impl Table<'_> {
         };
         let room = (row.min.x + name_w - 6.0 - left).max(24.0);
         let mut p = ui.painter();
-        let name = short_name(&call.name, |it| p.measure_text(it, font, None).x <= room);
+        let name = short_name(&call.title, |it| p.measure_text(it, font, None).x <= room);
         let name = p.elide(name, font, room, Elide::Middle);
         let at = Pos2::new(left, text_y(first, font));
         marked_text(ui, at, &name, &state.filter_text, font, palette.text);
 
-        let part = |ms: f64| ms / self.frame.duration_ms().max(1e-6);
         let total = ms(call.total_ns);
         if self.two_lines {
             let below = Rect::from_min_max(
                 Pos2::new(row.max.x - TIME, row.min.y + 18.0),
                 Pos2::new(row.max.x, row.max.y),
             );
-            paint_time(ui, below, total, part(total), is_slow, palette.text);
+            paint_time(ui, below, total, is_slow, palette.text);
             return;
         }
         let quiet = palette.text_secondary;
@@ -2480,11 +2528,11 @@ impl Table<'_> {
                         FontFamily::Ui
                     };
                     let mut p = ui.painter();
-                    let text = p.elide_family(&text, font, width - 24.0, Elide::Middle, family);
+                    let text = p.elide_family(&text, font, width - 12.0, Elide::Middle, family);
                     let w = p.measure_text_family(&text, font, None, family).x;
                     let left = match is_count {
                         true => cell.max.x - 6.0 - w,
-                        false => cell.min.x + 18.0,
+                        false => cell.min.x + 6.0,
                     };
                     let at = Pos2::new(left, text_y(cell, font));
                     p.text_family(at, &text, font, color, None, family);
@@ -2493,7 +2541,7 @@ impl Table<'_> {
             };
             // The whole says whether it is slow: its parts need no sign of their own.
             let has_sign = is_slow && key == SortColumn::TotalTime;
-            paint_time(ui, cell, time, part(time), has_sign, color);
+            paint_time(ui, cell, time, has_sign, color);
         }
     }
 }
@@ -2590,15 +2638,6 @@ fn budget_body(ui: &mut Ui, state: &mut ProfilerState) {
         let header = ui.allocate(Vec2::new(width, 22.0));
         let mut p = ui.painter();
         let size = style.fonts.small;
-        p.rect_filled(header, 0.0, palette.header);
-        p.text_family(
-            header.min + Vec2::new(6.0, 4.0),
-            "BUDGETS",
-            size,
-            palette.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
         if !slim {
             // The scale of the bars below.
             let y = text_y(header, size);
@@ -2612,11 +2651,11 @@ fn budget_body(ui: &mut Ui, state: &mut ProfilerState) {
             p.text(Pos2::new(bar.1 - end, y), most, size, quiet, None);
         }
         let title = "Time / budget";
-        let tw = p.measure_text(title, font, None).x;
+        let tw = p.measure_text(title, size, None).x;
         p.text(
-            Pos2::new(header.max.x - tw - 6.0, text_y(header, font)),
+            Pos2::new(header.max.x - tw - 6.0, text_y(header, size)),
             title,
-            font,
+            size,
             palette.text_secondary,
             None,
         );
@@ -2703,12 +2742,12 @@ fn budget_body(ui: &mut Ui, state: &mut ProfilerState) {
         Tooltip::new(format!(
             "{name}  ·  {}\n{}\nThe line in the middle of the bar is 100%: the budget, {limit:.2} ms",
             duration_text(*ms),
-            against_budget(*ms, *limit).0
+            against(*ms, *limit, "budget")
         ))
         .show_for(ui, row);
     }
-    let rc = state.latest_render_counters.as_ref();
-    let xc = state.latest_resource_counters.as_ref();
+    let rc = frame.render_counters.as_ref();
+    let xc = frame.resource_counters.as_ref();
     let counters = [
         ("Draw calls", rc.map(|v| v.draw_calls as u64)),
         ("Triangles", rc.map(|v| v.triangles as u64)),
@@ -2765,15 +2804,10 @@ fn counter_cards(ui: &mut Ui, counters: &[(&str, u64)], columns: usize) {
     let font = style.fonts.body;
     let width = ui.available_size().x.min(832.0);
     let header = ui.allocate(Vec2::new(width, 22.0));
-    ui.painter().rect_filled(header, 0.0, palette.header);
-    ui.painter().text_family(
-        header.min + Vec2::new(6.0, 4.0),
-        "COUNTERS NOW",
-        style.fonts.small,
-        palette.text_secondary,
-        None,
-        FontFamily::Mono,
-    );
+    let small = style.fonts.small;
+    let at = Pos2::new(header.min.x, text_y(header, small));
+    let quiet = palette.text_secondary;
+    ui.painter().text(at, "Counters", small, quiet, None);
     ui.add_space(4.0);
     let gap = 6.0;
     let card_w = (width + gap) / columns as f32 - gap;
@@ -2963,7 +2997,7 @@ fn limit_rows(ui: &mut Ui, settings: &mut ProfilerSettings, is_window: bool) {
     let budget = settings.slow_threshold_ms;
     for (name, about, value, default, range) in [
         (
-            "Frame budget",
+            "Target",
             "A frame that takes longer is red above this line.",
             &mut settings.slow_threshold_ms,
             defaults.slow_threshold_ms,
@@ -2985,7 +3019,7 @@ fn limit_rows(ui: &mut Ui, settings: &mut ProfilerSettings, is_window: bool) {
             .reset((*value != reset).then(|| format!("{reset:.2} ms")))
             .show(ui, |ui| {
                 if is_window {
-                    sample(ui, name == "Frame budget");
+                    sample(ui, name == "Target");
                 }
                 let width = ui.available_size().x;
                 DragValue::new(value)
@@ -3073,7 +3107,7 @@ fn info_popup(ui: &mut Ui, state: &mut ProfilerState) {
                     Label::new(help).show(ui);
                 });
             }
-            Label::new("Click a bar to pause at its frame. Scroll for older ones, right-click for the slowest one and to clear them. Red is over the budget. A slow call has the sign of a warning. A bar with a gap at its top is longer than the scale.")
+            Label::new("Click a bar to pause at its frame. Scroll for older ones, right-click for the slowest one and to clear them. Red is over the target. A slow call has the sign of a warning. A bar with a gap at its top is longer than the scale.")
                 .show(ui);
             SectionTitle::new("Flamegraph").show(ui);
             Label::new("Click to zoom, drag to move and double-click to fit the frame.").show(ui);
@@ -3216,6 +3250,8 @@ mod tests {
                     threads: vec![],
                     total_scopes: 0,
                     data_size_bytes: 0,
+                    render_counters: None,
+                    resource_counters: None,
                 }
                 .into(),
             );
@@ -3244,6 +3280,7 @@ mod tests {
         ProfileScope {
             id: String::new(),
             name: name.into(),
+            title: plain_name(name).into(),
             location: "test".into(),
             start_ns: start_ms * 1_000_000,
             duration_ns: ms * 1_000_000,
@@ -3266,6 +3303,8 @@ mod tests {
             duration_ns: 40_000_000,
             total_scopes: threads.iter().map(|it| it.scope_count()).sum(),
             data_size_bytes: 0,
+            render_counters: None,
+            resource_counters: None,
             threads,
         }
     }
@@ -3385,27 +3424,26 @@ mod tests {
     }
 
     #[test]
-    fn a_table_keeps_its_names_narrow_and_its_times_near() {
+    fn the_names_of_a_table_have_what_its_numbers_leave() {
         let wide = |width, repeats| table_columns(width, repeats).map(|it| it.1);
-        let [name, total, own, calls, mean, max, location] = wide(1570.0, false);
-        assert_eq!((name, total, own, calls), (NAME, TIME, TIME, COUNT));
+        let [name, location, total, own, calls, mean, max] = wide(1570.0, false);
+        assert_eq!(name, 1570.0 - LOCATION - 2.0 * TIME - COUNT);
+        assert_eq!((location, total, own, calls), (LOCATION, TIME, TIME, COUNT));
         assert_eq!((mean, max), (0.0, 0.0));
-        assert_eq!(location, 1570.0 - NAME - 2.0 * TIME - COUNT);
-        assert_eq!(wide(1570.0, true)[4], TIME);
+        assert_eq!(wide(1570.0, true)[5], TIME);
         // At the side of the window only the name and its time are left.
         assert_eq!(
             wide(320.0, true),
-            [320.0 - TIME, TIME, 0.0, 0.0, 0.0, 0.0, 0.0]
+            [320.0 - TIME, 0.0, TIME, 0.0, 0.0, 0.0, 0.0]
         );
     }
 
     #[test]
-    fn a_frame_is_named_against_the_budget() {
-        assert_eq!(
-            against_budget(39.3, 16.7),
-            ("22.60 ms over the budget".to_string(), true)
-        );
-        assert_eq!(against_budget(8.0, 16.7).0, "Within the budget");
+    fn a_time_is_named_against_its_limit() {
+        assert_eq!(against(39.3, 16.7, "target"), "22.60 ms over the target");
+        assert_eq!(against(8.0, 16.7, "budget"), "Within the budget");
+        assert_eq!(target_text(16.67), "Target 60 FPS");
+        assert_eq!(target_text(20.0), "Target 20 ms");
         assert_eq!(duration_text(0.4), "0.40 ms");
         assert_eq!(duration_text(17.04), "17.04 ms");
     }
@@ -3430,9 +3468,9 @@ mod tests {
     #[test]
     fn a_name_loses_its_module_before_its_end() {
         let fits = |most: usize| move |it: &str| it.len() <= most;
-        assert_eq!(short_name("App::render", fits(20)), "App::render");
-        assert_eq!(short_name("App::render", fits(8)), "render");
-        assert_eq!(short_name("record_crusty", fits(8)), "record_crusty");
+        assert_eq!(short_name("App · Render", fits(20)), "App · Render");
+        assert_eq!(short_name("App · Render", fits(8)), "Render");
+        assert_eq!(short_name("Record Crusty", fits(8)), "Record Crusty");
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub(crate) mod budget;
 pub(crate) mod call_tree;
 mod collector;
 pub(crate) mod data;
+pub(crate) mod names;
 pub(crate) mod scope_colors;
 pub mod tracy;
 

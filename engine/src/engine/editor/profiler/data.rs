@@ -16,6 +16,8 @@ pub struct ProfileScope {
     pub id: String,
     /// Display name of the scope (Arc<str> for cheap cloning from cache)
     pub name: Arc<str>,
+    /// The same in words, as the panel shows it
+    pub title: Arc<str>,
     /// Source location (file:line) (Arc<str> for cheap cloning from cache)
     pub location: Arc<str>,
     /// Start time in nanoseconds relative to frame start
@@ -55,7 +57,9 @@ impl ProfileScope {
 
     /// Check if this scope matches a filter string (case-insensitive)
     pub fn matches_filter(&self, filter_lower: &str) -> bool {
-        self.name.as_ref().to_lowercase().contains(filter_lower)
+        filter_lower.is_empty()
+            || self.name.as_ref().to_lowercase().contains(filter_lower)
+            || self.title.as_ref().to_lowercase().contains(filter_lower)
             || self.location.as_ref().to_lowercase().contains(filter_lower)
     }
 
@@ -116,6 +120,9 @@ pub struct ProfileFrame {
     pub total_scopes: usize,
     /// Approximate memory size of this frame's data
     pub data_size_bytes: usize,
+    /// What the runtime counted when the frame was recorded
+    pub render_counters: Option<RenderCounters>,
+    pub resource_counters: Option<ResourceCounters>,
 }
 
 impl ProfileFrame {
@@ -373,9 +380,14 @@ impl Default for ProfilerState {
 
 impl ProfilerState {
     /// Add a new frame to the history
-    pub fn push_frame(&mut self, frame: Arc<ProfileFrame>) {
+    pub fn push_frame(&mut self, mut frame: Arc<ProfileFrame>) {
         if self.is_paused {
             return;
+        }
+        // Nobody else has a frame that is new.
+        if let Some(frame) = Arc::get_mut(&mut frame) {
+            frame.render_counters = self.latest_render_counters.clone();
+            frame.resource_counters = self.latest_resource_counters.clone();
         }
 
         self.frame_history.push_back(frame);

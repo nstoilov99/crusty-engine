@@ -12,6 +12,8 @@ pub struct CallRow {
     /// The way to it from its thread: what stays the same from frame to frame.
     pub path: String,
     pub name: Arc<str>,
+    /// The name as the panel shows it.
+    pub title: Arc<str>,
     pub location: Arc<str>,
     /// How many calls are around it.
     pub depth: usize,
@@ -107,7 +109,7 @@ impl TreeView<'_> {
         let (column, direction) = self.sort;
         let order = match column {
             SortColumn::Location => a.location.cmp(&b.location),
-            SortColumn::Name => a.name.cmp(&b.name),
+            SortColumn::Name => a.title.cmp(&b.title),
             SortColumn::SelfTime => a.own_ns.cmp(&b.own_ns),
             SortColumn::TotalTime => a.total_ns.cmp(&b.total_ns),
             SortColumn::CallCount => a.calls.cmp(&b.calls),
@@ -130,6 +132,7 @@ fn row_of(group: &[&ProfileScope], parent: &str, depth: usize) -> CallRow {
     CallRow {
         path: format!("{parent}/{}@{}", group[0].name, group[0].location),
         name: group[0].name.clone(),
+        title: group[0].title.clone(),
         location: group[0].location.clone(),
         depth,
         calls: group.len(),
@@ -149,6 +152,7 @@ mod tests {
         ProfileScope {
             id: String::new(),
             name: name.into(),
+            title: name.into(),
             location: "test.rs:1".into(),
             start_ns: 0,
             duration_ns: ms * 1_000_000,
@@ -177,6 +181,8 @@ mod tests {
             ],
             total_scopes: 6,
             data_size_bytes: 0,
+            render_counters: None,
+            resource_counters: None,
         }
     }
 

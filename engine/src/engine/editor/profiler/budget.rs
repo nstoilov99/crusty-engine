@@ -90,6 +90,7 @@ mod tests {
         let scope = ProfileScope {
             id: "grid".into(),
             name: "grid_pass".into(),
+            title: "Grid Pass".into(),
             location: "".into(),
             start_ns: 0,
             duration_ns: 0,
@@ -101,6 +102,8 @@ mod tests {
             duration_ns: 1_000_000,
             total_scopes: 1,
             data_size_bytes: 0,
+            render_counters: None,
+            resource_counters: None,
             threads: vec![ProfileThread {
                 name: "main".into(),
                 scopes: vec![scope.clone()],
