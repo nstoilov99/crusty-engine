@@ -40,6 +40,8 @@ const HINTS: &[(&str, &str)] = &[
 ];
 /// Brighter than any screen, and still not so much that the drag gets coarse.
 const MOST_GLOW: f32 = 100.0;
+/// In the place of the strength of a glow that there is none of.
+const NO_LIGHT: &str = "Black gives no light";
 
 pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Panel) {
     let input = &ui.ctx().input;
@@ -466,10 +468,11 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
             let field = Rect::from_min_size(ui.cursor(), size);
             ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
             let color = ui.style().palette.text_secondary;
-            let slot = ReadSlot::new("Black gives no light").color(color);
+            let slot = ReadSlot::new(NO_LIGHT).color(color);
             slot.show_in(ui, field);
             let id = Id::new(("no glow", &doc.path));
-            if let Some(node) = ui.record(id, WidgetKind::Label, "Glow strength", field) {
+            if let Some(node) = ui.record(id, WidgetKind::Label, "", field) {
+                node.text = NO_LIGHT.into();
                 node.enabled = false;
             }
             show_tooltip_for(ui, field, "Choose a glow color first");
