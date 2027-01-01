@@ -35,6 +35,7 @@ use crate::module_bindings::{
     TransitTableAccess,
 };
 use crate::neighbours::{Neighbours, Opener};
+use crate::sight::{Seen, Sight};
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
 const MAX_REDUCER_CALLS_PER_SEC: f32 = 30.0;
@@ -48,6 +49,9 @@ const ON_THE_WAY: Duration = Duration::from_secs(4);
 
 /// So near a closed border somebody is held back by it.
 const AT_THE_WALL_M: f32 = 0.5;
+
+/// Whoever was last seen so near to another zone may have crossed: a far row is a second old.
+const CROSSES_WITHIN_M: f32 = 10.0;
 
 /// Monotonic local timeline in microseconds. The backend stamps ping
 /// round-trips on it and `ClockSample.offset_us` is relative to it, so the
@@ -194,6 +198,7 @@ pub struct SpacetimeNetClient {
     /// The borders as the zone has them for the player, and of which zone they are. While the
     /// player is under way they stay: nobody knows yet how that ends.
     walls: Option<(u32, Walls)>,
+    sight: Sight,
     /// How many handoffs the player had when a zone last had them.
     handoffs: Option<u32>,
     /// How many zones sent this login on.
@@ -250,6 +255,7 @@ impl SpacetimeNetClient {
             taken_over: 0,
             told_zones: None,
             walls: None,
+            sight: Sight::default(),
             handoffs: None,
             followed: 0,
             me: None,
@@ -752,6 +758,7 @@ impl SpacetimeNetClient {
         self.last_own_state = None;
         (self.between, self.told_zones, self.me) = (None, None, None);
         (self.handoffs, self.taken_over, self.walls) = (None, 0, None);
+        self.sight = Sight::default();
         self.followed = 0;
         self.own = None;
         self.state = ConnectionState::Disconnected;
@@ -813,7 +820,9 @@ impl SpacetimeNetClient {
         if row.is_none() && self.me.is_some() {
             return;
         }
-        let dirty = self.neighbours.take_dirty() | own.flags.take_dirty();
+        let now = Instant::now();
+        let changed = self.neighbours.take_dirty() | own.flags.take_dirty();
+        let dirty = changed || self.sight.is_over(now);
         self.me = row.as_ref().map(|row| row.actor);
         if !self.world_events {
             return;
@@ -825,15 +834,28 @@ impl SpacetimeNetClient {
                 coarse: Vec::new(),
                 own: me,
             };
+            let mut players = Vec::new();
             for link in self.links() {
-                link.add_rows(me, &mut world);
+                link.add_rows(me, &mut players, &mut world);
             }
+            let mut sight = std::mem::take(&mut self.sight);
+            sight.look(players, |seen| self.may_cross(seen), now, &mut world);
+            self.sight = sight;
             out.push(NetEvent::Snapshot(world));
         }
         for link in self.links() {
             let samples = take(&link.flags.samples);
             out.extend(samples.into_iter().map(NetEvent::StateUpdate));
         }
+    }
+
+    /// Whether somebody whose row is gone is in the next zone by now, whose row is on the way:
+    /// they were at the border, and nothing else explains it.
+    fn may_cross(&self, seen: &Seen) -> bool {
+        let zone = seen.row().zone_id;
+        let place = self.neighbours.place(zone);
+        place.is_some_and(|place| place.near_border(seen.pos().into(), CROSSES_WITHIN_M))
+            && self.link(zone).is_some_and(|link| link.should_show(seen))
     }
 
     /// Completed interest swaps in the zones played in, over all connections (for tests and reports).

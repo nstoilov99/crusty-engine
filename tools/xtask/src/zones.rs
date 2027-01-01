@@ -171,6 +171,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         "while_stopping",
         "stopping_or_jumping_on_arrival",
         "around_the_corner",
+        "others_see_one_player_who_walks_on",
         "a_full_zone_is_a_wall",
         "a_border_that_closes_on_the_way",
     ];

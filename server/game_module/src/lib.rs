@@ -88,6 +88,7 @@ const TICK_INTERVAL_MS: u64 = 100;
 /// Movement authority tick (M6 D3): matches the client's 20 Hz input rate;
 /// one queued input = one `motion::step` of `MOVE_DT`.
 const MOVE_TICK_MS: u64 = 50;
+const MOVE_TICKS_PER_SECOND: u64 = 1000 / MOVE_TICK_MS;
 /// Catch-up bound per tick; deeper backlogs wait (or get dropped, below).
 const MAX_STEPS_PER_TICK: usize = 4;
 /// Queue depth beyond this drops oldest inputs (reconciliation snaps).
@@ -2030,6 +2031,14 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         let crossing = |at| borders.and_then(|b| b.place.crossing(at));
         let rests = queued.is_empty() && held.grace_ticks == 0;
         if rests && own.grounded && state.vel == Vec3::ZERO && crossing(state.pos).is_none() {
+            // Their last steps may have been less than a second after the last far row, which
+            // then names the cell before. Each player has a look at that about once a second.
+            let tick = now as u64 / (MOVE_TICK_MS * 1000);
+            if (tick + p.entity_id).is_multiple_of(MOVE_TICKS_PER_SECOND)
+                && maybe_coarse(ctx, Who::player(&p), state.pos, now)
+            {
+                coarse_writes += 1;
+            }
             continue;
         }
         // M7 D3: movement interrupts casting — any consumed input with real

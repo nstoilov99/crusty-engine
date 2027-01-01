@@ -2,6 +2,7 @@
 //! border (contract § 9, ADR 0006 decision 5), and is there already when its player gets
 //! there. They only look: whatever happens to one of them, the player's own session goes on.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -24,7 +25,7 @@ pub(crate) struct World {
     /// The places whose collision a zone has: where its players can be.
     areas: BTreeMap<u32, Arc<Cells>>,
     /// Worked out when somebody asks for them.
-    places: BTreeMap<u32, Option<Arc<Place>>>,
+    places: BTreeMap<u32, OnceCell<Option<Arc<Place>>>>,
 }
 
 impl World {
@@ -41,20 +42,21 @@ impl World {
             (zone.zone_id, Arc::new(area(&cells)))
         };
         let areas = zones.iter().map(area_of).collect();
+        let places = zones.iter().map(|zone| (zone.zone_id, OnceCell::new()));
         Some(Self {
             config,
-            zones,
             areas,
-            places: BTreeMap::new(),
+            places: places.collect(),
+            zones,
         })
     }
 
     /// Where a zone's borders are. `None` if it has no neighbour.
-    fn place(&mut self, zone: u32) -> Option<Arc<Place>> {
+    fn place(&self, zone: u32) -> Option<Arc<Place>> {
         let cells = |zone: &Zone| zone.cells.iter().map(|cell| cell_coord(*cell)).collect();
         let all = self.zones.iter().map(|zone| (zone.zone_id, cells(zone)));
         let new = || Place::new(zone, all).map(Arc::new);
-        self.places.entry(zone).or_insert_with(new).clone()
+        self.places.get(&zone)?.get_or_init(new).clone()
     }
 
     /// Of a world of several zones, where the players of one can be.
@@ -367,8 +369,8 @@ impl Neighbours {
     }
 
     /// See [`World::place`].
-    pub fn place(&mut self, zone: u32) -> Option<Arc<Place>> {
-        self.world.as_mut()?.place(zone)
+    pub fn place(&self, zone: u32) -> Option<Arc<Place>> {
+        self.world.as_ref()?.place(zone)
     }
 
     pub fn area(&self, zone: u32) -> Option<Arc<Cells>> {

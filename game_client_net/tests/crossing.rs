@@ -5,7 +5,8 @@
 mod common;
 
 use std::path::Path;
-use std::sync::{Arc, Once, PoisonError, RwLock, RwLockWriteGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier, Once, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use common::{env, own_home, rows, slow_way, Raw};
@@ -14,7 +15,7 @@ use game_client_net::prediction::Prediction;
 use game_client_net::SpacetimeNetClient;
 use game_shared::border::{CLOSED_AT_M, HANDOFF_AT_M};
 use game_shared::collision::ChunkStore;
-use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr};
+use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, WorldSnapshot};
 use game_shared::net::schema::PLAYER_SPEED_MPS;
 use game_shared::net::traits::{Closed, NetClient, NetEvent};
 
@@ -93,17 +94,32 @@ struct Player {
     off: Vec<(Instant, f32)>,
     /// The zones that had the player, and since when.
     zones: Vec<(Instant, u32)>,
+    /// What this frame told of the others.
+    seen: Vec<WorldSnapshot>,
 }
 
 impl Player {
     /// In zone 0, on the ground at `x` and `y`, and with a link to all zones around it.
-    fn at(name: &str, round_trip: Duration, [x, y]: [f32; 2], around: &[u32]) -> Self {
-        static HOME: Once = Once::new();
-        HOME.call_once(own_home);
+    fn at(name: &str, round_trip: Duration, place: [f32; 2], around: &[u32]) -> Self {
         let host = match round_trip {
             Duration::ZERO => env("CHECK_SERVER"),
-            _ => slow_way(round_trip),
+            _ => slow_way(round_trip, None),
         };
+        let player = Self::by_way_of(host, name, place, around);
+        if round_trip > Duration::ZERO {
+            let clock = player.client.clock(0).expect("the own zone's");
+            let measured = Duration::from_micros(clock.rtt_us());
+            assert!(
+                measured >= round_trip && measured < round_trip * 3 / 2,
+                "{measured:?}"
+            );
+        }
+        player
+    }
+
+    fn by_way_of(host: String, name: &str, [x, y]: [f32; 2], around: &[u32]) -> Self {
+        static HOME: Once = Once::new();
+        HOME.call_once(own_home);
         let content = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/collision/greybox");
         let store = ChunkStore::from_dir(Path::new(content)).expect("the greybox");
         let mut client = SpacetimeNetClient::new();
@@ -120,6 +136,7 @@ impl Player {
             epoch: None,
             off: Vec::new(),
             zones: Vec::new(),
+            seen: Vec::new(),
         };
         player.until("in the world", STAND, |p| p.epoch.is_some());
         player.client.dev_go([x, y, 30.0]);
@@ -132,14 +149,6 @@ impl Player {
         });
         // Until the last answers about the way here are in.
         player.goes_on(1.5, STAND);
-        if round_trip > Duration::ZERO {
-            let clock = player.client.clock(0).expect("the own zone's");
-            let measured = Duration::from_micros(clock.rtt_us());
-            assert!(
-                measured >= round_trip && measured < round_trip * 3 / 2,
-                "{measured:?}"
-            );
-        }
         player.off.clear();
         player.zones.clear();
         player
@@ -162,6 +171,7 @@ impl Player {
         self.frame_at += FRAME;
         std::thread::sleep(self.frame_at.saturating_duration_since(Instant::now()));
         let mut events = Vec::new();
+        self.seen.clear();
         self.client.poll(&mut events);
         self.prediction.set_walls(self.client.walls());
         let now = Instant::now();
@@ -186,6 +196,7 @@ impl Player {
                     }
                 }
                 NetEvent::ZoneChanged(zone) => self.zones.push((now, zone)),
+                NetEvent::Snapshot(world) => self.seen.push(world),
                 NetEvent::Disconnected(why) => panic!("{why}"),
                 _ => {}
             }
@@ -369,6 +380,94 @@ fn around_the_corner() {
         assert_eq!(player.epoch, epoch, "{of}");
     };
     near_and_far("corner", go, [5.0, 5.0], &[1, 2, 3]);
+}
+
+/// The row of somebody in what an observer has, and whether it is a full one.
+fn row_of(world: &WorldSnapshot, who: ActorId) -> Option<(u32, [f32; 3], bool)> {
+    let full = world.entities.iter().filter(|s| s.actor == who);
+    let far = world.coarse.iter().filter(|c| c.actor == who);
+    let full = full.map(|s| (s.row.zone_id, s.pos, true));
+    let mut rows = full.chain(far.map(|c| (c.row.zone_id, c.pos, false)));
+    let row = rows.next();
+    assert_eq!(rows.next(), None, "twice");
+    row
+}
+
+/// Somebody goes back and forth over a border, and stops before it and behind it. Whoever
+/// looks on has one row of them in every single snapshot, also if all that one of the zones
+/// tells is more than half a second late.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn others_see_one_player_who_walks_on() {
+    const Y: f32 = 170.0;
+    let _open = BORDERS.read().unwrap_or_else(PoisonError::into_inner);
+    let mut walker = Player::at("is-seen", Duration::ZERO, [6.0, Y], &[1]);
+    let who = walker.client.actor().expect("in the world");
+    let late = |zone| slow_way(Duration::from_millis(1200), Some(&database(zone)));
+    let (looking, over) = (Barrier::new(5), AtomicBool::new(false));
+    let observers = [
+        ("near", env("CHECK_SERVER"), [20.0, Y + 5.0]),
+        // Two cells from both.
+        ("far", env("CHECK_SERVER"), [20.0, 20.0]),
+        ("near-old-zone-late", late(0), [22.0, Y + 5.0]),
+        ("near-new-zone-late", late(1), [24.0, Y + 5.0]),
+    ];
+    let (looking, over) = (&looking, &over);
+    std::thread::scope(|scope| {
+        let threads = observers.map(|(name, host, place)| {
+            scope.spawn(move || {
+                let mut observer = Player::by_way_of(host, name, place, &[1]);
+                observer.until("another row", STAND, |p| {
+                    p.seen.last().is_some_and(|w| row_of(w, who).is_some())
+                });
+                looking.wait();
+                let (mut zones, mut last) = (vec![0], [0.0; 3]);
+                while !over.load(Ordering::Relaxed) {
+                    observer.frame(STAND);
+                    for world in &observer.seen {
+                        let Some((zone, pos, full)) = row_of(world, who) else {
+                            panic!("{name}: gone after {zones:?}, {last:?}");
+                        };
+                        assert_eq!(full, name != "far", "{name}");
+                        if zones.last() != Some(&zone) {
+                            zones.push(zone);
+                        }
+                        last = pos;
+                    }
+                }
+                (name, zones, last)
+            })
+        });
+        looking.wait();
+        walker.frame_at = Instant::now();
+        let back = Wish {
+            dir: [1.0, 0.0],
+            ..STAND
+        };
+        for (dir, until, rest) in [
+            // In the strip, where the old zone still has them, and then over.
+            (WALK, -3.5, 1.5),
+            (WALK, -4.5, 1.5),
+            (back, 6.0, 0.5),
+            // Without a stop on the other side.
+            (WALK, -4.3, 0.0),
+            (back, 5.0, 0.0),
+            (WALK, -4.5, 2.5),
+        ] {
+            let there = |p: &Player| (p.place()[0] - until) * dir.dir[0] > 0.0;
+            walker.until("there", dir, there);
+            walker.goes_on(rest, STAND);
+        }
+        over.store(true, Ordering::Relaxed);
+        let [x, ..] = walker.place();
+        for thread in threads {
+            let (name, zones, last) = thread.join().expect("an observer");
+            println!("{name}: {zones:?}, at {last:?} in the end");
+            assert_eq!(zones, [0, 1, 0, 1, 0, 1], "{name}");
+            let near = if name == "far" { 2.5 } else { 0.1 };
+            assert!((last[0] - x).abs() < near, "{name}: {last:?}, not {x}");
+        }
+    });
 }
 
 /// Ten seconds against the wall, and through it as soon as there is room.

@@ -71,6 +71,13 @@ impl Place {
         self.others.get(&chunk_coord(at).into()).copied()
     }
 
+    /// Whether another zone has a place so near, along each axis.
+    pub fn near_border(&self, at: Vec3, within: f32) -> bool {
+        near_cells(chunk_coord(at)).any(|cell| {
+            self.others.contains_key(&cell.into()) && beside(cell, at.truncate()) <= within
+        })
+    }
+
     /// Where somebody who went from `from` to `to` in one step gets. `open` says whether the
     /// border to a zone is. They slide along a wall and come right up to it, and the height
     /// stays. Cells that belong to nobody are no wall, also on the way around to a closed
@@ -207,6 +214,10 @@ mod tests {
         assert_eq!(place.crossing(at(0.5, -4.1)), Some(2));
         // The world's own edge belongs to nobody.
         assert_eq!(place.crossing(at(260.0, 100.0)), None);
+        assert!(!place.near_border(at(250.0, 100.0), 10.0));
+        assert!(place.near_border(at(10.0, 100.0), 10.0));
+        assert!(!place.near_border(at(10.1, 100.0), 10.0));
+        assert!(place.near_border(at(-7.0, 100.0), 10.0));
     }
 
     #[test]
