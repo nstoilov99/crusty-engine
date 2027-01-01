@@ -885,9 +885,10 @@ mod editor {
         }
         let preferences = ["General", "Viewport", "Keyboard Shortcuts", "Graph"];
         let project = ["Project", "World", "Networking", "Input", "Plugins"];
-        for (name, item, window, categories, known) in [
+        for (name, menu, item, window, categories, known) in [
             (
                 "walk-preferences",
+                "Edit",
                 "Editor Preferences…",
                 "Editor Preferences",
                 &preferences[..],
@@ -898,6 +899,7 @@ mod editor {
             ),
             (
                 "walk-project-settings",
+                "File",
                 "Project Settings…",
                 "Project Settings",
                 &project[..],
@@ -909,8 +911,8 @@ mod editor {
         ] {
             let steps = format!(
                 "(steps: [
-                (frame: 3, do: Click(widget: \"menu/Edit\")),
-                (frame: 7, do: Click(widget: \"menu/Edit/{item}\")),
+                (frame: 3, do: Click(widget: \"menu/{menu}\")),
+                (frame: 7, do: Click(widget: \"menu/{menu}/{item}\")),
                 (frame: 11, do: AssertNamed),
                 {pages}
             ])",
