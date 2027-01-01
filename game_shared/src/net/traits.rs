@@ -120,7 +120,8 @@ pub enum NeighbourEvent {
     Opened(Duration),
     /// The client went away from it.
     Closed,
-    /// It ended, or could not be opened, and is tried again.
+    /// It ended, or could not be opened, and is tried again. Or nobody has answered so
+    /// far: then the same attempt goes on, and may still succeed.
     Lost(String),
 }
 

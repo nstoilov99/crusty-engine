@@ -50,7 +50,7 @@ impl World {
 
     /// Only a zone of the very same world can be looked into (contract § 9.3). While a
     /// world is filled, its zones differ for a moment.
-    fn has(&self, zone: u32, link: &Link) -> bool {
+    fn is_same_world(&self, zone: u32, link: &Link) -> bool {
         let Some(theirs) = link.config() else {
             return false;
         };
@@ -78,7 +78,7 @@ enum State {
     Open {
         link: Box<Link>,
         /// It is a zone of this world.
-        checked: bool,
+        same_world: bool,
         deadline: Option<Instant>,
     },
 }
@@ -165,7 +165,7 @@ impl Neighbour {
                     Ok(link) => {
                         self.state = State::Open {
                             link: Box::new(link),
-                            checked: false,
+                            same_world: false,
                             deadline: Some(Instant::now() + HANDSHAKE_TIMEOUT),
                         }
                     }
@@ -177,16 +177,16 @@ impl Neighbour {
             }
             State::Open {
                 link,
-                checked,
+                same_world,
                 deadline,
             } => {
                 let mut ended = link.tick().err();
                 if link.base_applied() && link.flags.take_world_changed() {
-                    *checked = world.has(zone_id, link);
+                    *same_world = world.is_same_world(zone_id, link);
                 }
                 // Also of a link that has just ended: who died is not only out of sight.
                 let evidence = take(&link.flags.tombstones);
-                if *checked {
+                if *same_world {
                     out.extend(evidence.into_iter().map(NetEvent::TombstoneSeen));
                 }
                 if deadline.is_some_and(|deadline| Instant::now() > deadline) {
@@ -203,11 +203,11 @@ impl Neighbour {
                 if link.base_applied() {
                     link.ping(|| true);
                     let samples = link.clock_samples();
-                    if *checked {
+                    if *same_world {
                         out.extend(samples.into_iter().map(NetEvent::ClockSample));
                     }
                 }
-                if *checked {
+                if *same_world {
                     let interest = Interest {
                         anchor,
                         cells: Some(world.areas[&zone_id].clone()),
@@ -215,9 +215,9 @@ impl Neighbour {
                     };
                     link.ask_for(interest);
                 }
-                let used = *checked && link.sees();
+                let used = *same_world && link.sees();
                 // One of another world may become one of this at any time, and waits.
-                if used || (link.base_applied() && !*checked) {
+                if used || (link.base_applied() && !*same_world) {
                     *deadline = None;
                 } else {
                     deadline.get_or_insert(Instant::now() + HANDSHAKE_TIMEOUT);
