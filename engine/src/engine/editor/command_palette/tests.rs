@@ -52,8 +52,8 @@ fn a_search_for_save_finds_the_document_in_front_first() {
 fn the_best_name_comes_first() {
     use Kind::*;
     let names = [
-        (Command, "Save Scene As", "File"),
         (Command, "Save Scene", "File"),
+        (Command, "Save Scene As", "File"),
         (Command, "Toggle Hierarchy", "View"),
         (Entity, "Scene Light", "Street"),
         (Entity, "Duck", ""),
@@ -74,6 +74,40 @@ fn the_best_name_comes_first() {
     assert_eq!(search(&mut palette, "models duck"), ["duck.glb"]);
     assert!(search(&mut palette, "duck scene").is_empty());
     assert!(palette.choose(0).is_none());
+}
+
+#[test]
+fn a_row_says_why_it_was_found() {
+    let mut palette = CommandPalette::default();
+    let all = commands(&Keymap::default(), "Save Scene", |_| None);
+    palette.open(&ALL_WORDS, all, &[]);
+    for (query, name, why) in [
+        ("sky", "New Basic Scene", vec!["sky"]),
+        ("new", "New Basic Scene", vec![]),
+        // Its group is beside it.
+        ("file exit", "Exit", vec![]),
+        ("outl", "Toggle Hierarchy", vec!["outliner"]),
+    ] {
+        search(&mut palette, query);
+        let row = palette.rows().find(|entry| entry.name == name);
+        let row = row.unwrap_or_else(|| panic!("{query} finds {name}"));
+        assert_eq!(row.found_by(query), why, "{query}");
+    }
+}
+
+#[test]
+fn commands_that_match_as_well_stay_in_the_order_of_the_menu() {
+    use Kind::*;
+    let names = [
+        (Command, "Add Directional Light", ""),
+        (Command, "Add Point Light", ""),
+        (Command, "Add Spot Light", ""),
+        (Command, "Flag Hit", ""),
+    ];
+    let mut palette = open_all(&names, &[]);
+    // And what has only its letters somewhere is not beside them.
+    let lights = [names[0].1, names[1].1, names[2].1];
+    assert_eq!(search(&mut palette, "light"), lights);
 }
 
 #[test]
