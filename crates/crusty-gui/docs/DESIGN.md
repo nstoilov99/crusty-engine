@@ -348,7 +348,7 @@ the list; footer = mono count + key hints.
 ## Edit menu & settings windows
 
 Edit menu: History (undo/redo label the verb + object, Undo History…) · Edit (clipboard) ·
-Configuration (Editor Preferences… ⌘, / Keyboard Shortcuts… / Project Settings… ⇧⌘, / Plugins…).
+Configuration (Editor Preferences… ⌘, / Keyboard Shortcuts… / Plugins…). Project Settings… and Start Screen are in File.
 No in-menu search — the command palette (the search field in the first row) is the searchable command surface.
 Unavailable items disable, never hide.
 
