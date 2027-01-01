@@ -20,9 +20,9 @@ use crusty_gui::widgets::{
 use super::dialogs_crusty::{confirm, name_dialog, NameAnswer, NameState};
 use super::icons::{own_colors, paint_icon};
 use super::input_binding::{binding_row, hear_mouse, is_picking};
-use super::input_errors::{errors, modifiers_id, triggers_id};
+use super::input_errors::{advanced_id, errors, modifiers_id, triggers_id};
 use super::input_labels::{
-    first_of_each_device, keys_by_device, pretty_name, source_label, value_type_help,
+    device_label, first_of_each_device, keys_by_device, pretty_name, source_label, value_type_help,
     value_type_label, VALUE_TYPES,
 };
 use super::input_modifiers::{modifier_list, trigger_list, ModifiersOf};
@@ -952,32 +952,11 @@ pub(super) fn trash_button(
 }
 
 fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
-    let Some(action) = page.edited_mut().actions.get_mut(name) else {
+    let Some(action) = page.edited().actions.get(name) else {
         return;
     };
-    let row = |label, help| {
-        let row = FormRow::new(label).help(help).label_width(LABEL_W);
-        row.max_field(FIELD_W).no_reset()
-    };
-    row("Value type", "What the game gets").show(ui, |ui| {
-        let value_type = &mut action.value_type;
-        choice(ui, "input value", value_type, VALUE_TYPES, value_type_label);
-    });
     let value_type = action.value_type;
-    ui.add_space(PAD);
-    explain(ui, value_type_help(value_type));
-    let start = ui.cursor();
-    let label = "Block lower contexts";
-    let blocks = "Lower-priority contexts don’t receive this key.";
-    row(label, blocks).show(ui, |ui| {
-        Checkbox::new(&mut action.consumes_input, "").show(ui);
-    });
-    label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
-    ui.add_space(PAD);
-    explain(ui, blocks);
-
     let contexts = by_priority(page.edited());
-    ui.add_space(8.0);
     SectionTitle::new("Keys").first().show(ui);
     for context in contexts {
         let title = page.edited().contexts[context].name.clone();
@@ -1017,17 +996,50 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     let Some(action) = page.edited_mut().actions.get_mut(name) else {
         return;
     };
-    let counts = [action.triggers.len(), action.modifiers.len()];
-    let [triggers, modifiers] = counts.map(|count| match count {
-        0 => "none".to_string(),
-        count => count.to_string(),
+    let row = |label, help| {
+        let row = FormRow::new(label).help(help).label_width(LABEL_W);
+        row.max_field(FIELD_W).no_reset()
+    };
+    row("Value type", "What the game gets").show(ui, |ui| {
+        let value_type = &mut action.value_type;
+        choice(ui, "input value", value_type, VALUE_TYPES, value_type_label);
     });
-    // Folded, with how many there are: most actions have none, and the keys come first.
+
+    ui.add_space(PAD);
+    let value_type = action.value_type;
+    explain(ui, value_type_help(value_type));
+    let total = action.triggers.len() + action.modifiers.len();
+    let counted = |title: &str, count| {
+        if count == 0 {
+            title.to_owned()
+        } else {
+            format!("{title} · {count}")
+        }
+    };
+    if !group_is_open(
+        ui,
+        advanced_id(name),
+        "Advanced",
+        &counted("Advanced", total),
+        false,
+    ) {
+        return;
+    }
+    ui.add_space(PAD);
+    let start = ui.cursor();
+    let label = "Block lower contexts";
+    let blocks = "Lower-priority contexts don’t receive this key.";
+    row(label, blocks).show(ui, |ui| {
+        Checkbox::new(&mut action.consumes_input, "").show(ui);
+    });
+    label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
+    ui.add_space(PAD);
+
     if group_is_open(
         ui,
         triggers_id(name),
         "Triggers",
-        &format!("Action triggers · {triggers}"),
+        &counted("Action triggers", action.triggers.len()),
         false,
     ) {
         ui.named("Triggers", |ui| {
@@ -1043,7 +1055,7 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         ui,
         modifiers_id(name),
         "Modifiers",
-        &format!("Action modifiers · {modifiers}"),
+        &counted("Action modifiers", action.modifiers.len()),
         false,
     ) {
         ui.named("Modifiers", |ui| {
@@ -1063,7 +1075,7 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
 }
 
 /// Of a number, as in all settings.
-const NUMBER_W: f32 = FIELD_W;
+const NUMBER_W: f32 = super::settings_rows::NUMBER_W;
 
 /// What the row before it does, in line with its field.
 fn explain(ui: &mut Ui, text: &str) {
@@ -1080,16 +1092,6 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str) {
          menu.",
     )
     .show(ui);
-    ui.add_space(PAD);
-    let row = FormRow::new("Priority").label_width(LABEL_W);
-    let row = row.help("If two contexts use a key, the one with the higher number gets it");
-    row.no_reset().show(ui, |ui| {
-        DragValue::int(&mut context.priority, -1000..=1000)
-            .range_line(false)
-            .width(NUMBER_W)
-            .show(ui);
-    });
-    explain(ui, "Highest priority goes first.");
     let mut entries: Vec<_> = context.entries.iter().collect();
     entries.sort_by(|a, b| name_order(&a.action_name, &b.action_name));
     SectionTitle::new("Actions with keys here").show(ui);
@@ -1142,6 +1144,20 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str) {
         if resp.clicked {
             selected = Some(action.clone());
         }
+    }
+    ui.add_space(PAD);
+    let id = Id::new("context priority").with(name);
+    if group_is_open(ui, id, "Advanced", "Advanced", false) {
+        ui.add_space(PAD);
+        let row = FormRow::new("Priority").label_width(LABEL_W);
+        let row = row.help("If two contexts use a key, the one with the higher number gets it");
+        row.no_reset().show(ui, |ui| {
+            DragValue::int(&mut context.priority, -1000..=1000)
+                .range_line(false)
+                .width(NUMBER_W)
+                .show(ui);
+        });
+        explain(ui, "Highest priority goes first.");
     }
     if let Some(action) = selected {
         page.select(&action);
@@ -1210,21 +1226,42 @@ fn context_bindings(
     if bindings.is_empty() && !is_new {
         return;
     }
-    ui.add_space(PAD);
-    let label = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
-    super::pick_list::name_text(
-        ui,
-        label.min.x,
-        label,
-        label.width(),
-        &context_name,
-        ui.style().palette.text_secondary,
-    );
-    if ui.contains_pointer(label) {
-        show_tooltip_for(ui, label, &format!("Context · {context_name}"));
+    let single_context = set.contexts.len() == 1;
+    let mut devices = bindings.iter().map(|key| device_label(&key.source));
+    let first = devices.next();
+    let mixed = devices.any(|device| Some(device) != first);
+    let caption = |ui: &mut Ui, text: &str| {
+        let label = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
+        super::pick_list::name_text(
+            ui,
+            label.min.x,
+            label,
+            label.width(),
+            text,
+            ui.style().palette.text_secondary,
+        );
+        if ui.contains_pointer(label) {
+            show_tooltip_for(ui, label, &format!("Context · {context_name}"));
+        }
+    };
+    if bindings.is_empty() {
+        caption(ui, &context_name);
     }
+    let mut previous = None;
     let mut removed = None;
     for (index, before) in bindings.iter().enumerate() {
+        let device = device_label(&before.source);
+        if index == 0 || mixed && previous != Some(device) {
+            let text = if !mixed {
+                context_name.clone()
+            } else if single_context {
+                device.to_string()
+            } else {
+                format!("{context_name} · {device}")
+            };
+            caption(ui, &text);
+        }
+        previous = Some(device);
         let mut binding = before.clone();
         ui.named(&format!("binding {}", index + 1), |ui| {
             if binding_row(ui, page, at(index), Some(&mut binding), value_type, icons) {

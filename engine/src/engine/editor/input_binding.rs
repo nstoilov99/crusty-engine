@@ -16,7 +16,7 @@ use super::icons::{own_colors, paint_icon};
 use super::input_editors_crusty::{line_at, trash_button, Icons, FIELD_W, GAP, LABEL_W, PAD};
 use super::input_errors::modifier_problem;
 use super::input_labels::{
-    all_sources, device_label, modifier_label, modifier_words, pretty_name, source_label, ways, Way,
+    all_sources, modifier_label, modifier_words, pretty_name, source_label, ways, Way,
 };
 use super::input_modifiers::{modifier_list, small_number, ModifiersOf};
 use super::input_page::{BindingAt, InputPage, Place, Selected};
@@ -28,14 +28,14 @@ use crate::engine::input::modifier::InputModifier;
 use crate::engine::input::value::InputValueType;
 
 /// Of the button that opens the details.
-const FOLD_W: f32 = 22.0;
+const FOLD_W: f32 = 24.0;
 /// From the left edge to the middle of its chevron, as in the headers on the page.
-const FOLD_X: f32 = 6.0;
+const FOLD_X: f32 = 10.0;
 
 /// For the longest name of a stick, and the arrow of its list.
 const SLOT_W: f32 = 140.0;
 /// The part of the slot that opens the list of all keys.
-const LIST_W: f32 = 22.0;
+const LIST_W: f32 = 24.0;
 const WAY_W: f32 = 140.0;
 const ARROW_W: f32 = 14.0;
 /// Of the picture of a warning in a closed row.
@@ -75,8 +75,8 @@ pub(super) fn binding_row(
     }
     if binding.is_some() {
         ui.name_next("details");
-        let button = Button::new("").ghost().takes_focus(false);
-        let button = button.tooltip("What happens to its value first");
+        let button = Button::new("").ghost();
+        let button = button.tooltip("Modifiers and axis settings for this key");
         let rect = place(row.min.x, FOLD_W);
         is_open ^= button.at(rect).show(ui).clicked;
         let toward = ChevronDirection::disclosure(is_open);
@@ -85,7 +85,13 @@ pub(super) fn binding_row(
         let at = Pos2::new(rect.min.x + FOLD_X, middle);
         paint_chevron(painter.paint_mut(), at, 4.0, 1.5, toward, color);
     }
-    let slot = place(row.min.x + FOLD_W, SLOT_W);
+    let has_direction = binding
+        .as_ref()
+        .is_some_and(|b| !ways(&b.source, value_type).is_empty());
+    let slot = place(
+        row.min.x + FOLD_W,
+        if has_direction { SLOT_W } else { FIELD_W },
+    );
     let source = binding.as_ref().map(|it| it.source.clone());
     match source_slot(ui, slot, id, source.as_ref(), waits) {
         SlotDoes::Nothing => {}
@@ -165,7 +171,9 @@ pub(super) fn binding_row(
     }
     if is_open {
         ui.named("details", |ui| {
-            details(ui, id, binding, value_type, icons, goes_to)
+            below(ui, FOLD_W, f32::MAX, |ui| {
+                details(ui, id, binding, value_type, icons, goes_to)
+            })
         });
         ui.add_space(PAD);
     }
@@ -276,6 +284,153 @@ fn slot_id() -> Id {
     Id::new("input slot that waits")
 }
 
+/// Shared by project input and editor shortcuts. Only the arrow opens the picker.
+pub(super) struct KeyField<'a> {
+    pub id: Id,
+    pub rect: Rect,
+    pub labels: &'a [String],
+    pub waits: bool,
+    pub enabled: bool,
+    pub name: &'a str,
+    pub chooser: &'a str,
+}
+
+impl KeyField<'_> {
+    /// Returns (listen, opened the list).
+    pub fn show(self, ui: &mut Ui) -> (bool, bool) {
+        let Self {
+            id,
+            rect,
+            labels,
+            waits,
+            enabled,
+            name,
+            chooser,
+        } = self;
+        let style = ui.style();
+        let palette = style.palette;
+        let list = id.with("list");
+        let open = Popup::is_open(ui, list);
+        let split = rect.max.x - if enabled { LIST_W } else { 0.0 };
+        let main = Rect::from_min_max(rect.min, Pos2::new(split, rect.max.y));
+        let end = Rect::from_min_max(Pos2::new(split, rect.min.y), rect.max);
+        let round = style.rounding.widget;
+        ui.painter().rect_filled(
+            rect,
+            round,
+            if enabled {
+                palette.input
+            } else {
+                style.read_ground()
+            },
+        );
+        let mut listen = false;
+        let mut opens = false;
+        for (part, key, label, kind) in [
+            (main, id.with("key"), name, WidgetKind::Button),
+            (end, id.with("arrow"), chooser, WidgetKind::ComboBox),
+        ] {
+            if part == end && !enabled {
+                break;
+            }
+            if !label.is_empty() {
+                ui.name_next(label);
+            }
+            let (response, focused) = if enabled {
+                ui.interact_focusable(key, part)
+            } else {
+                (ui.interact(key, part), false)
+            };
+            if let Some(node) = ui.record(key, kind, label, part) {
+                node.value = Some(labels.join(", "));
+                node.enabled = enabled;
+            }
+            if enabled && response.hovered && !waits {
+                ui.painter().rect_filled(part, round, palette.hover);
+            }
+            if focused && !waits {
+                ui.painter().focus_ring(part, round, &style);
+            }
+            if response.hovered && !open && !waits {
+                let tip = if !enabled {
+                    "This key closes windows and menus and cancels edits"
+                } else if part == end {
+                    "Choose from a list"
+                } else {
+                    "Change key    Enter"
+                };
+                show_tooltip_for(ui, part, tip);
+            }
+            if enabled && response.clicked {
+                if part == end {
+                    toggle(ui, list);
+                    opens = !open;
+                } else {
+                    listen = !waits;
+                }
+            }
+        }
+        if enabled {
+            let border = if waits || open {
+                palette.focus_ring
+            } else {
+                palette.stroke
+            };
+            ui.painter()
+                .rect_stroke(rect, round, style.metrics.border, border);
+            paint_field_chevron(ui, rect, open);
+        }
+        let mut x = rect.min.x + 6.0;
+        let middle = rect.center().y;
+        if waits || labels.is_empty() {
+            let (text, color) = if waits {
+                ("Press a key…", palette.text)
+            } else {
+                ("No key", palette.text_secondary)
+            };
+            line_at(ui, Pos2::new(x, middle), text, color, main.max.x - x);
+        } else {
+            for (at, label) in labels.iter().enumerate() {
+                let caps = KeyCaps::new(label);
+                let width = caps.width(ui);
+                let gap = if at > 0 { 20.0 } else { 0.0 };
+                if x + gap + width > main.max.x {
+                    let rest = labels[at..].join(" or ");
+                    line_at(
+                        ui,
+                        Pos2::new(x, middle),
+                        &rest,
+                        palette.text_secondary,
+                        main.max.x - x,
+                    );
+                    if ui.contains_pointer(main) {
+                        show_tooltip_for(ui, main, &labels.join(" or "));
+                    }
+                    break;
+                }
+                if at > 0 {
+                    line_at(ui, Pos2::new(x, middle), "or", palette.text_secondary, 18.0);
+                    x += 20.0;
+                }
+                caps.paint(ui, Pos2::new(x, middle));
+                x += width + 8.0;
+            }
+        }
+        if !enabled {
+            let text = "Can’t be changed";
+            let w = ui.painter().measure_text(text, style.fonts.body, None).x + 1.0;
+            line_at(
+                ui,
+                Pos2::new(rect.max.x - w - 8.0, middle),
+                text,
+                palette.text_secondary,
+                w,
+            );
+        }
+        (listen, opens)
+    }
+}
+
 /// The key of a binding. A click in it waits for another one, and the arrow at its right end
 /// has the list of all there are.
 fn source_slot(
@@ -285,73 +440,26 @@ fn source_slot(
     source: Option<&InputSource>,
     waits: bool,
 ) -> SlotDoes {
-    let style = ui.style();
-    let palette = style.palette;
     let list = id.with("list");
-    let label = source.map(source_label).unwrap_or_default();
-    let split = rect.max.x - LIST_W;
-    let main = Rect::from_min_max(rect.min, Pos2::new(split, rect.max.y));
-    let end = Rect::from_min_max(Pos2::new(split, rect.min.y), rect.max);
-
-    ui.name_next("Rebind");
-    let key = ui.interact(id.with("key"), main);
-    if let Some(node) = ui.record(id.with("key"), WidgetKind::Button, "Rebind", main) {
-        node.value = Some(label.clone());
-    }
-    ui.name_next("input");
-    let arrow = ui.interact(id.with("arrow"), end);
-    if let Some(node) = ui.record(id.with("arrow"), WidgetKind::ComboBox, "input", end) {
-        node.value = Some(label.clone());
-    }
-
-    let is_open = Popup::is_open(ui, list);
-    let round = style.rounding.widget;
-    ui.painter().rect_filled(rect, round, palette.input);
-    for (part, resp) in [(main, &key), (end, &arrow)] {
-        if resp.hovered && !waits {
-            ui.painter().rect_filled(part, round, palette.hover);
-        }
-    }
-    if waits || is_open {
-        ui.painter().focus_ring(rect, round, &style);
-    }
-    paint_field_chevron(ui, rect, is_open);
-
-    let x = main.min.x + 6.0;
-    let middle = rect.center().y;
-    if source.is_some() && !waits {
-        let caps = KeyCaps::new(&label).dim(waits);
-        caps.paint(ui, Pos2::new(x, middle));
-    }
+    let label = source.map(source_label);
+    let labels = label.as_slice();
+    let field = KeyField {
+        id,
+        rect,
+        labels,
+        waits,
+        enabled: true,
+        name: "Rebind",
+        chooser: "input",
+    };
+    let (listen, opens) = field.show(ui);
     if waits {
-        line_at(
-            ui,
-            Pos2::new(x, middle),
-            "Press a key or button",
-            palette.text,
-            main.max.x - x,
-        );
         ui.ctx_mut().memory.data_insert(slot_id(), rect);
-    } else if key.hovered {
-        let device = source.map_or("Input", device_label);
-        show_tooltip_for(
-            ui,
-            main,
-            &format!("{device} · Click to rebind, then press a key or button"),
-        );
     }
-    if arrow.hovered && !is_open {
-        let tip = "Choose from all keys and buttons, also those of a gamepad that is not here";
-        show_tooltip_for(ui, end, tip);
+    if opens {
+        return SlotDoes::OpenList;
     }
-
-    if arrow.clicked {
-        toggle(ui, list);
-        if !is_open {
-            return SlotDoes::OpenList;
-        }
-    }
-    if key.clicked && !waits {
+    if listen {
         return SlotDoes::Listen;
     }
     match pick_source(ui, list, rect, source) {

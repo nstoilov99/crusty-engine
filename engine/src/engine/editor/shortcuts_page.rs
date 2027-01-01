@@ -1,27 +1,27 @@
 //! Editor Preferences ▸ Keyboard Shortcuts. All rows come from `Keymap::rows`, so every
 //! action is here without a list of them that somebody has to extend.
 
+use super::input_binding::KeyField;
+use super::pick_list::{Pick, PickList, Picked, Picture};
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::input::Key;
-use crusty_gui::math::{Pos2, Vec2};
-use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{
-    show_tooltip_for, Button, FormRow, KeyCaps, Label, Note, RESET_BESIDE_W,
-};
+use crusty_gui::input::{Key, Modifiers};
+use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::widgets::{Button, Checkbox, FormRow, KeyCaps, Label, Note, Popup, RESET_BESIDE_W};
 
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::settings_rows::{below, Found, Rows, FIELD_W, GAP, LABEL_W};
 
 /// Of the field with the keys of an action. One with more keys is as wide as they need.
 const SLOT_W: f32 = 240.0;
-const SLOT_PAD: f32 = 6.0;
 
 /// What the page waits for.
 #[derive(Default)]
 pub(super) struct Rebinding {
     /// The action that gets the next key.
     pub waiting: Option<Action>,
+    /// Before listening or applying a pick on a row with two shortcuts.
+    replace: Option<(Action, BindingChange)>,
     /// The key it got, which another action has. Nobody loses a key without a yes.
     taken: Option<(Action, Chord, Action)>,
     /// The last key that went from one action to another.
@@ -34,6 +34,23 @@ struct Moved {
     from: Action,
     before: Keymap,
     after: Keymap,
+}
+
+#[derive(Clone, Copy)]
+enum BindingChange {
+    Listen,
+    Pick(Chord),
+}
+
+impl Rebinding {
+    fn request(&mut self, keys: &mut Keymap, action: Action, change: BindingChange) {
+        *self = Self::default();
+        if keys.chords_for(action).len() > 1 {
+            self.replace = Some((action, change));
+        } else {
+            apply_pick(keys, self, action, change);
+        }
+    }
 }
 
 /// The parts of the page. The two contexts of a graph are one place for the user.
@@ -73,7 +90,7 @@ pub(super) fn show(
     state: &mut Rebinding,
 ) -> bool {
     if rows.is_page_shown() {
-        Note::new("Click a key, then press the new one. Esc keeps the old one.").show(ui);
+        Note::new("Click a shortcut or press Enter, then press new keys. Esc cancels.").show(ui);
         ui.add_space(8.0);
     }
     let wants_reset = presets(ui, rows, keymap);
@@ -101,14 +118,12 @@ pub(super) fn show(
         }
         for (group, actions) in groups {
             let title = format!("{place} · {group}");
-            let id = Id::new("shortcut group").with(&title);
             let name = if place == "Everywhere" { group } else { &title };
-            if super::settings_rows::group_is_open(ui, id, &title, name, true) {
-                ui.add_space(6.0);
-                for action in actions {
-                    let label_w = LABEL_W - (ui.cursor().x - left);
-                    shortcut(ui, label_w, keymap, action, state, &query);
-                }
+            rows.title(ui, name);
+            ui.add_space(GAP);
+            for action in actions {
+                let label_w = LABEL_W - (ui.cursor().x - left);
+                shortcut(ui, label_w, keymap, action, state, &query);
             }
         }
     }
@@ -208,14 +223,35 @@ fn shortcut(
             slot(ui, action, &chords, state.waiting == Some(action), is_own)
         });
     ui.add_space(GAP);
-    if row.inner {
-        *state = Rebinding {
-            waiting: Some(action),
-            ..Rebinding::default()
-        };
+    if let Some(pick) = row.inner {
+        state.request(keymap, action, pick);
     }
     if row.reset {
         keymap.reset(action);
+        *state = Rebinding::default();
+    }
+    if let Some((_, pick)) = state.replace.filter(|(of, _)| *of == action) {
+        let replace = if chords.len() == 2 {
+            "Replace both"
+        } else {
+            "Replace all"
+        };
+        let prompt = match pick {
+            BindingChange::Pick(chord) => format!("{replace} shortcuts with {}?", chord.label()),
+            BindingChange::Listen => format!("{replace} shortcuts with one?"),
+        };
+        let buttons = below(ui, label_w, FIELD_W, |ui| {
+            Note::new(&prompt)
+                .button(Some("Cancel"))
+                .also(Some(replace))
+                .show_both(ui)
+        });
+        if buttons[0] || buttons[1] {
+            state.replace = None;
+        }
+        if buttons[1] {
+            apply_pick(keymap, state, action, pick);
+        }
     }
     if let Some((_, chord, other)) = state.taken.filter(|(of, ..)| *of == action) {
         below(ui, label_w, FIELD_W, |ui| {
@@ -290,117 +326,165 @@ fn ask_to_move(
     });
 }
 
-/// The keys of an action. Beside them stands how to change them, or what to do while it waits
-/// for new ones: after the way back of one that `is_own`. Returns whether it was clicked.
-fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool, is_own: bool) -> bool {
+/// A press starts capture. A pick from the arrow has the chord already.
+fn slot(
+    ui: &mut Ui,
+    action: Action,
+    chords: &[Chord],
+    waits: bool,
+    is_own: bool,
+) -> Option<BindingChange> {
     let style = ui.style();
-    let palette = style.palette;
     let labels: Vec<_> = chords.iter().map(Chord::label).collect();
-    let or_w = ui.painter().measure_text("or", style.fonts.body, None).x + 8.0;
     let caps: f32 = labels
         .iter()
-        .map(|label| KeyCaps::new(label).width(ui) + 8.0)
+        .map(|label| KeyCaps::new(label).width(ui))
         .sum();
-    let needed = 2.0 * SLOT_PAD - 8.0 + caps + or_w * labels.len().saturating_sub(1) as f32;
+    let needed = 36.0 + caps + 28.0 * labels.len().saturating_sub(1) as f32;
     let width = needed.max(SLOT_W).min(ui.available_size().x);
     let rect = ui.allocate(Vec2::new(width, style.metrics.control_height));
     let id = Id::new(("shortcut", action.id()));
-    let is_free = action.status() == ActionStatus::Live;
-    // Tab goes to those that can be changed.
-    let (resp, focused) = match is_free {
-        true => ui.interact_focusable(id, rect),
-        false => (ui.interact(id, rect), false),
+    let enabled = action.status() == ActionStatus::Live;
+    let field = KeyField {
+        id,
+        rect,
+        labels: &labels,
+        waits,
+        enabled,
+        name: "",
+        chooser: "choose",
     };
-    if let Some(node) = ui.record(id, WidgetKind::Button, action.name(), rect) {
-        node.value = Some(labels.join(", "));
-        node.enabled = is_free;
+    let (listen, opened) = field.show(ui);
+    if opened {
+        ui.ctx_mut()
+            .memory
+            .data_remove::<Modifiers>(id.with("list").with("modifiers"));
     }
-    let round = style.rounding.widget;
-    if is_free {
-        let fill = match resp.hovered {
-            true => palette.hover,
-            false => palette.input,
-        };
-        let border = match waits || focused {
-            true => palette.focus_ring,
-            false => palette.stroke,
-        };
-        ui.painter().rect_filled(rect, round, fill);
-        ui.painter()
-            .rect_stroke(rect, round, style.metrics.border, border);
-    } else {
-        ui.painter().rect_filled(rect, round, style.read_ground());
-    }
-    let middle = rect.center().y;
-    let mut x = rect.min.x + SLOT_PAD;
-    let say = |ui: &mut Ui, text: &str, color, x: f32| {
-        let size = ui.painter().measure_text(text, style.fonts.body, None);
-        let at = Pos2::new(x, middle - size.y * 0.5);
-        ui.painter().text(at, text, style.fonts.body, color, None);
-    };
-    let beside = rect.max.x + if is_own { RESET_BESIDE_W } else { 0.0 } + 8.0;
     if waits {
-        say(ui, "Press the keys\u{2026}", palette.text, x);
-        let mut at = beside;
-        for (key, does) in [("Esc", "Cancel"), ("Del", "No key")] {
+        let mut x = rect.max.x + if is_own { RESET_BESIDE_W } else { 0.0 } + 8.0;
+        for (key, does) in [("Esc", "Cancel"), ("Del", "Clear binding")] {
             let caps = KeyCaps::new(key);
             let w = caps.width(ui);
-            caps.paint(ui, Pos2::new(at, middle));
-            at += w + GAP;
-            say(ui, does, palette.text_secondary, at);
-            at += ui.painter().measure_text(does, style.fonts.body, None).x + 12.0;
+            caps.paint(ui, Pos2::new(x, rect.center().y));
+            x += w + GAP;
+            let size = ui.painter().measure_text(does, style.fonts.body, None);
+            let at = Pos2::new(x, rect.center().y - size.y * 0.5);
+            ui.painter()
+                .text(at, does, style.fonts.body, style.palette.text, None);
+            x += size.x + 12.0;
         }
-        return false;
     }
-    if labels.is_empty() {
-        say(ui, "No key", palette.text_secondary, x);
+    if listen {
+        return Some(BindingChange::Listen);
     }
-    for (at, label) in labels.iter().enumerate() {
-        if at > 0 {
-            say(ui, "or", palette.text_secondary, x);
-            x += or_w;
-        }
-        let caps = KeyCaps::new(label);
-        let width = caps.width(ui);
-        caps.paint(ui, Pos2::new(x, middle));
-        x += width + 8.0;
+    let list = id.with("list");
+    if enabled && Popup::is_open(ui, list) {
+        return choose(ui, list, rect, chords.first().copied()).map(BindingChange::Pick);
     }
-    let (text, why) = match action.status() {
-        ActionStatus::Live => {
-            if focused {
-                let hint = "Press Enter to change it";
-                let end =
-                    rect.max.x - 8.0 - ui.painter().measure_text(hint, style.fonts.body, None).x;
-                say(
-                    ui,
-                    hint,
-                    palette.text_secondary,
-                    if x <= end && !labels.is_empty() {
-                        end
-                    } else {
-                        beside
-                    },
-                );
+    None
+}
+
+fn choose(ui: &mut Ui, id: Id, anchor: Rect, current: Option<Chord>) -> Option<Chord> {
+    let modifiers = id.with("modifiers");
+    let mut mods = ui
+        .ctx()
+        .memory
+        .data_get(modifiers)
+        .copied()
+        .unwrap_or_else(|| current.map_or(Modifiers::empty(), |it| it.mods));
+    let keys = "abcdefghijklmnopqrstuvwxyz0123456789,./;-=[]"
+        .chars()
+        .map(Key::of_char)
+        .chain((1..=24).map(Key::F))
+        .chain([
+            Key::Space,
+            Key::Enter,
+            Key::Tab,
+            Key::Backspace,
+            Key::Insert,
+            Key::Home,
+            Key::End,
+            Key::PageUp,
+            Key::PageDown,
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+        ]);
+    let picks: Vec<_> = keys
+        .map(|key| {
+            let chord = Chord::new(key, mods);
+            Pick {
+                key: chord,
+                name: chord.label(),
+                note: None,
+                picture: Picture::Icon(None),
+                widget: chord.label(),
+                words: String::new(),
+                group: String::new(),
+                blocked: None,
             }
-            return resp.clicked;
-        }
-        // The second kind is in no row.
-        ActionStatus::Fixed | ActionStatus::Unimplemented => (
-            "Can\u{2019}t be changed",
-            "This key closes a window or a menu, ends a drag and leaves a field everywhere",
-        ),
+        })
+        .collect();
+    let list = PickList {
+        id,
+        anchor,
+        nothing: None,
+        hint: "Search keys",
+        empty: "No matching keys",
+        mixed: false,
+        rows: 8,
     };
-    let size = ui.painter().measure_text(text, style.fonts.body, None);
-    // The words say it: a lock beside them would say it twice.
-    say(ui, text, palette.text_secondary, rect.max.x - 8.0 - size.x);
-    if resp.hovered {
-        show_tooltip_for(ui, rect, why);
+    let picked = list.show(ui, &picks, current.as_ref(), |ui, _| {
+        ui.row(ui.style().metrics.control_height, |ui| {
+            ui.set_spacing(12.0);
+            for (flag, name) in [
+                (Modifiers::CTRL, "Ctrl"),
+                (Modifiers::ALT, "Alt"),
+                (Modifiers::SHIFT, "Shift"),
+                (Modifiers::META, "Win"),
+            ] {
+                let mut on = mods.contains(flag);
+                Checkbox::new(&mut on, name).show(ui);
+                mods.set(flag, on);
+            }
+        });
+    });
+    ui.ctx_mut().memory.data_insert(modifiers, mods);
+    match picked {
+        Some(Picked::This(chord)) => Some(chord),
+        _ => None,
     }
-    false
+}
+
+fn apply_pick(keymap: &mut Keymap, state: &mut Rebinding, action: Action, pick: BindingChange) {
+    let BindingChange::Pick(chord) = pick else {
+        state.waiting = Some(action);
+        return;
+    };
+    let mut wanted = keymap.clone();
+    wanted.set_chords(action, vec![chord]);
+    let clashes = wanted.conflicts();
+    let clash = clashes
+        .iter()
+        .find(|clash| clash.first == action || clash.second == action);
+    match clash {
+        Some(clash) if clash.first == action => state.taken = Some((action, chord, clash.second)),
+        Some(clash) => state.taken = Some((action, chord, clash.first)),
+        None => *keymap = wanted,
+    }
 }
 
 /// Before the window, which would close with Escape.
 pub(super) fn hear(ui: &mut Ui, keymap: &mut Keymap, state: &mut Rebinding) {
+    if state.replace.is_some() && ui.ctx().input.key_pressed(Key::Escape) {
+        state.replace = None;
+        ui.ctx_mut().input.consume_keys_and_presses();
+        return;
+    }
+    if ui.ctx().input.pointer_pressed {
+        state.waiting = None;
+    }
     let Some(action) = state.waiting else {
         return;
     };
@@ -414,28 +498,48 @@ pub(super) fn hear(ui: &mut Ui, keymap: &mut Keymap, state: &mut Rebinding) {
     match press.key {
         Key::Escape => {}
         Key::Delete => keymap.set_chords(action, Vec::new()),
-        key => {
-            let chord = Chord::new(key, press.modifiers);
-            let mut wanted = keymap.clone();
-            wanted.set_chords(action, vec![chord]);
-            let clashes = wanted.conflicts();
-            let clash = clashes
-                .iter()
-                .find(|clash| clash.first == action || clash.second == action);
-            match clash {
-                Some(clash) if clash.first == action => {
-                    state.taken = Some((action, chord, clash.second));
-                }
-                Some(clash) => state.taken = Some((action, chord, clash.first)),
-                None => *keymap = wanted,
-            }
-        }
+        key => apply_pick(
+            keymap,
+            state,
+            action,
+            BindingChange::Pick(Chord::new(key, press.modifiers)),
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_two_chords_waits_for_confirmation_for_both_entry_points() {
+        let mut keys = Keymap::default();
+        let before = keys.clone();
+        let mut state = Rebinding::default();
+        let chord = Chord::plain(Key::F(20));
+        for change in [BindingChange::Listen, BindingChange::Pick(chord)] {
+            state.request(&mut keys, Action::REDO, change);
+            assert!(state.waiting.is_none());
+            assert_eq!(keys, before);
+            let (action, pick) = state.replace.take().unwrap();
+            apply_pick(&mut keys, &mut state, action, pick);
+            if matches!(change, BindingChange::Listen) {
+                assert_eq!(state.waiting, Some(Action::REDO));
+            }
+        }
+        assert_eq!(keys.chords_for(Action::REDO), &[chord]);
+    }
+
+    #[test]
+    fn picking_another_actions_shortcut_leaves_both_intact_until_confirmed() {
+        let mut keys = Keymap::default();
+        let mut state = Rebinding::default();
+        let before = keys.clone();
+        let save = keys.chords_for(Action::SAVE)[0];
+        state.request(&mut keys, Action::UNDO, BindingChange::Pick(save));
+        assert_eq!(state.taken, Some((Action::UNDO, save, Action::SAVE)));
+        assert_eq!(keys, before);
+    }
 
     #[test]
     fn every_action_is_in_one_place() {

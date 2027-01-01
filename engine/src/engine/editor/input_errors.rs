@@ -147,6 +147,10 @@ impl InputError {
     }
 }
 
+pub(super) fn advanced_id(action: &str) -> Id {
+    Id::new("advanced input").with(action)
+}
+
 /// Of the bar above the triggers of an action, which keeps whether it is open.
 pub(super) fn triggers_id(action: &str) -> Id {
     Id::new("triggers of an action").with(action)
@@ -168,6 +172,9 @@ impl InputPage {
         self.search.clear();
         self.selected = Some(error.owner());
         self.reveal = true;
+        if let Place::Modifier(action, _) | Place::Trigger(action, _) = &error.place {
+            open_bar(ui, advanced_id(action));
+        }
         match &error.place {
             Place::Name(Selected::Action(name)) => self.ask_for_name(Named::Action(name.clone())),
             Place::Name(Selected::Context(name)) => {
