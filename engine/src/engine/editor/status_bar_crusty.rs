@@ -453,8 +453,8 @@ fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> f32 {
         .painter()
         .elide(reason, WORD_SIZE, REASON_MAX_W, Elide::End);
     let at = Pos2::new(right - word_width(ui, &text), cy - WORD_SIZE * 1.25 * 0.5);
-    // A warning: it is why the button beside it is off.
-    let color = ctx.theme.palette.status.warning;
+    // It stops the save, as the field that it leads to says in the same colour.
+    let color = ctx.theme.palette.status.error;
     let used = ui.painter().text(at, &text, WORD_SIZE, color, None);
     let area = Rect::from_min_size(at, used);
     let id = ui.alloc_id("save reason");
