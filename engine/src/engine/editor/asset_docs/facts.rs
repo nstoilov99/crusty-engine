@@ -30,7 +30,7 @@ const FIND: f32 = 16.0;
 const MOST: usize = 12;
 
 /// What there is to know about the file, which nobody can change.
-pub(super) fn about(ui: &mut Ui, facts: &[(&str, String)]) {
+pub(crate) fn about(ui: &mut Ui, facts: &[(&str, String)]) {
     section(ui, "About this file", |ui| {
         for (label, text) in facts {
             fact(ui, label, text);
