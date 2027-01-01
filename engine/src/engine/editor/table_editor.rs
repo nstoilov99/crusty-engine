@@ -520,7 +520,12 @@ impl TableEditorState {
     fn value_typed(&self, name: &Name, text: &str) -> Option<Result<Value, String>> {
         let fields = self.table.ty().row.fields();
         let field = fields.iter().find(|field| field.key == *name)?;
-        Some(value_of(&field.kind, text))
+        // "nan" and "inf" are read as numbers, but no field takes them.
+        let is_endless = |value: &Value| matches!(value, Value::F32(it) if !it.is_finite());
+        Some(match value_of(&field.kind, text) {
+            Ok(value) if is_endless(&value) => Err("it has to be a finite number".into()),
+            read => read,
+        })
     }
 
     /// Whether other rows can come without a loss, and without anybody's text or pointer

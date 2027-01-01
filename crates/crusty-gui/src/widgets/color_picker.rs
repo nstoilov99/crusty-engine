@@ -1,5 +1,6 @@
-use crate::context::{Direction, Ui, UiOptions};
+use crate::context::{Direction, KeyPress, Ui, UiOptions};
 use crate::id::Id;
+use crate::input::{Key, Modifiers};
 use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
@@ -397,6 +398,16 @@ impl<'a> ColorPicker<'a> {
             let overlay_start = ui.ctx().overlay_paint.len();
 
             let had_keys = ui.ctx().memory.focused_widget;
+            let escaped = ui.ctx().is_escaped(popup_area_id);
+            ui.ctx_mut().escape_is_for(popup_area_id);
+            if escaped {
+                // A number that somebody types in the popup hears of it too, and drops its text.
+                ui.ctx_mut().input.key_presses.push(KeyPress {
+                    key: Key::Escape,
+                    modifiers: Modifiers::empty(),
+                    repeat: false,
+                });
+            }
             let used_h = {
                 let Ui { ctx, text, .. } = ui;
                 let opts = UiOptions {
@@ -415,6 +426,9 @@ impl<'a> ColorPicker<'a> {
                 self.popup_body(&mut inner, id, &mut hsv);
                 inner.used_rect().height()
             };
+            if escaped {
+                ui.ctx_mut().input.consume_key(Key::Escape);
+            }
 
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start_main..).collect();
             // Tooltips of what is in it, which go over it.
@@ -482,8 +496,6 @@ impl<'a> ColorPicker<'a> {
             if ui.ctx().memory.popup_close_requested {
                 is_open = false;
             }
-            let escaped = ui.ctx().is_escaped(popup_area_id);
-            ui.ctx_mut().escape_is_for(popup_area_id);
             if !dropper_armed && escaped {
                 is_open = false;
                 let memory = &mut ui.ctx_mut().memory;

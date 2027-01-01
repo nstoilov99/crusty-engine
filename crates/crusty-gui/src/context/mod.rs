@@ -332,6 +332,16 @@ impl Context {
         now
     }
 
+    /// Where Tab begins while nothing has the keyboard: the surface under the pointer, unless a
+    /// modal window is over that.
+    fn area_for_tab(&self) -> Option<Id> {
+        let area = self.hovered_area.and_then(|id| self.memory.area(id));
+        match self.memory.front_modal() {
+            Some(front) if area.is_none_or(|it| it.order <= Order::Modal) => Some(front),
+            _ => self.hovered_area,
+        }
+    }
+
     pub fn end_frame(&mut self) -> FrameOutput {
         debug_assert!(self.inside_frame, "end_frame called without begin_frame");
         if self.input.pointer_released {
@@ -346,7 +356,7 @@ impl Context {
         let mut focus_moved = false;
         if let Some(tab) = self.input.key_presses.iter().find(|k| k.key == Key::Tab) {
             let backward = tab.modifiers.contains(Modifiers::SHIFT);
-            self.memory.focus_next(backward, self.hovered_area);
+            self.memory.focus_next(backward, self.area_for_tab());
             focus_moved = true;
         }
         // Widget-requested focus moves (arrow-key list navigation, combo
@@ -355,7 +365,7 @@ impl Context {
             self.memory.focus_first_in_scope(scope);
             focus_moved = true;
         } else if let Some(backward) = self.memory.focus_move_requested.take() {
-            self.memory.focus_next(backward, self.hovered_area);
+            self.memory.focus_next(backward, self.area_for_tab());
             focus_moved = true;
         }
         // The engine seam: does the UI claim this frame's pointer/keyboard,

@@ -798,6 +798,78 @@ fn a_popup_is_used_with_the_keyboard_alone() {
     assert!(on);
     frame(&mut h, key(Key::Escape));
     assert_eq!(h.ctx.memory.focused_widget, button);
+    // Also when Escape comes right after Enter.
+    frame(&mut h, key(Key::Enter));
+    frame(&mut h, key(Key::Escape));
+    assert_eq!(h.ctx.memory.focused_widget, button);
+}
+
+/// A window that opens over a popup takes the keyboard from it, and it does not go back behind
+/// the window.
+#[test]
+fn a_popup_under_a_window_gives_its_button_no_keys() {
+    let mut h = harness_or_skip!([600, 400]);
+    let mut on = false;
+    let mut frame = |h: &mut common::Harness, asks: bool, events| {
+        h.frame(events, |ui: &mut Ui| {
+            let id = Id::new("menu");
+            let opener = Button::new("Layout").show(ui);
+            if opener.clicked {
+                Popup::toggle(ui, id);
+            }
+            Popup::new(id, opener.rect, 100.0).show(ui, |ui| {
+                Checkbox::new(&mut on, "Snap").show(ui);
+            });
+            if asks {
+                Window::new("Save?").modal(true).show(ui, |ui| {
+                    Button::new("Save").show(ui);
+                });
+            }
+        });
+    };
+    frame(&mut h, false, Vec::new());
+    frame(&mut h, false, key(Key::Tab));
+    frame(&mut h, false, key(Key::Enter));
+    frame(&mut h, false, Vec::new());
+    assert!(h.ctx.memory.focused_widget.is_some());
+    for _ in 0..3 {
+        frame(&mut h, true, Vec::new());
+        assert_eq!(h.ctx.memory.focused_widget, None);
+    }
+}
+
+/// What was typed for a part of the colour goes with Escape, also if the popup opens again at once.
+#[test]
+fn escape_in_a_color_drops_the_number_that_was_typed() {
+    let mut h = harness_or_skip!([600, 600]);
+    let before = Color::from_srgb_u8(10, 20, 30, 255);
+    let mut color = before;
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            ColorPicker::new("tint", &mut color).show(ui);
+        });
+        color
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    frame(&mut h, key(Key::Enter));
+    // Past the code of the colour, to its first number.
+    frame(&mut h, Vec::new());
+    while h.ctx.text_focused() {
+        frame(&mut h, key(Key::Tab));
+    }
+    while !h.ctx.text_focused() {
+        frame(&mut h, key(Key::Enter));
+        if !h.ctx.text_focused() {
+            frame(&mut h, key(Key::Tab));
+        }
+    }
+    frame(&mut h, vec![Event::Text("99".into())]);
+    frame(&mut h, key(Key::Escape));
+    frame(&mut h, key(Key::Enter));
+    for _ in 0..3 {
+        assert_eq!(frame(&mut h, Vec::new()), before);
+    }
 }
 
 /// Its rows are others from the second frame on, in which it scrolls.
@@ -860,13 +932,16 @@ fn a_modal_window_blocks_the_one_behind_it() {
         frame(&mut h, key(Key::Tab));
     }
     frame(&mut h, key(Key::Enter));
-    let (other, ..) = frame(&mut h, Vec::new());
+    // At once, before the question was ever under the pointer.
+    frame(&mut h, key(Key::Tab));
+    let (other, _, before) = frame(&mut h, key(Key::Enter));
+    assert_eq!(before, 1);
     frame(&mut h, common::click(other));
     frame(&mut h, common::release(other));
     assert_eq!(frame(&mut h, Vec::new()).1, 0);
     frame(&mut h, key(Key::Tab));
     let (_, behind, before) = frame(&mut h, key(Key::Enter));
-    assert_eq!((behind, before), (0, 1));
+    assert_eq!((behind, before), (0, 2));
 }
 
 #[test]

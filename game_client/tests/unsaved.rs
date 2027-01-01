@@ -409,6 +409,14 @@ fn exit_asks_about_the_values_that_a_game_changed() {
         "it stays open"
     );
     let stop = r#"Tap(key: F5)"#;
+    // Escape is the way out of the list, and no answer.
+    let escape = r#"Tap(key: Escape)"#;
+    assert!(!exit_with(&[&[stop], &EXIT[..], &[escape]].concat()));
+    // Another game ends the close that waited.
+    let play = [OPEN_THE_PALETTE, r#"Type("play")"#, r#"Tap(key: Enter)"#];
+    let chip = r#"Click(widget: "dock/viewport:0/Discard")"#;
+    let again = [&[stop], &EXIT[..], &play, &set_in_game[2..], &[stop, chip]].concat();
+    assert!(!exit_with(&again));
     assert!(exit_with(&[&[stop], &EXIT[..], &[&discard]].concat()));
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
     let save = r#"Click(widget: "Save Changes?/Save")"#;

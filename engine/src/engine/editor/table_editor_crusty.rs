@@ -1299,7 +1299,14 @@ fn grid(
         state.types(key);
     }
     let in_key = |it: &Typed| it.in_grid && it.field.is_none();
-    if !key_is_drawn && state.pending.as_ref().is_some_and(in_key) {
+    if let Some(gone) = state
+        .pending
+        .as_ref()
+        .filter(|it| !key_is_drawn && in_key(it))
+    {
+        // Its field would give it to the row once more when that comes back.
+        let field = key_field_id(&gone.row);
+        ui.ctx_mut().memory.data_remove::<String>(field);
         ui.ctx_mut().clear_focus();
         state.leave_key();
     }
@@ -1471,7 +1478,7 @@ fn key_cell(
             spacing: 0.0,
         };
         // What is typed belongs to this row: the next one that is marked begins with its own.
-        let id = Id::new(("row key field", key));
+        let id = key_field_id(key);
         let (typed, _) = ui.run_at(field, Direction::TopDown, id, inside, |ui| {
             key_field(ui, id, key, wrong, wrong_key, acts)
         });
@@ -1514,6 +1521,10 @@ fn key_cell(
     None
 }
 
+fn key_field_id(key: &str) -> Id {
+    Id::new(("row key field", key))
+}
+
 /// The key of the marked row as a field in the grid. What is typed is taken when the field
 /// is left, as in the details. `wrong`: what the table has against the key as it is.
 /// Returns what it holds while somebody types in it.
@@ -1536,7 +1547,7 @@ fn key_field(
     if edit.focused {
         leave_field_hints(ui, TYPING_HINTS);
     }
-    let typed = edit.focused.then(|| text.clone());
+    let typed = (edit.focused && !edit.cancelled).then(|| text.clone());
     let typed_wrong = (text != key).then(|| wrong_key(&text)).flatten();
     if let Some(wrong) = typed_wrong.as_deref().or(wrong) {
         crusty_gui::widgets::warning_sign(ui, room);

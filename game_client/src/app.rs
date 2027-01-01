@@ -4481,7 +4481,8 @@ impl App {
                 }
                 let has_scene_keys = keys_are_free && key_owner == KeyOwner::Scene;
                 let drags = vp.gizmo_handler.is_dragging() || ui.ctx().dnd.is_dragging();
-                let waits = play_changes.is_some_and(AfterPlay::waits);
+                // In the list it is the way back out of that.
+                let waits = play_changes.is_some_and(|it| it.waits() && !it.is_listed());
                 let can_discard = waits && has_scene_keys && !drags;
                 if can_discard && ui.ctx_mut().input.consume_key(CKey::Escape) {
                     changes_answer = Some(ChangesAnswer::Discard);
@@ -9359,8 +9360,8 @@ impl App {
         let play = &mut self.editor.play;
         play.is_online = online;
         play.edits = PlayEdits::default();
-        // Nobody kept them.
-        play.changes = None;
+        // Nobody kept them, nor wants to close what this game runs in.
+        (play.changes, play.closes) = (None, None);
 
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Playing;

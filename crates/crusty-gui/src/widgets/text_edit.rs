@@ -378,7 +378,7 @@ impl<'a> TextEdit<'a> {
             ui.ctx_mut().memory.focused_widget = None;
             focused = false;
         }
-        if focused {
+        if focused && !cancelled {
             ui.ctx_mut().memory.typed_now = Some(self.value.clone());
         }
 

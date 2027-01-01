@@ -1,4 +1,4 @@
-use crate::context::{Direction, Ui, UiOptions};
+use crate::context::{Direction, DismissCause, Ui, UiOptions};
 use crate::id::Id;
 use crate::input::Key;
 use crate::layer::Order;
@@ -26,7 +26,12 @@ pub struct Popup {
 }
 
 /// Whether the keyboard was in the popup when it was drawn last.
-struct HasKeys(bool);
+struct HasKeys {
+    has: bool,
+    /// Who can have it in there. A key that opened the popup gives it to one of them only after
+    /// that is drawn.
+    inside: Vec<Id>,
+}
 
 /// What had the keyboard when a key opened the popup.
 struct OpenedFrom(Id);
@@ -112,7 +117,8 @@ impl Popup {
     pub fn show(self, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         let popup_area_id = self.id.with("popup_area");
         let mut is_open = Self::is_open(ui, self.id);
-        if ui.ctx().modal_dismissed(popup_area_id).is_some() {
+        let dismissed = ui.ctx().modal_dismissed(popup_area_id);
+        if dismissed.is_some() {
             is_open = false;
         }
         if is_open {
@@ -228,8 +234,8 @@ impl Popup {
             }
             let memory = &mut ui.ctx_mut().memory;
             let inside = memory.focusable_in(popup_area_id);
-            let has_keys = memory.focused_widget.is_some_and(|it| inside.contains(&it));
-            memory.data_insert(self.id, HasKeys(has_keys));
+            let has = memory.focused_widget.is_some_and(|it| inside.contains(&it));
+            memory.data_insert(self.id, HasKeys { has, inside });
             // As long as it is open.
             memory.data_get_mut::<OpenedFrom>(self.id);
         }
@@ -239,11 +245,14 @@ impl Popup {
             // What is in it is gone, and must not keep the keyboard.
             let memory = &mut ui.ctx_mut().memory;
             let opener = memory.data_remove::<OpenedFrom>(self.id).map(|it| it.0);
-            if memory
-                .data_remove::<HasKeys>(self.id)
-                .is_some_and(|it| it.0)
-            {
-                memory.focused_widget = self.opener.or(opener);
+            if let Some(keys) = memory.data_remove::<HasKeys>(self.id) {
+                let focused = memory.focused_widget;
+                let has_now = focused.is_some_and(|id| keys.inside.contains(&id));
+                // A window that opened over all of it has the keyboard then.
+                let is_covered = dismissed == Some(DismissCause::WindowOpened);
+                if has_now || keys.has && !is_covered {
+                    memory.focused_widget = self.opener.or(opener).filter(|_| !is_covered);
+                }
             }
         }
 

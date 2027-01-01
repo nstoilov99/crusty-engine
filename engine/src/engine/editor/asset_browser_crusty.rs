@@ -439,8 +439,11 @@ fn handle_keyboard(
     }
 
     // Delete dialog owns the keyboard while open: Enter confirms
-    // (improvement), Escape cancels.
+    // (improvement), Escape cancels. Not while another question is over it.
     if panel.delete_confirmation.is_some() {
+        if ui.ctx().memory.modal_windows_open() > 1 {
+            return;
+        }
         if ui.ctx().input.key_pressed(Key::Enter) {
             confirm_delete(panel);
         } else if ui.ctx().input.key_pressed(Key::Escape) {
@@ -451,6 +454,9 @@ fn handle_keyboard(
 
     if !has_keys && focused.is_none() {
         return;
+    }
+    if focused.is_some() {
+        mark_first(ui, panel, visible);
     }
     let primary = panel.selection.primary();
     let chosen = rows.iter().find(|row| Some(row.id) == primary);
@@ -1522,13 +1528,20 @@ fn stop_for_tab(
     let focused = list_stop_interact(ui, id, has_keys);
     ui.name_next("all");
     ui.record(id, WidgetKind::Canvas, "Assets", area);
-    let has_ring = ui.ctx().memory.data_get::<Option<AssetId>>(ring_id());
-    if focused && has_ring.is_none() {
-        // What has the ring is what the keys act on.
-        match panel.selection.primary() {
-            Some(chosen) => ui.ctx_mut().memory.data_insert(ring_id(), Some(chosen)),
-            None => _ = visible.all.first().map(|&first| choose(ui, panel, first)),
-        }
+    if focused {
+        mark_first(ui, panel, visible);
+    }
+}
+
+/// When Tab comes to the files, one of them has the ring, and the keys act on that one.
+fn mark_first(ui: &mut Ui, panel: &mut AssetBrowserPanel, visible: Visible<'_>) {
+    let ring = ui.ctx().memory.data_get::<Option<AssetId>>(ring_id());
+    if ring.is_some() {
+        return;
+    }
+    match panel.selection.primary() {
+        Some(chosen) => ui.ctx_mut().memory.data_insert(ring_id(), Some(chosen)),
+        None => _ = visible.all.first().map(|&first| choose(ui, panel, first)),
     }
 }
 

@@ -348,6 +348,13 @@ fn a_copy_for_a_crash_has_the_number_that_the_field_takes() {
         s.write(typed);
         assert!(s.state.text().contains(taken), "{}", s.state.text());
     }
+    // No number, and one that was given up in this frame.
+    s.key(Key::Char('a'), Modifiers::CTRL);
+    s.write("NaN");
+    assert_eq!(s.state.text(), before);
+    s.write("7");
+    s.tap(Key::Escape);
+    assert_eq!(s.state.text(), before);
 }
 
 /// The arrows are for the grid while it has the keyboard, and not for a button beside it.
@@ -633,6 +640,12 @@ fn a_typed_key_is_taken_when_its_row_is_scrolled_away() {
     );
     assert!(s.state.row("zebra").is_some() && s.state.row(&key).is_none());
     assert!(s.state.is_dirty() && !s.state.is_editing());
+    // Its field does not give it once more when undo brings the row back.
+    assert!(s.undo().is_some());
+    for _ in 0..4 {
+        s.wait();
+    }
+    assert!(s.state.row(&key).is_some() && !s.state.is_dirty());
 }
 
 #[test]

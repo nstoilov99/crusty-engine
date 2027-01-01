@@ -2365,7 +2365,8 @@ fn interact(
             &text,
         );
         // Under the pointer Tab cycles them unless a field owns the key.
-        let is_ours = group.len() > 1 && !ui.ctx().text_has_keys();
+        let is_free = ui.ctx().memory.focused_widget.is_none() && !ui.ctx().text_has_keys();
+        let is_ours = group.len() > 1 && is_free;
         if let Some(is_back) = take_tab(ui, is_ours) {
             state.cycle_pile(group, is_back);
             ui.ctx_mut().memory.focused_widget = None;
@@ -2702,6 +2703,17 @@ mod tests {
         screen.key(UiKey::Tab, Modifiers::empty());
         assert!(screen.state.selected_key().is_some());
         assert_eq!(screen.ctx.memory.focused_widget, None);
+        // A button that has the keyboard gives it to the next one.
+        screen.state.clear_selection();
+        screen.frame(vec![Event::PointerMoved(Pos2::ZERO)]);
+        screen.key(UiKey::Tab, Modifiers::empty());
+        let button = screen.ctx.memory.focused_widget;
+        assert!(button.is_some());
+        screen.frame(vec![Event::PointerMoved(p)]);
+        screen.key(UiKey::Tab, Modifiers::empty());
+        assert_eq!(screen.state.selected_key(), None);
+        let now = screen.ctx.memory.focused_widget;
+        assert!(now.is_some() && now != button);
     }
 
     use super::*;

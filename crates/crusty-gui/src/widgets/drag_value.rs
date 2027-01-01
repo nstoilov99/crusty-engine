@@ -715,7 +715,7 @@ impl<'a> DragValue<'a> {
             if !commit && !out.cancelled {
                 self.becomes = self.out_of_range(&number);
             }
-            if out.focused {
+            if out.focused && !out.cancelled {
                 // A field that was only opened gives back what it had, with all of its digits.
                 let typed = (edit.text != edit.opened).then(|| self.taken(&number));
                 ui.ctx_mut().memory.typed_now = typed;

@@ -575,6 +575,18 @@ impl Memory {
         !self.modal_windows.is_empty()
     }
 
+    /// How many modal windows were drawn in the last frame, one over the other.
+    pub fn modal_windows_open(&self) -> usize {
+        self.modal_windows.len()
+    }
+
+    /// The modal window in front of those that are drawn in this frame, which may have opened
+    /// in it.
+    pub(super) fn front_modal(&self) -> Option<Id> {
+        let open = self.areas.iter().filter(|(_, area)| area.is_open_modal());
+        open.max_by_key(|(_, area)| area.z).map(|(id, _)| *id)
+    }
+
     /// Has one been drawn in the frame that just ended, and not in the one before? Must be
     /// called before [`begin_frame`](Self::begin_frame), as [`hovered_area`](Self::hovered_area).
     /// One that is a surface of the stack itself, as `on_stack` tells, does not count: it would
