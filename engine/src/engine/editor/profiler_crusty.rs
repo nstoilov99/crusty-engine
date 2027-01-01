@@ -994,8 +994,9 @@ struct FgCtx {
     text: Color,
     secondary: Color,
     background: Color,
-    /// Of a call.
+    /// Of a call, and of the one under the pointer.
     ground: Color,
+    hover: Color,
     edge: f32,
     font: f32,
     origin_x: f32,
@@ -1598,6 +1599,7 @@ fn timeline(ui: &mut Ui, state: &mut ProfilerState, frame: &ProfileFrame) {
         secondary: style.palette.text_secondary,
         background: style.palette.window,
         ground: style.palette.elevated,
+        hover: style.palette.hover,
         edge: style.metrics.edge_accent,
         font: style.fonts.body,
         origin_x: content.min.x + LANES_LEFT,
@@ -2083,7 +2085,7 @@ fn draw_scopes(
             } else {
                 let fill = match (faded, is_lit) {
                     (true, _) => fg.background.lerp(fg.ground, 0.4),
-                    (false, true) => fg.ground.lerp(fg.text, 0.08),
+                    (false, true) => fg.hover,
                     (false, false) => fg.ground,
                 };
                 p.rect_filled(rect, 2.0, fill);
