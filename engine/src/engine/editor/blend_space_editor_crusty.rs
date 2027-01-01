@@ -824,7 +824,6 @@ fn sample_row(
             // The field of an asset as everywhere: one row, with its two keys.
             let slot = AssetSlot {
                 is_compact: true,
-                keeps_keys: true,
                 can_be_none: false,
                 window_thumbs: fields.float_thumbs,
                 empty_label: "Choose clip\u{2026}",

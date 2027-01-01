@@ -165,47 +165,13 @@ impl PickField<'_> {
             let at = Pos2::new(end + 6.0, rect.center().y - size.y * 0.5);
             ui.painter().text(at, note, style.fonts.small, dim, None);
         }
-        if rect.height() > FIELD_H {
-            let lines = two_lines(ui, self.shown, end - x);
-            let middle = rect.center().y;
-            let half = font_line(ui);
-            for (line, y) in lines.iter().zip([middle - half, middle]) {
-                let at = Rect::from_min_max(Pos2::new(x, y), Pos2::new(end, y + half));
-                name_text(ui, x, at, end - x, line, self.color);
-            }
-        } else {
-            name_text(ui, x, rect, end - x, self.shown, self.color);
-        }
+        name_text(ui, x, rect, end - x, self.shown, self.color);
         paint_field_chevron(ui, rect, open);
         if resp.clicked {
             toggle(ui, self.id);
         }
         resp.clicked
     }
-}
-
-fn font_line(ui: &mut Ui) -> f32 {
-    let font = ui.style().fonts.body;
-    ui.painter().measure_text("X", font, None).y
-}
-
-/// A long name in two parts, the first of which has this much room.
-fn two_lines(ui: &mut Ui, name: &str, room: f32) -> [String; 2] {
-    let font = ui.style().fonts.body;
-    let ends = name
-        .char_indices()
-        .map(|(at, letter)| at + letter.len_utf8());
-    let mut fits = |end: &usize| ui.painter().measure_text(&name[..*end], font, None).x <= room;
-    let most = ends.take_while(|end| fits(end)).last().unwrap_or_default();
-    let (first, second) = name.split_at(break_at(name, most));
-    [first.to_string(), second.to_string()]
-}
-
-/// Where to go on in the next line, `most` at the latest: after a `_`, a `-` or a space if there
-/// is one not far before that.
-fn break_at(name: &str, most: usize) -> usize {
-    let gap = name[..most].rfind(['_', '-', ' ']).map(|at| at + 1);
-    gap.filter(|at| at * 2 >= most).unwrap_or(most)
 }
 
 /// The row of an open list that the arrow keys are at, among those that the search finds,
@@ -642,15 +608,6 @@ fn cut_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_name_breaks_between_its_words() {
-        let parts = |name: &'static str, most| name.split_at(break_at(name, most));
-        assert_eq!(parts("Alpha_Body_MAT", 12), ("Alpha_Body_", "MAT"));
-        // Half a line would be empty.
-        assert_eq!(parts("A_Bodymaterial", 10), ("A_Bodymate", "rial"));
-        assert_eq!(parts("Bodymaterial", 8), ("Bodymate", "rial"));
-    }
 
     #[test]
     fn a_name_is_found_before_words_and_groups_stay_together() {
