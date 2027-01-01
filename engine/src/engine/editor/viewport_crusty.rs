@@ -1208,7 +1208,7 @@ impl ChangesSay {
             more: "The next Play discards them",
             short: keep,
             buttons: vec![
-                (discard.danger_outline(), ChangesAnswer::Discard),
+                (discard.quiet_danger(), ChangesAnswer::Discard),
                 (show, ChangesAnswer::Show),
                 (keep_button(&after.changes).primary(), ChangesAnswer::Keep),
             ],

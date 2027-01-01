@@ -454,7 +454,7 @@ fn changed_outside(ui: &mut Ui, area: Rect, page: &mut InputPage) -> f32 {
             let text = Label::new(CHANGED_OUTSIDE).color(warning);
             text.wrap(false).show(ui);
             let theirs = Button::new("Use the File")
-                .danger_outline()
+                .quiet_danger()
                 .tooltip("Your changes on this page go away");
             if theirs.show(ui).clicked {
                 page.revert();

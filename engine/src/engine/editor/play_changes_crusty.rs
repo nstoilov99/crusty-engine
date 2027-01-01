@@ -101,7 +101,7 @@ pub fn play_changes_window(
         ui.add_space(12.0);
         let discard = Button::new(format!("Discard All {}", changes.len())).name("Discard");
         let bar = ButtonBar::new()
-            .left(discard.tooltip(DISCARD).danger_outline())
+            .left(discard.tooltip(DISCARD).quiet_danger())
             .note(match changes.can_keep() - changes.kept() {
                 0 => String::new(),
                 1 => "1 unchecked change will be lost".into(),

@@ -9,10 +9,10 @@ mod common;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Event, Key, Modifiers, MouseButton};
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
-    Checkbox, ComboBox, DragValue, MENU_WIDTH, Popup, SegmentedControl, SelectableValue, Splitter,
-    TextEdit, context_menu_for,
+    Checkbox, ColorPicker, ComboBox, DragValue, MENU_WIDTH, Popup, SegmentedControl,
+    SelectableValue, Splitter, TextEdit, context_menu_for,
 };
 
 fn key(key: Key) -> Vec<Event> {
@@ -667,6 +667,62 @@ fn an_arrow_key_chooses_the_first_segment_when_none_is_chosen() {
         let chosen = frame(&mut h, key(pressed));
         assert_eq!(chosen, expected, "{pressed:?} at {active}");
     }
+}
+
+/// The arrows are of the choice while it has another segment, and then of the toolbar.
+#[test]
+fn an_arrow_key_in_a_toolbar_does_one_thing() {
+    let mut h = harness_or_skip!([300, 200]);
+    let (mut active, mut on) = (0, false);
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            ui.tab_group("bar", |ui| {
+                let rect = ui.allocate(Vec2::new(200.0, 24.0));
+                let space = SegmentedControl::new("space", &["World", "Local"]);
+                active = space.show(ui, rect, active).unwrap_or(active);
+                Checkbox::new(&mut on, "Snap").show(ui);
+            });
+        });
+        (active, on)
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    assert_eq!(frame(&mut h, key(Key::ArrowRight)), (1, false));
+    // Still at the choice: Space is not for the box after it.
+    assert_eq!(frame(&mut h, key(Key::Space)), (1, false));
+    frame(&mut h, key(Key::ArrowRight));
+    assert_eq!(frame(&mut h, key(Key::Space)), (1, true));
+}
+
+/// Opened with a key, the popup has the keyboard, Tab stays in it, and Escape gives the keyboard
+/// back to the swatch.
+#[test]
+fn a_color_is_changed_with_the_keyboard_alone() {
+    let mut h = harness_or_skip!([600, 600]);
+    let mut color = Color::from_srgb_u8(10, 20, 30, 255);
+    let mut frame = |h: &mut common::Harness, events| {
+        let mut swatch = Id::new("none");
+        h.frame(events, |ui: &mut Ui| {
+            swatch = ColorPicker::new("tint", &mut color).show(ui).id;
+        });
+        (swatch, color.to_srgb_u8())
+    };
+    frame(&mut h, Vec::new());
+    frame(&mut h, key(Key::Tab));
+    let (swatch, _) = frame(&mut h, key(Key::Enter));
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        let at = h.ctx.memory.focused_widget.expect("something in the popup");
+        assert_ne!(at, swatch);
+        seen.push(at);
+        frame(&mut h, key(Key::Tab));
+    }
+    assert!(seen.iter().filter(|it| **it == seen[0]).count() > 1);
+    while !h.ctx.text_focused() {
+        frame(&mut h, key(Key::Tab));
+    }
+    frame(&mut h, key(Key::Escape));
+    assert_eq!(h.ctx.memory.focused_widget, Some(swatch));
 }
 
 #[test]

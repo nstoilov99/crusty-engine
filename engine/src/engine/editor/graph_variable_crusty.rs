@@ -82,7 +82,7 @@ pub(super) fn variable_body(
     }
 
     ui.add_space(12.0 * ui_scale(st));
-    let delete = Button::new("Delete Variable").danger_outline();
+    let delete = Button::new("Delete Variable").quiet_danger();
     if delete.show(ui).clicked {
         state.vars.confirm = Some(VarConfirm::Delete {
             slug: slug.to_string(),

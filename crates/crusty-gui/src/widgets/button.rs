@@ -15,9 +15,9 @@ pub enum ButtonVariant {
     Primary,
     /// Filled destructive action (Remove) — confirm dialogs.
     Danger,
-    /// Quiet destructive action: no fill, danger border + text (inline
+    /// Quiet destructive action: a neutral button with red words (inline
     /// Remove / Reset All — filled danger stays in confirm dialogs).
-    DangerOutline,
+    QuietDanger,
     /// No fill/border at rest; neutral hover fill (Cancel, menu-ish).
     Ghost,
 }
@@ -187,8 +187,8 @@ impl Button {
         self.variant(ButtonVariant::Danger)
     }
 
-    pub fn danger_outline(self) -> Self {
-        self.variant(ButtonVariant::DangerOutline)
+    pub fn quiet_danger(self) -> Self {
+        self.variant(ButtonVariant::QuietDanger)
     }
 
     pub fn ghost(self) -> Self {
@@ -392,7 +392,7 @@ impl Button {
                     border_hover: lighten(p.danger, 0.07),
                     text: Color::WHITE,
                 },
-                ButtonVariant::DangerOutline => Colors {
+                ButtonVariant::QuietDanger => Colors {
                     base: p.header,
                     hover: p.hover,
                     press: p.panel,

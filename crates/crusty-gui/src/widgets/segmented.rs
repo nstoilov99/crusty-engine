@@ -110,6 +110,12 @@ impl<'a> SegmentedControl<'a> {
             } else if left && active > 0 {
                 chosen = Some(active - 1);
             }
+            // A toolbar around it goes on to the next widget only from the last segment.
+            if chosen.is_some() {
+                let input = &mut ui.ctx_mut().input;
+                input.consume_key(Key::ArrowRight);
+                input.consume_key(Key::ArrowLeft);
+            }
         }
 
         ui.painter().rect_filled(rect, rounding, palette.header);

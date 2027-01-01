@@ -9308,7 +9308,7 @@ fn strip_button(ui: &mut Ui, id: Id, rect: Rect, label: &str, variant: u8) -> bo
                 // system's dialog treatment, and a row-level control that
                 // shouts red before anything is at stake is noise. The weight
                 // belongs on the confirmation, which is where the loss is.
-                2 => b.danger_outline(),
+                2 => b.quiet_danger(),
                 _ => b.ghost(),
             };
             clicked = b.show(ui).clicked;

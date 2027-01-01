@@ -192,7 +192,7 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
                     .left(
                         Button::new(if multiple { "Discard All" } else { "Discard" })
                             .name("Discard")
-                            .danger_outline(),
+                            .quiet_danger(),
                     )
                     .right(Button::new("Cancel"))
                     .right(
@@ -212,7 +212,7 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
             ),
             DialogButtons::RestoreDeleteLater => (
                 ButtonBar::new()
-                    .left(Button::new("Delete Copies").danger_outline())
+                    .left(Button::new("Delete Copies").quiet_danger())
                     .right(Button::new("Later"))
                     .right(Button::new("Restore").primary()),
                 vec![&actions.secondary, &actions.cancel, &actions.primary],
@@ -276,7 +276,7 @@ pub(super) fn confirm_switch(ui: &mut Ui, [title, message, does]: [&str; 3]) -> 
         ui,
         title,
         message,
-        Button::new(does).danger_outline(),
+        Button::new(does).quiet_danger(),
         None,
         |_| {},
     )
@@ -543,7 +543,7 @@ pub(super) fn taken_name(
         let replace = replace.is_some_and(|id| {
             Button::new("Replace…")
                 .name(id)
-                .danger_outline()
+                .quiet_danger()
                 .show(ui)
                 .clicked
         });

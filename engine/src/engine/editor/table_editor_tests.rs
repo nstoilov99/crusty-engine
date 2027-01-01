@@ -402,6 +402,30 @@ fn a_typed_key_or_number_is_unsaved_and_a_save_takes_it() {
 }
 
 #[test]
+fn a_copy_for_a_crash_has_what_is_typed_and_leaves_it_typed() {
+    let mut open = open("copy", ABILITIES);
+    let mut copy_of = |field: Option<&str>, text: &str| {
+        open.state.pending = None;
+        open.state.types(&Typed {
+            row: "nova".into(),
+            field: field.map(name),
+            text: text.into(),
+            in_grid: false,
+        });
+        let copy = open.state.text();
+        assert!(open.state.is_editing() && !open.state.is_dirty());
+        assert_eq!(open.state.table().write(), ABILITIES);
+        copy
+    };
+    assert!(copy_of(Some("cooldown_secs"), "2.5").contains("cooldown_secs: 2.5"));
+    let renamed = copy_of(None, "novax");
+    assert!(renamed.contains("\"novax\"") && !renamed.contains("\"nova\""));
+    // No number, and the key of another row.
+    assert_eq!(copy_of(Some("cooldown_secs"), "soon"), ABILITIES);
+    assert_eq!(copy_of(None, "heal"), ABILITIES);
+}
+
+#[test]
 fn a_text_that_is_no_value_stays_in_its_cell() {
     let mut open = open("wrong", ABILITIES);
     open.type_in("nova", "cooldown_secs", "soon");

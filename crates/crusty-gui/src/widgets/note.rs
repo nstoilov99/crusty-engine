@@ -65,7 +65,7 @@ impl<'a> Note<'a> {
     }
 
     /// The button of [`also`](Self::also) would replace or delete data: it stands after the
-    /// other, and has an edge in the colour of danger.
+    /// other, and its words are red.
     pub fn also_destructive(mut self) -> Self {
         self.destructive = true;
         self
@@ -107,7 +107,7 @@ impl<'a> Note<'a> {
         let button_size = button.as_ref().map(|button| button.desired_size(ui));
         let also = self.also.map(new).map(|button| {
             if self.destructive {
-                button.danger_outline()
+                button.quiet_danger()
             } else {
                 button
             }

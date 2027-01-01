@@ -107,7 +107,7 @@ disableable via `popover_alpha`.
 - `status.error` colors *information*: log tags, count chips, failed progress, toast bars.
 - `status.danger` colors *actions*. The main button of a dialog that destroys something (Delete,
   Replace File) is white on red: `Button::danger()`. A second button that does (Discard) is neutral
-  with the words in the light `danger_text` (4.5:1 or more): `Button::danger_outline()`. In a menu it
+  with the words in the light `danger_text` (4.5:1 or more): `Button::quiet_danger()`. In a menu it
   is the last row, after a divider, with the same words: `ui.menu_item_danger(label, keys, why)`.
   In Edit it is the last of its block, with Duplicate and Rename.
 - An *error* cannot be saved: it breaks something (`FieldError` of the engine). The field has the

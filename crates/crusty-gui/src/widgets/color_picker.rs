@@ -299,6 +299,9 @@ impl<'a> ColorPicker<'a> {
                 ui.ctx_mut().memory.data_remove::<Pos2>(pos_id);
                 let before = Before((!self.mixed.contains(&true)).then_some(*self.color));
                 ui.ctx_mut().memory.data_insert(id, before);
+                if activated {
+                    ui.ctx_mut().memory.focus_scope_requested = Some(popup_area_id);
+                }
             }
 
             // Default placement flips/clamps to stay on screen; a drag on
@@ -394,6 +397,8 @@ impl<'a> ColorPicker<'a> {
             let body_start_main = ui.ctx().paint.len();
             let overlay_start = ui.ctx().overlay_paint.len();
 
+            // Escape takes it from a field of the popup as that is drawn.
+            let had_keys = ui.ctx().memory.focused_widget;
             let used_h = {
                 let Ui { ctx, text, .. } = ui;
                 let opts = UiOptions {
@@ -481,6 +486,11 @@ impl<'a> ColorPicker<'a> {
             }
             if !dropper_armed && ui.ctx().input.key_pressed(Key::Escape) {
                 is_open = false;
+                let memory = &mut ui.ctx_mut().memory;
+                let inside = memory.focusable_in(popup_area_id);
+                if had_keys.is_some_and(|it| inside.contains(&it)) {
+                    memory.focused_widget = Some(id);
+                }
             }
             if !dropper_armed
                 && pointer_pressed

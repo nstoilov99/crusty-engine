@@ -509,13 +509,18 @@ impl TableEditorState {
             let renamed = self.rename_row(row, &typed.text);
             return renamed.map_err(|wrong| format!("{row}, key: {wrong}"));
         };
-        let fields = self.table.ty().row.fields();
-        let Some(field) = fields.iter().find(|field| field.key == *name) else {
+        let Some(value) = self.value_typed(name, &typed.text) else {
             return Ok(());
         };
-        let value = value_of(&field.kind, &typed.text);
         let set = value.and_then(|value| self.set(row, name, value));
         set.map_err(|wrong| format!("{row}, {name}: {wrong}"))
+    }
+
+    /// What `text` is as a value of the field. `None`: there is no such field.
+    fn value_typed(&self, name: &Name, text: &str) -> Option<Result<Value, String>> {
+        let fields = self.table.ty().row.fields();
+        let field = fields.iter().find(|field| field.key == *name)?;
+        Some(value_of(&field.kind, text))
     }
 
     /// Whether other rows can come without a loss, and without anybody's text or pointer
@@ -1154,7 +1159,8 @@ impl TableEditorState {
         })
     }
 
-    /// What a save would write now, without a text in the open cell that is no value.
+    /// What a save would write now, without a text that is no value or no key. What is typed
+    /// stays typed.
     pub fn text(&self) -> String {
         let mut table = self.table.clone();
         let value = self.typed().and_then(Result::ok);
@@ -1162,6 +1168,26 @@ impl TableEditorState {
             let (row, name) = &open.cell;
             // A value that the field does not take changes nothing.
             let _ = table.set(row, name, value);
+        }
+        if let Some(Typed {
+            row, field, text, ..
+        }) = &self.pending
+        {
+            match field {
+                Some(name) => {
+                    if let Some(Ok(value)) = self.value_typed(name, text) {
+                        let _ = table.set(row, name, value);
+                    }
+                }
+                None if self.wrong_key(text).is_none() => {
+                    let at = table.rows().iter().position(|(key, _)| key == row);
+                    if let Some(at) = at {
+                        let value = table.put_row(at, row, None);
+                        table.put_row(at, text, value);
+                    }
+                }
+                None => {}
+            }
         }
         table.write()
     }

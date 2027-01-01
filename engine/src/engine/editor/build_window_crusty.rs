@@ -144,7 +144,7 @@ fn footer(ui: &mut Ui, build: &mut BuildDialog, error: Option<&str>) {
             } else {
                 "Stop Build"
             };
-            let stop = Button::new(name).danger_outline().blocked(ends);
+            let stop = Button::new(name).quiet_danger().blocked(ends);
             let hide = Button::new("Run in Background")
                 .primary()
                 .name("Hide")
