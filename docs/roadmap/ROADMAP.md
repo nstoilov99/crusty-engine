@@ -839,7 +839,7 @@ an NPC follows a path, save, quit, load.
 on a field, and metal reflects nothing but the sun and the lamps. Kept as they are: the sun, the sky, the lamps and their
 clusters, the shadow maps, and ambient occlusion for what is small.
 
-**Demo:** the harness captures a house with a window, and a closed room beside it, from morning to dusk, inside and outside, and a walk through a village of 810 houses.
+**Demo:** the harness captures a house with a window, and a closed room beside it, from morning to dusk, inside and outside, and a walk through a village of about 1,000 houses.
 
 **Decided before the plan:** the technique is irradiance probe volumes. Hardware ray tracing is used only to update probes faster, behind a player
 setting. Image-based lighting from the sky and reflection probes land here too.
@@ -856,20 +856,20 @@ setting. Image-based lighting from the sky and reflection probes land here too.
 
 **What the gate's words mean:**
 - **Update and sampling** is everything that M20 adds to the GPU frame: the sky's light, the relighting, what the lighting pass takes longer, and the reflections. It is the difference of two
-  runs over the same frames, with M20's work and with that of before M20.4, the hour moving. p50 and p99 both hold 2.0 ms, in the village with its probes loaded, in the flight and in the closed room. The frames after a cut are
-  written down beside it.
-- **The village** is a streamed world of 9 × 9 cells with 10 houses in each, made from a seed by the generator of the big world. It is what the memory is planned for; the flight has a sixth of its probes.
+  runs over the same frames, with `indirect_light` on and off, and what M20.4 cost when it merged. The hour moves. p50 and p99 both hold 2.0 ms, in the village while one moves through it at 20 m/s, in the flight and in the closed room. The
+  worst frame is written down beside them.
+- **The village** is 9 × 9 cells with 13 houses in each, in the middle of a streamed world of 16 × 16 cells, made from a seed by the generator of the big world. Its houses are entities. It fills the pool to 94%; the flight has 15% of its probes.
 - **Probe memory** is every buffer and image that M20 makes, the reflections and what is being loaded too.
-- **Irradiance** is the light that arrives at a surface, in luminance, before its colour, ambient occlusion, exposure and tone mapping. Inside it is all light, the sun's own too, for in a closed room that is a leak as well. Outside it is the
-  indirect light alone, which is the stricter reading.
+- **Irradiance** is the light that arrives at a surface, in luminance, before its colour, ambient occlusion, exposure and tone mapping. It is the indirect light, inside with
+  the bounce of any sun that the probes let in, outside without the direct sun, which is the stricter reading. What the sun's own shadow lets through a thin wall is there today, and nothing here changes it: it is written down, not held.
 - **Measured at points, not in pictures:** each fixture has a list of points spread evenly over its surfaces, in the closed room one for every 5 × 5 cm and all along its corners. A test shader calls the same function as the lighting pass and
-  gives floats. "No interior pixel" is no such point.
-- **The closed room** has walls of 20 cm, no opening and no lamp. It is built three times, 0, 25 and 50 cm off the probes' grid, and each has to hold, with the camera inside and 30, 100 and 300 m away.
-- **The hours** are 7, 9, 12, 17 and 18:30. Every line with a fixture holds at each of them. At 7 and 18:30 the sun is low.
+  gives floats. "No interior pixel" is no such point, and no pixel of the irradiance view from four places in the room.
+- **The closed room** has walls of 20 cm, no opening and no lamp. It is built three times, 0, 25 and 50 cm off the probes' grid, and each has to hold, with the camera inside and 30 and 100 m away.
+- **The hours** are 7, 9, 12, 15 and 17:30. The sun is up from 6 to 18, and low at the first and the last. Every line with a fixture holds at each.
 - **The reference** is a path tracer on the CPU, over the drawn triangles with their colours and under the same sky. It counts as converged when twice the samples change no point's value by more than 1% of the mean.
-- **Energy** is the sum of the irradiance over the outdoor fixture's points. As errors with both signs cancel in a sum, 95% of the points have to be within 25% of the mean as well. The spike may make that tighter, not looser.
+- **Energy** is the sum of the irradiance over the outdoor fixture's points. As errors with both signs cancel in a sum, 95% of the points have to be off from the reference at the same point by at most 25% of its mean as well. The spike may make that tighter, not looser.
 - **A cell arriving:** the last frame without the cell against the one in which its probes are loaded, lit and fully shown, with everything else held still and a fixed exposure, in linear light. No frame between is farther off than 2% either. It holds for
-  every crossing of the flight, and in the village for cells with houses in view.
+  every crossing of the flight, and in the village for cells with houses in view, those too whose probes only get closer or wider.
 
 **What was found in the code** and shapes the tasks (checked 2027-01-01):
 - The lighting pass has one line for indirect light: a mix of two colours by the normal's height, times albedo and ambient occlusion. Metal gets it like paint does, and there is no
@@ -882,7 +882,7 @@ setting. Image-based lighting from the sky and reflection probes land here too.
 - The cook of collision is no source for what a probe sees: 64 of the 80 props in a cell of the big world have no collision, and a collider may have no picture.
 - The ground's colour comes from painted weights where a world has them (M18.10), not from one material.
 - No lamp casts a shadow, so its light goes through walls today. The lamps' clusters are cut from the view: behind the camera there are none.
-- The flight crosses both edges of a cell at once: 9 new cells each 1.5 s.
+- The flight crosses both edges of a cell at once, each 1.5 s. Then 9 cells are new in the 5 × 5 around the camera, and 13 in the 7 × 7 that are asked for.
 - Most scenes have no streamed world and so no cells: what somebody begins in the editor, for one.
 - Exposure is fixed in the floor preset, and the automatic one jumps at once. A room with one window is 20 to 100 times darker than the field outside.
 - Lavapipe allows 128 MiB for one storage buffer.
@@ -890,11 +890,11 @@ setting. Image-based lighting from the sky and reflection probes land here too.
 **The budget, worked out before the spike.** A probe keeps what it sees in 64 directions, 8 bytes each for distance, colour and normal, and about 100 bytes for the light that arrives there. They stand every 4 m, in three layers above
 the ground, and every metre around what is built; 2 m instead of one outside the 3 × 3 cells around the camera.
 
-| The village, with the 9 cells that come next | Probes | |
+| The village, with one ring more than is shown: 7 × 7 cells | Probes | |
 |---|---|---|
-| Open ground, 34 cells | 26,000 | 16 MB |
-| 90 houses nearby, 1,152 each (10 × 10 × 6 m and a metre around) | 104,000 | 63 MB |
-| 250 houses farther out, 144 each | 36,000 | 22 MB |
+| Open ground, 49 cells | 38,000 | 23 MB |
+| 117 houses in the 3 × 3 cells nearby, 1,152 each (10 × 10 × 6 m and a metre around) | 135,000 | 82 MB |
+| 520 houses farther out, 144 each | 75,000 | 46 MB |
 | The pool, which is fixed | 262,144 | 161 MB |
 | 16 reflections, as captured and as lit | | 30 MB |
 | Left for uploads, tables and the sky's pictures | | 65 MB |
@@ -902,8 +902,8 @@ the ground, and every metre around what is built; 2 m instead of one outside the
 | Work | |
 |---|---|
 | Relighting the whole pool over 16 frames | 1.05 million places in a frame, each with one look at the shadow map |
-| Capturing for the flight at 60 m/s | 9 cells in 1.5 s, 0.3 million rays each second |
-| For the village at 20 m/s | about 1.1 million rays each second. A thread does 1 to 3 million |
+| Capturing for the flight at 60 m/s | 13 cells in 1.5 s, 0.4 million rays each second |
+| For the village at 20 m/s | 1.5 million rays each second. A thread does 1 to 3 million |
 | The time, as a first share-out | the sky 0.15 ms, relighting and sampling 1.5, reflections 0.35. Only the sum binds |
 
 In the package the ground's probes alone would be 6.4 GB for the 8 km world. So probes are captured while a cell loads, as its ground is made, and are not in the package.
@@ -915,7 +915,7 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 
 **The owner's PC** decides M20.2, M20.7, M20.8 and M20.12. The times of the other tasks are measured together with those.
 
-**Out of scope of the milestone:** light that moving things block or bounce (characters, doors: a room behind a door has the sky's light it has with the door open); shadows of lamps; the bounce of glowing materials; mirrors and reflections on the
+**Out of scope of the milestone:** light that moving things block or bounce (characters, doors: a room behind a door has the sky's light it has with the door open); shadows of lamps; what the sun's own shadow lets through a thin wall; closer probes for houses that are props; the bounce of glowing materials; mirrors and reflections on the
 screen; light shafts; clouds, moon and stars; a map of how much sky far ground sees, unless the streaming line needs it; a component to set the density of probes by hand.
 
 ### M20.1 The reference, and what is measured
@@ -926,7 +926,8 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 - `crates/light_trace`, without the engine: a tree over triangles with colours, rays, and a path tracer for a sky, a sun and lamps.
 - What stands still and is drawn, as triangles with colours, for a scene: the ground with its paint, the props, and visible meshes that are not skinned on entities with `StaticCollision` or a static body. A colour is the mean of the texture, taken when it
   is imported or cooked.
-- The fixtures as scenes: the closed room, a room with one window and a red wall, and an outdoor one with a hill, three houses and coloured walls. The village, by `cargo xtask big-world --village`.
+- The fixtures as scenes: the closed room, a room with one window and a red wall, and an outdoor one with a hill, three houses and coloured walls. The rocks of the big world stand in the
+  outdoor one too. The village, by `cargo xtask big-world --village`.
 - The lists of points, the test shader that reads the lighting pass's own function there, and `bench` scenes for the closed room and the village.
 
 **Out of scope:** probes; any change of the picture.
@@ -936,7 +937,8 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 **Acceptance:**
 - The tracer gives the known answer within 0.5% for a plane under an even sky, and for a closed room with an albedo of 0.8 and light from everywhere: five times the first light.
 - Its tree finds what going through every triangle finds, for 100,000 seeded rays, hits and misses, on Linux and Windows.
-- The test shader gives today's two colours for today's light, and a hole made in the closed room shows as light.
+- The test shader gives today's two colours for today's light. In the reference no light gets into the closed room, and through a hole some does.
+- What the sun's shadow lets into the closed room today is written down, at the five hours and for the camera at each place.
 - A prop without collision is in the triangles, and a collider without a mesh is not.
 
 **Verify:** tests of the crate and on a device.
@@ -950,8 +952,8 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
   depends on the hour but the light, so it follows every hour and every weather. Expected to win.
 - **Baked for hours of the day,** worked out with the reference alone: the error between two stored hours, and the bytes in the package.
 - **Traced anew in each frame,** worked out from the rays that a software tracer does on the GPU, as cards without ray tracing must do it. It would see doors and characters.
-- For the first: 64 directions a metre apart against 256 directions two metres apart, and directions turned from probe to probe; whether the captured distances keep light from going through a wall; one look at the shadow map for each captured place;
-  rays each second on both machines; nine cells arriving at once; the frames after a cut.
+- For the first: 64 directions a metre apart against 256 directions two metres apart; whether the captured distances keep light from going through a wall; one look at the shadow map for each captured place;
+  rays each second on both machines; thirteen cells arriving at once.
 - ADR 0009 with the numbers, the choice and its reasons, and the budget above worked out again.
 
 **Out of scope:** streaming, the editor, a finished look, ray queries.
@@ -1006,8 +1008,8 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 **Goal:** a cell gives its probes, and each one what it sees.
 
 **Scope:** as ADR 0009 chose. Expected:
-- Probes every 4 m above the ground. Blocks of 4 m that an entity from M20.1's list touches have them closer. Props and ground do not make a block closer, so a field of rocks stays cheap. A probe inside something solid moves out or is left out.
-- The capture on a worker: a pure function of the cell, what stands around it, and its colours. A ray that meets nothing sees the sky.
+- Probes every 4 m above the ground. Blocks of 2 m that an entity from M20.1's list touches, and those beside them, have them closer. Props and ground do not make a block closer, so a field of rocks stays cheap. A probe inside something solid moves out or is left out.
+- The capture on a worker: a pure function of the cell, what stands around it, and its colours. A ray that meets nothing in 192 m sees the sky.
 - A scene without a streamed world has the same cells of 64 m over what stands in it, all of them loaded.
 - When the pool is short, the farthest cells get fewer probes, never none, by a rule that gives the same in each run.
 
@@ -1019,8 +1021,8 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 - The same cell gives the same bytes, in whatever order the workers finish, on Linux and Windows.
 - What a probe keeps is what going through every triangle gives for its directions, in all fixtures, with the paint of the ground.
 - No probe in the closed rooms sees the sky, at all three places on the grid.
-- On one thread of the build server a cell of the flight takes at most 0.15 s, and one of the village at the near density 1.2 s, so that two threads are in time.
-- The flight's world has at most 30,000 probes around the camera, the village at most the pool.
+- On one thread of the build server a cell of the flight takes at most 0.1 s, and one of the village at the near density 1 s, so that two threads are in time, also while two others build.
+- The flight has at most 40,000 probes, and the village fits into the pool without the rule for a short one. A test takes the rule with a smaller pool.
 
 **Verify:** tests.
 
@@ -1030,11 +1032,12 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 
 **Scope:**
 - The pool on the GPU, with a fixed size and in parts that lavapipe can bind, and how a place finds its probes.
-- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light; the light of M20.4 is only for what lies outside
-  of all loaded cells, with a soft passage.
+- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. The light of M20.4 is only for what lies outside
+  of all loaded cells or above all probes, with a soft passage.
 - The sky's reflection is held back by how much sky the probes see in that direction, so metal in the closed room does not show it.
 - A debug view for the irradiance, and `indirect_light` in the quality presets, on in the floor preset.
-- Moving meshes read the probes as all else does, and a particle once for itself.
+- Moving meshes read the probes as all else does, and a particle once for itself. Without a `Sky`, the scene's two colours are what comes from outside.
+- Until M20.8 a streamed world has the probes around its start, all loaded before the picture.
 
 **Out of scope:** the sun and the lamps in the probes.
 
@@ -1042,7 +1045,7 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 
 **Acceptance:**
 - The gate's indoor line under the sky alone.
-- The room with a window under an even sky: 95% of its points within 25% of the reference's mean.
+- The room with a window under an even sky: 95% of its points off by at most 25% of the reference's mean.
 - Along a line over a floor, and across the edge of a cell and of a closer block, no step between two points 10 cm apart is larger than twice the reference's or 1% of the mean.
 - With the setting off, the pictures of M20.4, byte for byte.
 - An upload in a frame that is lost, a place in the pool that is used again, and a changed window size leave the next frame as it is without them.
@@ -1056,20 +1059,20 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 **Scope:**
 - Each frame lights a part of what the probes see, in turn: with the sun and one look at its shadow, the sky, the probes' light of the frame before, and the lamps near them, from a list for each cell.
 - The turn moves on when the GPU got the work, not with the number of the frame.
-- New cells, and a scene that starts, are lit four times before they show. A cut inside what is loaded needs nothing: probes do not depend on the camera.
+- A scene that starts is lit eight times before its first picture, and a cell that arrives as often before it shows, out of the share that each frame has.
 
 **Out of scope:** shadows of lamps: a lamp's bounce goes through a wall where its direct light does.
 
 **Depends on:** M20.6.
 
 **Acceptance:**
-- The gate's indoor and outdoor lines, and its time and memory.
-- In the room with a window 95% of the points are within 25% of the reference's mean, and the mean within 15%. The wall beside the red one is red by the reference's share, within 15%.
+- The gate's indoor and outdoor lines. Its time and memory in the closed room and around the start of the village, less the 0.35 ms and 30 MB for the reflections.
+- In the room with a window 95% of the points are off by at most 25% of the reference's mean, and the mean within 15%. The wall beside the red one is red by the reference's share, within 15%.
 - At 20 places in that room, with the hour moving by a minute at a time from 7 to 18:30, no step is larger than twice the reference's or 1% of the noon value.
 - With a day of 10 minutes at 30 frames each second and a full pool, the light is at no time farther than 5% of the noon value from where it would be if the hour stood still.
 - A closed room with an albedo of 0.8 and a lamp comes within 10% of the reference, and changes by less than 0.1% in the last 5,000 of 10,000 frames.
-- A lamp behind the camera lights the wall in front of it by its bounce, and is gone 0.6 s after it is switched off.
-- The frame in which a scene starts is within 2% of the 200th.
+- A lamp behind the camera lights the wall in front of it by its bounce, and 1.5 s after it is switched off at most 5% of that is left, at an albedo of 0.5.
+- In each fixture the frame in which the scene starts is within 2% of the 200th.
 
 **Verify:** tests against the reference; scenarios at the five hours; `bench` on the owner's PC.
 
@@ -1089,7 +1092,8 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 **Depends on:** M20.7.
 
 **Acceptance:**
-- The gate's streaming line.
+- The gate's streaming line, and its time in the flight and in the village.
+- A wall that is taken away with `changed` lets the light in within 1 s, and what stood there before and after counts for which cells are made again.
 - The flight holds M16's gate with indirect light on, without and with a window, with paint, and with everything one frame of 250 ms late. The village does at 20 m/s.
 - 100 rounds in and out of a few cells leave the memory and the pool as after the first.
 - The big world is ready at most 1 s later than without.
@@ -1141,6 +1145,8 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 **Verify:** editor scenarios; by hand on the owner's PC.
 
 ### M20.11 Eyes that get used to the dark
+
+No line of the gate needs it. It is here because a room with the right light is nearly black beside a field in the sun.
 
 **Goal:** one can see in a room with a window, and the field outside is not white.
 
