@@ -171,7 +171,11 @@ impl App {
             .into_iter()
             .map(|scene| UnsavedItem {
                 text: format!("{}: {}", scene.kind(), scene.name),
-                name: scene.name.clone(),
+                // That of a prefab is its file, of which the tab says the name alone.
+                name: match scene.is_prefab {
+                    true => asset_label(&scene.name).to_string(),
+                    false => scene.name.clone(),
+                },
                 show: Some(MenuAction::ShowTab(EditorTab::Viewport(scene.id))),
             })
             .collect();
