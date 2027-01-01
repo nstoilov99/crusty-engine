@@ -1130,6 +1130,8 @@ fn the_arrow_keys_walk_over_the_assets_and_their_folders() {
     run(
         &dir,
         &[
+            // Without the tree beside them, the folders are among the files.
+            r#"Click(widget: "dock/assets/toggle folders")"#,
             r#"Click(widget: "dock/assets/search")"#,
             r#"Tap(key: ArrowDown)"#,
             &curves,
