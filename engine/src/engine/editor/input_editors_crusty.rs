@@ -161,7 +161,9 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                                 continue;
                             }
                             let (Selected::Action(old) | Selected::Context(old)) = &usage.from;
-                            if below(ui, LABEL_W, f32::MAX, |ui| other_file(ui, &usage.path, Some(old))) {
+                            if below(ui, LABEL_W, f32::MAX, |ui| {
+                                other_file(ui, &usage.path, Some(old))
+                            }) {
                                 page.open_file = Some(usage.path.clone());
                             }
                         }
@@ -200,7 +202,10 @@ fn other_file(ui: &mut Ui, path: &str, old: Option<&str>) -> bool {
     let font = style.fonts.body;
     let width = ui.available_size().x;
     let suffix = match old {
-        Some(old) => format!(" still uses “{}”. Open it to rename it there.", pretty_name(old)),
+        Some(old) => format!(
+            " still uses “{}”. Open it to rename it there.",
+            pretty_name(old)
+        ),
         None => " uses it too. Open it to rename it there.".into(),
     };
     let shown = super::row_layout::cut_path(ui, path, font, width);
@@ -216,7 +221,12 @@ fn other_file(ui: &mut Ui, path: &str, old: Option<&str>) -> bool {
     let color = style.palette.text;
     ui.painter().text(at, &words, font, color, Some(width));
     let start = at + Vec2::new(0.0, name.y - 1.0);
-    ui.painter().line_segment(start, start + Vec2::new(name.x, 0.0), style.metrics.border, color);
+    ui.painter().line_segment(
+        start,
+        start + Vec2::new(name.x, 0.0),
+        style.metrics.border,
+        color,
+    );
     if focus {
         ui.painter().focus_ring(line, style.rounding.widget, &style);
     }
@@ -230,13 +240,18 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
     let Some(mut naming) = page.naming.take() else {
         return;
     };
-    let out = FormRow::new("New name").name("name").label_width(LABEL_W)
-        .max_field(FIELD_W).no_reset().show(ui, |ui| {
+    let out = FormRow::new("New name")
+        .name("name")
+        .label_width(LABEL_W)
+        .max_field(FIELD_W)
+        .no_reset()
+        .show(ui, |ui| {
             TextEdit::new(&mut naming.name)
                 .width(ui.available_size().x)
                 .request_focus(naming.just_opened)
                 .show_full(ui)
-        }).inner;
+        })
+        .inner;
     let field = out.response.rect;
     if out.response.hovered {
         show_tooltip_for(ui, field, &naming.saved_as());
@@ -260,7 +275,11 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
                 let font = ui.style().fonts.body;
                 let shown = ui.painter().elide(&label, font, room, Elide::Middle);
                 ui.name_next(&format!("Use {next}"));
-                if Button::new(format!("Use “{shown}”")).tooltip(&next).show(ui).clicked {
+                if Button::new(format!("Use “{shown}”"))
+                    .tooltip(&next)
+                    .show(ui)
+                    .clicked
+                {
                     naming.name = label;
                 }
             }
@@ -278,7 +297,11 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
                     ui.name_next("Rename there too");
                     let check = Checkbox::new(&mut users.rename, shown).show(ui);
                     if check.hovered {
-                        show_tooltip_for(ui, check.rect, &format!("{text}\n{}", users.open.join("\n")));
+                        show_tooltip_for(
+                            ui,
+                            check.rect,
+                            &format!("{text}\n{}", users.open.join("\n")),
+                        );
                     }
                 }
             }
@@ -294,8 +317,14 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
         ui.add_space(GAP);
         ui.row(ROW_H, |ui| {
             ui.set_spacing(PAD);
-            (Button::new("Cancel").show(ui).clicked,
-             Button::new("Rename").primary().blocked(problem).show(ui).clicked)
+            (
+                Button::new("Cancel").show(ui).clicked,
+                Button::new("Rename")
+                    .primary()
+                    .blocked(problem)
+                    .show(ui)
+                    .clicked,
+            )
         })
     });
     let submit = (out.submitted || apply) && problem.is_none();
@@ -356,7 +385,13 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage, icons: &Icon
         let why = format!("Delete “{}” and its keys?", pretty_name(name));
         let more = |ui: &mut Ui| {
             if let Some(users) = &page.users {
-                let names: Vec<_> = users.open.iter().chain(&users.other).chain(&users.unchecked).cloned().collect();
+                let names: Vec<_> = users
+                    .open
+                    .iter()
+                    .chain(&users.other)
+                    .chain(&users.unchecked)
+                    .cloned()
+                    .collect();
                 if !names.is_empty() {
                     Note::new("These references will stop working.").show(ui);
                     super::asset_browser_crusty::used_by(ui, &names, &users.pictures, icons);
@@ -437,8 +472,12 @@ fn left_side(
         SearchField::new(&mut page.search, "Search actions and keys")
             .name("search actions")
             .show(ui);
-        let without = page.edited().actions.keys()
-            .filter(|name| !has_keys(page.edited(), name)).count();
+        let without = page
+            .edited()
+            .actions
+            .keys()
+            .filter(|name| !has_keys(page.edited(), name))
+            .count();
         ui.row(ROW_H, |ui| {
             ui.name_next("without a key");
             Checkbox::new(&mut page.unbound_only, format!("Without a key ({without})")).show(ui);
@@ -1147,7 +1186,14 @@ fn context_bindings(
     }
     ui.add_space(PAD);
     let label = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
-    super::pick_list::name_text(ui, label.min.x, label, label.width(), &context_name, ui.style().palette.text_secondary);
+    super::pick_list::name_text(
+        ui,
+        label.min.x,
+        label,
+        label.width(),
+        &context_name,
+        ui.style().palette.text_secondary,
+    );
     if ui.contains_pointer(label) {
         show_tooltip_for(ui, label, &format!("Context · {context_name}"));
     }

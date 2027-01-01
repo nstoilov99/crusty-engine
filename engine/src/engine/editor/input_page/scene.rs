@@ -118,12 +118,16 @@ impl SettingsState {
         } else if std::mem::take(&mut self.input.refresh_uses) && !self.input.remaining.is_empty() {
             let opened: Vec<_> = scenes.by_ref().collect();
             self.input.remaining.retain(|usage| {
-                if let Some((_, _, world)) = opened.iter().find(|(path, _, _)| *path == usage.path) {
+                if let Some((_, _, world)) = opened.iter().find(|(path, _, _)| *path == usage.path)
+                {
                     let mut found = false;
                     usage.from.visit(registry, world, |_, _, _| found = true);
                     found
                 } else {
-                    usage.from.used_in(registry, files, &usage.path).unwrap_or(true)
+                    usage
+                        .from
+                        .used_in(registry, files, &usage.path)
+                        .unwrap_or(true)
                 }
             });
             return;

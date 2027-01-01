@@ -687,7 +687,8 @@ pub(super) fn import_file(
                 .name("file")
                 .label_width(110.0)
                 .no_reset()
-                .blocking(true).warning(error)
+                .blocking(true)
+                .warning(error)
                 .show(ui, |ui| {
                     PathField::new("import asset", input, Browse::Open("Assets", &extensions))
                         .relative_to(Path::new("."))
@@ -701,7 +702,8 @@ pub(super) fn import_file(
                 .name("folder")
                 .label_width(110.0)
                 .no_reset()
-                .blocking(true).warning(error)
+                .blocking(true)
+                .warning(error)
                 .help("A folder in Content")
                 .show(ui, |ui| {
                     content_folder(ui, "import folder", &mut panel.import_folder)

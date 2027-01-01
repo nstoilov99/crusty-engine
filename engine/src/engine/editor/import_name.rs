@@ -69,7 +69,8 @@ impl NameRow<'_> {
             .help("What the copy is called in Content. Its ending stays")
             .label_width(self.label_w)
             .no_reset()
-            .show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}"))).inner;
+            .show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}")))
+            .inner;
         // It can have been typed for another folder.
         let problem = place.name_problem(&text, &ending);
         let is_taken = problem == Some(TAKEN);
@@ -81,7 +82,12 @@ impl NameRow<'_> {
         let (use_name, replace) = match &free {
             Some(next) => below(ui, self.label_w, f32::MAX, |ui| {
                 ui.named("name", |ui| {
-                    super::dialogs_crusty::taken_name(ui, field, next, can_replace.then_some("Replace…"))
+                    super::dialogs_crusty::taken_name(
+                        ui,
+                        field,
+                        next,
+                        can_replace.then_some("Replace…"),
+                    )
                 })
             }),
             None => {

@@ -214,8 +214,12 @@ fn stick_dead_zone(
     // What scripts call the first of a list, which it is when it is new.
     ui.named(&(at.unwrap_or(0) + 1).to_string(), |ui| {
         let start = ui.cursor();
-        FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W)
-            .help(modifier_help(&NEW_DEAD_ZONE)).no_reset().show(ui, |ui| {
+        FormRow::new(label)
+            .label_width(LABEL_W)
+            .max_field(FIELD_W)
+            .help(modifier_help(&NEW_DEAD_ZONE))
+            .no_reset()
+            .show(ui, |ui| {
                 ui.name_next("on");
                 Checkbox::new(&mut is_on, "").show(ui);
             });
@@ -258,7 +262,6 @@ fn modifier_rows(
         ui.scroll_to(with_message(row.rect));
     }
     ui.add_space(GAP);
-
 }
 
 /// The kind of a dead zone if there is a choice, and the picture of it, below its numbers.
@@ -318,11 +321,7 @@ pub(super) fn small_number(
     field
 }
 
-fn modifier_fields(
-    ui: &mut Ui,
-    modifier: &mut InputModifier,
-    value_type: InputValueType,
-) {
+fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputValueType) {
     let axes = match value_type {
         InputValueType::Digital | InputValueType::Axis1D => 1,
         InputValueType::Axis2D => 2,
@@ -393,21 +392,42 @@ fn wrong_edge(ui: &mut Ui, field: Rect, is_wrong: bool) {
 fn zone_rows(ui: &mut Ui, zone: &mut InputModifier, shape: ZoneShape, goes_here: bool) {
     let problem = modifier_problem(zone);
     let swaps = can_swap(zone);
-    let InputModifier::DeadZone { lower, upper, .. } = zone else { return };
+    let InputModifier::DeadZone { lower, upper, .. } = zone else {
+        return;
+    };
     let mut focus = None;
     let mut fix = false;
     ui.named("Dead zone", |ui| {
         for (i, (name, value)) in [("Inner", lower), ("Outer", upper)].into_iter().enumerate() {
-            let mut row = FormRow::new(name).label_width(LABEL_W).max_field(FIELD_W).no_reset();
+            let mut row = FormRow::new(name)
+                .label_width(LABEL_W)
+                .max_field(FIELD_W)
+                .no_reset();
             if i == 1 {
-                row = row.warning(problem).blocking(true).fix(swaps.then_some("Swap"));
+                row = row
+                    .warning(problem)
+                    .blocking(true)
+                    .fix(swaps.then_some("Swap"));
             }
             let row = row.show(ui, |ui| {
                 let field = DragValue::new(value)
-                    .range(0.0..=1.0).speed(0.01).decimals(2)
-                    .range_line(true).width(ui.available_size().x);
-                let field = if goes_here && i == 0 { ui.focus_first(|ui| field.show(ui)) } else { field.show(ui) };
-                if field.pressed || ui.ctx().memory.focused_widget.is_some_and(|id| id == field.id || id == field.id.with("text")) {
+                    .range(0.0..=1.0)
+                    .speed(0.01)
+                    .decimals(2)
+                    .range_line(true)
+                    .width(ui.available_size().x);
+                let field = if goes_here && i == 0 {
+                    ui.focus_first(|ui| field.show(ui))
+                } else {
+                    field.show(ui)
+                };
+                if field.pressed
+                    || ui
+                        .ctx()
+                        .memory
+                        .focused_widget
+                        .is_some_and(|id| id == field.id || id == field.id.with("text"))
+                {
                     focus = Some(i);
                 }
             });
