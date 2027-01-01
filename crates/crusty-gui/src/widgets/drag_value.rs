@@ -91,6 +91,7 @@ pub struct DragValue<'a> {
     enabled: bool,
     quiet: bool,
     shown_decimals: Option<usize>,
+    clock: bool,
     changed: bool,
     becomes: Option<String>,
 }
@@ -164,6 +165,7 @@ impl<'a> DragValue<'a> {
             enabled: true,
             quiet: false,
             shown_decimals: None,
+            clock: false,
             changed: false,
             becomes: None,
         }
@@ -225,10 +227,17 @@ impl<'a> DragValue<'a> {
         self
     }
 
+    /// The number is an hour of the day, and the field shows and takes a time: `09:30`. A drag
+    /// goes by quarters.
+    pub fn clock(mut self) -> Self {
+        self.clock = true;
+        self
+    }
+
     /// How wide a field with the letter of an [`axis`](Self::axis) is that has room for this
     /// number.
     pub fn axis_width(ui: &mut Ui, number: &str) -> f32 {
-        Self::width_with_axis(ui, number, FontFamily::Mono)
+        Self::width_with_axis(ui, &in_groups(number), FontFamily::Mono)
     }
 
     /// How wide a [`mixed`](Self::mixed) field with the letter of an [`axis`](Self::axis) is
@@ -352,6 +361,7 @@ impl<'a> DragValue<'a> {
     /// By how much it changes at least: hundredths for a speed of 0.03.
     fn step(&self) -> f64 {
         match self.speed.abs() {
+            _ if self.clock => 0.25,
             speed if speed > 0.0 && !self.whole => 10f64.powf(speed.log10().floor()).min(1.0),
             _ => 1.0,
         }
@@ -404,6 +414,16 @@ impl<'a> DragValue<'a> {
 
     /// Takes what the user typed, if that is a number.
     fn read(&mut self, typed: &str) {
+        // As the field shows it.
+        let plain = typed.replace(',', "");
+        let hour = hour_of(typed)
+            .filter(|_| self.clock)
+            .map(|it| it.to_string());
+        let typed = match &hour {
+            Some(hour) => hour,
+            None if in_groups(&plain) == typed => &plain,
+            None => typed,
+        };
         match &mut self.value {
             Number::F32(_) => {
                 // "nan" and "inf" can be parsed, too.
@@ -446,6 +466,7 @@ impl<'a> DragValue<'a> {
 
     fn text(&self, min_decimals: usize, max_decimals: usize) -> String {
         match &self.value {
+            Number::F32(value) if self.clock => clock_text(**value),
             Number::F32(value) => format_number(**value, min_decimals, max_decimals),
             Number::Whole(value, _) => value.get().to_string(),
         }
@@ -477,19 +498,22 @@ impl<'a> DragValue<'a> {
         }
     }
 
-    /// From 0 to 1, where the number is in its range. `None` for one that is nowhere in it.
-    fn part(&self) -> Option<f32> {
-        let part = match (&self.value, &self.range) {
-            (Number::F32(value), Some(range)) => {
-                (**value - range.start()) / (range.end() - range.start())
-            }
+    /// From 0 to 1, from where to where the number goes in its range: from zero where the range
+    /// goes below that, and else from its least. `None` for one that is nowhere in it.
+    fn part(&self) -> Option<(f32, f32)> {
+        let (value, min, max) = match (&self.value, &self.range) {
+            (Number::F32(value), Some(range)) => (**value, *range.start(), *range.end()),
             (Number::Whole(value, range), _) => {
                 let from = |at: i128| at.saturating_sub(*range.start()) as f32;
-                from(value.get()) / from(*range.end())
+                let least = *range.start() as f32;
+                (least + from(value.get()), least, least + from(*range.end()))
             }
             _ => return None,
         };
-        (!self.mixed && part.is_finite()).then(|| part.clamp(0.0, 1.0))
+        let at = |value: f32| ((value - min) / (max - min)).clamp(0.0, 1.0);
+        let (zero, part) = (at(min.max(0.0).min(max)), at(value));
+        let is_there = !self.mixed && zero.is_finite() && part.is_finite();
+        is_there.then(|| (zero.min(part), zero.max(part)))
     }
 
     fn clamp(&self, v: f32) -> f32 {
@@ -761,7 +785,7 @@ impl<'a> DragValue<'a> {
     /// The line of [`range_line`](Self::range_line). `lit`: from 0 to 1, how much the pointer
     /// is at the field.
     fn paint_range(&self, ui: &mut Ui, rect: Rect, lit: f32) {
-        let Some(part) = self.part().filter(|_| self.range_line) else {
+        let Some((from, to)) = self.part().filter(|_| self.range_line) else {
             return;
         };
         let style = ui.style();
@@ -772,11 +796,12 @@ impl<'a> DragValue<'a> {
         );
         // All that it can be, so that one at its least is a slider, too.
         ui.painter().rect_filled(line, 0.0, palette.stroke);
-        if part >= SHORTEST_RANGE {
-            let to = Pos2::new(line.min.x + line.width() * part, line.max.y);
+        if to - from >= SHORTEST_RANGE {
+            let x = |part: f32| line.min.x + line.width() * part;
+            let (from, to) = (Pos2::new(x(from), line.min.y), Pos2::new(x(to), line.max.y));
             let color = palette.text_disabled.lerp(palette.text_secondary, lit);
             ui.painter()
-                .rect_filled(Rect::from_min_max(line.min, to), 0.0, color);
+                .rect_filled(Rect::from_min_max(from, to), 0.0, color);
         }
     }
 
@@ -885,12 +910,14 @@ impl<'a> DragValue<'a> {
         }
 
         // The texts there can be, the best first.
+        let plain = number;
+        let number = &*in_groups(number);
         let mut texts = vec![number.to_string()];
         match &self.value {
             Number::F32(value) => {
                 let least = if value.abs() < 10.0 { 1 } else { 0 };
                 let shorter = (least..max_dec).rev();
-                let shorter = shorter.map(|most| self.text(min_dec.min(most), most));
+                let shorter = shorter.map(|most| in_groups(&self.text(min_dec.min(most), most)));
                 // Something small is not shown as nothing.
                 let is_zero = |text: &String| !text.contains(|c| matches!(c, '1'..='9'));
                 let is_none = is_zero(&texts[0]);
@@ -898,6 +925,8 @@ impl<'a> DragValue<'a> {
             }
             Number::Whole(..) => {}
         }
+        // Before a digit is cut the commas go.
+        texts.push(plain.to_string());
         let room = end - left;
         let shown = match width_of(ui, number, font) + unit_w <= room {
             true => Some((number.to_string(), font, unit_w)),
@@ -1008,6 +1037,37 @@ pub fn group_digits(number: u64) -> String {
     grouped
 }
 
+/// The text of a number with a comma between each three digits before the point: `-1,000.5`.
+/// What is no number stays as it is.
+pub fn in_groups(number: &str) -> String {
+    let (sign, digits) = match number.strip_prefix('-') {
+        Some(digits) => ("-", digits),
+        None => ("", number),
+    };
+    let end = digits.find('.').unwrap_or(digits.len());
+    let (whole, rest) = digits.split_at(end);
+    match whole.parse() {
+        Ok(whole) if whole >= 1000 => format!("{sign}{}{rest}", group_digits(whole)),
+        _ => number.into(),
+    }
+}
+
+/// An hour of the day as a time: `9.5` is `09:30`.
+pub fn clock_text(hour: f32) -> String {
+    if !hour.is_finite() {
+        return hour.to_string();
+    }
+    let minutes = (hour.max(0.0) * 60.0).round() as u32;
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// The other way: `9:30` is `9.5`. `None` for what is no time.
+fn hour_of(typed: &str) -> Option<f32> {
+    let (hours, minutes) = typed.split_once(':')?;
+    let (hours, minutes): (u32, u32) = (hours.trim().parse().ok()?, minutes.trim().parse().ok()?);
+    (minutes < 60).then(|| hours as f32 + minutes as f32 / 60.0)
+}
+
 /// `None` if `typed` is no number. A fraction is rounded, without a way through a
 /// float, which has too few digits.
 fn whole_number(typed: &str) -> Option<i128> {
@@ -1043,7 +1103,61 @@ fn whole_number(typed: &str) -> Option<i128> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DragValue, format_number, group_digits, quantity, whole_number};
+    use super::{
+        DragValue, clock_text, format_number, group_digits, hour_of, in_groups, quantity,
+        whole_number,
+    };
+
+    #[test]
+    fn the_line_of_a_range_begins_at_zero() {
+        let part = |mut value: f32, range: std::ops::RangeInclusive<f32>| {
+            DragValue::new(&mut value).range(range).part()
+        };
+        assert_eq!(part(0.25, 0.0..=1.0), Some((0.0, 0.25)));
+        assert_eq!(part(0.0, -90.0..=90.0), Some((0.5, 0.5)));
+        assert_eq!(part(45.0, -90.0..=90.0), Some((0.5, 0.75)));
+        assert_eq!(part(-90.0, -90.0..=90.0), Some((0.0, 0.5)));
+        assert_eq!(part(3.0, 2.0..=4.0), Some((0.0, 0.5)));
+        assert_eq!(DragValue::int(&mut 5, 0..=10).part(), Some((0.0, 0.5)));
+        assert_eq!(DragValue::int(&mut 0, -5..=5).part(), Some((0.5, 0.5)));
+    }
+
+    #[test]
+    fn a_thousand_has_a_comma_and_can_be_typed_with_it() {
+        for (plain, shown) in [
+            ("999.5", "999.5"),
+            ("1000.0", "1,000.0"),
+            ("-25000", "-25,000"),
+            ("NaN", "NaN"),
+            ("09:30", "09:30"),
+        ] {
+            assert_eq!(in_groups(plain), shown);
+        }
+        let typed = |text: &str| {
+            let mut value = 7.0;
+            DragValue::new(&mut value).read(text);
+            value
+        };
+        assert_eq!(typed("1,000.5"), 1000.5);
+        // No group: what somebody means by it is not clear.
+        assert_eq!(typed("1,5"), 7.0);
+    }
+
+    #[test]
+    fn an_hour_is_a_time() {
+        assert_eq!(clock_text(9.0), "09:00");
+        assert_eq!(clock_text(23.999), "24:00");
+        assert_eq!(hour_of("9:30"), Some(9.5));
+        assert_eq!(hour_of("9:75"), None);
+        let mut hour = 9.0;
+        let mut field = DragValue::new(&mut hour).range(0.0..=24.0).clock();
+        assert_eq!(field.text(1, 3), "09:00");
+        field.read("18:15");
+        field.scrub(0.5);
+        assert_eq!(hour, 18.75);
+        DragValue::new(&mut hour).clock().read("6.5");
+        assert_eq!(hour, 6.5);
+    }
 
     #[test]
     fn a_number_that_is_typed_out_of_the_range_says_what_it_becomes() {
