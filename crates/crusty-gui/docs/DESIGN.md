@@ -156,8 +156,7 @@ document takes it through `DocumentFrame` and `section(ui, "Tracks", |ui| ..)`.
   kind: `header(ui, tile).say(ui, name, kind)`.
 - The header of a document has its file: the small line is the kind and the folder, and at its end
   is the menu of the file (`FileMenu`). No section repeats that. Below it is first what can be set,
-  then who uses the file, and last "About this file": what cannot be set, in read slots. If
-  nothing can be set, "About this file" is the first.
+  then who uses the file, and last "About this file": what cannot be set, in read slots.
 - A section that folds is a bar over the full width of the panel, 26px, `Bar::new(icon, title)`. Its
   rows begin 24px from the left, one each 28px, and end 24px before the scroll bar.
 - A bar says more only where it helps: `state` is always there ("Changed"), `count` while it is

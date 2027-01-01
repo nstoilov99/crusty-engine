@@ -446,41 +446,6 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     let st = ui.style();
     let h = st.metrics.control_height;
     let w = ui.available_size().x - END_W;
-    let mut duration = state.doc.duration();
-    let saved = state.saved.duration();
-    let row = FormRow::new("Length").help("Scale all key times together, preserving the shape");
-    if duration > 0.0 && !(0..state.doc.tracks.len()).any(|i| state.is_locked(i)) {
-        let edit = row
-            .reset((saved != duration && saved > 0.0).then(|| format!("{saved:.3} s")))
-            .reset_to("saved length")
-            .show(ui, |ui| {
-                DragValue::new(&mut duration)
-                    .speed(0.01)
-                    .unit("s")
-                    .width(ui.available_size().x)
-                    .show_full(ui)
-            });
-        if edit.reset {
-            state.retime(saved);
-        } else if edit.inner.changed {
-            state.retime(duration.max(MIN_KEY_GAP));
-            state.scrubbing = edit.inner.response.pressed;
-        }
-    } else {
-        // The length moves the keys of every track: it says which lock is in the way.
-        let why = match duration == 0.0 {
-            true => "Add a key after zero to set a length".to_string(),
-            false => format!("Unlock {} to change the length", locked_names(state)),
-        };
-        // As every value that cannot be changed here, and below it what to do about it.
-        let text = format!("{duration:.3}");
-        row.show(ui, |ui| {
-            let slot = ReadSlot::number(&text, "s").why(&why);
-            slot.width(ui.available_size().x).show(ui)
-        });
-        ui.name_next("length note");
-        Note::new(&why).show(ui);
-    }
     let start = state.adding_track && state.new_track.is_empty() && !ui.ctx().text_focused();
     if state.adding_track {
         ui.row(h, |ui| {
@@ -724,6 +689,47 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         let label = state.doc.tracks[i].label.clone();
         state.remove_track(i);
         state.toast(format!("Deleted {label}. Ctrl+Z brings it back"));
+    }
+
+    length_row(ui, state);
+}
+
+/// Below the tracks, which must not move when a lock adds the note under it.
+fn length_row(ui: &mut Ui, state: &mut CurveEditorState) {
+    let mut duration = state.doc.duration();
+    let saved = state.saved.duration();
+    let row = FormRow::new("Length").help("Scale all key times together, preserving the shape");
+    if duration > 0.0 && !(0..state.doc.tracks.len()).any(|i| state.is_locked(i)) {
+        let edit = row
+            .reset((saved != duration && saved > 0.0).then(|| format!("{saved:.3} s")))
+            .reset_to("saved length")
+            .show(ui, |ui| {
+                DragValue::new(&mut duration)
+                    .speed(0.01)
+                    .unit("s")
+                    .width(ui.available_size().x)
+                    .show_full(ui)
+            });
+        if edit.reset {
+            state.retime(saved);
+        } else if edit.inner.changed {
+            state.retime(duration.max(MIN_KEY_GAP));
+            state.scrubbing = edit.inner.response.pressed;
+        }
+    } else {
+        // The length moves the keys of every track: it says which lock is in the way.
+        let why = match duration == 0.0 {
+            true => "Add a key after zero to set a length".to_string(),
+            false => format!("Unlock {} to change the length", locked_names(state)),
+        };
+        // As every value that cannot be changed here, and below it what to do about it.
+        let text = format!("{duration:.3}");
+        row.show(ui, |ui| {
+            let slot = ReadSlot::number(&text, "s").why(&why);
+            slot.width(ui.available_size().x).show(ui)
+        });
+        ui.name_next("length note");
+        Note::new(&why).show(ui);
     }
 }
 
