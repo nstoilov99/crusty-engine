@@ -172,8 +172,12 @@ pub fn curve_editor_panel(
     // A release that landed while this tab was not being drawn (tab switch
     // mid-drag) leaves a gesture open; the pointer is already up on re-entry,
     // so finalize it here — before any shortcut can act across it.
-    if !ui.ctx().input.pointer_down {
+    // A quick drag can deliver its last movement with the release.
+    let input = &ui.ctx().input;
+    if input.pointer_pressed || (!input.pointer_down && !input.pointer_released) {
         state.scrubbing = false;
+    }
+    if !input.pointer_down {
         state.end_drag();
         state.end_arm_drag();
         state.marquee = None;
@@ -208,7 +212,7 @@ pub fn curve_editor_panel(
     }
     // Tab goes through them while the plot has the keys, and not on to a button.
     let has_plot_keys = focused
-        && !ui.ctx().text_was_focused()
+        && !ui.ctx().text_has_keys()
         && !ui.ctx().input_blocked_by_modal()
         && ui.ctx().memory.focused_widget.is_none();
     if let Some(back) = take_tab(ui, has_plot_keys && state.pile.len() > 1) {
@@ -234,7 +238,7 @@ pub fn curve_editor_panel(
             let length = state.doc.duration();
             let id = ui.alloc_id("curve transport");
             let keys = focused
-                && !ui.ctx().text_was_focused()
+                && !ui.ctx().text_has_keys()
                 && !ui.ctx().input_blocked_by_modal()
                 && ui.ctx().input.modifiers.is_empty();
             let (wish, mut left) = Transport {
@@ -344,6 +348,9 @@ pub fn curve_editor_panel(
         },
     );
     file.act(assets);
+    if !ui.ctx().input.pointer_down {
+        state.scrubbing = false;
+    }
     if focused {
         handle_panel_keys(ui, state, handle_shortcuts, &mut out);
     }
@@ -458,7 +465,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons, selection: C
     let st = ui.style();
     let h = st.metrics.control_height;
     let w = ui.available_size().x - END_W;
-    let start = state.adding_track && state.new_track.is_empty() && !ui.ctx().text_focused();
+    let start = state.adding_track && state.new_track.is_empty() && !ui.ctx().text_has_keys();
     if state.adding_track {
         ui.row(h, |ui| {
             ui.name_next("new track");
@@ -736,8 +743,9 @@ fn length_row(ui: &mut Ui, state: &mut CurveEditorState) {
         if edit.reset {
             state.retime(saved);
         } else if edit.inner.changed {
-            state.retime(duration.max(MIN_KEY_GAP));
-            state.scrubbing = edit.inner.response.pressed;
+            state.scrub(edit.inner.response.pressed, |state| {
+                state.retime(duration.max(MIN_KEY_GAP))
+            });
         }
     } else {
         // The length moves the keys of every track: it says which lock is in the way.
@@ -849,12 +857,13 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
                 if edit.reset {
                     v = original.unwrap_or(v);
                 }
-                if is_time {
-                    state.set_selection_time(v);
-                } else {
-                    state.set_selection_value(v);
-                }
-                state.scrubbing = edit.inner.response.pressed;
+                state.scrub(edit.inner.response.pressed, |state| {
+                    if is_time {
+                        state.set_selection_time(v);
+                    } else {
+                        state.set_selection_value(v);
+                    }
+                });
             }
         }
         let mut shape = state.shape();
@@ -960,8 +969,9 @@ fn slopes(ui: &mut Ui, state: &mut CurveEditorState, track: usize, index: usize)
                 field.width(ui.available_size().x).show_full(ui)
             });
         if edit.inner.changed {
-            state.scrubbing = edit.inner.response.pressed;
-            state.set_slope(side, value);
+            state.scrub(edit.inner.response.pressed, |state| {
+                state.set_slope(side, value)
+            });
         }
     }
 }
@@ -1195,8 +1205,6 @@ fn nice_step(min: f32) -> f32 {
     mag * 10.0
 }
 
-/// The grid, the ruler of time along the top and the values down the left edge. `tag` is
-/// where the time of the playhead is: no other number is under it.
 /// What is in the ruler beside the numbers of its steps, which give way to it.
 struct Taken {
     /// The time of the playhead.
@@ -1224,6 +1232,7 @@ fn tick_label(x: f32, width: f32, end: Option<f32>, s: f32) -> Option<f32> {
     (!is_cut).then_some(from)
 }
 
+/// Draw the grid, time ruler and values along the left edge.
 /// `name`: the track whose values the axis at the left has, and its colour.
 fn draw_axes(
     ui: &mut Ui,
@@ -2376,8 +2385,8 @@ fn interact(
             Rect::from_center_size(point.at, Vec2::splat(hit_r * 2.0)),
             &text,
         );
-        // Under the pointer Tab goes through them whoever has the keys.
-        if group.len() > 1 && ui.ctx().input.key_pressed(UiKey::Tab) && !ui.ctx().text_focused() {
+        // Under the pointer Tab cycles them unless a field owns the key.
+        if group.len() > 1 && ui.ctx().input.key_pressed(UiKey::Tab) && !ui.ctx().text_has_keys() {
             state.cycle_pile(group, shift);
             ui.ctx_mut().memory.focused_widget = None;
             return None;
@@ -2582,7 +2591,7 @@ fn handle_panel_keys(
     out: &mut CurveEditorOutput,
 ) {
     let input = &ui.ctx().input;
-    if ui.ctx().text_focused() || ui.ctx().modal_any_open() || state.rename.is_some() {
+    if ui.ctx().text_has_keys() || ui.ctx().modal_any_open() || state.rename.is_some() {
         // A focused text field owns the keyboard: Del must delete a character.
         return;
     }
@@ -2633,6 +2642,94 @@ fn handle_panel_keys(
 
 #[cfg(test)]
 mod tests {
+
+    use super::super::panel_input_tests::Screen;
+    use crusty_gui::input::Event;
+
+    fn curve_screen(mut doc: CurveDoc) -> Option<Screen<CurveEditorState>> {
+        doc.tracks[0].keys[0].interp = Interp::Cubic;
+        doc.tracks[0].keys[0].tangent = Tangent::User { tangent: 1.0 };
+        let mut state = CurveEditorState::from_doc(doc, "test.curve");
+        state.select_only(0);
+        Screen::new(state, |ui, rect, state, assets| {
+            curve_editor_panel(
+                ui,
+                rect,
+                CurveEditorPanelCtx {
+                    state,
+                    assets,
+                    icons: &Default::default(),
+                    focused: true,
+                    handle_shortcuts: true,
+                    selection_outline: ui.style().palette.text,
+                },
+            );
+        })
+    }
+
+    #[test]
+    fn separate_drags() {
+        let Some(mut screen) = curve_screen(doc()) else {
+            return;
+        };
+        for field in ["Keys/Slope", "Keys/Time"] {
+            if field == "Keys/Time" {
+                screen.state.doc.tracks[0].keys[0].t = 0.01;
+            }
+            for i in 0..2 {
+                let p = screen.point(field);
+                screen.frame(vec![Event::PointerMoved(p)]);
+                screen.button(p, true);
+                if field == "Keys/Time" && i == 1 {
+                    screen.frame(vec![Event::PointerMoved(p - Vec2::new(120.0, 0.0))]);
+                }
+                let end = p + Vec2::new(
+                    if field == "Keys/Time" && i == 0 {
+                        -60.0
+                    } else {
+                        30.0
+                    },
+                    0.0,
+                );
+                screen.frame(vec![Event::PointerMoved(end)]);
+                screen.frame(vec![Event::PointerMoved(end + Vec2::new(10.0, 0.0))]);
+                screen.button(end, false);
+                screen.frame(vec![]);
+                assert_eq!(screen.state.stack.undo_len(), i + 1, "{field}");
+            }
+            screen.state.undo();
+            screen.state.undo();
+        }
+    }
+
+    #[test]
+    fn empty_track_loses_focus() {
+        let Some(mut screen) = curve_screen(doc()) else {
+            return;
+        };
+        screen.click("Tracks/add track");
+        assert!(screen.state.adding_track);
+        screen.click("Fit all");
+        assert!(!screen.state.adding_track);
+    }
+
+    #[test]
+    fn tab_in_details() {
+        let mut doc = doc();
+        let mut twin = Track::new("other", "Other");
+        twin.keys = doc.tracks[0].keys.clone();
+        doc.tracks.push(twin);
+        let Some(mut screen) = curve_screen(doc) else {
+            return;
+        };
+        screen.click("Keys/Value");
+        let p = screen.point("piles/1");
+        screen.frame(vec![Event::PointerMoved(p)]);
+        assert!(screen.ctx.text_focused());
+        screen.key(UiKey::Tab, Modifiers::empty());
+        assert_eq!(screen.state.selected_key(), Some((0, 0)));
+    }
+
     use super::*;
     use crate::engine::editor::curve_editor::CurveEditorState;
     use curve_asset::{CurveDoc, Key, Tangent, Track};
