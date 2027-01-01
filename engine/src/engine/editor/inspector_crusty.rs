@@ -350,8 +350,9 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             ui.painter().text_family(at, &id, font, dim, None, mono);
             if read_only {
                 let small = Rect::from_min_max(small.min, Pos2::new(end - 6.0, small.max.y));
-                say_playing(ui, small, shown.fixed, shown.changed_values());
-                return;
+                if say_playing(ui, small, shown.fixed, shown.changed_values()) {
+                    return;
+                }
             }
             let registry = shown.targets.registry.iter();
             let count = registry.filter(|it| it.is_in(scene.world(), *entity));
@@ -361,10 +362,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
                 (None, count) => format!("{count} components"),
             }
         }
-        _ if read_only => {
-            say_playing(ui, small, shown.fixed, shown.changed_values());
-            return;
-        }
+        _ if read_only && say_playing(ui, small, shown.fixed, shown.changed_values()) => return,
         // More than there is room for.
         all => {
             let names = all.iter().take(30).map(|it| scene.name_of(*it));
@@ -519,22 +517,24 @@ fn scene_rows(
             let number = format_number(settings.gravity_z, 1, 2);
             number_slot(ui, ui.available(), &number, "m/s\u{b2}");
         });
-        // It leads to where the number is set.
-        let edit = Button::new("Project Settings\u{2026}")
-            .tooltip("Opens Project Settings \u{25b8} Physics\nGravity is the same in every scene.")
-            .enabled(!read_only);
-        let width = edit.desired_size(ui).x.ceil();
-        let row = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
-        // Below the number, or to where that ends if it is wider.
-        let left = row.min.x + label_width(row.width());
-        let left = left.min(row.max.x - END_W - width).max(row.min.x);
-        let at = Rect::from_min_size(Pos2::new(left, row.min.y), Vec2::new(width, FIELD_H));
-        let clicked = ui.named("Gravity", |ui| {
-            ui.name_next("Change\u{2026}");
-            edit.at(at).show(ui).clicked
-        });
-        if clicked {
-            *request = Some(InspectorRequest::OpenPhysicsSettings);
+        if !read_only {
+            // It leads to where the number is set.
+            let edit = Button::new("Project Settings\u{2026}").tooltip(
+                "Opens Project Settings \u{25b8} Physics\nGravity is the same in every scene.",
+            );
+            let width = edit.desired_size(ui).x.ceil();
+            let row = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+            // Below the number, or to where that ends if it is wider.
+            let left = row.min.x + label_width(row.width());
+            let left = left.min(row.max.x - END_W - width).max(row.min.x);
+            let at = Rect::from_min_size(Pos2::new(left, row.min.y), Vec2::new(width, FIELD_H));
+            let clicked = ui.named("Gravity", |ui| {
+                ui.name_next("Change\u{2026}");
+                edit.at(at).show(ui).clicked
+            });
+            if clicked {
+                *request = Some(InspectorRequest::OpenPhysicsSettings);
+            }
         }
 
         let needs_cook = settings.collision == CookedCollision::Missing && !read_only;
@@ -1151,7 +1151,9 @@ fn render_components(
             if component.is::<ParticleEffect>() && all {
                 preset_row(ui, panel, shown);
             }
-            component_rows(ui, panel, shown, assets, key, &fields, &values, &back);
+            component_rows(
+                ui, panel, shown, assets, key, &fields, &values, &back, false,
+            );
             if all {
                 unknown_fields(ui, ty, &values);
             }
@@ -1342,6 +1344,7 @@ fn running_components(
             name: LIVE,
             id: Some(Id::new("inspector live")),
             button: more.as_deref(),
+            stays: true,
             ..Bar::new(None, if paused { PAUSED } else { LIVE })
         };
         let bar = bar.show(ui);
@@ -1387,7 +1390,7 @@ fn running_components(
                     note_strips(ui, shown, &[Note::Dim(STARTS_AGAIN)]);
                 }
                 let back = shown.back_of(key);
-                component_rows(ui, panel, shown, assets, key, &fields, &values, &back);
+                component_rows(ui, panel, shown, assets, key, &fields, &values, &back, true);
                 return;
             }
             let mut rows = ReadRows::new(&objects, others);
@@ -1663,16 +1666,19 @@ fn shown_fields<'a>(
 
 /// Says once for the whole panel what becomes of the `changed` values while the game runs, or
 /// `fixed`, why there can be none: in the small line of the header, where the number of the
-/// components is otherwise. It is what one has to know here, and so as large as the rows.
-fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) {
-    const ASKS: &str = "Stop asks what to keep";
+/// components is otherwise. It is what one has to know here, and so as large as the rows. Returns
+/// whether there is something to say.
+fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) -> bool {
     let style = ui.style();
     let (font, color) = (style.fonts.body, style.palette.text);
     let (name, text) = match (fixed, changed) {
-        (Some(OF_PROJECT), _) => ("read-only", "Can be changed after Stop.".to_string()),
+        (Some(OF_PROJECT), _) => ("read-only", "Can be changed after Stop".to_string()),
         (Some(_), _) => ("read-only", "Read only".to_string()),
-        (None, 0) => ("playing", ASKS.to_string()),
-        (None, count) => ("playing", format!("{count} changed \u{b7} {ASKS}")),
+        (None, 0) => return false,
+        (None, count) => (
+            "playing",
+            format!("{count} changed \u{b7} Stop asks what to keep"),
+        ),
     };
     let mut painter = ui.painter();
     let shown = painter.elide(&text, font, line.width(), Elide::End);
@@ -1685,9 +1691,9 @@ fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) {
     ui.record(id, WidgetKind::Label, &text, all);
     if ui.contains_pointer(all) {
         let why = fixed.unwrap_or("What you change while the game runs is not in the scene yet");
-        let tip = Tooltip::new(format!("{text}\n{why}"));
-        tip.beside(ui.clip_rect()).show_for(ui, all);
+        Tooltip::new(format!("{text}\n{why}")).show_for(ui, all);
     }
+    true
 }
 
 /// Above the rows of a component: why it does nothing, or where its values come from. What
@@ -1873,6 +1879,7 @@ fn component_rows(
     fields: &[&Field],
     values: &[Value],
     back: &Back,
+    is_playing: bool,
 ) {
     let Some((value, others)) = values.split_first() else {
         return;
@@ -1896,6 +1903,7 @@ fn component_rows(
     rows.others = Cow::Borrowed(others);
     rows.back = back.clone();
     rows.was = shown.was_of(key);
+    rows.is_playing = is_playing;
     let goes_to = panel.goes_to.take_if(|(component, _)| component == key);
     rows.goes_to = goes_to.map(|(_, path)| path);
     let mut pointed = None;
@@ -3412,7 +3420,7 @@ mod tests {
         {
             screen.show_text("Camera", &format!("(projection: (type: \"{projection}\"))"));
             screen.at("Camera/Near");
-            assert_eq!(screen.has("Camera/FOV"), fov);
+            assert_eq!(screen.has("Camera/Field of view"), fov);
             assert_eq!(screen.has("Camera/Projection/Size"), size);
         }
         // An object has the camera or one light: the list says why, and does nothing.
@@ -4131,7 +4139,7 @@ mod tests {
         for mode in [PlayMode::Playing, PlayMode::Paused] {
             assert_eq!(kinds(&mut screen, mode), [true; 3], "{mode:?}");
         }
-        assert_eq!(screen.says("playing"), "Stop asks what to keep");
+        assert!(!screen.has("playing"));
 
         screen.is_online = true;
         assert_eq!(kinds(&mut screen, PlayMode::Playing), [false; 3]);
@@ -4240,7 +4248,7 @@ mod tests {
         let entity = screen.entity;
         screen.world.insert(entity, parts.build()).expect("there");
         screen.mode = PlayMode::Playing;
-        assert_eq!(screen.says("playing"), "Stop asks what to keep");
+        assert!(!screen.has("playing"));
         let set = |screen: &mut Screen, field: &str, value: Value| {
             let change = Change {
                 id: screen.id(),
@@ -4500,7 +4508,6 @@ mod tests {
         assert!(!screen.has("Live/Character Movement/Climbing to"));
         screen.click("Live/more");
         for (field, says) in [
-            ("playing", "Stop asks what to keep"),
             ("Live/Character Movement/Grounded", "Yes"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
             // It has one decimal on the screen, and a script reads them all.

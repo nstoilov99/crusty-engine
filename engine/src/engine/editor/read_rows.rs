@@ -395,11 +395,8 @@ impl<'a> ReadRows<'a> {
             }
             // What the game does is no switch, on or off.
             (_, Value::Bool(on)) if self.is_live => {
-                let palette = ui.style().palette;
-                let (text, color) = match on {
-                    true => ("Yes", palette.text),
-                    false => ("No", palette.text_secondary),
-                };
+                let color = ui.style().palette.text;
+                let text = if *on { "Yes" } else { "No" };
                 self.row(ui, about, |_, ui, room| {
                     let room = slot(ui, room);
                     super::pick_list::line_text(ui, room.min.x, room, room.width(), text, color);
