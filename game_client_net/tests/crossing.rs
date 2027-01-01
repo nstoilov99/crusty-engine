@@ -572,6 +572,11 @@ fn a_border_that_closes_on_the_way() {
     );
     assert_eq!((player.zone(), player.epoch), (0, epoch));
     assert!(player.zones.is_empty(), "{:?}", player.zones);
+    assert_eq!(
+        player.client.take_over_count(),
+        1,
+        "only zone 0, after that"
+    );
     limit(1, 250);
     player.until("in zone 1", WALK, |p| p.zone() == 1);
 }

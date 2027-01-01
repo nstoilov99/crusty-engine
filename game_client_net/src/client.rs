@@ -204,6 +204,7 @@ pub struct SpacetimeNetClient {
     interest_swaps: u32,
     /// Since when no zone has the player in play, and when a login was last tried.
     between: Option<(Instant, Instant)>,
+    take_overs: u32,
     /// The transfer that `take_over` was last called for.
     taken_over: u64,
     /// The neighbours that the own zone was told of.
@@ -266,6 +267,7 @@ impl SpacetimeNetClient {
             pings_sent: 0,
             interest_swaps: 0,
             between: None,
+            take_overs: 0,
             taken_over: 0,
             told_zones: None,
             walls: None,
@@ -414,6 +416,8 @@ impl SpacetimeNetClient {
             .closed_near(Vec3::new(x, y, 0.0), AT_THE_WALL_M)?;
         let why = match self.border(zone) {
             Some(BorderState::Full) => Closed::Full,
+            // On the way to another zone the walls stay, and it may have opened since.
+            Some(BorderState::Open) if self.neighbours.zones().contains(&zone) => return None,
             _ => Closed::Silent,
         };
         Some((zone, why))
@@ -903,6 +907,12 @@ impl SpacetimeNetClient {
         self.interest_swaps
     }
 
+    /// How often a zone gave the player back to this client: after every handoff, also one that
+    /// was rolled back (for tests and reports).
+    pub fn take_over_count(&self) -> u32 {
+        self.take_overs
+    }
+
     /// The zone that has the player after the most handoffs is the one to play in.
     fn follow_player(&mut self, out: &mut Vec<NetEvent>) {
         let Some(own) = &mut self.own else {
@@ -956,6 +966,7 @@ impl SpacetimeNetClient {
                 if matches!(reducers.map(take_over), Some(Ok(()))) {
                     self.told_zones = Some(zones);
                     self.taken_over = arrival.transfer;
+                    self.take_overs += 1;
                     self.inputs_sent += pending;
                 }
             }

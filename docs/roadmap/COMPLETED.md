@@ -6048,7 +6048,7 @@ and `benchmarks/baseline-5080.json` holds them.
 - **The game says why one cannot go on or join:** the area ahead is full or not available, the server is full or does not answer, the connection was lost, somebody joined with the same login, or the
   game's version does not fit.
 - **A server that never answers does not stop the game any more.** The connection is opened on a thread.
-- **The bots of `server-gate seams-<bots>` measure the position error around each handoff,** with a bar of 0.5 m for the worst.
+- **The bots of `server-gate seams-<bots>` measure the position error around each handoff,** with a bar of 0.5 m for the worst. Also around one that is rolled back.
 - `PROTOCOL_VERSION` is 12: databases have to be wiped.
 
 **Decisions**
@@ -6078,6 +6078,7 @@ border's notice, since nobody can stand still where it begins without walking th
 
 - **A server that takes a connection and never answers** keeps one thread and one socket of the client for each time that somebody tries, until the program ends. The SDK's `build()` cannot be stopped.
 - **A border that closes just as somebody is in the strip before it** costs up to 1 m once.
+- **No handoff was rolled back in the load test,** so the error around one is known only from the rule: the player walks on, and is not offered again for 1 s. M17.7 has faults in the runs beside the gate.
 - **A neighbour that is late by more than the delay with which others are drawn** shows a player who crosses as standing for that long, and then further on.
 - **Once a session has ended, the others stand still** behind the notice, as before this task.
 - **Somebody who crosses at the far end of the far ring can disappear there,** if the client has no connection to the other zone yet (since M17.3).

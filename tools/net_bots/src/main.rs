@@ -274,6 +274,8 @@ struct Bot {
     /// know of the way there.
     compare_after: Option<u32>,
     crossings: Crossings,
+    /// How many of them have begun.
+    handoffs: u32,
     // The own row, from the server's acks.
     epoch: u32,
     pos: [f32; 3],
@@ -362,6 +364,7 @@ impl Bot {
             seq: 0,
             compare_after: None,
             crossings: Crossings::default(),
+            handoffs: 0,
             epoch: 0,
             pos: [0.0; 3],
             alive: true,
@@ -539,10 +542,7 @@ impl Bot {
                     }
                 },
                 // The answer to an open ping counts for nobody: that zone is no longer its own.
-                NetEvent::ZoneChanged(_) => {
-                    self.open_ping = None;
-                    self.crossings.zone_changed(now);
-                }
+                NetEvent::ZoneChanged(_) => self.open_ping = None,
                 NetEvent::Disconnected(reason) => {
                     self.in_world = false;
                     if !matches!(reason, DisconnectReason::UserRequested) {
@@ -555,6 +555,12 @@ impl Bot {
             }
         }
         self.events = events;
+        // Also after one that was rolled back.
+        let handoffs = self.client.take_over_count();
+        if handoffs != self.handoffs {
+            self.handoffs = handoffs;
+            self.crossings.handed_over(now);
+        }
         while let Some((at, off)) = self.crossings.measured(now) {
             if let Some(window) = windows.at(at) {
                 window.crossing(off);

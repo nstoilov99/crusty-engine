@@ -134,7 +134,7 @@ pub struct Crossings {
     changed: VecDeque<Instant>,
 }
 
-/// So long before and after the change to the new zone.
+/// So long before and after a zone gives the player back.
 const AROUND: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(2));
 
 impl Crossings {
@@ -142,12 +142,12 @@ impl Crossings {
         self.checks.push_back((now, check.off()));
     }
 
-    pub fn zone_changed(&mut self, now: Instant) {
+    pub fn handed_over(&mut self, now: Instant) {
         self.changed.push_back(now);
     }
 
     /// The next handoff whose time is over, and how far off it was. To be asked all the time.
-    /// One without an answer from the new zone says nothing.
+    /// One without an answer after it says nothing.
     pub fn measured(&mut self, now: Instant) -> Option<(Instant, f32)> {
         while let Some(at) = self.changed.pop_front() {
             if now < at + AROUND.1 {
@@ -279,19 +279,19 @@ mod tests {
         let mut crossings = Crossings::default();
         crossings.check(at(900), check(9.0, None));
         crossings.check(at(1100), check(0.1, Some(0.3)));
-        crossings.zone_changed(at(2000));
+        crossings.handed_over(at(2000));
         assert_eq!(crossings.measured(at(3999)), None);
         crossings.check(at(3990), check(0.2, Some(0.1)));
         assert_eq!(crossings.measured(at(4000)), Some((at(2000), 0.3)));
         assert_eq!(crossings.measured(at(4002)), None);
-        crossings.zone_changed(at(5000));
+        crossings.handed_over(at(5000));
         assert_eq!(crossings.measured(at(7100)), None, "nobody answered");
         // Asked late, and with the next handoff already there.
         crossings.check(at(9050), check(0.4, None));
-        crossings.zone_changed(at(10_000));
+        crossings.handed_over(at(10_000));
         assert_eq!(crossings.measured(at(10_100)), None);
         crossings.check(at(10_500), check(0.1, None));
-        crossings.zone_changed(at(11_600));
+        crossings.handed_over(at(11_600));
         crossings.check(at(12_050), check(0.7, None));
         assert_eq!(crossings.measured(at(13_700)), Some((at(10_000), 0.4)));
         assert_eq!(crossings.measured(at(13_700)), Some((at(11_600), 0.7)));
