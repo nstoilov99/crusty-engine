@@ -61,7 +61,7 @@ pub fn additions(assets: &AssetRegistry, world: &World) -> Vec<Addition> {
             NewEntity::Empty => "Empty Entity".to_string(),
             _ => entity.label().to_string(),
         },
-        blocked: (entity == NewEntity::Sky && has_sky).then_some("Already in the scene"),
+        blocked: (entity == NewEntity::Sky && has_sky).then_some("The scene already has a Sky"),
         entity,
     });
     let filter = AssetFilter {
@@ -200,7 +200,7 @@ impl NewEntity {
             }
             Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
             Self::Sky if sky::has_own_sky(world) => {
-                return Err("The scene has a Sky already, and can have one only.".into());
+                return Err("The scene already has a Sky, and can have one only.".into());
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),
             Self::Camera => {

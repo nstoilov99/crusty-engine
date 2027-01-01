@@ -40,7 +40,7 @@ use super::graph_node_look::node_icon;
 use super::graph_pickers::Pick;
 use super::graph_problems::{problems, quoted, Problem};
 use super::graph_variable_crusty::{in_field, variable_body};
-use super::icons::paint_icon;
+use super::icons::{own_colors, paint_icon};
 use super::pick_list::found_text;
 use super::property_panel::{field_edges, Bar, BAR_H, BODY_X};
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
@@ -1479,12 +1479,7 @@ fn problem_row(
     st: &Style,
 ) {
     let s = ui_scale(st);
-    let status = Palette::invariant_status();
-    let (sign, color) = if problem.warning {
-        ("warning", status.warning)
-    } else {
-        ("error", status.error)
-    };
+    let sign = if problem.warning { "warning" } else { "error" };
     let inset = (ROW_ICON + 7.0) * s;
     let (w, px) = (ui.available().width(), st.fonts.body);
     let text_w = Some((w - inset).max(1.0));
@@ -1506,7 +1501,7 @@ fn problem_row(
     let first_line = row.min.y + pad + px * TEXT_MID;
     if let Some(icon) = state.library.icon(sign) {
         let at = Pos2::new(row.min.x + ROW_ICON * s * 0.5, first_line);
-        paint_icon(ui, icon, at, ROW_ICON * s, color);
+        paint_icon(ui, icon, at, ROW_ICON * s, own_colors(false));
     }
     let at = Pos2::new(row.min.x + inset, row.min.y + pad);
     // The sign has the colour, and not the words.

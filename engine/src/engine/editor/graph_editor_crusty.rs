@@ -8678,9 +8678,9 @@ fn anim_preview_strip(
     let (word, word_col, chip_fill, chip_stroke) = match chip_state {
         PreviewChipState::Refused => (
             "Preview stopped".to_string(),
-            status.error,
-            status.error.with_alpha(0.10),
-            status.error,
+            st.palette.text,
+            band_fill,
+            band_fill,
         ),
         // A state, and no button that is on: the dot, and the words.
         PreviewChipState::Bound => (
@@ -8734,16 +8734,17 @@ fn anim_preview_strip(
         if is_hovered {
             p.rect_filled(chip, st.rounding.small, st.palette.hover);
         }
-        p.circle_filled(
-            Pos2::new(chip.min.x + pad + dot_r, chip.center().y),
-            dot_r,
-            match chip_state {
-                PreviewChipState::Unbound(_) => status.success,
-                PreviewChipState::Empty => st.palette.text_disabled,
-                PreviewChipState::Bound => Palette::invariant_status().success,
-                PreviewChipState::Refused => word_col,
-            },
-        );
+        let dot = Pos2::new(chip.min.x + pad + dot_r, chip.center().y);
+        let color = match chip_state {
+            PreviewChipState::Refused => None,
+            PreviewChipState::Empty => Some(st.palette.text_disabled),
+            PreviewChipState::Unbound(_) | PreviewChipState::Bound => Some(status.success),
+        };
+        match color {
+            Some(color) => p.circle_filled(dot, dot_r, color),
+            // As on the node and in the status bar.
+            None => draw_problem_badge(&mut p, dot, dot_r * 1.6, true),
+        }
         let text_x = chip.min.x + pad + dot_r * 2.0 + pad * 0.5;
         let text_y = chip.center().y - px * 0.62;
         p.text(Pos2::new(text_x, text_y), &word, px, word_col, None);
@@ -11790,14 +11791,20 @@ fn veil_misfits(
     cover(from, node.max.y, round);
 }
 
-/// The disc with an exclamation mark, in the place of a node's icon.
+/// The sign of a problem in the place of a node's icon: for an error the one of the icon set,
+/// for a warning a disc with an exclamation mark.
 pub(super) fn draw_problem_badge(p: &mut Painter, c: Pos2, r: f32, error: bool) {
-    let status = Palette::invariant_status();
-    let color = if error {
-        status.error
-    } else {
-        status.warning.with_alpha(WARN_DIM)
-    };
+    if error {
+        p.circle_filled(c, r, Color::from_srgb_u8(255, 100, 111, 255));
+        let arm = r * 0.36;
+        for side in [-1.0, 1.0] {
+            let from = c - Vec2::new(arm, arm * side);
+            let to = c + Vec2::new(arm, arm * side);
+            p.line_segment(from, to, r * 0.3, Color::rgb(0.03, 0.03, 0.04));
+        }
+        return;
+    }
+    let color = Palette::invariant_status().warning.with_alpha(WARN_DIM);
     p.circle_filled(c, r, color);
     // Drawn, not typed: a letter this small is a smudge, and it is never quite
     // in the middle.
@@ -14474,15 +14481,14 @@ fn error_chip(
     }
     use super::viewport_crusty::{group, GROUP_PAD};
     let st = ui.style();
-    let status = Palette::invariant_status();
     let pad = st.spacing.padding * 0.75;
     let font = st.fonts.body;
     let h = st.metrics.control_height;
 
     // Warnings alone (Task 41.7 D6) are said as what they are: nothing is refusing.
-    let (one, sign, tone) = match errors.only_warnings() {
-        true => ("warning", "warning", status.warning),
-        false => ("problem", "error", status.error),
+    let (one, sign) = match errors.only_warnings() {
+        true => ("warning", "warning"),
+        false => ("problem", "error"),
     };
     let text = match errors.total() {
         1 => format!("1 {one}"),
@@ -14507,7 +14513,6 @@ fn error_chip(
     };
     let button = Button::new(text)
         .icon(state.library.icon(sign))
-        .icon_tint(tone)
         .ghost()
         .text_color(st.palette.text)
         .caret()
@@ -14595,22 +14600,15 @@ fn error_chip(
                     if resp.clicked {
                         chosen = Some(i);
                     }
-                    let tone = if errors.ordered[i].is_warning() {
-                        status.warning
-                    } else {
-                        status.error
-                    };
+                    let is_error = !errors.ordered[i].is_warning();
                     let mut p = ui.painter();
                     if resp.hovered {
                         p.hovered_row(row, st.rounding.small, &st);
                     }
                     let top = row.min.y + pad * 0.75;
                     let x = row.min.x + pad + font;
-                    p.circle_filled(
-                        Pos2::new(row.min.x + pad + font * 0.22, top + title_h * 0.42),
-                        font * 0.28,
-                        tone,
-                    );
+                    let sign = Pos2::new(row.min.x + pad + font * 0.25, top + title_h * 0.42);
+                    draw_problem_badge(&mut p, sign, font * 0.45, is_error);
                     p.text(Pos2::new(x, top), name, font, st.palette.text, None);
                     p.text(
                         Pos2::new(x, top + title_h),

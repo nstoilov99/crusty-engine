@@ -152,7 +152,7 @@ impl DocumentFrame<'_> {
         // Its folder is part of what it is: files of one name are in several.
         let path = with_slashes(self.path.as_ref());
         let of_file = match path.rsplit_once('/') {
-            Some((folder, _)) => format!("{} \u{B7} {folder}/", self.kind.name),
+            Some((folder, _)) => format!("{} \u{B7} {folder}", self.kind.name),
             None => format!("{} \u{B7} {}", self.kind.name, folder_shown("")),
         };
         let (tile, name, kind) = match &self.part {

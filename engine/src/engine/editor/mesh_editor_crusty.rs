@@ -6,7 +6,7 @@ use super::document_frame::{section, section_of_users, section_that_is, Document
 use super::file_menu::FileMenu;
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
-use super::preview_stage::{frame_button, stage, view_menu, VIEW_W};
+use super::preview_stage::{floor_button, floor_switch, frame_button, stage, view_menu, VIEW_W};
 use super::read_rows::{axis_slot, read_out, slot, Piece, SLOT_PAD};
 use super::row_layout::{axis_colors, label_width, End, END_W, FIELD_H, GAP};
 use super::rows::{cell_widths, common_decimals};
@@ -105,10 +105,10 @@ fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: 
     let button = frame_button(ui, bar, "frame", None);
     let (frame, clicked) = (button.rect, button.clicked);
     let menu = id.with("view menu");
-    let at = Pos2::new(
-        frame.min.x - ui.style().spacing.padding - VIEW_W,
-        frame.min.y,
-    );
+    let pad = ui.style().spacing.padding;
+    let floor = floor_button(ui, bar, bar.min.x + pad + VIEW_W, frame.min.x - pad);
+    let after = floor.unwrap_or(frame);
+    let at = Pos2::new(after.min.x - pad - VIEW_W, frame.min.y);
     let tip = "Shading and overlays";
     view_menu(ui, menu, at, tip, |ui| {
         ui.menu_group_header("Shading");
@@ -131,6 +131,9 @@ fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: 
             .is_some_and(|b| !b.skeleton.is_empty())
         {
             ui.menu_check("Skeleton", None, &mut data.show_skeleton);
+        }
+        if floor.is_none() {
+            floor_switch(ui);
         }
     });
     fit || clicked

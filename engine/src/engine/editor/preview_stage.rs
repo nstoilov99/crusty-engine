@@ -40,8 +40,7 @@ pub(super) fn frame_button(ui: &mut Ui, bar: Rect, name: &str, blocked: Option<&
     frame.at(Rect::from_min_size(at, size)).show(ui)
 }
 
-/// The View button in the bar of a preview, from `at` on. Its menu has what `body` adds and
-/// at the end the switch of the floor.
+/// The View button in the bar of a preview, from `at` on, with what `body` adds to its menu.
 pub(super) fn view_menu(ui: &mut Ui, id: Id, at: Pos2, tip: &str, body: impl FnOnce(&mut Ui)) {
     let size = Vec2::new(VIEW_W, ui.style().metrics.control_height);
     ui.name_next("view menu");
@@ -59,13 +58,11 @@ pub(super) fn view_menu(ui: &mut Ui, id: Id, at: Pos2, tip: &str, body: impl FnO
         .opener(button.id)
         .show(ui, |ui| {
             body(ui);
-            floor_switch(ui);
         });
 }
 
-/// The switch of the floor in the bar of a preview that has nothing else to choose: a menu of
-/// one row would be one click more. Its right edge is at `end`; `None` if it would begin
-/// before `start`.
+/// The switch of the floor, at the left of the Frame button in the bar of every preview. Its
+/// right edge is at `end`; `None` if it would begin before `start`.
 pub(super) fn floor_button(ui: &mut Ui, bar: Rect, start: f32, end: f32) -> Option<Rect> {
     let is_on = has_floor();
     let button = Button::new("Floor")
@@ -89,7 +86,7 @@ fn has_floor() -> bool {
     HAS_FLOOR.load(Ordering::Relaxed)
 }
 
-/// The line for the menu of a preview that has one of its own.
+/// The line for the menu of a preview whose bar has no room for the button.
 pub(super) fn floor_switch(ui: &mut Ui) {
     let mut is_on = has_floor();
     if ui.menu_check("Floor", None, &mut is_on) {

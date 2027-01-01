@@ -14,7 +14,7 @@ use super::graph_editor::GraphEditorState;
 use super::input_editors_crusty::trash_button;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use super::pick_list::{line_text, name_text};
-use super::preview_stage::{floor_switch, frame_button};
+use super::preview_stage::{floor_button, floor_switch, frame_button};
 use super::row_layout::{label_width, GAP, ICON_BUTTON};
 use super::status_bar_crusty::reason_shows_where;
 use super::value_chip::ValueChip;
@@ -1123,7 +1123,6 @@ fn preview_settings(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut
     if let Some(mesh) = chosen.inner {
         state.set_preview_mesh(mesh);
     }
-    floor_switch(ui);
 }
 
 // ── the picture, the bar over it and the splitter ───────────────────────────
@@ -1407,6 +1406,9 @@ fn top_bar(
     }
     let frame = frame_button(ui, bar, "frame", pv.status.as_deref());
     let frames = frame.clicked;
+    let pad = st.spacing.padding;
+    let floor = floor_button(ui, bar, left + pad, frame.rect.min.x - pad);
+    let after = floor.unwrap_or(frame.rect);
     // "View", as the menu of the picture is called in the clip and in the mesh.
     let settings = panel_id.with("settings");
     let view = Button::new("View")
@@ -1414,7 +1416,7 @@ fn top_bar(
         .open(Popup::is_open(ui, settings));
     let menu_w = view.desired_size(ui).x;
     let menu_at = Rect::from_min_size(
-        Pos2::new(frame.rect.min.x - 4.0 - menu_w, bar.center().y - h * 0.5),
+        Pos2::new(after.min.x - pad - menu_w, bar.center().y - h * 0.5),
         Vec2::new(menu_w, h),
     );
     ui.name_next("Preview");
@@ -1542,7 +1544,10 @@ fn top_bar(
             };
             let id = ui.alloc_id("preview settings");
             let (_, used) = ui.run_at(area, Direction::TopDown, id, inside, |ui| {
-                preview_settings(ui, state, fields)
+                preview_settings(ui, state, fields);
+                if floor.is_none() {
+                    floor_switch(ui);
+                }
             });
             ui.allocate(used.size());
         });

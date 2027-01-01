@@ -21,7 +21,7 @@ use crusty_gui::widgets::{
 };
 
 use super::dialogs_crusty::confirm_dialog;
-use super::icons::paint_icon;
+use super::icons::{own_colors, paint_icon};
 use super::project_config::ProjectConfig;
 use super::settings_crusty::scrolling;
 use super::widgets::segmented_control_named;
@@ -437,9 +437,9 @@ fn state_look(state: &RowState, ui: &Ui) -> (Option<&'static str>, Color) {
     let status = super::theme::Palette::invariant_status();
     let dim = ui.style().palette.text_secondary;
     match state {
-        RowState::Failed { .. } => (Some("error"), status.error),
+        RowState::Failed { .. } => (Some("error"), own_colors(false)),
         RowState::BlockedMissingDependency { .. } | RowState::EnabledWithWarnings => {
-            (Some("warning"), status.warning)
+            (Some("warning"), own_colors(false))
         }
         RowState::PendingEnable | RowState::PendingDisable => (Some("refresh"), status.warning),
         RowState::NotInThisBuild => (Some("info"), dim),

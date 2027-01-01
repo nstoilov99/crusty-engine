@@ -267,7 +267,8 @@ pub(super) fn conflict(
     if ONE_OF.contains(&key) && ONE_OF.iter().any(|other| has(other)) {
         return Some("An entity is a camera or one light");
     }
-    (key == ONE_IN_SCENE && sky::has_own_sky(scene.world())).then_some("The scene has a Sky")
+    (key == ONE_IN_SCENE && sky::has_own_sky(scene.world()))
+        .then_some("The scene already has a Sky")
 }
 
 /// What an entity gets together with this component, and what takes it along when it goes.

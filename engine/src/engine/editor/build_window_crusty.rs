@@ -21,7 +21,7 @@ use super::build_dialog::{
     in_plain_words, is_error_line, BuildDialog, BuildProfile, BuildState, BuildTarget,
 };
 use super::dialogs_crusty::dialog_window;
-use super::icons::paint_icon;
+use super::icons::{own_colors, paint_icon};
 use super::path_field::{Browse, PathField};
 use super::pick_list::line_text;
 use super::settings_crusty::{ProjectPage, SettingsState};
@@ -452,7 +452,7 @@ fn how_far(
         BuildState::Failed { .. } => {
             let plain = in_plain_words(build.recent_lines())
                 .unwrap_or("The build failed. Check the log for details.");
-            state_line(ui, icon("error"), status.error, plain);
+            state_line(ui, icon("error"), own_colors(false), plain);
         }
         BuildState::Stopped => {
             let text = match build.settings.target {
