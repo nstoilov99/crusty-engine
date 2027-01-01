@@ -21,6 +21,7 @@ pub struct Popup {
     opener: Option<Id>,
     upward: bool,
     beside: Option<f32>,
+    over_menu: bool,
 }
 
 /// Whether the keyboard was in the popup when it was drawn last.
@@ -35,7 +36,14 @@ impl Popup {
             opener: None,
             upward: false,
             beside: None,
+            over_menu: false,
         }
+    }
+
+    /// The list of a field: at that field in a menu too, and not beside the menu.
+    pub fn over_menu(mut self) -> Self {
+        self.over_menu = true;
+        self
     }
 
     /// Above its anchor where there is room: for a row with a message below it, which the
@@ -125,7 +133,7 @@ impl Popup {
                     pos.y = self.anchor.min.y.min(panel.max.y - height).max(top);
                 }
             }
-            if let Some(menu) = menu_around(ui) {
+            if let Some(menu) = menu_around(ui).filter(|_| !self.over_menu) {
                 pos = beside_menu(
                     ui,
                     menu,

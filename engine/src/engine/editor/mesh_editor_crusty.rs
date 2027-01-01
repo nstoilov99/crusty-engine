@@ -296,14 +296,17 @@ fn details(
         users(ui, &path, nothing, Some(files), icons, asset_browser);
     });
     if let Some(bind) = data.preview.as_ref().and_then(|it| it.bind.as_ref()) {
-        section(ui, "About this file", |ui| about(ui, bind));
+        // The preview has the new size before the file is imported again.
+        let pending = changes.settings != data.original.settings;
+        section(ui, "About this file", |ui| about(ui, bind, pending));
     }
     data.edit_settings(changes, ui.ctx().input.pointer_down);
     reimports
 }
 
-/// How large it is, of all of its parts.
-fn about(ui: &mut Ui, bind: &BindPose) {
+/// How large it is, of all of its parts. `pending`: the import settings are not those of the file
+/// as it was imported.
+fn about(ui: &mut Ui, bind: &BindPose, pending: bool) {
     for (label, count) in [
         ("Triangles", bind.triangles),
         ("Vertices", bind.vertices),
@@ -313,10 +316,13 @@ fn about(ui: &mut Ui, bind: &BindPose) {
     }
     let whole = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
     let label = LabelOf {
-        text: "Imported size",
+        text: if pending { "New size" } else { "Imported size" },
         mark: "",
         unit: "m",
-        help: "In the game, along each axis, with these import settings",
+        help: match pending {
+            true => "In the game, along each axis, once it is reimported",
+            false => "In the game, along each axis, with these import settings",
+        },
         more: "",
         is_changed: false,
     };

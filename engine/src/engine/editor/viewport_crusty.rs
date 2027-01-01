@@ -204,8 +204,10 @@ struct Overlay {
     space: Option<f32>,
     /// The three kinds of snapping side by side.
     snap: Option<Rect>,
+    /// The one button that has them in its menu, where there is no room for that.
+    snap_menu: Option<Rect>,
     view: Option<Rect>,
-    /// The View button says that a step is on in its menu.
+    /// The View button says that a step is on in its menu: there is not even room for that one.
     says_snap: bool,
     speed: Option<Rect>,
     full_size: Rect,
@@ -228,6 +230,7 @@ struct Widths {
     space: f32,
     /// The three kinds of snapping, each with its value.
     snaps: [f32; 3],
+    snap_menu: f32,
     view: f32,
     /// The same button while it says that there is a step in it.
     view_snap: f32,
@@ -244,6 +247,7 @@ impl Overlay {
         };
         let tools_w = padded(4.0 * BUTTON_W + 3.0 * BUTTON_GAP + sculpt_w);
         let snap_w = padded(widths.snaps.iter().sum::<f32>() + 2.0 * SNAP_GAP);
+        let snap_menu_w = padded(widths.snap_menu);
         let view_w = padded(widths.view);
         let speed_w = padded(widths.speed);
         let full_w = padded(BUTTON_W);
@@ -255,9 +259,10 @@ impl Overlay {
                 MARGIN
             };
         let mut room = image.max.x - MARGIN - left - tools_w - full_w - GROUP_GAP;
-        // It is in the View menu too, which is the last to go.
+        // It is in the View menu too, which is the last to go. Snapping goes after it.
         let space_w = SEPARATOR_W + widths.space;
-        let space = (room >= space_w + view_w + GROUP_GAP).then_some(widths.space);
+        let others_w = view_w + snap_menu_w + 2.0 * GROUP_GAP;
+        let space = (room >= space_w + others_w).then_some(widths.space);
         let tools_w = tools_w + space.map_or(0.0, |_| space_w);
         room -= space.map_or(0.0, |_| space_w);
         let mut fits = |w: f32| {
@@ -269,9 +274,11 @@ impl Overlay {
         };
         let view_fits = fits(view_w);
         let snap_fits = fits(snap_w);
+        let snap_menu_fits = !snap_fits && fits(snap_menu_w);
         // Steps that are on and not in sight.
         let more = widths.view_snap - widths.view - GROUP_GAP;
-        let says_snap = view_fits && !snap_fits && widths.snaps_on && fits(more);
+        let is_hidden = !snap_fits && !snap_menu_fits;
+        let says_snap = view_fits && is_hidden && widths.snaps_on && fits(more);
         let view_w = if says_snap {
             padded(widths.view_snap)
         } else {
@@ -284,7 +291,8 @@ impl Overlay {
         let tools = group(left, tools_w);
         let mut x = tools.max.x + GROUP_GAP;
         let snap = snap_fits.then(|| group(x, snap_w));
-        if let Some(snap) = snap {
+        let snap_menu = snap_menu_fits.then(|| group(x, snap_menu_w));
+        if let Some(snap) = snap.or(snap_menu) {
             x = snap.max.x + GROUP_GAP;
         }
         let view = view_fits.then(|| group(x, view_w));
@@ -300,6 +308,7 @@ impl Overlay {
             tools,
             space,
             snap,
+            snap_menu,
             view,
             says_snap,
             speed,
@@ -336,6 +345,7 @@ impl Overlay {
         let arrow = self.arrow.map(|(rect, _)| rect);
         let groups = [
             self.snap,
+            self.snap_menu,
             self.view,
             self.speed,
             self.show_tabs,
@@ -393,6 +403,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let widths = Widths {
         space: space_width(ui),
         snaps: snap_tools_of(ctx.settings).map(|(tool, _, step)| tool.width(ui, *step)),
+        snap_menu: snap_button(&snaps_by, None).desired_size(ui).x,
         view: view_button(ctx.settings.shading, &[], false)
             .desired_size(ui)
             .x,
@@ -1383,12 +1394,9 @@ fn draw_overlay(
     action: &mut ViewportAction,
 ) {
     let (settings, icons) = (ctx.settings, ctx.icons);
-    let snaps_by = if overlay.snap.is_none() {
-        snaps_by
-    } else {
-        &[]
-    };
-    let view_button = view_button(settings.shading, snaps_by, overlay.says_snap);
+    let is_in_view = overlay.snap.or(overlay.snap_menu).is_none();
+    let in_view = if is_in_view { snaps_by } else { &[] };
+    let view_button = view_button(settings.shading, in_view, overlay.says_snap);
     // The game has the mouse and the keys: the tools are not for it.
     let off = (!ctx.play.camera_is_the_editors()).then_some(TOOLS_OFF);
     let shift = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
@@ -1406,12 +1414,15 @@ fn draw_overlay(
     if let Some(rect) = overlay.snap {
         snap_tools(ui, rect, settings, icons, off);
     }
+    if let Some(rect) = overlay.snap_menu {
+        snap_menu(ui, rect, settings, icons, snap_button(snaps_by, off));
+    }
     if let Some(rect) = overlay.view {
         // What has no place of its own is in this menu.
         let has = ViewMenuHas {
             wireframe: ctx.can_show_wireframe,
             space: overlay.space.is_none() && off.is_none(),
-            snap: overlay.snap.is_none() && off.is_none(),
+            snap: is_in_view && off.is_none(),
             speed: overlay.speed.is_none(),
         };
         view_menu(ui, rect, view_button, settings, icons, has);
@@ -1670,6 +1681,38 @@ fn snap_tools(
     }
 }
 
+/// On as soon as one of the three is: `snaps_by` has the steps that are.
+fn snap_button(snaps_by: &[String], off: Option<&str>) -> Button {
+    let steps = match snaps_by.is_empty() {
+        true => "Off".to_string(),
+        false => snaps_by.join(", "),
+    };
+    let button = bar_button(None, "Snap").caret().ghost();
+    button
+        .toggled(!snaps_by.is_empty())
+        .blocked(off)
+        .tooltip(format!("Snap: {steps}\nHold Ctrl for the opposite."))
+}
+
+/// The three kinds of snapping in the menu of one button.
+fn snap_menu(
+    ui: &mut Ui,
+    rect: Rect,
+    settings: &mut ViewportSettings,
+    icons: &HashMap<String, TextureId>,
+    button: Button,
+) {
+    let at = group(ui, rect);
+    let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
+    ui.name_next("snap menu");
+    let button = button.at(Rect::from_min_size(at, size)).show(ui);
+    let opens = Opens::by(ui, button.clicked);
+    let id = Id::new("vp_snap_menu");
+    popup(ui, id, &button, VIEW_MENU_W, opens, |ui, _| {
+        ui.named("snap menu", |ui| snap_rows(ui, settings, icons, 4.0));
+    });
+}
+
 /// Each kind of snapping as a checkbox with its word, and its step at the right. `left`: free
 /// before the boxes, which are in line with those of the menu that they stand in.
 fn snap_rows(
@@ -1693,7 +1736,7 @@ fn snap_rows(
 
 /// Its tooltip says how the scene is drawn now: the menu has more than the
 /// shading, so the button is not called by that. `snaps_by`: the steps that are on and only in
-/// the menu, which `says_snap` has in the button.
+/// the menu, which the line of a tool that is on says, and with `says_snap` the button too.
 fn view_button(shading: Shading, snaps_by: &[String], says_snap: bool) -> Button {
     let shading = match shading {
         Shading::Lit => "Lit",
@@ -1707,7 +1750,8 @@ fn view_button(shading: Shading, snaps_by: &[String], says_snap: bool) -> Button
         true => String::new(),
         false => format!("Snaps to: {}\n", snaps_by.join(", ")),
     };
-    bar_button(None, word).caret().ghost().tooltip(format!(
+    let button = bar_button(None, word).caret().ghost();
+    button.toggled(!snaps_by.is_empty()).tooltip(format!(
         "View: {shading}\n{steps}Shading, render scale, and what is drawn over the scene"
     ))
 }
@@ -2056,6 +2100,7 @@ mod tests {
             let widths = Widths {
                 space: 96.0,
                 snaps: [76.0, 60.0, 60.0],
+                snap_menu: 62.0,
                 view: 78.0,
                 view_snap: 118.0,
                 snaps_on: true,
@@ -2064,7 +2109,7 @@ mod tests {
             let overlay = Overlay::new(image, false, widths, true, can_sculpt);
             let groups = [
                 Some(overlay.tools),
-                overlay.snap,
+                overlay.snap.or(overlay.snap_menu),
                 overlay.view,
                 overlay.speed,
                 Some(overlay.full_size),
@@ -2076,7 +2121,11 @@ mod tests {
             assert!(overlay.full_size.max.x <= image.max.x);
             assert!(width < 672 + extra || groups.len() == 5, "at {width}");
             let has_space = overlay.space.is_some();
-            assert!(width < 400 + extra || has_space, "at {width}");
+            assert!(width < 480 + extra || has_space, "at {width}");
+            // Snapping has a button of its own in every view that is not tiny.
+            let has_snap = overlay.snap.or(overlay.snap_menu).is_some();
+            assert!(width < 370 + extra || has_snap, "at {width}");
+            assert!(!has_snap || !overlay.says_snap, "at {width}");
             // What is left out is in the View menu, which goes last.
             let is_left = overlay.snap.is_some() || overlay.view.is_some() || width < 300 + extra;
             assert!(is_left, "at {width}");

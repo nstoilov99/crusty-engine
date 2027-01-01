@@ -256,7 +256,12 @@ impl GizmoHandler {
                 let angle = angle.to_degrees();
                 // Half a turn to each side.
                 let angle = angle - 360.0 * (angle / 360.0).round();
-                format!("{}\u{b0}", rounded(angle, 10.0))
+                let angle = rounded(angle, 10.0);
+                match axes {
+                    "" => format!("Free {}\u{b0}", angle.abs()),
+                    // Its letter is right before it.
+                    _ => format!("{angle:+}\u{b0}"),
+                }
             }
             ToolMode::Scale => {
                 let by = along(drag.scaled).next().unwrap_or(drag.scaled.x);
@@ -979,6 +984,41 @@ mod tests {
             stage.frame((1200.0, 300.0), false, true);
             assert_ne!(scale(&stage), Vec3::ONE, "{step} {middle}");
         }
+    }
+
+    /// By the handle in the middle, pressed right at it.
+    #[test]
+    fn all_axes_scale_by_the_way_of_the_pointer() {
+        let eye = Vec3::new(-10.0, 0.0, 5.0);
+        let from = Vec3::new(1.0, 2.0, 0.5);
+        let mut world = World::new();
+        let entity = world.spawn((Transform {
+            scale: from,
+            ..Transform::new(Vec3::ZERO)
+        },));
+        let mut stage = Stage::new(world, vec![entity], Vec3::ZERO, eye);
+        stage.handler.mode = ToolMode::Scale;
+        let middle = (400.0, 300.0);
+        for (started, down) in [(false, false), (false, false), (true, true)] {
+            stage.frame(middle, started, down);
+        }
+        let mut size = |x: f32, y: f32| {
+            stage.frame((middle.0 + x, middle.1 + y), false, true);
+            let scale = stage.world.get::<&Transform>(entity).expect("its own");
+            let by = scale.scale / from;
+            assert!(by.abs_diff_eq(Vec3::splat(by.x), 1e-4), "{by}");
+            by.x
+        };
+        assert!((size(70.71, -70.71) - 2.0).abs() < 1e-3);
+        assert!((size(-70.71, 70.71) - 0.5).abs() < 1e-3);
+        assert!((1.3..1.5).contains(&size(40.0, -30.0)));
+        assert_eq!(size(0.0, 0.0), 1.0);
+        // The step comes last: of what the way makes.
+        stage.handler.snapping_enabled = true;
+        stage.handler.snap_scale = 0.25;
+        stage.frame((440.0, 270.0), false, true);
+        let scale = stage.world.get::<&Transform>(entity).expect("its own");
+        assert_eq!(scale.scale, from * 1.5);
     }
 
     /// What is below a mirrored one turns the same way as the rest. Where something is turned

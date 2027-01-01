@@ -44,7 +44,9 @@ use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::play_edits::{PlayEdits, WasBefore};
 use super::prefab_apply::Applied;
-use super::property_panel::{below, header, rows_area, section, Bar, Header, Tile, BAR_H, BODY_X};
+use super::property_panel::{
+    header, rows_area, section, whole_row, Bar, Header, Tile, BAR_H, BODY_X,
+};
 use super::read_rows::{
     number_slot, path_text, read_out, slot, summary, word, Pictures, Piece, ReadRows, SLOT_PAD,
 };
@@ -1335,7 +1337,6 @@ fn running_components(
     }
     // What it is doing is at the top, whatever components were before that one.
     lives.sort_by_key(|live| live.fields.first().map(|it| live_place(it)));
-    let mut stuck = None;
     if !lives.is_empty() {
         // The same section in both: it stays open or closed.
         let shows_all = shows_all_live(ui);
@@ -1359,90 +1360,86 @@ fn running_components(
                 bar.show_all(ui);
             }
         }
-        stuck = bar.stuck();
         bar.body(ui, |ui| {
             live_section(ui, panel, shown, &objects, &mut lives, paused)
         });
     }
-    below(ui, stuck, |ui| {
-        for (ty, title, mut fields, values) in all {
-            let Some((value, others)) = values.split_first() else {
-                return;
-            };
-            let key = &ty.key;
-            in_groups(&mut fields);
-            let say = || summary(&objects, &fields, &values);
-            let bar = Bar {
-                is_changed: shown.is_changed(ty),
-                summary: Some(&say),
-                mark: &shown.search,
-                more: Some(shown.icon("more")),
-                ..Bar::new(shown.icon(icon_of(key)), &title)
-            };
-            // What the game itself has found can be kept, too.
-            let menu = ComponentMenu {
-                help: Some(&shown.help_key),
-                values: Some(ValuesMenu::Live {
-                    no_copy: cannot_copy(&values),
-                }),
-                ..Default::default()
-            };
-            let top = ui.cursor();
-            open_if_asked(ui, panel, key, &title);
-            let chosen = component_section(ui, bar, menu, |ui| {
-                // What the rows say while the game does not run is true now, too.
-                if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
-                    panel.request = Some(InspectorRequest::Select(entity));
-                }
-                if shown.fixed.is_none() {
-                    if key == GRAPH_RUNNER {
-                        note_strips(ui, shown, &[Note::Dim(STARTS_AGAIN)]);
-                    }
-                    let back = shown.back_of(key);
-                    component_rows(ui, panel, shown, assets, key, &fields, &values, &back, true);
-                    return;
-                }
-                let mut rows = ReadRows::new(&objects, others);
-                rows.help_key = &shown.help_key;
-                rows.mark = &shown.search;
-                rows.is_moving = key == TRANSFORM && !paused;
-                rows.pictures = Some(Pictures {
-                    assets: &mut *assets,
-                    icons: shown.icons,
-                });
-                let mut group = "";
-                for &field in &fields {
-                    if field.group != group {
-                        group = &field.group;
-                        group_label(ui, group);
-                    }
-                    let now = value.field(&field.key);
-                    let top = ui.cursor();
-                    match rows_of(key, field) {
-                        RowsOf::Materials => {
-                            let all = materials_of(shown, field, &values);
-                            read_materials(ui, &mut rows, field, &all);
-                        }
-                        RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
-                        RowsOf::Variables => {
-                            let all: Vec<_> =
-                                values.iter().map(|it| it.field(&field.key)).collect();
-                            read_object_values(ui, &mut rows, &panel.variables.list, &all);
-                        }
-                        RowsOf::Field => rows.field(ui, field, now),
-                    }
-                    if is_pointed(ui, top) {
-                        let path = path_in(field, rows.pointed.take());
-                        panel.pointed = Some((key.clone(), path));
-                    }
-                }
-            });
-            if chosen == Some(Chosen::Copy) {
-                panel.copied = Some((key.clone(), value.clone()));
+    for (ty, title, mut fields, values) in all {
+        let Some((value, others)) = values.split_first() else {
+            return;
+        };
+        let key = &ty.key;
+        in_groups(&mut fields);
+        let say = || summary(&objects, &fields, &values);
+        let bar = Bar {
+            is_changed: shown.is_changed(ty),
+            summary: Some(&say),
+            mark: &shown.search,
+            more: Some(shown.icon("more")),
+            ..Bar::new(shown.icon(icon_of(key)), &title)
+        };
+        // What the game itself has found can be kept, too.
+        let menu = ComponentMenu {
+            help: Some(&shown.help_key),
+            values: Some(ValuesMenu::Live {
+                no_copy: cannot_copy(&values),
+            }),
+            ..Default::default()
+        };
+        let top = ui.cursor();
+        open_if_asked(ui, panel, key, &title);
+        let chosen = component_section(ui, bar, menu, |ui| {
+            // What the rows say while the game does not run is true now, too.
+            if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
+                panel.request = Some(InspectorRequest::Select(entity));
             }
-            after_section(ui, panel, key, top, chosen);
+            if shown.fixed.is_none() {
+                if key == GRAPH_RUNNER {
+                    note_strips(ui, shown, &[Note::Dim(STARTS_AGAIN)]);
+                }
+                let back = shown.back_of(key);
+                component_rows(ui, panel, shown, assets, key, &fields, &values, &back, true);
+                return;
+            }
+            let mut rows = ReadRows::new(&objects, others);
+            rows.help_key = &shown.help_key;
+            rows.mark = &shown.search;
+            rows.is_moving = key == TRANSFORM && !paused;
+            rows.pictures = Some(Pictures {
+                assets: &mut *assets,
+                icons: shown.icons,
+            });
+            let mut group = "";
+            for &field in &fields {
+                if field.group != group {
+                    group = &field.group;
+                    group_label(ui, group);
+                }
+                let now = value.field(&field.key);
+                let top = ui.cursor();
+                match rows_of(key, field) {
+                    RowsOf::Materials => {
+                        let all = materials_of(shown, field, &values);
+                        read_materials(ui, &mut rows, field, &all);
+                    }
+                    RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
+                    RowsOf::Variables => {
+                        let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
+                        read_object_values(ui, &mut rows, &panel.variables.list, &all);
+                    }
+                    RowsOf::Field => rows.field(ui, field, now),
+                }
+                if is_pointed(ui, top) {
+                    let path = path_in(field, rows.pointed.take());
+                    panel.pointed = Some((key.clone(), path));
+                }
+            }
+        });
+        if chosen == Some(Chosen::Copy) {
+            panel.copied = Some((key.clone(), value.clone()));
         }
-    });
+        after_section(ui, panel, key, top, chosen);
+    }
 }
 
 /// Where a value of the game is in the list: how somebody moves is what most look for, and then
@@ -1475,7 +1472,7 @@ fn live_section(
     let has_titles = lives.len() > 1;
     for live in lives.iter() {
         if has_titles {
-            group_label(ui, &live.title);
+            whole_row(ui, |ui| group_label(ui, &live.title));
         }
         live_rows(ui, panel, shown, objects, live, paused);
     }

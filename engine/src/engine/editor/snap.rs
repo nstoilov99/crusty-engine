@@ -494,6 +494,7 @@ pub(super) fn popup(
     let starts = opens == Opens::ByKey && Popup::is_open(ui, id);
     Popup::new(id, opener.rect, width)
         .opener(opener.id)
+        .over_menu()
         .show(ui, |ui| body(ui, starts));
     if starts && ui.ctx().memory.focused_widget == had_keys {
         ui.ctx_mut().memory.focus_scope_requested = Some(id.with("popup_area"));

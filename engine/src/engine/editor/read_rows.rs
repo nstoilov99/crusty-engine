@@ -25,6 +25,7 @@ use super::icons::{own_colors, paint_icon};
 use super::input_labels::pretty_name;
 use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
+use super::property_panel::whole_row;
 use super::row_layout::{cut_path, label_of, sentence, FIELD_H, GAP};
 use super::rows::{
     alone, cell_widths, common_decimals, field_label, is_hidden, is_hour, is_pointed, is_vector,
@@ -435,6 +436,18 @@ impl<'a> ReadRows<'a> {
     }
 
     fn row(
+        &mut self,
+        ui: &mut Ui,
+        about: &About<'_>,
+        value: impl FnOnce(&mut Self, &mut Ui, Rect),
+    ) {
+        match self.is_live {
+            true => whole_row(ui, |ui| self.any_row(ui, about, value)),
+            false => self.any_row(ui, about, value),
+        }
+    }
+
+    fn any_row(
         &mut self,
         ui: &mut Ui,
         about: &About<'_>,
