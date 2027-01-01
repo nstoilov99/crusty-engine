@@ -39,6 +39,9 @@ const RESET_GAP: f32 = 8.0;
 /// From the end of such a field to what comes after the way back.
 pub const RESET_BESIDE_W: f32 = RESET_GAP + 20.0;
 
+/// The line of a label that stands above its field.
+const LABEL_ABOVE_H: f32 = 20.0;
+
 /// How wide the labels are in rows of this width. The Inspector has the same column.
 pub fn label_width(row: f32) -> f32 {
     // The least has room for `Receive Shadows`.
@@ -75,6 +78,7 @@ pub struct FormRow<'a> {
     also_fix: Option<&'a str>,
     destructive: bool,
     mark: &'a str,
+    is_above: bool,
 }
 
 pub struct FormRowOutput<R> {
@@ -111,7 +115,15 @@ impl<'a> FormRow<'a> {
             also_fix: None,
             destructive: false,
             mark: "",
+            is_above: false,
         }
+    }
+
+    /// The label has a line of its own above the field, which gets the whole width: for a
+    /// panel too narrow for both side by side.
+    pub fn label_above(mut self, is_above: bool) -> Self {
+        self.is_above = is_above;
+        self
     }
 
     /// What a search is for: these letters stand out in the label.
@@ -229,14 +241,22 @@ impl<'a> FormRow<'a> {
         let id = ui.alloc_id(("form row", self.label));
         let start = ui.cursor();
         let width = ui.available_size().x;
-        let row = Rect::from_min_size(start, Vec2::new(width, height));
-        let label_w = self.label_w.unwrap_or_else(|| label_width(width));
+        let lead = if self.is_above { LABEL_ABOVE_H } else { 0.0 };
+        let row = Rect::from_min_size(start, Vec2::new(width, lead + height));
+        let end = if self.has_end { END_W } else { 0.0 };
+        let label_w = match self.is_above {
+            true => self.indent,
+            false => self.label_w.unwrap_or_else(|| label_width(width)),
+        };
 
         // The label is in line with the first field, however many are below it.
-        let room = (label_w - self.indent - 8.0).max(0.0);
+        let (room, label_h) = match self.is_above {
+            true => ((width - self.indent - end).max(0.0), lead),
+            false => ((label_w - self.indent - 8.0).max(0.0), control),
+        };
         let label = Rect::from_min_size(
             start + Vec2::new(self.indent, 0.0),
-            Vec2::new(room, control),
+            Vec2::new(room, label_h),
         );
         let shown = ui
             .painter()
@@ -258,11 +278,10 @@ impl<'a> FormRow<'a> {
             show_tooltip_for(ui, label, &tip);
         }
 
-        let end = if self.has_end { END_W } else { 0.0 };
         let field_w = (width - label_w - end).max(0.0);
         let field_w = self.field_w.map_or(field_w, |most| field_w.min(most));
         let place = Rect::from_min_size(
-            Pos2::new(start.x + label_w, start.y),
+            Pos2::new(start.x + label_w, start.y + lead),
             Vec2::new(field_w, height),
         );
         let options = UiOptions {
@@ -281,7 +300,7 @@ impl<'a> FormRow<'a> {
                 true => used.max.x + RESET_GAP,
                 false => place.max.x + 4.0,
             };
-            let at = Pos2::new(x, start.y + 2.0);
+            let at = Pos2::new(x, start.y + lead + 2.0);
             let rect = Rect::from_min_size(at, Vec2::splat(control - 4.0));
             let tip = format!("Back to {}: {default}", self.reset_to);
             let icon = ui.ctx().icons.reset;
