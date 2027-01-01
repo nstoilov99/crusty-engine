@@ -13,8 +13,8 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    decimals_of, format_number, hex_of, show_tooltip_for, unit_suffix, with_unit_of, ColorField,
-    MIXED,
+    clock_text, decimals_of, format_number, hex_of, in_groups, show_tooltip_for, unit_suffix,
+    with_unit_of, ColorField, MIXED,
 };
 use glam::Quat;
 use schema::{Angle, Field, Kind, Step, Value};
@@ -27,8 +27,8 @@ use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
 use super::row_layout::{cut_path, label_of, sentence, FIELD_H, GAP};
 use super::rows::{
-    alone, cell_widths, common_decimals, field_label, is_hidden, is_pointed, is_vector, line,
-    mixed_fits, note_of, numbers, screen_color, unknown, About, Line, Objects, INDENT,
+    alone, cell_widths, common_decimals, field_label, is_hidden, is_hour, is_pointed, is_vector,
+    line, mixed_fits, note_of, numbers, screen_color, unknown, About, Line, Objects, INDENT,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -424,6 +424,11 @@ impl<'a> ReadRows<'a> {
                 self.number(ui, about, angle.to_degrees(), "\u{b0}");
             }
             (Kind::Angle(_), Value::F32(angle)) => self.number(ui, about, *angle, "\u{b0}"),
+            (_, Value::F32(hour)) if is_hour(about.unit, about.range) => {
+                self.row(ui, about, |_, ui, room| {
+                    number_slot(ui, room, &clock_text(*hour), "");
+                });
+            }
             (_, Value::F32(number)) => self.number(ui, about, *number, about.unit),
             _ => self.row(ui, about, |_, ui, room| unknown(ui, room, "")),
         }
@@ -726,7 +731,7 @@ fn with_unit(ui: &Ui, number: &str, unit: &str) -> Vec<Piece> {
 /// the field.
 pub(super) fn number_slot(ui: &mut Ui, room: Rect, number: &str, unit: &str) {
     let room = slot(ui, room);
-    let pieces = with_unit(ui, number, unit);
+    let pieces = with_unit(ui, &in_groups(number), unit);
     let whole = joined(&pieces);
     let (number, unit) = pieces.split_at(1);
     let width = |ui: &mut Ui, piece: &Piece| {
@@ -827,7 +832,8 @@ fn fitted(ui: &mut Ui, number: f32, whole: &str, room: Rect) -> Piece {
     };
     let most = whole.split_once('.').map_or(0, |(_, digits)| digits.len());
     let shorter = (1..most).rev().map(|most| format_number(number, 1, most));
-    let mut texts = std::iter::once(whole.to_string()).chain(shorter);
+    let texts = std::iter::once(whole.to_string()).chain(shorter);
+    let mut texts = texts.map(|text| in_groups(&text));
     let text = texts.find(|text| fits(ui, text));
     Piece::new(text.as_deref().unwrap_or(whole), FontFamily::Mono, color)
 }

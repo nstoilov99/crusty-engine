@@ -88,7 +88,7 @@ pub(super) fn notes(
                 "The Sky's time of day sets the direction. Color and Intensity are those at noon.",
             ));
         }
-        "StaticCollision" => notes.push(Note::Dim("Its mesh is in the scene's cooked collision")),
+        "StaticCollision" => notes.push(Note::Dim("Its mesh is in the collision of the scene")),
         _ => {}
     }
     notes

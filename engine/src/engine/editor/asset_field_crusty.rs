@@ -32,13 +32,17 @@ const TILE: f32 = 44.0;
 /// Between the tile and what is beside it.
 const TILE_GAP: f32 = 6.0;
 /// Of the place of one of the keys behind a field.
-const KEY_W: f32 = ICON_BUTTON + GAP;
+pub(super) const KEY_W: f32 = ICON_BUTTON + GAP;
 /// Of a field, beside its name: the chevron and the edges.
 const AROUND_NAME: f32 = 24.0;
 /// With less room for its name, a field has the label above it.
 const LEAST_NAME_W: f32 = 120.0;
 /// Of the picture of a kind in the tile.
 const KIND: f32 = 28.0;
+/// Of the picture of a map: what it looks like is what one picks it for.
+const MAP_TILE: f32 = 40.0;
+/// A row from this width on, which is a panel of 360, has the label of a map beside it.
+const MAP_BESIDE_W: f32 = 320.0;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.
@@ -109,6 +113,9 @@ pub(super) struct AssetSlot<'a> {
     pub more: &'a str,
     /// One line of the height of a control also for what has a picture, for a list of them.
     pub is_compact: bool,
+    /// A map of a material: as [`is_compact`](Self::is_compact), and still with a picture that
+    /// shows what is in it.
+    pub is_map: bool,
     /// The row that it is in has the picture.
     pub has_no_picture: bool,
     /// A row of a window with settings: the name and its list, without a picture and without
@@ -145,6 +152,7 @@ impl<'a> AssetSlot<'a> {
             mixed: false,
             more: "",
             is_compact: false,
+            is_map: false,
             has_no_picture: false,
             in_window: false,
             in_file: false,
@@ -160,12 +168,20 @@ impl<'a> AssetSlot<'a> {
 
     /// Whatever is set in it: nothing moves when that changes.
     fn has_tile(&self) -> bool {
-        !self.is_compact && has_picture(self.types[0])
+        self.is_map || !self.is_compact && has_picture(self.types[0])
+    }
+
+    /// Of the tile, if it has one.
+    fn tile(&self) -> f32 {
+        match self.is_map {
+            true => MAP_TILE,
+            false => TILE,
+        }
     }
 
     pub fn height(&self) -> f32 {
         match self.has_tile() {
-            true => TILE,
+            true => self.tile(),
             false => FIELD_H,
         }
     }
@@ -194,7 +210,7 @@ impl<'a> AssetSlot<'a> {
     /// What is left for the name in a field of this width.
     fn name_room(&self, width: f32) -> f32 {
         let picture = if self.has_tile() {
-            TILE + TILE_GAP
+            self.tile() + TILE_GAP
         } else {
             FRAME + 8.0
         };
@@ -263,7 +279,7 @@ impl<'a> AssetSlot<'a> {
         let keys_y = rect.center().y - ICON_BUTTON * 0.5;
         let locate_at = Pos2::new(rect.max.x - ICON_BUTTON, keys_y);
         let eyedropper_at = Pos2::new(locate_at.x - ICON_BUTTON - GAP, keys_y);
-        let tile = Rect::from_min_size(rect.min, Vec2::splat(TILE));
+        let tile = Rect::from_min_size(rect.min, Vec2::splat(self.tile()));
         let name_x = match has_tile {
             true => tile.max.x + TILE_GAP,
             false => rect.min.x,
@@ -293,7 +309,11 @@ impl<'a> AssetSlot<'a> {
                 ui.painter().rect_stroke(inner, 2.0, 1.0, edge);
             } else if path.is_empty() {
                 // What can be set here. Without its colour, or it looks like something that is.
-                let plain = plain_kind(primary_type.icon());
+                let kind = match self.is_map {
+                    true => AssetType::Material,
+                    false => primary_type,
+                };
+                let plain = plain_kind(kind.icon());
                 if let Some(icon) = plain.and_then(|name| icons.get(&name).copied()) {
                     let tint = Color::WHITE.with_alpha(0.25);
                     paint_icon(ui, icon, tile.center(), KIND, tint);
@@ -528,6 +548,8 @@ pub(super) struct AssetField<'a> {
     pub count: usize,
     /// See [`AssetSlot::is_compact`]: a map, which is never a tile.
     pub is_compact: bool,
+    /// See [`AssetSlot::is_map`].
+    pub is_map: bool,
     /// The button at the end is dim until the pointer is in the row.
     pub is_quiet_end: bool,
     /// What is wrong with it: an edge around the field, and the words below it.
@@ -557,24 +579,27 @@ impl<'a> AssetField<'a> {
             end: None,
             count: 1,
             is_compact: false,
+            is_map: false,
             is_quiet_end: false,
             warning: None,
         }
     }
 
-    /// Whether a compact one has its label above it in a row that is this wide.
-    pub fn is_above(in_file: bool, width: f32) -> bool {
-        let field = AssetField {
-            in_file,
-            is_compact: true,
-            ..AssetField::new(Id::new(""), "", &[AssetType::Texture])
-        };
-        field.label_above(width) > 0.0
+    /// Whether a map has its label above it in a row that is this wide.
+    pub fn is_map_above(width: f32) -> bool {
+        width < MAP_BESIDE_W
     }
 
     /// How much room the label has above the slot in a row that is this wide.
     fn label_above(&self, width: f32) -> f32 {
         let slot = self.slot();
+        if slot.is_map {
+            return if Self::is_map_above(width) {
+                LABEL_ABOVE_H
+            } else {
+                0.0
+            };
+        }
         let beside = width - label_width(width) - END_W;
         match slot.has_tile() || slot.name_room(beside) < LEAST_NAME_W {
             true => LABEL_ABOVE_H,
@@ -589,6 +614,22 @@ impl<'a> AssetField<'a> {
         Rect::from_min_size(Pos2::new(0.0, y), Vec2::new(width, FIELD_H))
     }
 
+    /// From where to where its list is in a row that is this wide.
+    pub fn field_in(&self, width: f32) -> Rect {
+        let slot = self.slot();
+        let start = match self.label_above(width) > 0.0 {
+            true => self.indent,
+            false => label_width(width),
+        };
+        let tile = if slot.has_tile() {
+            slot.tile() + TILE_GAP
+        } else {
+            0.0
+        };
+        let end = (width - END_W - slot.keys_w()).max(start + tile);
+        Rect::from_min_max(Pos2::new(start + tile, 0.0), Pos2::new(end, FIELD_H))
+    }
+
     fn slot(&self) -> AssetSlot<'a> {
         AssetSlot {
             can_be_none: self.can_be_none,
@@ -600,6 +641,7 @@ impl<'a> AssetField<'a> {
             is_read_only: self.is_read_only,
             parent: self.parent,
             is_compact: self.is_compact,
+            is_map: self.is_map,
             window_thumbs: self.window_thumbs,
             ..AssetSlot::new(self.id, self.name, self.types)
         }
@@ -672,7 +714,7 @@ impl<'a> AssetField<'a> {
         }
         if has_tile {
             // Apart from the next tile.
-            ui.add_space(4.0);
+            ui.add_space(if self.is_map { 2.0 } else { 4.0 });
         }
         (clicked, chosen)
     }

@@ -13,9 +13,9 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    context_menu_for, decimals_of, format_number, hex_of, show_tooltip_for, with_unit_of, Button,
-    Checkbox, ColorField, ComboBox, DragValue, EyedropperState, Popup, SelectableValue, TextEdit,
-    MIXED,
+    clock_text, context_menu_at, context_menu_opens, decimals_of, format_number, hex_of, in_groups,
+    show_tooltip_for, with_unit_of, Button, Checkbox, ColorField, ComboBox, DragValue,
+    EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
 use hecs::Entity;
@@ -281,8 +281,8 @@ pub(super) struct About<'a> {
     pub help_key: &'a str,
     /// See [`LabelOf::mark`].
     pub mark: &'a str,
-    /// Of a value that somebody changed while the game runs: `was 4.0`.
-    pub was: &'a str,
+    /// Of a value that somebody changed while the game runs.
+    pub was: Option<&'a WasHere>,
     /// How many objects the row stands for: a new value is for all of them. 0 if it is only
     /// to read.
     pub count: usize,
@@ -308,7 +308,7 @@ impl<'a> About<'a> {
             is_changed: false,
             help_key: "",
             mark: "",
-            was: "",
+            was: None,
             count: 0,
             is_mixed: false,
             is_whole: false,
@@ -329,7 +329,7 @@ impl<'a> About<'a> {
             is_changed: false,
             help_key: "",
             mark: "",
-            was: "",
+            was: None,
             count: 0,
             is_mixed: false,
             is_whole: false,
@@ -423,7 +423,7 @@ fn more_of(about: &About<'_>) -> String {
         0 | 1 => String::new(),
         count => format!("A new value is for all {count} entities"),
     };
-    let parts = [about.was.to_string(), of_all, limits, key];
+    let parts = [of_all, limits, key];
     let parts: Vec<_> = parts.iter().filter(|it| !it.is_empty()).cloned().collect();
     parts.join("  \u{b7}  ")
 }
@@ -657,23 +657,54 @@ pub(super) fn numbers(value: &Value) -> Option<Vec<f32>> {
 }
 
 /// Of several that were not the same.
-const WAS_SEVERAL: &str = "was mixed";
+const WAS_SEVERAL: &str = "mixed";
 
 /// The number as its field has it, without the unit, or another value in words.
 fn without_unit(value: &Value) -> String {
     match value {
-        Value::F32(number) => format_number(*number, 1, 3),
+        Value::F32(number) => in_groups(&format_number(*number, 1, 3)),
         value => in_words(value),
     }
 }
 
 /// What there was in a row before somebody changed it while the game runs.
-struct WasHere {
-    /// `was 4.0`.
+pub(super) struct WasHere {
+    /// `4.0`.
     words: String,
+    /// The same for each axis of a vector that is another one now: its place and `4.0`.
+    axes: Vec<(usize, String)>,
     /// What the arrow puts back: `Some(None)` if nothing was set, `None` if that is not the same
     /// for all that the row stands for.
     old: Option<Option<Value>>,
+}
+
+const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
+
+/// `X 4.0, Z 1.0`.
+fn axes_in_words(axes: &[(usize, String)]) -> String {
+    let word = |(at, text): &(usize, String)| format!("{} {text}", AXES.get(*at).unwrap_or(&""));
+    axes.iter().map(word).collect::<Vec<_>>().join(", ")
+}
+
+/// Of a vector that was `old` as a whole: the axes that show another number now.
+fn axes_that_differ(kind: &Kind, old: &Value, now: &Value) -> Vec<(usize, String)> {
+    let shown = |value: &Value| {
+        let numbers = match kind {
+            Kind::Vector(count) if is_vector(value, *count) => numbers(value)?,
+            Kind::Rotation if is_vector(value, 4) => {
+                quaternion_to_euler_degrees(&Quat::from_slice(&numbers(value)?)).to_vec()
+            }
+            _ => return None,
+        };
+        let text = |number: &f32| without_unit(&Value::F32(*number));
+        Some(numbers.iter().map(text).collect::<Vec<_>>())
+    };
+    let Some((old, now)) = shown(old).zip(shown(now)) else {
+        return Vec::new();
+    };
+    let all = old.into_iter().zip(now).enumerate();
+    let other = all.filter(|(_, (old, now))| old != now);
+    other.map(|(at, (old, _))| (at, old)).collect()
 }
 
 /// What is in it, if it is set.
@@ -684,61 +715,44 @@ fn inner_kind(mut kind: &Kind) -> &Kind {
     kind
 }
 
-/// What a row had before somebody changed it while the game runs, quiet and always in sight, and
-/// never in the field: at the right end of the room of the label, or on a line under the label
-/// where that has no room for it. `top`: where the row began. `indent`: of its label.
-fn say_was(
-    ui: &mut Ui,
-    top: Pos2,
-    was: &str,
-    label: &str,
-    field: &Field,
-    now: &Value,
-    indent: f32,
-) {
-    const PAD: f32 = 6.0;
-    /// Shorter than this it says nothing.
-    const LEAST: f32 = 60.0;
+/// What a row had before somebody changed it while the game runs: on a line of its own under the
+/// field, at its left edge, and for X Y Z under that field. `field`: where they are.
+fn say_was(ui: &mut Ui, id: Id, was: &WasHere, label: &str, field: Rect, numbers: usize) {
+    const HIGH: f32 = 14.0;
+    /// Closer to its field than to the next row.
+    const UP: f32 = 2.0;
     let style = ui.style();
-    let (font, small, color) = (
-        style.fonts.body,
-        style.fonts.small,
-        style.palette.text_secondary,
-    );
-    let width = ui.available_size().x;
-    let height = ui.cursor().y - top.y;
-    let end = width - END_W;
-    let mut painter = ui.painter();
-    let size = painter.measure_text(was, small, None);
-    // Only that of several numbers is behind the label.
-    let unit = match (&*field.unit, inner_kind(&field.kind)) {
-        ("", _) | (_, Kind::F32 | Kind::Int(_) | Kind::Angle(_)) => 0.0,
-        (unit, _) => painter.measure_text(unit, small, None).x + PAD,
+    let (font, color) = (style.fonts.small, style.palette.text_secondary);
+    let (each, _) = cell_widths(field.width(), numbers);
+    let whole = [(0, was.words.clone())];
+    let is_whole = was.axes.is_empty() || numbers < 2;
+    let (parts, room) = match is_whole {
+        true => (&whole[..], field.width()),
+        false => (&was.axes[..], each),
     };
-    let after_label = indent + painter.measure_text(label, font, None).x + unit;
-    let say = |ui: &mut Ui, left: f32, room: f32, y: f32, line: f32| {
-        let shown = ui.painter().elide(was, small, room, Elide::End);
-        let at = Pos2::new(top.x + left, y + (line - size.y) * 0.5);
-        let used = ui.painter().text(at, &shown, small, color, None);
-        let id = ui.alloc_id(("was", label));
+    let at = ui.cursor();
+    ui.set_cursor(Pos2::new(at.x, at.y - UP));
+    let line = ui.allocate(Vec2::new(ui.available_size().x, HIGH));
+    for (place, text) in parts {
+        let text = format!("was {text}");
+        let left = field.min.x + *place as f32 * (each + GAP);
+        let mut painter = ui.painter();
+        let shown = painter.elide(&text, font, room, Elide::End);
+        let high = painter.measure_text(&shown, font, None).y;
+        let at = Pos2::new(left, (line.center().y - high * 0.5).round());
+        let used = painter.text(at, &shown, font, color, None);
+        let all = Rect::from_min_size(at, used);
+        if shown != text {
+            show_tooltip_for(ui, all, &text);
+        }
         ui.named(label, |ui| {
-            ui.name_next("was");
-            ui.record(id, WidgetKind::Label, was, Rect::from_min_size(at, used));
+            let axis = AXES.get(*place).filter(|_| !is_whole);
+            ui.name_next(axis.map_or("was".to_string(), |axis| {
+                format!("was {}", axis.to_lowercase())
+            }));
+            ui.record(id.with(("was", place)), WidgetKind::Label, &text, all);
         });
-    };
-    let is_above = height >= LABEL_ABOVE_H + FIELD_H && !matches!(now, Value::Choice(..));
-    let (right, line) = match is_above {
-        true => (end, LABEL_ABOVE_H),
-        false => (label_width(width) - PAD, FIELD_H),
-    };
-    let room = right - after_label - 2.0 * PAD;
-    if size.x <= room || (is_above && room >= LEAST) {
-        let used = size.x.min(room);
-        say(ui, right - used, used, top.y, line);
-        return;
     }
-    let line = ui.allocate(Vec2::new(width, size.y + GAP));
-    say(ui, indent, end - indent, line.min.y, line.height());
 }
 
 /// The last sentence of the help of a field, for one where nobody would look for it.
@@ -758,24 +772,46 @@ fn help_below(ui: &mut Ui, help: &str) {
     ui.painter().text(at, last, font, color, Some(room));
 }
 
-/// The `way` back of a row that has no arrow for it while the game runs, in the menu of a
-/// right-click on the row that began at `top`. Returns it when it was chosen.
-fn way_in_menu<'a>(ui: &mut Ui, id: Id, top: Pos2, shown: &Value, way: End<'a>) -> Option<End<'a>> {
+/// The ways back of a row while the game runs, in the menu of a right-click on the row that began
+/// at `top`: to what was there before Play, `old`, and the `way` that it has without the game.
+/// `words`: what the first one leads to. Both are always there, so that each has one place.
+fn ways_in_menu<'a>(
+    ui: &mut Ui,
+    id: Id,
+    top: Pos2,
+    shown: &Value,
+    (words, old): (&str, Option<End<'a>>),
+    way: Option<End<'a>>,
+) -> Option<End<'a>> {
     let end = Pos2::new(ui.available().max.x, ui.cursor().y);
     let mut row = Rect::from_min_max(top, end);
     if matches!(shown, Value::Struct(_) | Value::Choice(..)) {
         // What is in it has rows with menus of their own.
         row.max.y = row.min.y + FIELD_H;
     }
-    let label = match way {
-        End::Prefab { .. } => "Reset to Prefab",
-        _ => "Reset to Default",
-    };
-    let mut is_chosen = false;
-    context_menu_for(ui, id.with("way back"), row, |ui| {
-        is_chosen = ui.menu_item(label);
+    // Under the row: the field and what it was stay in sight.
+    let opens = context_menu_opens(ui, row).map(|at| Pos2::new(at.x, row.max.y));
+    let mut chosen = None;
+    context_menu_at(ui, id.with("way back"), opens, |ui| {
+        let no_old = match words {
+            WAS_SEVERAL => "It was not the same in all of them",
+            _ => "Not changed since Play",
+        };
+        let to_old = format!("Back to {words}");
+        let why = old.is_none().then_some(no_old);
+        if ui.menu_item_blocked(&to_old, None, why) {
+            chosen = old;
+        }
+        let (to_default, no_way) = match way {
+            Some(End::Prefab { .. }) => ("Reset to Prefab", None),
+            Some(_) => ("Reset to Default", None),
+            None => ("Reset to Default", Some("It has the default")),
+        };
+        if ui.menu_item_blocked(to_default, None, no_way) {
+            chosen = way;
+        }
     });
-    is_chosen.then_some(way)
+    chosen
 }
 
 /// Whether the button at the end of a row is dim until the pointer is in the row. Most
@@ -874,7 +910,7 @@ impl<'a> Rows<'a> {
                 is_changed: is_own || matches!(way_back, Some(End::Reset(_))),
                 help_key: rows.help_key,
                 mark: rows.mark,
-                was: was.as_ref().map_or("", |was| &was.words),
+                was: was.as_ref(),
                 count: rows.others.len() + 1,
                 is_whole,
                 least_digits: rows.least_digits,
@@ -882,8 +918,18 @@ impl<'a> Rows<'a> {
             };
             let is_clicked = rows.node(ui, &about, &field.kind, shown, end);
             let mut chosen = end.filter(|_| is_clicked);
-            if let Some(way) = way_back.filter(|_| rows.is_playing) {
-                chosen = chosen.or(way_in_menu(ui, rows.id, top, shown, way));
+            if rows.is_playing && (was.is_some() || way_back.is_some()) {
+                let now;
+                let words = match &was {
+                    Some(was) => &*was.words,
+                    None => {
+                        now = rows.was_text(field, shown);
+                        &now
+                    }
+                };
+                let old = (words, old.map(|old| End::Was(old.as_ref())));
+                let from_menu = ways_in_menu(ui, rows.id, top, shown, old, way_back);
+                chosen = chosen.or(from_menu);
             }
             if chosen.is_some() {
                 match chosen {
@@ -922,12 +968,6 @@ impl<'a> Rows<'a> {
                 rows.requests.push(request);
             }
         });
-        if let Some(was) = &was {
-            let steps = here.iter().skip(1);
-            let deep = steps.filter(|step| !matches!(step, Step::Case(_))).count();
-            let indent = deep as f32 * INDENT;
-            say_was(ui, top, &was.words, label, field, shown, indent);
-        }
         if self.goes_to.as_ref() == Some(&here) {
             self.goes_to = None;
             // With what is beside it: what was asked for is not at the edge of the panel.
@@ -951,10 +991,10 @@ impl<'a> Rows<'a> {
     fn was_at(&self, here: &[Step], field: &Field, now: &Value) -> Option<WasHere> {
         let several = || WasHere {
             words: WAS_SEVERAL.into(),
+            axes: Vec::new(),
             old: None,
         };
         let kind = inner_kind(&field.kind);
-        let srgb = About::of("", field).srgb;
         let above = self.was.iter().find(|it| here.starts_with(&it.path));
         if let Some(was) = above {
             let Some(old) = &was.old else {
@@ -972,7 +1012,8 @@ impl<'a> Rows<'a> {
             };
             let has_rows = matches!(value, Value::Struct(_));
             return (!is_same && !has_rows).then(|| WasHere {
-                words: self.was_text(kind, srgb, value),
+                axes: axes_that_differ(kind, value, now),
+                words: self.was_text(field, value),
                 old: Some(old.cloned()),
             });
         }
@@ -991,30 +1032,32 @@ impl<'a> Rows<'a> {
             };
             let rest = &was.path[here.len()..];
             if let (Kind::Vector(_), [Step::Index(at)], Some(old)) = (kind, rest, old) {
-                let axis = ["X", "Y", "Z", "W"].get(*at).copied().unwrap_or_default();
-                axes.push(format!("{axis} {}", without_unit(old)));
+                axes.push((*at, without_unit(old)));
             }
             whole.put(rest, old.clone());
         }
         // The game may have moved the other axes since.
         let words = match axes.is_empty() {
-            true => self.was_text(kind, srgb, &whole),
-            false => format!("was {}", axes.join(", ")),
+            true => self.was_text(field, &whole),
+            false => axes_in_words(&axes),
         };
         // Of several objects, each has its own other axes.
         let old = self.others.is_empty().then_some(Some(whole));
-        Some(WasHere { words, old })
+        Some(WasHere { words, axes, old })
     }
 
-    fn was_text(&self, kind: &Kind, srgb: bool, old: &Value) -> String {
+    /// What the row of `field` shows for `old`, in words.
+    fn was_text(&self, field: &Field, old: &Value) -> String {
+        let (kind, srgb) = (inner_kind(&field.kind), About::of("", field).srgb);
         let degrees = |angle: f32| without_unit(&Value::F32(angle));
-        let text = match (kind, old) {
+        match (kind, old) {
             (_, Value::Text(text)) if text.is_empty() => "none".into(),
             (Kind::Asset(_), Value::Text(path)) => asset_name(path).into(),
             (Kind::Entity { .. }, Value::Text(id)) => match self.objects.find(id) {
                 Some(object) => object.name,
                 None => "another entity".into(),
             },
+            (_, Value::F32(hour)) if is_hour(&field.unit, field.range) => clock_text(*hour),
             (Kind::Angle(Angle::Radians), Value::F32(angle)) => degrees(angle.to_degrees()),
             (Kind::Angle(_), Value::F32(angle)) => degrees(*angle),
             (Kind::Rotation, old) if is_vector(old, 4) => {
@@ -1026,9 +1069,17 @@ impl<'a> Rows<'a> {
                 let old = numbers(old).and_then(|it| screen_color(&it, srgb));
                 old.map_or("none".into(), |old| hex_of(old, false))
             }
+            (Kind::Array(..), Value::List(items)) => {
+                let on = AXES.iter().zip(items);
+                let on = on.filter(|(_, on)| **on == Value::Bool(true));
+                let on: Vec<&str> = on.map(|(axis, _)| *axis).collect();
+                match on.is_empty() {
+                    true => "off".into(),
+                    false => on.join(", "),
+                }
+            }
             (_, old) => without_unit(old),
-        };
-        format!("was {text}")
+        }
     }
 
     /// Whether one of the values at `path` is its own and not that of its prefab, and the
@@ -1475,7 +1526,7 @@ impl<'a> Rows<'a> {
         value: impl FnOnce(&mut Self, &mut Ui, Rect) -> R,
     ) -> (bool, R) {
         let Line { line, room } = line(ui, about, self.indent());
-        ui.named_field(about.label, |ui| {
+        let out = ui.named_field(about.label, |ui| {
             // First: a button in the row says what it does instead.
             if about.is_mixed {
                 show_tooltip_for(ui, room, &format!("{MIXED}\n{}", more_of(about)));
@@ -1487,7 +1538,11 @@ impl<'a> Rows<'a> {
                 end.show_with(ui, self.id, line, self.icons, tip, is_loud)
             };
             (end.is_some_and(show), result)
-        })
+        });
+        if let Some(was) = about.was {
+            say_was(ui, self.id, was, about.label, room, about.numbers);
+        }
+        out
     }
 
     fn asset(
@@ -1514,7 +1569,12 @@ impl<'a> Rows<'a> {
             note: note_of(about),
             ..AssetField::new(self.id, about.label, types)
         };
+        let list = field.field_in(ui.available_size().x);
+        let list = list.translate(Vec2::new(ui.cursor().x, 0.0));
         let (clicked, new) = field.show(ui, path, self.assets, self.icons);
+        if let Some(was) = about.was {
+            say_was(ui, self.id, was, about.label, list, 1);
+        }
         if let Some(new) = new.filter(|new| mixed || new != path) {
             self.edit(value, Some(Value::Text(new)));
         }
@@ -1562,7 +1622,8 @@ impl<'a> Rows<'a> {
                     let speed = speed_of(before.value as f64, about.range, 0.05);
                     let out = drag(ui, DragValue::int(&mut now, min..=max.max(min)))
                         .speed(span.map_or(speed, |span| span / f64::from(width)))
-                        .range_line(span.is_some())
+                        // One that goes below zero ranks something, and is no share of it.
+                        .range_line(span.is_some() && about.range.min >= Some(0.0))
                         .unit(about.unit)
                         .width(width)
                         .mixed(mixed)
@@ -1955,6 +2016,11 @@ fn span_of(range: schema::Range) -> Option<f64> {
 /// [`Rows::least_digits`].
 struct Unit<'a>(&'a str, bool, Option<usize>);
 
+/// Whether a number is an hour of the day, which has the look of a time: `09:00`.
+pub(super) fn is_hour(unit: &str, range: schema::Range) -> bool {
+    unit == "h" && range.max == Some(24.0)
+}
+
 fn number(
     ui: &mut Ui,
     width: f32,
@@ -1974,11 +2040,15 @@ fn number(
         (Some(_), None) => field,
         (None, _) => field.min_decimals(usize::from(!is_whole)),
     };
+    let is_clock = is_hour(unit, range);
+    let field = match is_clock {
+        true => field.clock(),
+        false => field.unit(unit),
+    };
     let out = field
         .speed(span.map_or(speed, |span| span / f64::from(width)))
         .range_line(span.is_some())
         .range(min..=max)
-        .unit(unit)
         .width(width)
         .mixed(mixed)
         .show_full(ui);
@@ -2400,7 +2470,13 @@ mod tests {
         // It is as it was, and that is not the default. The arrow is only for what was changed in
         // this run: the way to the default is in the menu of the row until Stop.
         screen.edits();
+        // The menu has both ways back, each with what it leads to.
+        screen.value.set("base_damage", Value::F32(9.0));
         screen.is_playing = true;
+        screen.frame(vec![]);
+        screen.press("Base damage", MouseButton::Secondary);
+        screen.click("context/Back to 4.0");
+        assert_eq!(screen.value.field("base_damage"), Some(&Value::F32(4.0)));
         screen.frame(vec![]);
         assert!(!screen.has("Base damage/reset"));
         screen.press("Base damage", MouseButton::Secondary);
@@ -2410,6 +2486,34 @@ mod tests {
         screen.is_playing = false;
         screen.click("Base damage/reset");
         assert_eq!(screen.value.field("base_damage"), Some(&Value::F32(5.0)));
+    }
+
+    /// Each number that was another one says so below itself.
+    #[test]
+    fn what_was_is_below_the_axis_that_changed() {
+        let old = from_numbers(&[1.0, 2000.0, 3.0]);
+        let place = Field::new("place", Kind::Vector(3), old.clone());
+        let value = Value::Map([("place".into(), from_numbers(&[1.0, 5.0, 6.0]))].into());
+        let Some(mut screen) = Screen::new(Type::new("Spot", vec![place]), value) else {
+            return;
+        };
+        screen.was = vec![Was {
+            path: vec![field("place")],
+            old: Some(Some(old)),
+        }];
+        screen.frame(vec![]);
+        assert!(!screen.has("Place/was x"));
+        for (axis, says) in [("y", "was 2,000.0"), ("z", "was 3.0")] {
+            let tree = screen.ctx.ui_tree().expect("recorded");
+            let find = |name: String| tree.find(&name).expect("on the screen").clone();
+            let (was, field) = (
+                find(format!("Place/was {axis}")),
+                find(format!("Place/{axis}")),
+            );
+            assert_eq!(was.text, says);
+            assert!(was.rect.min.y >= field.rect.max.y - 3.0);
+            assert!((was.rect.min.x - field.rect.min.x).abs() < 4.0, "{axis}");
+        }
     }
 
     /// Of a value of each object, only what somebody sets is new. The rest keeps its bits.

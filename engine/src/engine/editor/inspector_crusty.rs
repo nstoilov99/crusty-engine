@@ -44,13 +44,13 @@ use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::play_edits::{PlayEdits, WasBefore};
 use super::prefab_apply::Applied;
-use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BAR_H, BODY_X};
+use super::property_panel::{below, header, rows_area, section, Bar, Header, Tile, BAR_H, BODY_X};
 use super::read_rows::{
     number_slot, path_text, read_out, slot, summary, word, Pictures, Piece, ReadRows, SLOT_PAD,
 };
 use super::row_layout::{
-    center_checkbox, cut_path, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H,
-    LABEL_ABOVE_H, MARGIN,
+    center_checkbox, cut_path, draw_label, label_of, label_width, note_start, End, LabelOf, END_W,
+    FIELD_H, LABEL_ABOVE_H, MARGIN,
 };
 use super::rows::{
     field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows, Was,
@@ -350,9 +350,8 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             ui.painter().text_family(at, &id, font, dim, None, mono);
             if read_only {
                 let small = Rect::from_min_max(small.min, Pos2::new(end - 6.0, small.max.y));
-                if say_playing(ui, small, shown.fixed, shown.changed_values()) {
-                    return;
-                }
+                say_playing(ui, small, shown.fixed, shown.changed_values());
+                return;
             }
             let registry = shown.targets.registry.iter();
             let count = registry.filter(|it| it.is_in(scene.world(), *entity));
@@ -362,7 +361,10 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
                 (None, count) => format!("{count} components"),
             }
         }
-        _ if read_only && say_playing(ui, small, shown.fixed, shown.changed_values()) => return,
+        _ if read_only => {
+            say_playing(ui, small, shown.fixed, shown.changed_values());
+            return;
+        }
         // More than there is room for.
         all => {
             let names = all.iter().take(30).map(|it| scene.name_of(*it));
@@ -545,22 +547,22 @@ fn scene_rows(
             let (state, text, tip) = match settings.collision {
                 CookedCollision::Current => (
                     Some(true),
-                    "Cooked",
+                    "Up to date",
                     "The game's collision is built from the scene as it is saved.",
                 ),
                 CookedCollision::Missing => (
                     Some(false),
-                    "Needs cooking",
+                    "Needs a build",
                     "The scene has no collision for the game yet.",
                 ),
                 CookedCollision::Unsaved => (
                     None,
-                    "On save",
-                    "The collision is cooked when you save the scene.",
+                    "Built on save",
+                    "The collision is built when you save the scene.",
                 ),
                 CookedCollision::Cooking => (
                     None,
-                    "Cooking\u{2026}",
+                    "Building\u{2026}",
                     "The game's collision is being built.",
                 ),
             };
@@ -570,7 +572,7 @@ fn scene_rows(
             }
             // Below its state, as the buttons of an asset: both side by side have room in
             // no narrow panel.
-            let cook = Button::new("Cook").tooltip(
+            let cook = Button::new("Build").name("Cook").tooltip(
                 "Build the game's collision from this scene's meshes. \
                  Saving the scene does it too.",
             );
@@ -1333,6 +1335,7 @@ fn running_components(
     }
     // What it is doing is at the top, whatever components were before that one.
     lives.sort_by_key(|live| live.fields.first().map(|it| live_place(it)));
+    let mut stuck = None;
     if !lives.is_empty() {
         // The same section in both: it stays open or closed.
         let shows_all = shows_all_live(ui);
@@ -1351,87 +1354,95 @@ fn running_components(
         if bar.is_asked {
             let memory = &mut ui.ctx_mut().memory;
             memory.data_insert(Id::new(ALL_LIVE), !shows_all);
+            if shows_all {
+                // What can be changed comes up below the few that are left.
+                bar.show_all(ui);
+            }
         }
+        stuck = bar.stuck();
         bar.body(ui, |ui| {
             live_section(ui, panel, shown, &objects, &mut lives, paused)
         });
     }
-    for (ty, title, mut fields, values) in all {
-        let Some((value, others)) = values.split_first() else {
-            return;
-        };
-        let key = &ty.key;
-        in_groups(&mut fields);
-        let say = || summary(&objects, &fields, &values);
-        let bar = Bar {
-            is_changed: shown.is_changed(ty),
-            summary: Some(&say),
-            mark: &shown.search,
-            more: Some(shown.icon("more")),
-            ..Bar::new(shown.icon(icon_of(key)), &title)
-        };
-        // What the game itself has found can be kept, too.
-        let menu = ComponentMenu {
-            help: Some(&shown.help_key),
-            values: Some(ValuesMenu::Live {
-                no_copy: cannot_copy(&values),
-            }),
-            ..Default::default()
-        };
-        let top = ui.cursor();
-        open_if_asked(ui, panel, key, &title);
-        let chosen = component_section(ui, bar, menu, |ui| {
-            // What the rows say while the game does not run is true now, too.
-            if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
-                panel.request = Some(InspectorRequest::Select(entity));
-            }
-            if shown.fixed.is_none() {
-                if key == GRAPH_RUNNER {
-                    note_strips(ui, shown, &[Note::Dim(STARTS_AGAIN)]);
-                }
-                let back = shown.back_of(key);
-                component_rows(ui, panel, shown, assets, key, &fields, &values, &back, true);
+    below(ui, stuck, |ui| {
+        for (ty, title, mut fields, values) in all {
+            let Some((value, others)) = values.split_first() else {
                 return;
-            }
-            let mut rows = ReadRows::new(&objects, others);
-            rows.help_key = &shown.help_key;
-            rows.mark = &shown.search;
-            rows.is_moving = key == TRANSFORM && !paused;
-            rows.pictures = Some(Pictures {
-                assets: &mut *assets,
-                icons: shown.icons,
+            };
+            let key = &ty.key;
+            in_groups(&mut fields);
+            let say = || summary(&objects, &fields, &values);
+            let bar = Bar {
+                is_changed: shown.is_changed(ty),
+                summary: Some(&say),
+                mark: &shown.search,
+                more: Some(shown.icon("more")),
+                ..Bar::new(shown.icon(icon_of(key)), &title)
+            };
+            // What the game itself has found can be kept, too.
+            let menu = ComponentMenu {
+                help: Some(&shown.help_key),
+                values: Some(ValuesMenu::Live {
+                    no_copy: cannot_copy(&values),
+                }),
+                ..Default::default()
+            };
+            let top = ui.cursor();
+            open_if_asked(ui, panel, key, &title);
+            let chosen = component_section(ui, bar, menu, |ui| {
+                // What the rows say while the game does not run is true now, too.
+                if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
+                    panel.request = Some(InspectorRequest::Select(entity));
+                }
+                if shown.fixed.is_none() {
+                    if key == GRAPH_RUNNER {
+                        note_strips(ui, shown, &[Note::Dim(STARTS_AGAIN)]);
+                    }
+                    let back = shown.back_of(key);
+                    component_rows(ui, panel, shown, assets, key, &fields, &values, &back, true);
+                    return;
+                }
+                let mut rows = ReadRows::new(&objects, others);
+                rows.help_key = &shown.help_key;
+                rows.mark = &shown.search;
+                rows.is_moving = key == TRANSFORM && !paused;
+                rows.pictures = Some(Pictures {
+                    assets: &mut *assets,
+                    icons: shown.icons,
+                });
+                let mut group = "";
+                for &field in &fields {
+                    if field.group != group {
+                        group = &field.group;
+                        group_label(ui, group);
+                    }
+                    let now = value.field(&field.key);
+                    let top = ui.cursor();
+                    match rows_of(key, field) {
+                        RowsOf::Materials => {
+                            let all = materials_of(shown, field, &values);
+                            read_materials(ui, &mut rows, field, &all);
+                        }
+                        RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
+                        RowsOf::Variables => {
+                            let all: Vec<_> =
+                                values.iter().map(|it| it.field(&field.key)).collect();
+                            read_object_values(ui, &mut rows, &panel.variables.list, &all);
+                        }
+                        RowsOf::Field => rows.field(ui, field, now),
+                    }
+                    if is_pointed(ui, top) {
+                        let path = path_in(field, rows.pointed.take());
+                        panel.pointed = Some((key.clone(), path));
+                    }
+                }
             });
-            let mut group = "";
-            for &field in &fields {
-                if field.group != group {
-                    group = &field.group;
-                    group_label(ui, group);
-                }
-                let now = value.field(&field.key);
-                let top = ui.cursor();
-                match rows_of(key, field) {
-                    RowsOf::Materials => {
-                        let all = materials_of(shown, field, &values);
-                        read_materials(ui, &mut rows, field, &all);
-                    }
-                    RowsOf::Variables if have_several_graphs(&values) => several_graphs(ui),
-                    RowsOf::Variables => {
-                        let all: Vec<_> = values.iter().map(|it| it.field(&field.key)).collect();
-                        read_object_values(ui, &mut rows, &panel.variables.list, &all);
-                    }
-                    RowsOf::Field => rows.field(ui, field, now),
-                }
-                if is_pointed(ui, top) {
-                    let path = path_in(field, rows.pointed.take());
-                    panel.pointed = Some((key.clone(), path));
-                }
+            if chosen == Some(Chosen::Copy) {
+                panel.copied = Some((key.clone(), value.clone()));
             }
-        });
-        if chosen == Some(Chosen::Copy) {
-            panel.copied = Some((key.clone(), value.clone()));
+            after_section(ui, panel, key, top, chosen);
         }
-        after_section(ui, panel, key, top, chosen);
-    }
+    });
 }
 
 /// Where a value of the game is in the list: how somebody moves is what most look for, and then
@@ -1474,8 +1485,9 @@ fn live_section(
 const FIRST_LIVE: usize = 3;
 const ALL_LIVE: &str = "inspector live rows";
 
-fn shows_all_live(ui: &Ui) -> bool {
-    let all = ui.ctx().memory.data_get(Id::new(ALL_LIVE));
+fn shows_all_live(ui: &mut Ui) -> bool {
+    // What nobody asks for to be kept is forgotten after some frames.
+    let all = ui.ctx_mut().memory.data_get_mut(Id::new(ALL_LIVE));
     all.copied().unwrap_or(false)
 }
 
@@ -1666,15 +1678,14 @@ fn shown_fields<'a>(
 
 /// Says once for the whole panel what becomes of the `changed` values while the game runs, or
 /// `fixed`, why there can be none: in the small line of the header, where the number of the
-/// components is otherwise. It is what one has to know here, and so as large as the rows. Returns
-/// whether there is something to say.
-fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) -> bool {
+/// components is otherwise. It is what one has to know here, and so as large as the rows.
+fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) {
     let style = ui.style();
     let (font, color) = (style.fonts.body, style.palette.text);
     let (name, text) = match (fixed, changed) {
         (Some(OF_PROJECT), _) => ("read-only", "Can be changed after Stop".to_string()),
         (Some(_), _) => ("read-only", "Read only".to_string()),
-        (None, 0) => return false,
+        (None, 0) => ("playing", "Changes last until Stop".to_string()),
         (None, count) => (
             "playing",
             format!("{count} changed \u{b7} Stop asks what to keep"),
@@ -1690,10 +1701,11 @@ fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) -> 
     let id = Id::new("inspector playing");
     ui.record(id, WidgetKind::Label, &text, all);
     if ui.contains_pointer(all) {
-        let why = fixed.unwrap_or("What you change while the game runs is not in the scene yet");
-        Tooltip::new(format!("{text}\n{why}")).show_for(ui, all);
+        let why = fixed.unwrap_or("Not in the scene yet\nStop asks which values to keep");
+        // Beside the panel: the search and the first rows are right below.
+        let panel = ui.clip_rect();
+        Tooltip::new(why).beside(panel).show_for(ui, all);
     }
-    true
 }
 
 /// Above the rows of a component: why it does nothing, or where its values come from. What
@@ -1719,8 +1731,9 @@ fn note_strips(ui: &mut Ui, shown: &Shown<'_>, notes: &[Note]) -> Option<Entity>
     leads_to
 }
 
-/// Some lines on one quiet ground, with the sign of a warning if they are one, and below
-/// them a button if they name a place to go to. Returns whether it was clicked.
+/// Some lines without a box, with the sign of a warning if they are one, and below them a button if
+/// they name a place to go to. They begin where the fields do, or where the labels do if they are
+/// too long for that. Returns whether the button was clicked.
 fn note_strip(
     ui: &mut Ui,
     warning: Option<TextureId>,
@@ -1735,31 +1748,26 @@ fn note_strip(
         Some(_) => style.palette.text,
         None => style.palette.text_secondary,
     };
-    let width = ui.available_size().x - END_W;
-    let left = PAD + warning.map_or(0.0, |_| ICON + PAD);
-    let wrap = Some(width - left - PAD);
-    let heights: Vec<f32> = lines
-        .iter()
-        .map(|line| ui.painter().measure_text(line, font, wrap).y)
-        .collect();
+    let width = ui.available_size().x;
+    let of_icon = warning.map_or(0.0, |_| ICON + PAD);
+    let start = note_start(ui, lines, of_icon);
+    let wrap = Some((width - END_W - start - of_icon).max(1.0));
+    let high = |line: &&str| ui.painter().measure_text(line, font, wrap).y;
+    let heights: Vec<f32> = lines.iter().map(high).collect();
     let gaps = 2.0 * lines.len().saturating_sub(1) as f32;
-    let text_h = (heights.iter().sum::<f32>() + gaps).max(ICON);
+    let text_h = (heights.iter().sum::<f32>() + gaps).max(of_icon.min(ICON));
     let button_h = button.map_or(0.0, |_| PAD + FIELD_H);
-    let strip = ui.allocate(Vec2::new(width, text_h + button_h + 2.0 * PAD));
-    ui.painter()
-        .rect_filled(strip, style.rounding.widget, style.palette.header);
+    let all = ui.allocate(Vec2::new(width, text_h + button_h + PAD));
+    let left = all.min.x + start;
+    let mut y = all.min.y + PAD * 0.5;
     if let Some(icon) = warning {
-        let at = Pos2::new(
-            strip.min.x + PAD + ICON * 0.5,
-            strip.min.y + PAD + ICON * 0.5,
-        );
+        let at = Pos2::new(left + ICON * 0.5, y + ICON * 0.5);
         paint_icon(ui, icon, at, ICON, own_colors(false));
     }
-    let mut y = strip.min.y + PAD;
     for (line, height) in lines.iter().zip(heights) {
-        let at = Pos2::new(strip.min.x + left, y);
+        let at = Pos2::new(left + of_icon, y);
         ui.painter().text(at, line, font, color, wrap);
-        let row = Rect::from_min_size(at, Vec2::new(width - left, height));
+        let row = Rect::from_min_size(at, Vec2::new(wrap.unwrap_or(width), height));
         // Called by what it says: a component can have several.
         let id = ui.alloc_id(("note", line));
         ui.record(id, WidgetKind::Label, line, row);
@@ -1770,7 +1778,7 @@ fn note_strip(
     };
     let button = Button::new(label);
     let size = Vec2::new(button.desired_size(ui).x.ceil(), FIELD_H);
-    let at = Pos2::new(strip.min.x + left, strip.max.y - PAD - FIELD_H);
+    let at = Pos2::new(left + of_icon, all.max.y - PAD * 0.5 - FIELD_H);
     let at = Rect::from_min_size(at, size);
     let options = UiOptions {
         padding: Vec2::ZERO,
