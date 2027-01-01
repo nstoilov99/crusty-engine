@@ -2,9 +2,11 @@
 (steps: [
     (frame: 3, do: Click(widget: "dock/hierarchy/add")),
     (frame: 11, do: AssertNamed),
-    (frame: 11, do: MoveTo(Widget("dock/hierarchy/add/prefabs|graph_cube.prefab"))),
+    (frame: 11, do: MoveTo(Widget("dock/hierarchy/add/Plane"))),
     (frame: 14, do: Capture("menu")),
-    (frame: 15, do: Click(widget: "dock/hierarchy/add/prefabs|graph_cube.prefab")),
+    // The list ends above the count line: a prefab further down is searched.
+    (frame: 15, do: Type("graph_cube")),
+    (frame: 18, do: Click(widget: "dock/hierarchy/add/prefabs|graph_cube.prefab")),
     (frame: 20, do: AssertWidget(widget: "dock/hierarchy/add/Cube", exists: false)),
     (frame: 21, do: Tap(key: Space, with: [ControlLeft])),
     (frame: 26, do: AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)),
