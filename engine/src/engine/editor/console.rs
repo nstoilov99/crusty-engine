@@ -113,6 +113,8 @@ pub struct ConsoleLog {
     info_count: usize,
     warn_count: usize,
     error_count: usize,
+    /// What Clear Log took away, and until when it can come back.
+    pub(crate) cleared: Option<(f64, VecDeque<LogMessage>)>,
 }
 
 impl ConsoleLog {
@@ -124,6 +126,7 @@ impl ConsoleLog {
             info_count: 0,
             warn_count: 0,
             error_count: 0,
+            cleared: None,
         }
     }
 
