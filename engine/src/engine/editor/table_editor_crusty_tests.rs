@@ -264,6 +264,19 @@ fn a_click_marks_and_a_second_one_opens() {
 }
 
 #[test]
+fn the_row_footer_resets_and_reverts_as_two_undoable_edits() {
+    let mut s = screen!("ui_row_footer", &three());
+    s.click("rows/wolf/name");
+    s.click("Reset to Defaults");
+    assert_eq!(s.value("wolf", "name"), "");
+    s.click("Revert to Saved");
+    assert_eq!(s.value("wolf", "name"), "Wolf");
+    assert_eq!(s.undo().as_deref(), Some("Revert wolf"));
+    assert_eq!(s.undo().as_deref(), Some("Reset wolf"));
+    assert_eq!(s.value("wolf", "name"), "Wolf");
+}
+
+#[test]
 fn a_number_typed_in_the_details_belongs_to_the_row_that_they_showed() {
     let mut s = screen!("ui_details", &three());
     s.click("rows/wolf/name");

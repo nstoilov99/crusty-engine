@@ -214,11 +214,16 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 ("", "Drag a number to change it"),
             ],
         };
+        let mut show_details = |ui: &mut Ui, state: &mut TableEditorState| {
+            let mut sheet = Rect::from_min_size(ui.cursor(), ui.available_size());
+            let act = row_footer(ui, &mut sheet, &entries);
+            chosen.set(act.or(chosen.take()));
+            frame.details(ui, sheet, |ui| details(ui, id, icons, assets, state));
+        };
         let acts = if state.is_one_row() {
             toolbar(ui, icons, state, &file);
             strips(ui, state);
-            let sheet = Rect::from_min_size(ui.cursor(), ui.available_size());
-            frame.details(ui, sheet, |ui| details(ui, id, icons, assets, state));
+            show_details(ui, state);
             Vec::new()
         } else {
             let has_details = !state.details_hidden;
@@ -243,11 +248,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                     )
                     .0
                 },
-                has_details.then_some(|ui: &mut Ui, state: &mut TableEditorState| {
-                    frame.details(ui, ui.available(), |ui| {
-                        details(ui, id, icons, assets, state)
-                    });
-                }),
+                has_details.then_some(show_details),
             )
         };
         for act in acts.into_iter().chain(chosen.take()) {
@@ -2310,6 +2311,25 @@ fn row_mistakes(ui: &mut Ui, mistakes: &[Mistake], ty: &schema::Type, row: &str)
             Note::new(&text).warning().show(ui)
         });
     }
+}
+
+/// Keep the same two actions as the row menu in reach while the fields scroll.
+fn row_footer(ui: &mut Ui, sheet: &mut Rect, entries: &[Own]) -> Option<Act> {
+    let [reset, revert] = entries else { return None };
+    let mut bar = *sheet;
+    bar.min.y = bar.max.y - ui.style().metrics.control_height - 10.0;
+    sheet.max.y = bar.min.y;
+    let ground = ui.style().palette.elevated;
+    ui.painter().rect_filled(bar, 0.0, ground);
+    bar.min.y += 4.0;
+    bar.max.x = bar.max.x.min(bar.min.x + DETAILS_W) - super::row_layout::END_W;
+    let buttons = ButtonBar::new()
+        .right(Button::new("Reset to Defaults").blocked(reset.why_not))
+        .right(Button::new("Revert to Saved").blocked(revert.why_not));
+    let options = UiOptions { padding: Vec2::ZERO, spacing: 0.0 };
+    let id = ui.alloc_id("row actions");
+    let (picked, _) = ui.run_at(bar, Direction::TopDown, id, options, |ui| buttons.show(ui));
+    picked.map(|at| if at == 0 { Act::Reset } else { Act::Revert })
 }
 
 /// Back to the defaults, and back to what is saved, for the menu of the details: in that
