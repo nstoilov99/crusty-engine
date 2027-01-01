@@ -5209,11 +5209,7 @@ impl App {
                 }
                 // After the other dialogs, so that a question about closing the
                 // editor is not hidden behind the one that is open.
-                crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(
-                    ui,
-                    dialog_stack,
-                    icons,
-                ));
+                crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
                 {
                     use rust_engine::engine::editor::component_help_crusty;
                     let place = component_help_crusty::HelpPlace {

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::asset_browser::{AssetBrowserPanel, AssetUses};
-use super::command_palette::{CloseTarget, EditorAction, SaveFile};
+use super::command_palette::{CloseTarget, EditorAction};
 use super::dialogs::SaveChoice;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::icons::{own_colors, paint_icon};
@@ -55,8 +55,7 @@ pub(super) fn message_lines(ui: &mut Ui, message: &str) {
     }
 }
 
-fn save_choices(ui: &mut Ui, choices: &mut [SaveChoice], icons: &Icons) {
-    use crate::engine::assets::AssetType;
+fn save_choices(ui: &mut Ui, choices: &mut [SaveChoice]) {
     const ROW: f32 = 28.0;
     let style = ui.style();
     ScrollArea::new(ROW * choices.len().min(9) as f32)
@@ -68,16 +67,6 @@ fn save_choices(ui: &mut Ui, choices: &mut [SaveChoice], icons: &Icons) {
                 ui.row(ROW, |ui| {
                     ui.name_next(&format!("file {}", index + 1));
                     Checkbox::new(&mut choice.checked, "").show(ui);
-                    let icon = match choice.file {
-                        SaveFile::Project => "settings",
-                        SaveFile::Input => "input-mapping",
-                        SaveFile::Scene(_) if choice.path.is_empty() => "scene",
-                        _ => AssetType::icon_of(&choice.path),
-                    };
-                    let tile = ui.allocate(Vec2::splat(16.0));
-                    if let Some(icon) = icons.get(icon) {
-                        paint_icon(ui, *icon, tile.center(), 16.0, own_colors(false));
-                    }
                     ui.add_space(6.0);
                     let row = ui.allocate(Vec2::new(ui.available_size().x, ROW));
                     let id = ui.alloc_id(("save choice", index));
@@ -118,22 +107,11 @@ fn save_choices(ui: &mut Ui, choices: &mut [SaveChoice], icons: &Icons) {
                 });
             }
         });
-    let skipped: Vec<_> = choices.iter().filter(|row| !row.checked).collect();
-    let note = match skipped.as_slice() {
-        [] => "Uncheck a file to close it without saving.".to_owned(),
-        [one] => format!("{} will close without saving.", one.name),
-        many => format!("{} files will close without saving.", many.len()),
-    };
-    Note::new(&note).show(ui);
 }
 
 /// Show the top dialog of the stack as a centered modal. Clicking a button
 /// pops the dialog and returns its bound actions.
-pub fn dialog_stack_panel(
-    ui: &mut Ui,
-    stack: &mut DialogStack,
-    icons: &Icons,
-) -> Vec<EditorAction> {
+pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAction> {
     let Some(dialog) = stack.top_mut() else {
         return Vec::new();
     };
@@ -148,13 +126,11 @@ pub fn dialog_stack_panel(
     };
 
     // Its lines are files with what happened to them.
-    let is_list = matches!(dialog.buttons, DialogButtons::RestoreDeleteLater);
-    let width = if !dialog.choices.is_empty() {
-        520.0
-    } else if is_list {
-        460.0
+    let is_recovery = matches!(dialog.buttons, DialogButtons::RestoreDeleteLater);
+    let width = if !dialog.choices.is_empty() || is_recovery {
+        680.0
     } else {
-        360.0
+        400.0
     };
     let mut open = true;
     let multiple = !dialog.choices.is_empty();
@@ -164,9 +140,13 @@ pub fn dialog_stack_panel(
     let window = dialog_window(&dialog.title, width).open(&mut open);
     window.show(ui, |ui| {
         if multiple {
-            save_choices(ui, &mut dialog.choices, icons);
+            save_choices(ui, &mut dialog.choices);
         } else {
             message_lines(ui, &dialog.message);
+        }
+        if is_recovery {
+            ui.add_space(8.0);
+            Note::new("Deleting the copies loses those changes. This cannot be undone.").show(ui);
         }
         let skipped: Vec<_> = dialog
             .choices
@@ -190,7 +170,7 @@ pub fn dialog_stack_panel(
             DialogButtons::Does(what) => (
                 ButtonBar::new()
                     .right(Button::new("Cancel"))
-                    .right(Button::new(what).danger_outline()),
+                    .right(Button::new(what).danger()),
                 vec![&actions.cancel, &actions.primary],
             ),
             DialogButtons::SaveDiscardCancel => (
@@ -198,8 +178,13 @@ pub fn dialog_stack_panel(
                     .left(
                         Button::new(if multiple { "Discard All" } else { "Discard" })
                             .name("Discard")
-                            .danger_outline(),
+                            .danger(),
                     )
+                    .note(match dialog.choices.len() - count {
+                        0 => String::new(),
+                        1 => "1 unchecked file will close without saving".into(),
+                        n => format!("{n} unchecked files will close without saving"),
+                    })
                     .right(Button::new("Cancel"))
                     .right(
                         Button::new(if multiple {
@@ -219,7 +204,7 @@ pub fn dialog_stack_panel(
             DialogButtons::RestoreDeleteLater => (
                 ButtonBar::new()
                     .left(Button::new("Delete Copies").danger())
-                    .right(Button::new("Cancel").name("Later"))
+                    .right(Button::new("Later"))
                     .right(Button::new("Restore").primary()),
                 vec![&actions.secondary, &actions.cancel, &actions.primary],
             ),
@@ -279,6 +264,10 @@ pub(super) fn confirm(
             ui.vertical(|ui| message_lines(ui, message));
         });
         more(ui);
+        if deletion.is_some() {
+            ui.add_space(8.0);
+            Note::new("This cannot be undone.").show(ui);
+        }
         ui.add_space(12.0);
         let bar = ButtonBar::new().right(Button::new("Cancel"));
         let button = Button::new(does);
@@ -332,7 +321,7 @@ pub(super) enum NameState {
     Taken(String),
     /// A target that cannot safely be overwritten, such as a prefab.
     Suggest(String),
-    SceneTaken(String),
+    SceneTaken(String, String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,14 +386,9 @@ fn question_with_name<D>(
         } else {
             "Replace Layout?"
         };
-        let question = format!("Replace “{item}”? This cannot be undone.");
+        let question = format!("The saved version of “{item}” will be lost.");
         let icons = Icons::new();
-        return match confirm(
-            ui,
-            [title, &question, "Replace"],
-            file.then_some(&icons),
-            |_| {},
-        ) {
+        return match confirm(ui, [title, &question, "Replace"], Some(&icons), |_| {}) {
             Some(true) => Some(NameAnswer::Replace),
             Some(false) => None,
             None => {
@@ -413,11 +397,8 @@ fn question_with_name<D>(
             }
         };
     }
-    let (width, label_w) = match above {
-        Some(_) => (460.0, SAVE_LABEL_W),
-        None => (360.0, 0.0),
-    };
-    dialog_window(title, width).open(&mut open).show(ui, |ui| {
+    let label_w = if above.is_some() { SAVE_LABEL_W } else { 0.0 };
+    dialog_window(title, 520.0).open(&mut open).show(ui, |ui| {
         let dim = ui.style().palette.text_secondary;
         let is_alone = above.is_none();
         if let Some(above) = above {
@@ -430,6 +411,7 @@ fn question_with_name<D>(
                 .relative_to(Path::new("."))
                 .alone(just_opened)
                 .show(ui),
+            None if !is_alone => super::import_name::name_field(ui, name, ".scene", just_opened),
             None => TextEdit::new(&mut *name)
                 .width(ui.available_size().x)
                 .keep_focus_on_submit(true)
@@ -454,7 +436,10 @@ fn question_with_name<D>(
         }
         ui.add_space(4.0);
         below(ui, label_w, f32::MAX, |ui| match &state {
-            NameState::SceneTaken(next) | NameState::Taken(next) | NameState::Suggest(next) => {
+            NameState::SceneTaken(next, _) | NameState::Taken(next) | NameState::Suggest(next) => {
+                if let NameState::SceneTaken(_, path) = &state {
+                    Label::new(path).color(dim).show(ui);
+                }
                 let can_replace = !matches!(state, NameState::Suggest(_));
                 let (use_name, replace) = taken_name(
                     ui,
@@ -466,7 +451,7 @@ fn question_with_name<D>(
                     *field(dialog).0 = next.clone();
                 }
                 if replace {
-                    if matches!(state, NameState::SceneTaken(_)) {
+                    if matches!(state, NameState::SceneTaken(..)) {
                         answer = Some(NameAnswer::Replace);
                     } else {
                         ui.ctx_mut()
@@ -552,21 +537,23 @@ impl ReplacementUsers {
     }
 
     /// Keep the window and the draft. Only the confirmation is interactive.
-    pub(super) fn review(
-        &self,
-        ui: &mut Ui,
-        width: f32,
-        path: &str,
-        icons: &Icons,
-    ) -> Option<bool> {
+    pub(super) fn review(&self, ui: &mut Ui, path: &str, icons: &Icons) -> Option<bool> {
         let mut open = true;
         let mut answer = None;
         ui.name_next("Replace File?");
         let file = path.rsplit('/').next().unwrap_or(path);
-        dialog_window(&format!("Replace {file}?"), width)
+        dialog_window(&format!("Replace {file}?"), 400.0)
             .open(&mut open)
             .show(ui, |ui| {
-                Note::new(&format!("Content/{path}")).warning().show(ui);
+                let what = if path.ends_with(".scene") {
+                    "scene"
+                } else {
+                    "file"
+                };
+                Note::new(&format!("The {what} saved here will be lost."))
+                    .warning()
+                    .show(ui);
+                Note::new(&format!("Content/{path}")).show(ui);
                 if crate::engine::assets::import::is_source(path) {
                     Note::new("This also replaces the import settings.").show(ui);
                 }
@@ -618,7 +605,7 @@ pub fn replacement_to_check<'a>(
 /// returns true when the dialog should close without saving (Cancel/Escape).
 pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog, icons: &Icons) -> bool {
     if let Some(path) = dlg.replacing.as_ref() {
-        if let Some(yes) = dlg.users.review(ui, 460.0, path, icons) {
+        if let Some(yes) = dlg.users.review(ui, path, icons) {
             if yes && dlg.relative_path().as_ref() == Some(path) {
                 dlg.commit = Some(SaveAsCommit::Replace);
             }
@@ -639,7 +626,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog, icons: &Icons) 
     };
     let answer = question_with_name(
         ui,
-        ["Save Scene As", "Save", "Name"],
+        ["Save Scene As", "Save", "File name"],
         None,
         dlg,
         Some(&mut above),
@@ -656,7 +643,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog, icons: &Icons) 
             } else if conflict.is_some() || dlg.replaces(&path, asset_source::exists) {
                 let why = format!("Content/{path} already exists.");
                 match dlg.free_name(asset_source::exists) {
-                    Some(next) => NameState::SceneTaken(next),
+                    Some(next) => NameState::SceneTaken(next, format!("Content/{path}")),
                     None => NameState::Blocked(why),
                 }
             } else {
@@ -721,7 +708,7 @@ pub fn import_dialog_panel(
     };
     let mut open = true;
     if state.replace.pending.is_some() {
-        return if state.replace.confirmed(ui, 440.0, icons) {
+        return if state.replace.confirmed(ui, icons) {
             ImportDialogAction::Import(None)
         } else {
             ImportDialogAction::None
@@ -730,7 +717,7 @@ pub fn import_dialog_panel(
     let mut action = ImportDialogAction::None;
     // The title names the file; the window is `Import Model` whichever.
     ui.name_next("Import Model");
-    dialog_window(&title, 440.0).open(&mut open).show(ui, |ui| {
+    dialog_window(&title, 520.0).open(&mut open).show(ui, |ui| {
         let dim = ui.style().palette.text_secondary;
         Label::new(state.contents()).color(dim).show(ui);
         ui.add_space(8.0);
