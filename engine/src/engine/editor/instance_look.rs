@@ -96,18 +96,20 @@ impl Role {
                 it => it.to_string(),
             },
             Mark::Changed => {
-                let changes = changes(self.changes);
-                format!("{changes} from {}", prefab(&self.prefab))
+                let overrides = overrides(self.changes);
+                format!("{overrides} of {}", prefab(&self.prefab))
             }
             Mark::Added => format!("Added in this scene, not in {}", prefab(&self.added_to)),
         })
     }
 }
 
-pub fn changes(count: usize) -> String {
+/// What is not as in the prefab, or in the parent of a material.
+pub fn overrides(count: usize) -> String {
     match count {
-        1 => "1 change".into(),
-        count => format!("{count} changes"),
+        0 => "No overrides".into(),
+        1 => "1 override".into(),
+        count => format!("{count} overrides"),
     }
 }
 

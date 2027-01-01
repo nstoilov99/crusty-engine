@@ -9,7 +9,7 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
-use crusty_gui::widgets::{show_tooltip_for, Button, Popup};
+use crusty_gui::widgets::{show_tooltip_for, Button, Note, Popup};
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
@@ -17,12 +17,12 @@ use super::asset_field_crusty::{asset_name, AssetField};
 use super::edits::Targets;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_crusty::help_row;
-use super::instance_look::{changes, line_of, Line};
+use super::instance_look::{line_of, overrides, Line};
 use super::instances::Target;
 use super::object_values_crusty::SceneObjects;
 use super::pick_list::line_text;
 use super::prefab_apply::{part_there, Applied};
-use super::property_panel::{chevron, has_keys, quiet_button, section, Bar};
+use super::property_panel::{chevron, section, Bar};
 use super::read_rows::{read_out, slot, word, ReadRows};
 use super::row_layout::{END_W, FIELD_H, GAP};
 use super::theme::Palette;
@@ -32,8 +32,8 @@ use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Override;
 
-/// Of the two buttons of a change, in the line that says what it is about.
-const BUTTON: f32 = 20.0;
+/// Between the edge of a button of an override and its word.
+const PAD: f32 = 6.0;
 /// Of the mark that opens the list, before the count.
 const FOLD_W: f32 = 14.0;
 /// What a change says that the prefab has no place for.
@@ -75,16 +75,21 @@ pub(super) fn instance_strip(
         [] => (&*instance.link.prefab, ""),
         at => instance.prefab_at(at)?,
     };
+    let root = targets.scene.id_of(outer)?;
     let all = instance.link.overrides.iter();
+    let all = all.filter(|it| it.at.starts_with(&at));
+    // Whether it is applied, and waits for that to be saved: the prefab has it already.
+    let waits = |it: &&Override| waiting.iter().any(|own| own.is_of(root, &instance, it));
+    let (applied, changes): (Vec<_>, Vec<_>) = all.partition(waits);
     let mut strip = Strip {
-        root: targets.scene.id_of(outer)?,
-        changes: all.filter(|it| it.at.starts_with(&at)).collect(),
+        root,
+        changes,
+        has_applied: !applied.is_empty(),
         at: &at,
         prefab,
         instance: &instance,
         registry: targets.registry,
         objects: SceneObjects::new(targets.scene, targets.registry, icons),
-        waiting,
         icons,
         asked: None,
     };
@@ -106,12 +111,12 @@ struct Strip<'a> {
     /// Where the one that is shown is in it.
     at: &'a [Uuid],
     prefab: &'a str,
-    /// Of this one and all in it.
+    /// Of this one and all in it, as far as the prefab does not have them.
     changes: Vec<&'a Override>,
+    /// The prefab has some, and has to be saved.
+    has_applied: bool,
     registry: &'a ComponentRegistry,
     objects: SceneObjects<'a>,
-    /// What waits for a save of its prefab.
-    waiting: &'a [Applied],
     icons: &'a HashMap<String, TextureId>,
     asked: Option<InstanceEdit>,
 }
@@ -123,12 +128,6 @@ impl Strip<'_> {
 
     fn id(&self, what: &str) -> Id {
         Id::new(what).with(self.root).with(self.at)
-    }
-
-    /// Whether it is applied, and waits for that to be saved.
-    fn waits(&self, it: &Override) -> bool {
-        let mut waiting = self.waiting.iter();
-        waiting.any(|own| own.is_of(self.root, self.instance, it))
     }
 
     /// Which one it is of.
@@ -186,24 +185,21 @@ impl Strip<'_> {
             spacing: GAP,
         };
         let across = Direction::LeftToRight;
-        let text = match count {
-            0 => "No changes".to_string(),
-            count => changes(count),
-        };
+        let text = overrides(count);
         // No button here has the keys after a click: Ctrl+Z must still undo.
         let revert = Button::new("Revert All").takes_focus(false);
-        let revert = revert.tooltip("Revert All\nMakes this as it is in the prefab again.");
+        let revert = revert.tooltip("Revert All\nMakes this as it is in the prefab again");
         let revert_w = revert.desired_size(ui).x.ceil();
         // Into the prefab around it, if it is inside one.
         let file = file_name(&self.instance.link.prefab);
         let these = match count {
-            1 => "this change".to_string(),
-            count => format!("these {}", changes(count)),
+            1 => "this override".to_string(),
+            count => format!("these {}", overrides(count)),
         };
         let unused = self.unused();
         let can_apply = |it: &&Override| {
             let is_unused = unused.contains(&std::ptr::from_ref(*it));
-            part_there(it, is_unused, file).is_ok() && !self.waits(it)
+            part_there(it, is_unused, file).is_ok()
         };
         let can_apply = self.changes.iter().any(can_apply);
         let font = ui.style().fonts.body;
@@ -222,7 +218,7 @@ impl Strip<'_> {
             false => ("Apply All", short_w),
         };
         let apply = Button::new(label).takes_focus(false).enabled(can_apply);
-        let apply = apply.tooltip(format!("Apply All\nWrites {these} into {file}."));
+        let apply = apply.tooltip(format!("Apply All\nWrites {these} into {file}"));
         let lines = if is_below { 2.0 } else { 1.0 };
         let all = ui.allocate(Vec2::new(width, lines * FIELD_H + (lines - 1.0) * GAP));
         let row = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
@@ -277,18 +273,32 @@ impl Strip<'_> {
         });
         if applies {
             // Also what cannot be: the user is told why.
-            let new = self.changes.iter().filter(|it| !self.waits(it));
-            let targets = new.map(|it| Target::of(it)).collect();
+            let targets = self.changes.iter().map(|it| Target::of(it)).collect();
             self.asked = Some(InstanceEdit::Apply(self.root, targets));
         }
         if does_revert {
             let targets = self.changes.iter().map(|it| Target::of(it)).collect();
             self.asked = Some(InstanceEdit::Revert(self.root, targets));
         }
+        self.save_prefab(ui, asset_name(file));
         if *is_open && count > 0 {
             self.lines(ui);
         }
         ui.add_space(4.0);
+    }
+
+    /// What was applied is in the open prefab and not in its file: the other instances still
+    /// have the old one.
+    fn save_prefab(&mut self, ui: &mut Ui, prefab: &str) {
+        if !self.has_applied {
+            return;
+        }
+        let text = format!("{prefab} has unsaved changes");
+        let save = format!("Save {prefab}");
+        let note = Note::new(&text).button(Some(&save));
+        if ui.named("applied", |ui| note.show(ui)) {
+            self.asked = Some(InstanceEdit::Save(self.root));
+        }
     }
 
     /// What is done once, and should not be next to what is done often.
@@ -355,45 +365,34 @@ impl Strip<'_> {
         let width = ui.available_size().x;
         let first = ui.allocate(Vec2::new(width, FIELD_H));
         let prefab = file_name(&self.instance.link.prefab);
-        let waits = self.waits(of);
         let (back, tip) = match line.is_used {
-            true => ("Revert", "Back to the prefab"),
-            false => ("Remove", "Remove this change"),
+            true => ("Revert", "Revert\nBack to the prefab"),
+            false => ("Remove", "Remove this override"),
         };
-        let back = Button::new(back).tooltip(tip);
-        let (apply, tip) = match waits {
-            true => (
-                "Save",
-                format!("Applied. Save {prefab} to update the others."),
-            ),
-            false => ("Apply", format!("Apply to {prefab}")),
+        // Words that are always there and as quiet as the line that they stand in. A click leaves
+        // the keys where they are: Ctrl+Z must still undo.
+        let quiet = |label: &str, tip: &str| {
+            let button = Button::new(label).ghost().tooltip(tip);
+            button.takes_focus(false).tab_stop()
         };
-        let apply = Button::new(apply).tooltip(tip);
+        let back = quiet(back, tip);
+        let apply = quiet("Apply", &format!("Apply\nWrites it into {prefab}"));
         let can_apply = part_there(of, !line.is_used, prefab).is_ok();
-        // At the end of the fields, as the buttons for all of them.
-        let mut end = first.max.x - END_W;
+        let usual = ui.style().spacing.button_padding.x;
+        // The words end where the fields do.
+        let mut end = first.max.x - END_W + PAD;
         let mut place = |ui: &mut Ui, button: &Button| {
-            let width = button.desired_size(ui).x.ceil();
-            let at = Pos2::new(end - width, first.center().y - BUTTON * 0.5);
-            end = at.x - GAP;
-            Rect::from_min_size(at, Vec2::new(width, BUTTON))
+            let width = button.desired_size(ui).x.ceil() - 2.0 * (usual - PAD);
+            let at = Pos2::new(end - width, first.min.y);
+            end = at.x;
+            Rect::from_min_size(at, Vec2::new(width, FIELD_H))
         };
-        // What is always there stands at the end: no hole beside it without the pointer.
-        let (apply_at, back_at) = match waits {
-            true => {
-                let apply_at = can_apply.then(|| place(ui, &apply));
-                (apply_at, place(ui, &back))
-            }
-            false => {
-                let back_at = place(ui, &back);
-                (can_apply.then(|| place(ui, &apply)), back_at)
-            }
-        };
+        let back_at = place(ui, &back);
+        let apply_at = can_apply.then(|| place(ui, &apply));
 
         let quiet = ui.style().palette.text_secondary;
         let font = ui.style().fonts.small;
-        // The words have their room always: nothing moves under the pointer.
-        let room = end - first.min.x;
+        let room = end - GAP - first.min.x;
         let part_of = match &line.part_of[..] {
             [] => "This entity".to_string(),
             words => words_in(words, ui, font, room),
@@ -416,22 +415,25 @@ impl Strip<'_> {
             show_tooltip_for(ui, name, &line.place());
         }
 
-        let (apply_id, back_id) = (id.with("apply"), id.with("reset"));
-        let is_shown =
-            ui.contains_pointer(whole) || has_keys(ui, apply_id) || has_keys(ui, back_id);
-        let mut asked = None;
-        if let Some(at) = apply_at {
-            // What waits for the user is there without the pointer.
-            if quiet_button(ui, apply_id, "apply", apply, at, is_shown || waits) {
-                asked = Some(match waits {
-                    true => InstanceEdit::Save(self.root),
-                    false => InstanceEdit::Apply(self.root, vec![Target::of(of)]),
-                });
+        let options = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        let across = Direction::LeftToRight;
+        let (asked, _) = ui.run_at(first, across, id.with("buttons"), options, |ui| {
+            let applies = apply_at.is_some_and(|at| {
+                ui.name_next("apply");
+                apply.at(at).show(ui).clicked
+            });
+            ui.name_next("reset");
+            let reverts = back.at(back_at).show(ui).clicked;
+            let all = || vec![Target::of(of)];
+            match (applies, reverts) {
+                (true, _) => Some(InstanceEdit::Apply(self.root, all())),
+                (_, true) => Some(InstanceEdit::Revert(self.root, all())),
+                _ => None,
             }
-        }
-        if quiet_button(ui, back_id, "reset", back, back_at, is_shown) {
-            asked = Some(InstanceEdit::Revert(self.root, vec![Target::of(of)]));
-        }
+        });
         asked
     }
 

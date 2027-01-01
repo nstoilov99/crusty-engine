@@ -33,7 +33,7 @@ use super::hierarchy_panel::{
     VisibleRow, COL_PAD, FLAG_WIDTH, ICON_SIZE, ICON_X, INDENT, ROW_HEIGHT,
 };
 use super::icons::{own_colors, paint_icon};
-use super::instance_look::{changes, Mark, Role};
+use super::instance_look::{overrides, Mark, Role};
 use super::keymap::{Action, Context, Keymap};
 use super::pick_list;
 use super::row_layout::MARGIN;
@@ -440,7 +440,7 @@ pub(super) fn counted(
     };
     match differs {
         Some((changes, prefab)) => vec![
-            format!("{text} · {changes} from {prefab}"),
+            format!("{text} · {changes} of {prefab}"),
             format!("{text} · {changes}"),
             changes,
         ],
@@ -448,7 +448,7 @@ pub(super) fn counted(
     }
 }
 
-/// "2 changes" and "lamp", if one instance is selected and it is not as its prefab.
+/// "2 overrides" and "lamp", if one instance is selected and it is not as its prefab.
 fn differs_from(scene: SceneView<'_>, selection: &Selection) -> Option<(String, String)> {
     let entity = selection.primary().filter(|_| selection.count() == 1)?;
     let world = scene.world();
@@ -457,7 +457,7 @@ fn differs_from(scene: SceneView<'_>, selection: &Selection) -> Option<(String, 
     let around = above.find(|it| scene.has::<Instance>(*it));
     let role = Role::of(world, entity, around);
     match (role.mark()?, &role.prefab) {
-        (Mark::Changed, Some(prefab)) => Some((changes(role.changes), stem(prefab).to_string())),
+        (Mark::Changed, Some(prefab)) => Some((overrides(role.changes), stem(prefab).to_string())),
         _ => None,
     }
 }

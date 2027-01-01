@@ -533,11 +533,11 @@ fn the_last_line_counts_what_is_found_and_what_is_selected() {
     assert_eq!(says(None, 2), "2 of 28 selected");
     assert_eq!(says(Some(3), 0), "3 of 28 found");
     assert_eq!(says(Some(1), 1), "1 found · 1 selected");
-    let differs = Some(("2 changes".to_string(), "lamp".to_string()));
+    let differs = Some(("2 overrides".to_string(), "lamp".to_string()));
     let forms = [
-        "1 selected · 2 changes from lamp",
-        "1 selected · 2 changes",
-        "2 changes",
+        "1 selected · 2 overrides of lamp",
+        "1 selected · 2 overrides",
+        "2 overrides",
     ];
     assert_eq!(counted(None, 1, 28, differs.clone()), forms);
     // A search is about what it found.

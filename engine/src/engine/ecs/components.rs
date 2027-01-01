@@ -373,8 +373,13 @@ pub struct Sky {
     /// Time of day. The sun rises at 6 and sets at 18.
     #[schema(range(0.0..=24.0), unit = "h")]
     pub hour: f32,
-    /// Length of a day in real minutes while playing. 0 stops the clock.
-    #[schema(range(0.0..=1440.0), unit = "min", label = "Day Length")]
+    /// Length of a day in real minutes while playing. 0 stops the sun.
+    #[schema(
+        range(0.0..=1440.0),
+        unit = "min",
+        label = "Day Length",
+        flags("help_below")
+    )]
     pub day_minutes: f32,
     /// Tilts the sun's path away from straight overhead at noon.
     #[schema(degrees, range(-90.0..=90.0), label = "Sun Tilt")]

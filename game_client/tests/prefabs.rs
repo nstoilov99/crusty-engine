@@ -241,7 +241,7 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         (vec![click("more"), click("more/Unlink Prefab")], 0),
     ] {
         let dir = project("prefab-strip", &[CUBE]);
-        let ends = [&[says("changes", "1 change")][..], &ends, &[SAVE.into()]].concat();
+        let ends = [&[says("changes", "1 override")][..], &ends, &[SAVE.into()]].concat();
         run_in(&dir, with(&ends));
         assert_eq!(count(&dir, "Set("), 0);
         assert_eq!(count(&dir, "prefab: "), links);
@@ -274,7 +274,7 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         click("more"),
         click("more/Unlink Prefab"),
         r#"Click(widget: "Unlink Prefab?/Cancel")"#.into(),
-        says("changes", "1 change"),
+        says("changes", "1 override"),
         click("more"),
         click("more/Unlink Prefab"),
         r#"Click(widget: "Unlink Prefab?/Unlink")"#.into(),
@@ -282,20 +282,20 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         select.into(),
         click("Camera | FOV/reset"),
-        says("changes", "No changes"),
+        says("changes", "No overrides"),
     ];
     run_in(&dir, steps.into());
     std::fs::remove_file(dir.join("content").join(CUBE)).expect("there");
     std::fs::write(dir.join("content").join(SCENE), &scene).expect("writable");
     let steps = [
         select.into(),
-        says("changes", "1 change"),
+        says("changes", "1 override"),
         says("trouble", "prefabs/graph_cube.prefab is missing"),
         click("more"),
         format!(r#"AssertWidget(widget: "{strip}/more/Unlink Prefab", enabled: false)"#),
         r#"Tap(key: Escape)"#.into(),
         click("revert all"),
-        says("changes", "No changes"),
+        says("changes", "No overrides"),
         // The search of a list that closed does not keep the keys.
         click("Prefab"),
         r#"Tap(key: Escape)"#.into(),
@@ -370,7 +370,7 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
             r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
             gone,
             r#"AssertWidget(widget: "dock/inspector/Transform/Scale/x", value: "0.25")"#,
-            r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No changes")"#,
+            r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No overrides")"#,
             // A second time it is the same tab.
             r#"Click(widget: "dock/inspector/Instance/more")"#,
             r#"Click(widget: "dock/inspector/Instance/more/Open Prefab")"#,
@@ -503,6 +503,7 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         _ => format!(r#"AssertWidget(widget: "status/unsaved", text: "{count} unsaved")"#),
     };
     let apply = r#"Click(widget: "dock/inspector/Instance/Transform | Scale/apply")"#;
+    let save = r#"Click(widget: "dock/inspector/Instance/applied/Save graph_cube")"#;
     let add = ADD_THE_CUBE.map(String::from);
     let mut steps = [add.clone(), add.clone(), add].concat();
     steps.extend([
@@ -515,42 +516,43 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         // Behind the scene, which stays in front.
         r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: false)"#.into(),
         unsaved(2),
-        changes("1 change"),
+        changes("No overrides"),
         tab(1),
         x_is("0.25"),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         x_is("0.4"),
         unsaved(1),
         tab(0),
+        changes("1 override"),
         apply.into(),
-        // The same button saves the prefab then. It waits on after a save that failed.
+        // The line with the save is still there after one that failed.
         format!(r#"Replace(file: "content/{CUBE}", with: "broken")"#),
-        apply.into(),
+        save.into(),
         r#"Click(widget: "Could Not Save/OK")"#.into(),
-        changes("1 change"),
+        changes("No overrides"),
         unsaved(2),
         format!(r#"Replace(file: "content/{CUBE}", with: "whole")"#),
-        apply.into(),
-        changes("No changes"),
+        save.into(),
+        changes("No overrides"),
         unsaved(1),
         // Applied again, it is in the file already.
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
-        changes("1 change"),
+        changes("1 override"),
         apply.into(),
-        changes("No changes"),
+        changes("No overrides"),
         SAVE.into(),
         unsaved(0),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
-        changes("1 change"),
+        changes("1 override"),
         x_is("0.25"),
         r#"Tap(key: KeyY, with: [ControlLeft])"#.into(),
-        changes("No changes"),
+        changes("No overrides"),
         unsaved(0),
         row("GraphCube"),
         x_is("0.25"),
         row("GraphCube 2"),
         x_is("0.25"),
-        changes("No changes"),
+        changes("No overrides"),
     ]);
     run(&dir, &steps.iter().map(String::as_str).collect::<Vec<_>>());
     let new = old.replace("scale: (0.4, 0.4, 0.4)", "scale: (0.25, 0.4, 0.4)");
@@ -573,7 +575,7 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         SAVE,
         r#"Click(widget: "dock/tabs/viewport:1/close")"#,
         r#"Click(widget: "Save Changes?/Discard")"#,
-        r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "1 change")"#,
+        r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "1 override")"#,
     ];
     run(&dir, &[&height[..], &closed].concat());
     assert_eq!(content(&dir, CUBE), before);
@@ -584,7 +586,7 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         r#"Click(widget: "status/unsaved")"#,
         r#"Click(widget: "status/unsaved/Save All")"#,
         r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
-        r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No changes")"#,
+        r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No overrides")"#,
     ];
     run(&dir, &all);
     assert!(content(&dir, CUBE).contains("0.75"));
@@ -615,8 +617,8 @@ fn a_save_of_an_applied_change_is_of_the_prefab_that_the_instance_has_now() {
             r#"Click(widget: "dock/inspector/Instance/Prefab/prefabs|other_cube.prefab")"#,
             apply,
             r#"AssertWidget(widget: "status/unsaved", text: "3 unsaved")"#,
-            apply,
-            r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No changes")"#,
+            r#"Click(widget: "dock/inspector/Instance/applied/Save other_cube")"#,
+            r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No overrides")"#,
             r#"AssertWidget(widget: "status/unsaved", text: "2 unsaved")"#,
         ],
     ];

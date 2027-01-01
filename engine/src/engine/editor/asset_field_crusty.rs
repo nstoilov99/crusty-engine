@@ -13,8 +13,10 @@ use crusty_gui::widgets::{show_tooltip_for, Note, Popup, ReadSlot, Tooltip, MIXE
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, DragAsset};
-use super::icons::{own_colors, paint_icon};
-use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H, ROW_PAD};
+use super::icons::{own_colors, paint_icon, plain_kind};
+use super::pick_list::{
+    self, framed, Pick, PickField, PickList, Picked, Picture, FRAME, ROW_H, ROW_PAD,
+};
 use super::row_layout::{
     draw_label, icon_button, label_width, End, LabelOf, END_W, FIELD_H, GAP, ICON_BUTTON,
     LABEL_ABOVE_H,
@@ -241,6 +243,12 @@ impl<'a> AssetSlot<'a> {
         let name_size = Vec2::new((rect.max.x - keys_w - name_x).max(0.0), FIELD_H);
         let name_rect = Rect::from_min_size(name_at, name_size);
 
+        // Beside a tile they are apart, in a line they are in the box of the name.
+        let boxed_to = match has_tile {
+            true => name_rect.max.x,
+            false => rect.max.x,
+        };
+
         if has_tile {
             let palette = style.palette;
             ui.painter().rect_filled(tile, 3.0, palette.window);
@@ -260,10 +268,15 @@ impl<'a> AssetSlot<'a> {
                 // A dark one is a picture, too, and no empty frame.
                 let edge = palette.stroke_strong;
                 ui.painter().rect_stroke(inner, 2.0, 1.0, edge);
+            } else if path.is_empty() {
+                // What can be set here. Without its colour, or it looks like something that is.
+                let plain = plain_kind(primary_type.icon());
+                if let Some(icon) = plain.and_then(|name| icons.get(&name).copied()) {
+                    let tint = Color::WHITE.with_alpha(0.25);
+                    paint_icon(ui, icon, tile.center(), KIND, tint);
+                }
             } else if let Some(icon) = type_icon {
-                // Dim where nothing is set, which says what can be.
-                let is_dim = missing || path.is_empty();
-                paint_icon(ui, icon, tile.center(), KIND, own_colors(is_dim));
+                paint_icon(ui, icon, tile.center(), KIND, own_colors(missing));
             }
             if !path.is_empty() {
                 let edge = Rect::from_min_max(
@@ -281,6 +294,17 @@ impl<'a> AssetSlot<'a> {
         // The name opens the list: `Mesh Renderer/Mesh`, with the buttons and the
         // list's rows under it.
         let shown = clip.unwrap_or(asset_name(path));
+        // A long one has two lines beside its tile.
+        const NOT_NAME: f32 = 30.0;
+        let long = ui.painter().measure_text(shown, style.fonts.body, None).x;
+        let is_long = long > name_rect.width() - NOT_NAME;
+        let name_rect = match has_tile && !self.is_read_only && is_long {
+            true => Rect::from_min_max(
+                Pos2::new(name_rect.min.x, tile.min.y + 2.0),
+                Pos2::new(name_rect.max.x, tile.max.y - 2.0),
+            ),
+            false => name_rect,
+        };
         let (text, color) = match shown {
             "" if self.mixed => (MIXED, style.palette.text_secondary),
             "" => (self.empty_label, style.palette.text_secondary),
@@ -289,13 +313,19 @@ impl<'a> AssetSlot<'a> {
         };
         if self.is_read_only {
             // It is where the name is while it can be changed.
-            let slot = name_rect;
-            let icon = thumb_tex.or(icon).filter(|_| !has_tile && !self.in_window);
+            let slot = Rect::from_min_max(name_rect.min, Pos2::new(boxed_to, name_rect.max.y));
+            let has_frame = !has_tile && !path.is_empty() && !self.in_window;
+            let frame = if has_frame { FRAME + 2.0 } else { 0.0 };
             ReadSlot::new(text)
                 .color(color)
-                .icon(icon)
+                .room_before(frame)
+                .room_behind(boxed_to - name_rect.max.x)
                 .note(self.note.unwrap_or_default())
                 .show_in(ui, slot);
+            if has_frame {
+                let center = slot.min + Vec2::new(3.0 + FRAME * 0.5, FIELD_H * 0.5);
+                framed(ui, center, thumb_tex, icon, tcol);
+            }
             ui.name_next(self.name);
             if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", slot) {
                 node.text = path.into();
@@ -335,6 +365,7 @@ impl<'a> AssetSlot<'a> {
                 (false, None) => self.note,
             },
             waits: false,
+            behind: boxed_to - name_rect.max.x,
         };
         field.show(ui);
         ui.is_the_field(name_rect);
@@ -479,6 +510,8 @@ pub(super) struct AssetField<'a> {
     pub end: Option<End<'a>>,
     /// How many objects the row stands for, which the button at the end says.
     pub count: usize,
+    /// See [`AssetSlot::is_compact`]: a map, which is never a tile.
+    pub is_compact: bool,
     /// The button at the end is dim until the pointer is in the row.
     pub is_quiet_end: bool,
     /// What is wrong with it: an edge around the field, and the words below it.
@@ -505,6 +538,7 @@ impl<'a> AssetField<'a> {
             window_thumbs: None,
             end: None,
             count: 1,
+            is_compact: false,
             is_quiet_end: false,
             warning: None,
         }
@@ -534,6 +568,7 @@ impl<'a> AssetField<'a> {
             empty_label: self.empty_label,
             is_read_only: self.is_read_only,
             parent: self.parent,
+            is_compact: self.is_compact,
             window_thumbs: self.window_thumbs,
             ..AssetSlot::new(self.id, self.label, self.types)
         }

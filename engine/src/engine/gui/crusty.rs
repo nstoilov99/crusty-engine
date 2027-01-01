@@ -645,7 +645,7 @@ impl CrustyRenderer {
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     ) -> std::collections::HashMap<String, TextureId> {
         use crate::engine::editor::icons::{
-            icon_files, load_icon, IconImage, ICONS_DIR, PLAIN_FOLDER,
+            icon_files, load_icon, plain_kind, IconImage, ICONS_DIR, PLAIN_FOLDER,
         };
 
         let files = icon_files(std::path::Path::new(ICONS_DIR)).unwrap_or_else(|e| {
@@ -674,9 +674,13 @@ impl CrustyRenderer {
                 }
                 Err(e) => log::warn!("crusty: icon {} skipped: {e}", path.display()),
             };
-            if stem == "folder-open" {
+            let plain = match stem {
+                "folder-open" => Some(PLAIN_FOLDER.to_string()),
+                stem => plain_kind(stem),
+            };
+            if let Some(name) = plain {
                 let plain = load_icon(&path).map(IconImage::in_gray);
-                keep(PLAIN_FOLDER, plain.and_then(&mut upload));
+                keep(&name, plain.and_then(&mut upload));
             }
             keep(stem, load_icon(&path).and_then(&mut upload));
         }

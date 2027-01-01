@@ -26,7 +26,7 @@ use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_de
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
     axis_colors, center_checkbox, draw_label, icon_button, in_words, label_width, sentence, End,
-    LabelOf, END_W, FIELD_H, GAP, ICON_BUTTON, LABEL_ABOVE_H,
+    LabelOf, END_W, FIELD_H, GAP, ICON_BUTTON, LABEL_ABOVE_H, MARGIN,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -653,6 +653,97 @@ fn in_unit(value: &Value, unit: &str) -> String {
     }
 }
 
+/// What there was in a row before somebody changed it while the game runs.
+struct WasHere {
+    /// `Was 4.0`.
+    words: String,
+    /// What the arrow puts back: `Some(None)` if nothing was set, `None` if that is not the same
+    /// for all that the row stands for.
+    old: Option<Option<Value>>,
+}
+
+/// What is in it, if it is set.
+fn inner_kind(mut kind: &Kind) -> &Kind {
+    while let Kind::Optional(inner) = kind {
+        kind = inner;
+    }
+    kind
+}
+
+/// The mark of a row that somebody changed while the game runs. What it was stands in the free
+/// part of the row that has the pointer or the keyboard. `top`: where the row began.
+fn say_was(ui: &mut Ui, top: Pos2, was: &str, label: &str, field: &Field, now: &Value) {
+    const MARK: Vec2 = Vec2::new(2.0, 14.0);
+    const PAD: f32 = 6.0;
+    let style = ui.style();
+    let width = ui.available_size().x;
+    let height = ui.cursor().y - top.y;
+    let first = Rect::from_min_size(top, Vec2::new(width, FIELD_H));
+    let mark = Pos2::new(top.x - MARGIN, first.center().y - MARK.y * 0.5);
+    let mark = Rect::from_min_size(mark, MARK);
+    ui.painter()
+        .rect_filled(mark, 1.0, style.palette.accent_active);
+
+    let row = Rect::from_min_size(top, Vec2::new(width, height));
+    let memory = &ui.ctx().memory;
+    let keys = memory.focused_widget.and_then(|id| memory.get(id));
+    let has_keys = keys.is_some_and(|it| row.contains(it.last_rect.center()));
+    // What somebody types is not to be covered.
+    if ui.ctx().text_focused() || !(has_keys || ui.contains_pointer(row)) {
+        return;
+    }
+    let kind = inner_kind(&field.kind);
+    let (font, small) = (style.fonts.body, style.fonts.small);
+    let mut painter = ui.painter();
+    let unit = match &*field.unit {
+        "" => 0.0,
+        unit => painter.measure_text(unit, small, None).x + PAD,
+    };
+    let end = first.max.x - END_W;
+    // Behind a label that is above its value, or behind the value.
+    let (left, right) = match kind {
+        _ if height >= LABEL_ABOVE_H + FIELD_H && !matches!(now, Value::Choice(..)) => {
+            let label = painter.measure_text(label, font, None).x;
+            (top.x + label + unit, end)
+        }
+        Kind::Vector(_) | Kind::Rotation | Kind::Color(_) | Kind::Asset(_) => return,
+        _ => {
+            let value = painter.measure_text(&in_unit(now, ""), font, None).x;
+            let keys = match kind {
+                Kind::Entity { .. } => 20.0 + ICON_BUTTON + GAP,
+                Kind::Bool | Kind::Int(_) | Kind::F32 | Kind::Angle(_) => unit,
+                _ => 20.0,
+            };
+            (top.x + label_width(width) + PAD + value, end - keys)
+        }
+    };
+    let size = painter.measure_text(was, small, None);
+    if left + 2.0 * PAD + size.x > right - PAD {
+        return;
+    }
+    let line = match right < end || height < LABEL_ABOVE_H + FIELD_H {
+        true => FIELD_H,
+        false => LABEL_ABOVE_H,
+    };
+    let at = Pos2::new(right - PAD - size.x, top.y + (line - size.y) * 0.5);
+    painter.text(at, was, small, style.palette.text_secondary, None);
+}
+
+/// The last sentence of the help of a field, for one where nobody would look for it.
+fn help_below(ui: &mut Ui, help: &str) {
+    let help = help.trim_end_matches('.');
+    let last = help.rsplit_once(". ").map_or(help, |(_, last)| last);
+    let style = ui.style();
+    let (font, color) = (style.fonts.small, style.palette.text_secondary);
+    let width = ui.available_size().x;
+    let left = label_width(width);
+    let room = (width - left - END_W).max(1.0);
+    let size = ui.painter().measure_text(last, font, Some(room));
+    let line = ui.allocate(Vec2::new(width, size.y));
+    let at = line.min + Vec2::new(left, 0.0);
+    ui.painter().text(at, last, font, color, Some(room));
+}
+
 /// Whether the button at the end of a row is dim until the pointer is in the row. Most
 /// objects are made with other values than the defaults of their components: a loud arrow in
 /// each of these rows would say that somebody changed them, as the one to the prefab does.
@@ -731,7 +822,9 @@ impl<'a> Rows<'a> {
         let back = self.back.clone();
         let (is_own, end) = self.end_at(&back, &here, value, default);
         let was = self.was_at(&here, field, shown);
-        let was = was.as_deref();
+        // While the game runs, what somebody tried goes back to what the scene has.
+        let old = was.as_ref().and_then(|was| was.old.as_ref());
+        let end = old.map(|old| End::Was(old.as_ref())).or(end);
         let top = ui.cursor();
         let is_whole = self.path.is_empty() && self.whole.contains(&field.key);
         self.below(Step::Field(field.key.clone()), |rows| {
@@ -741,7 +834,7 @@ impl<'a> Rows<'a> {
                 is_changed: is_own || matches!(end, Some(End::Reset(_))),
                 help_key: rows.help_key,
                 mark: rows.mark,
-                was: was.unwrap_or_default(),
+                was: was.as_ref().map_or("", |was| &was.words),
                 count: rows.others.len() + 1,
                 is_whole,
                 ..About::of(label, field)
@@ -751,6 +844,7 @@ impl<'a> Rows<'a> {
                     Some(End::Prefab { .. }) => {
                         rows.requests.push(Request::ToPrefab(rows.path.clone()))
                     }
+                    Some(End::Was(old)) => rows.edit(shown, old.cloned()),
                     _ => rows.edit(shown, (!only_set).then(|| field.default.clone())),
                 }
             }
@@ -782,36 +876,46 @@ impl<'a> Rows<'a> {
                 rows.requests.push(request);
             }
         });
+        if let Some(was) = &was {
+            say_was(ui, top, &was.words, label, field, shown);
+        }
         // One in it was first.
         if self.pointed.is_none() && is_pointed(ui, top) {
             self.pointed = Some(here);
         }
+        if field.flags.iter().any(|flag| flag == "help_below") {
+            help_below(ui, &field.help);
+        }
     }
 
-    /// `Was 4.0`, if somebody changed the value in the row of `field` while the game runs. What
-    /// has rows of its own in it is marked there.
-    fn was_at(&self, here: &[Step], field: &Field, now: &Value) -> Option<String> {
-        let mut kind = &field.kind;
-        while let Kind::Optional(inner) = kind {
-            kind = inner;
-        }
+    /// What was there, if somebody changed the value in the row of `field` while the game runs.
+    /// What has rows of its own in it is marked there.
+    fn was_at(&self, here: &[Step], field: &Field, now: &Value) -> Option<WasHere> {
+        let several = || WasHere {
+            words: WAS_SEVERAL.into(),
+            old: None,
+        };
+        let kind = inner_kind(&field.kind);
         let above = self.was.iter().find(|it| here.starts_with(&it.path));
         if let Some(was) = above {
             let Some(old) = &was.old else {
-                return Some(WAS_SEVERAL.into());
+                return Some(several());
             };
             let rest = &here[was.path.len()..];
             let old = match rest {
                 [] => old.as_ref(),
                 rest => old.as_ref().and_then(|it| it.at(rest)),
             };
-            let old = old.unwrap_or(&Value::None);
-            let is_same = match (old, now) {
+            let value = old.unwrap_or(&Value::None);
+            let is_same = match (value, now) {
                 (Value::Choice(old, _), Value::Choice(now, _)) => old == now,
                 (old, now) => old == now,
             };
-            let has_rows = matches!(old, Value::Struct(_));
-            return (!is_same && !has_rows).then(|| self.was_text(kind, &field.unit, old));
+            let has_rows = matches!(value, Value::Struct(_));
+            return (!is_same && !has_rows).then(|| WasHere {
+                words: self.was_text(kind, &field.unit, value),
+                old: Some(old.cloned()),
+            });
         }
         if matches!(now, Value::Struct(_) | Value::Choice(..)) {
             return None;
@@ -824,7 +928,7 @@ impl<'a> Rows<'a> {
         let mut axes = Vec::new();
         for was in parts {
             let Some(old) = &was.old else {
-                return Some(WAS_SEVERAL.into());
+                return Some(several());
             };
             let rest = &was.path[here.len()..];
             if let (Kind::Vector(_), [Step::Index(at)], Some(old)) = (kind, rest, old) {
@@ -834,10 +938,13 @@ impl<'a> Rows<'a> {
             whole.put(rest, old.clone());
         }
         // The game may have moved the other axes since.
-        Some(match axes.is_empty() {
+        let words = match axes.is_empty() {
             true => self.was_text(kind, &field.unit, &whole),
             false => format!("Was {}", axes.join(", ")),
-        })
+        };
+        // Of several objects, each has its own other axes.
+        let old = self.others.is_empty().then_some(Some(whole));
+        Some(WasHere { words, old })
     }
 
     fn was_text(&self, kind: &Kind, unit: &str, old: &Value) -> String {
@@ -1614,6 +1721,7 @@ impl<'a> Rows<'a> {
             cell.center().y - ICON_BUTTON * 0.5,
         );
         let eye = Rect::from_min_size(at, Vec2::splat(ICON_BUTTON));
+        // The eyedropper is in the box of the field, as in that of an asset.
         let field = Rect::from_min_max(cell.min, Pos2::new(eye.min.x - GAP, cell.max.y));
 
         let (text, color, picture) = match &object {
@@ -1641,6 +1749,7 @@ impl<'a> Rows<'a> {
             picture,
             note: None,
             waits: picking,
+            behind: cell.max.x - field.max.x,
         };
         let clicked = shown.show(ui);
         if clicked {
@@ -1942,6 +2051,7 @@ mod tests {
         assets: AssetBrowserPanel,
         time: f64,
         only_set: bool,
+        was: Vec<Was>,
         ty: Arc<Type>,
         value: Value,
         /// The rows are for these, too.
@@ -1960,6 +2070,7 @@ mod tests {
                 assets: AssetBrowserPanel::new("no such folder".into(), None),
                 time: 0.0,
                 only_set: false,
+                was: Vec::new(),
                 ty: ty.into(),
                 value,
                 others: Vec::new(),
@@ -1977,6 +2088,7 @@ mod tests {
             let id = Id::new("test");
             let mut rows = Rows::new(id, &icons, &mut self.assets, colors, &Nothing);
             rows.only_set = self.only_set;
+            rows.was = self.was.clone();
             let others = self.others.clone();
             rows.others = Cow::Borrowed(&others);
             draw(
@@ -2175,6 +2287,39 @@ mod tests {
             screen.click(&format!("{reset}/reset"));
         }
         assert_eq!(screen.value, new);
+    }
+
+    /// While the game runs, the arrow of a row goes back to what the scene has, and not to the
+    /// default.
+    #[test]
+    fn what_was_changed_in_the_game_goes_back_to_the_scene() {
+        let ty = weapon();
+        let mut value = ty.default_value();
+        value.set("base_damage", Value::F32(9.0));
+        value.set("limit", Value::F32(3.0));
+        let Some(mut screen) = Screen::new(ty, value) else {
+            return;
+        };
+        let was = |key, old| Was {
+            path: vec![field(key)],
+            old: Some(old),
+        };
+        screen.was = vec![
+            was("base_damage", Some(Value::F32(4.0))),
+            was("limit", None),
+        ];
+        screen.click("Base damage/reset");
+        screen.click("Limit/reset");
+        let damage = screen.value.field("base_damage");
+        assert_eq!(damage, Some(&Value::F32(4.0)));
+        assert!(matches!(
+            screen.value.field("limit"),
+            None | Some(Value::None)
+        ));
+        // It is as it was, and that is not the default.
+        screen.edits();
+        screen.click("Base damage/reset");
+        assert_eq!(screen.value.field("base_damage"), Some(&Value::F32(5.0)));
     }
 
     /// Of a value of each object, only what somebody sets is new. The rest keeps its bits.

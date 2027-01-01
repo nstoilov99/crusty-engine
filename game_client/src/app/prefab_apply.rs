@@ -2,7 +2,7 @@
 //! more once that is saved.
 
 use super::*;
-use rust_engine::engine::editor::instance_look::changes;
+use rust_engine::engine::editor::instance_look::overrides;
 use rust_engine::engine::editor::instances::Target;
 use rust_engine::engine::editor::prefab_apply::{ends, plan_apply, Applied};
 use rust_engine::engine::scene::instance::Instance;
@@ -129,7 +129,7 @@ impl App {
             &mut self.editor.console.messages,
         );
         if count > 0 {
-            let text = format!("Applied {} to {file}", changes(count));
+            let text = format!("Applied {} to {file}", overrides(count));
             console.push(LogMessage::info(text));
         }
         for why in refused {
@@ -140,7 +140,7 @@ impl App {
             [why] => toasts.warning(format!("Not applied: {why}")),
             all => toasts.warning(format!(
                 "{} were not applied to {file}. The Console says why.",
-                changes(all.len())
+                overrides(all.len())
             )),
         }
     }
@@ -189,9 +189,9 @@ impl App {
         }
         // Else nobody knows why the scene is unsaved.
         if count > 0 {
-            let changes = changes(count);
+            let overrides = overrides(count);
             console.push(LogMessage::info(format!(
-                "{name}: {changes} applied. Save it to keep that."
+                "{name}: {overrides} applied. Save it to keep that."
             )));
         }
     }
