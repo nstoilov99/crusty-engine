@@ -67,11 +67,14 @@ pub(crate) fn marks(query: &str, name: &str) -> Vec<Range<usize>> {
     if text.len() != name.len() || query.is_empty() {
         return Vec::new();
     }
-    let all = text.find(&query).map(|at| vec![at..at + query.len()]);
-    let mut parts = all.unwrap_or_else(|| {
-        let words = query.split_whitespace();
-        words.flat_map(|word| word_marks(word, &text)).collect()
-    });
+    let all = text.find(&query).map(|at| at..at + query.len());
+    let mut parts: Vec<_> = match all {
+        Some(all) => vec![all],
+        None => {
+            let words = query.split_whitespace();
+            words.flat_map(|word| word_marks(word, &text)).collect()
+        }
+    };
     parts.sort_unstable_by_key(|part| part.start);
     let mut joined: Vec<Range<usize>> = Vec::new();
     for part in parts {
@@ -89,7 +92,8 @@ fn word_marks(word: &str, text: &str) -> Vec<Range<usize>> {
     let places = || text.match_indices(word).map(|(at, _)| at);
     let at = places().find(|&at| is_word_start(bytes, at));
     if let Some(at) = at.or_else(|| places().next()) {
-        return vec![at..at + word.len()];
+        let part = at..at + word.len();
+        return vec![part];
     }
     let first = word.as_bytes().first();
     let mut starts = (0..bytes.len())
