@@ -1,6 +1,6 @@
 //! Spike of M20.2, thrown away: light probes on the CPU, against the reference.
 
-use super::light::{points_in_room, Scene, HOURS};
+use super::light::{points_in_room, room, Scene, HOURS};
 use super::points::Probe;
 use super::Stage;
 use crate::engine::ecs::components::MeshRenderer;
@@ -625,5 +625,111 @@ fn ways() {
                 try_it(&case, way(text));
             }
         }
+    }
+}
+
+fn with_first(case: &Case, then: impl FnOnce(&Volume, &Lit, &[(Around, Vec<f32>)])) {
+    let way = way("64 1 sh9 planes3 0.03 wrap");
+    let volume = Volume::new(&case.scene, way, &case.points, case.low);
+    let lit = Lit::new(&volume, &case.scene.tree);
+    let at_points: Vec<_> = case
+        .points
+        .par_iter()
+        .map(|it| {
+            (volume.around(&case.scene.tree, it.position, it.normal), way.keep.read(it.normal))
+        })
+        .collect();
+    then(&volume, &lit, &at_points);
+}
+
+/// The sun at what the probes see, from the shadow map that the game draws.
+#[test]
+#[ignore]
+fn shadow_map() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let probe = Probe::new(&stage);
+    const LOOKS: [&str; 6] = ["exact", "filter", "tap 0", "tap 2", "tap 4", "tap 8"];
+    for case in [rooms(), houses()] {
+        let scene = &case.scene;
+        let meshes = scene.meshes(&stage);
+        with_first(&case, |volume, lit, at_points| {
+            let seen: Vec<(usize, Point)> = volume
+                .seen
+                .iter()
+                .enumerate()
+                .filter_map(|(i, it)| {
+                    it.map(|it| (i, Point { position: it.place, normal: it.normal }))
+                })
+                .collect();
+            let places: Vec<Point> = seen.iter().map(|it| it.1).collect();
+            let mut worst = [[0f32; 2]; 6];
+            for hour in HOURS {
+                let (_, light) = scene.sky_at(hour);
+                let to_sun = light.path.to_sun;
+                let sky: Vec<Vec3> = volume
+                    .directions
+                    .iter()
+                    .map(|it| scene.air.onto_surfaces(&light, *it))
+                    .collect();
+                let exact: Vec<f32> = places
+                    .par_iter()
+                    .map(|it| {
+                        let from = (it.position + it.normal * 1e-3).as_dvec3();
+                        f32::from(!scene.tree.is_hit(from, to_sun, f64::INFINITY))
+                    })
+                    .collect();
+                let is_closed = case.name == "closed";
+                let cameras: Vec<(usize, f32)> = match is_closed {
+                    true => (0..3).flat_map(|r| [0.0, 30.0, 100.0].map(|away| (r, away))).collect(),
+                    false => vec![(0, 0.0), (0, 30.0), (0, 100.0)],
+                };
+                let right = (!is_closed).then(|| reference(case.name, scene, &case.points, hour, 1 << 15));
+                for (number, away) in cameras {
+                    let middle = match is_closed {
+                        true => room(number).0 + room(number).1 / 2.0,
+                        false => Vec3::new(10.0, 16.0, 1.7),
+                    };
+                    scene.draw(&mut stage, &meshes, hour, middle + Vec3::new(0.8, 0.6, 0.0) * away);
+                    let shades = probe.shades(&stage, &places);
+                    let mut line = format!("{} {hour} {number} {away} m:", case.name);
+                    for (which, name) in LOOKS.iter().enumerate() {
+                        let mut sun = vec![Vec3::ZERO; volume.seen.len()];
+                        for (at, (i, place)) in seen.iter().enumerate() {
+                            let share = match which {
+                                0 => exact[at],
+                                1 => shades[at].sun,
+                                _ => shades[at].looks[which - 2],
+                            };
+                            sun[*i] = light.sun * place.normal.dot(to_sun).max(0.0) * share / PI;
+                        }
+                        let (kept, _) = lit.rounds(&sun, &sky, 40);
+                        let found = at_points.iter().zip(&case.points);
+                        if is_closed {
+                            let (corner, size) = room(number);
+                            let found: Vec<f32> = found
+                                .filter(|it| (it.1.position - corner - size / 2.0).abs().max_element() < 3.0)
+                                .map(|((a, r), _)| luminance(from(a, r, &kept)) / luminance(light.above) * 100.0)
+                                .collect();
+                            let mean = found.iter().sum::<f32>() / found.len() as f32;
+                            let most = found.iter().copied().fold(0.0, f32::max);
+                            line += &format!(" {name} {mean:.2} {most:.1};");
+                            worst[which] = [worst[which][0].max(mean), worst[which][1].max(most)];
+                        } else {
+                            let right = right.as_ref().expect("a reference");
+                            let found: Vec<f32> = found.map(|((a, r), _)| luminance(from(a, r, &kept))).collect();
+                            let middle = right.iter().map(|it| luminance(*it)).sum::<f32>() / right.len() as f32;
+                            let sum = found.iter().sum::<f32>() / right.len() as f32 / middle;
+                            let close = found.iter().zip(right).filter(|(a, b)| (**a - luminance(**b)).abs() <= middle * 0.25);
+                            let share = close.count() as f32 / right.len() as f32;
+                            line += &format!(" {name} {:+.1} {:.1};", (sum - 1.0) * 100.0, share * 100.0);
+                        }
+                    }
+                    println!("{line}");
+                }
+            }
+            println!("{} worst: {worst:?}", case.name);
+        });
     }
 }

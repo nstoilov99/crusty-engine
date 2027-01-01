@@ -15,6 +15,7 @@ struct Shade {
     vec4 cascades;  // `cascade_weights`
     vec3 indirect;  // `indirect_light`
     float sun;      // `sun_shadow`
+    vec4 looks;     // one tap, each off the surface in its own way
 };
 layout(set = 0, binding = 1) writeonly buffer Shades {
     Shade shades[];
@@ -34,6 +35,20 @@ layout(push_constant) uniform Light {
     vec4 ambient_below;
 } light;
 
+float look(vec3 relative_pos, float off_texels, vec3 off) {
+    vec4 weights = cascade_weights(relative_pos);
+    float lit = 1.0;
+    for (int cascade = 0; cascade < SHADOW_CASCADES; ++cascade) {
+        if (weights[cascade] > 0.0) {
+            vec3 point = relative_pos + off - light.to_sun * off_texels * frame.shadow_texels[cascade];
+            vec3 clip = (frame.shadow_from_relative[cascade] * vec4(point, 1.0)).xyz;
+            vec2 at = clip.xy * 0.5 + 0.5;
+            lit -= weights[cascade] * (1.0 - texture(shadow_map, vec4(at, cascade, clip.z)));
+        }
+    }
+    return lit;
+}
+
 void main() {
     if (gl_GlobalInvocationID.x >= points.length()) {
         return;
@@ -43,5 +58,10 @@ void main() {
     vec3 normal = point.normal.xyz;
     vec3 indirect = indirect_light(normal, light.ambient_above.rgb, light.ambient_below.rgb);
     float sun = sun_shadow(relative_pos, normal, light.to_sun, light.shadow_normal_offset);
-    shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), indirect, sun);
+    vec4 looks = vec4(
+        look(relative_pos, 0.0, normal * 0.05),
+        look(relative_pos, 2.0, normal * 0.05),
+        look(relative_pos, 4.0, normal * 0.05),
+        look(relative_pos, 8.0, normal * 0.05));
+    shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), indirect, sun, looks);
 }

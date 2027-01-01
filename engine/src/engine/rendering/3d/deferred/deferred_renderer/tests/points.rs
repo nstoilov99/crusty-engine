@@ -29,6 +29,7 @@ mod probe_cs {
 pub struct Shade {
     /// How much of the sun it gets.
     pub sun: f32,
+    pub looks: [f32; 4],
     /// `indirect_light`, before the surface's color.
     pub indirect: Vec3,
     /// How much of its shadow each cascade gives.
@@ -76,6 +77,7 @@ impl Probe {
             cascades: [-1.0; 4],
             indirect: [-1.0; 3],
             sun: -1.0,
+            looks: [-1.0; 4],
         };
         let shades = buffer(stage, (0..points.len() as usize).map(|_| nothing));
         let shadow_pass = &stage.renderer.shadow_pass;
@@ -136,6 +138,7 @@ impl Probe {
         let shades = shades.read().expect("read");
         let shade = |shade: &probe_cs::Shade| Shade {
             sun: shade.sun,
+            looks: shade.looks,
             indirect: shade.indirect.into(),
             cascades: shade.cascades,
         };
