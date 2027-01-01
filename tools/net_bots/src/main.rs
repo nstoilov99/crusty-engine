@@ -18,7 +18,8 @@
 //! - `seam`: all in two interest cells on both sides of the border of two zones, so that
 //!   each one is near all others all the time.
 //! - `seams`: each bot walks along a border of its zone, away from the corner where four
-//!   meet and back, so that it opens and closes its looks into the two far ones.
+//!   meet and back, so that it opens and closes its looks into the two far ones. Each time
+//!   it turns it goes on to the other side of the border, and is handed over on the way.
 //!
 //! The databases of several zones are given in the order of their bots: the first bot
 //! plays in the first one. It logs in where every player starts, and is handed over. In those two nobody casts, so nobody dies and comes back
@@ -305,8 +306,10 @@ struct Bot {
     /// `seam`: who is there.
     presence: Presence<ActorId>,
     next_look: Instant,
-    /// `seams`: away from the corner, and where it last was when it came on.
+    /// `seams`: away from the corner, on the other side of the border than it began on, and
+    /// where it last was when it came on.
     outward: bool,
+    across: bool,
     progress: ([f32; 2], Instant),
 }
 
@@ -378,6 +381,7 @@ impl Bot {
             presence: Presence::default(),
             next_look: stagger(LOOK_INTERVAL),
             outward,
+            across: false,
             progress: ([0.0; 2], now),
         }
     }
@@ -633,7 +637,8 @@ impl Bot {
             Scenario::Seams if self.placed.is_none() => on_arm(self.zone, self.number, self.home),
             Scenario::Seams => {
                 let end = if self.outward { ARM.1 } else { ARM.0 };
-                on_arm(self.zone, self.number, [end, self.home[1]])
+                let side = if self.across { -1.0 } else { 1.0 };
+                on_arm(self.zone, self.number, [end, side * self.home[1]])
             }
             Scenario::Hotspot if now < args.to => self.spot,
             Scenario::Hotspot => self.home,
@@ -655,6 +660,7 @@ impl Bot {
             let stuck = now.duration_since(self.progress.1) > Duration::from_secs(3);
             if gone(place) < ARRIVED || stuck {
                 self.outward = !self.outward;
+                self.across = !self.across;
                 self.progress.1 = now;
             }
             self.heading = to_place[1].atan2(to_place[0]);

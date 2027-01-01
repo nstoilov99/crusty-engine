@@ -182,6 +182,14 @@ pub struct FailingResults {
     id: u32, // always 0
 }
 
+/// See the feature in `Cargo.toml`.
+#[cfg(feature = "another_build")]
+#[table(accessor = another_build)]
+pub struct AnotherBuild {
+    #[primary_key]
+    id: u32,
+}
+
 #[table(accessor = admit_outbox, outbox(neighbour::admit_player))]
 pub struct AdmitOutbox {
     #[primary_key]
