@@ -684,8 +684,9 @@ fn number_names(doc: &BlendSpaceDoc) -> Vec<String> {
 fn number_heads(doc: &BlendSpaceDoc) -> Vec<String> {
     let mut heads = number_names(doc);
     if doc.is_2d() {
-        for axis in 0..doc.active_axes().len() {
-            heads[axis] = axis_head(doc, axis);
+        let axes = doc.active_axes().len();
+        for (axis, head) in heads.iter_mut().enumerate().take(axes) {
+            *head = axis_head(doc, axis);
         }
     }
     heads
