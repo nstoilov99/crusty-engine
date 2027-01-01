@@ -28,6 +28,7 @@ use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::{floor_button, frame_button, stage};
 use crate::engine::editor::property_panel::{self, beside_bars, Bar};
 use crate::engine::editor::row_layout::{label_width, End, END_W, FIELD_H, GAP};
+use crate::engine::editor::secondary_kind::AssetDocKind;
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 use crate::engine::math::axes::right_of;
 
@@ -199,7 +200,7 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         });
     }
     let nothing = "Nothing yet. Choose this material in a Mesh Renderer or in the tab of a mesh.";
-    facts::used_by(ui, &doc.path, nothing, panel);
+    facts::used_by(ui, AssetDocKind::Material, &doc.path, nothing, panel);
 }
 
 /// Which one it is of, and what is different about it: with the words of an instance of a prefab.

@@ -176,8 +176,23 @@ impl<'a> TextEdit<'a> {
         self.show_full(ui).response
     }
 
+    /// Whether a field with the keyboard does something with this press, besides the letters
+    /// that are typed. For a host with shortcuts: such a press is none for it.
+    pub fn takes(key: Key, modifiers: Modifiers) -> bool {
+        let is_chord = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
+        match key {
+            Key::Char(letter) => is_chord && "acxv".contains(letter.to_ascii_lowercase()),
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => true,
+            Key::Home | Key::End | Key::Backspace | Key::Delete => true,
+            Key::Enter | Key::Escape => true,
+            _ => false,
+        }
+    }
+
     /// Like [`show`](Self::show), but also reports Enter / Escape /
     /// ArrowUp / ArrowDown so callers can implement submit + history.
+    ///
+    /// Of the keys it acts on those that it [takes](Self::takes), and on no other.
     pub fn show_full(self, ui: &mut Ui) -> TextEditOutput {
         let style = ui.style();
         let id = self.id.unwrap_or_else(|| ui.alloc_id("text_edit"));
@@ -289,6 +304,9 @@ impl<'a> TextEdit<'a> {
 
             let key_presses = ui.ctx().input.key_presses.clone();
             for press in key_presses {
+                if !Self::takes(press.key, press.modifiers) {
+                    continue;
+                }
                 let shift = press.modifiers.contains(Modifiers::SHIFT);
                 let ctrl = press.modifiers.contains(Modifiers::CTRL)
                     || press.modifiers.contains(Modifiers::META);

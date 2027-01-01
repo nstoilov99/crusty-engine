@@ -38,6 +38,7 @@ use std::path::PathBuf;
 use crusty_gui::context::{Context as GuiContext, InputState};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
+use crusty_gui::widgets::TextEdit;
 use serde::{Deserialize, Serialize};
 
 pub const KEYMAP_FILE: &str = "keymap.ron";
@@ -734,6 +735,49 @@ impl Keymap {
         pressed
     }
 
+    /// The one rule for whose a press is where a panel of a document has the keyboard, in the
+    /// dock and in a window of its own:
+    ///
+    /// 1. the text field that somebody types in, if the press [is for text](is_for_text). Of
+    ///    the others only Save goes past it, which takes the text along;
+    /// 2. Save, Undo, Redo and Delete, on the keys that the user gave them;
+    /// 3. the panel, with the keys that it has itself.
+    ///
+    /// Call it before the panel is drawn, and not while something over the panel has the
+    /// keys. It takes those of `actions` out of the input, and the host does them after the
+    /// panels: [`taken_keys`]. `ctx` is the narrowest one of the document: an action of that
+    /// goes before a general one on the same key.
+    pub fn take_keys(&self, gui: &mut GuiContext, ctx: Context, actions: &[Action]) {
+        // One that let go of the keyboard in the last frame does not count any more.
+        let is_typing = gui.text_was_focused() && gui.memory.focused_widget.is_some();
+        let InputState {
+            key_presses,
+            typed_text,
+            ..
+        } = &mut gui.input;
+        let mut taken: Vec<(Chord, Action)> = Vec::new();
+        key_presses.retain(|kp| {
+            let chord = Chord::new(kp.key, kp.modifiers);
+            let action = self.resolve(chord, ctx).filter(|it| actions.contains(it));
+            let goes_past = |it: &Action| *it == Action::SAVE && !is_for_text(chord);
+            let Some(action) = action.filter(|it| !is_typing || goes_past(it)) else {
+                return true;
+            };
+            // Nor does the letter of the key open a cell of a table, or the like.
+            let is_it = |letter: char| {
+                Key::of_char(letter) == kp.key || (letter, kp.key) == (' ', Key::Space)
+            };
+            if let Some(at) = typed_text.find(is_it) {
+                typed_text.remove(at);
+            }
+            if !kp.repeat {
+                taken.push((chord, action));
+            }
+            false
+        });
+        gui.memory.data_insert(taken_keys_id(), taken);
+    }
+
     /// Rows the Preferences ▸ Keyboard Shortcuts page renders, in display
     /// order: by context (most specific first), then by group, then by name.
     ///
@@ -923,6 +967,31 @@ impl Keymap {
     }
 }
 
+/// What the user's keys do to a document, whatever panel it has.
+pub const KEYS_OF_DOCUMENTS: [Action; 5] = [
+    Action::SAVE,
+    Action::UNDO,
+    Action::REDO,
+    Action::DELETE,
+    Action::DELETE_SELECTION,
+];
+
+fn taken_keys_id() -> Id {
+    Id::new("keys taken before the panels")
+}
+
+/// What [`Keymap::take_keys`] took in this frame, for the host to do.
+pub fn taken_keys(gui: &mut GuiContext) -> Vec<(Chord, Action)> {
+    (gui.memory.data_remove(taken_keys_id())).unwrap_or_default()
+}
+
+/// Whether a press is for the text field that somebody types in: a letter of the text, or a
+/// key that the field has itself, as Ctrl+V.
+pub fn is_for_text(chord: Chord) -> bool {
+    !chord.mods.intersects(Modifiers::CTRL | Modifiers::ALT)
+        || TextEdit::takes(chord.key, chord.mods)
+}
+
 /// What [`global_keys_free`] cannot read from the gui itself.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HostKeyState {
@@ -964,7 +1033,8 @@ fn is_typing(ctx: &GuiContext) -> bool {
 }
 
 impl HostKeyState {
-    fn lets_through(&self, ctx: &GuiContext) -> bool {
+    /// Whether nothing else than a field of the panels has the keys.
+    pub fn lets_through(&self, ctx: &GuiContext) -> bool {
         !self.game_has_keys
             && !self.dragging_tab
             && !self.capturing_shortcut
@@ -1867,6 +1937,64 @@ mod tests {
                 pressed
             );
             assert!(input.key_presses.is_empty());
+        }
+    }
+
+    /// The narrower context has the key; a repeat is taken and does nothing; what nobody of
+    /// `actions` has stays for the panel.
+    #[test]
+    fn the_keys_of_a_document_are_taken_before_its_panel() {
+        use crusty_gui::context::KeyPress;
+        let mut km = Keymap::default();
+        km.set_chords(Action::SAVE, vec![Chord::plain(Key::Char('q'))]);
+        km.set_chords(Action::UNDO, vec![Chord::plain(Key::Space)]);
+        let press = |key: Key, repeat: bool, ctx: Context| {
+            let mut gui = GuiContext::new();
+            let modifiers = Modifiers::empty();
+            gui.input.typed_text = match key {
+                Key::Char(letter) => format!("{letter}-"),
+                _ => " -".into(),
+            };
+            gui.input.key_presses = vec![KeyPress {
+                key,
+                modifiers,
+                repeat,
+            }];
+            km.take_keys(&mut gui, ctx, &KEYS_OF_DOCUMENTS);
+            let left = gui.input.key_presses.len();
+            assert_eq!(gui.input.typed_text.len(), 1 + left);
+            let taken: Vec<_> = taken_keys(&mut gui).iter().map(|(_, it)| *it).collect();
+            assert!(taken_keys(&mut gui).is_empty(), "once");
+            (left, taken)
+        };
+        let q = Key::Char('q');
+        assert_eq!(press(q, false, Context::Global), (0, vec![Action::SAVE]));
+        assert_eq!(press(q, true, Context::Global), (0, vec![]));
+        // The canvas straightens with it.
+        assert_eq!(press(q, false, Context::Canvas), (1, vec![]));
+        let space = press(Key::Space, false, Context::Global);
+        assert_eq!(space, (0, vec![Action::UNDO]));
+        assert_eq!(press(Key::Char('m'), false, Context::Global), (1, vec![]));
+    }
+
+    /// Ctrl+S is for Save while somebody types, and Ctrl+V, a letter and Delete are not.
+    #[test]
+    fn a_field_has_its_keys_before_the_user_has() {
+        let is_for = |text: &str| is_for_text(Chord::parse(text).unwrap());
+        for text in [
+            "3",
+            "Shift+M",
+            "Ctrl+V",
+            "Ctrl+X",
+            "Ctrl+A",
+            "Del",
+            "Enter",
+            "Ctrl+Left",
+        ] {
+            assert!(is_for(text), "{text}");
+        }
+        for text in ["Ctrl+S", "Ctrl+Shift+S", "Alt+S", "Ctrl+Z"] {
+            assert!(!is_for(text), "{text}");
         }
     }
 

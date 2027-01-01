@@ -23,7 +23,6 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Instant;
 
-use super::asset_docs::facts::Users;
 use crusty_gui::widgets::CanvasView;
 use curve_asset::{parse_curve, serialize_curve, CurveDoc, Interp, Key, Tangent, Track};
 
@@ -589,8 +588,6 @@ pub fn snap_to(v: f32, step: f32) -> f32 {
 pub struct CurveEditorState {
     /// Content-relative path — the tab key and the resolver key.
     pub path: String,
-    /// Who plays the curve, for "Used by".
-    pub used_by: Users,
     /// Of the file as it was read or written last, in bytes.
     pub file_size: u64,
     pub doc: CurveDoc,
@@ -687,7 +684,6 @@ impl CurveEditorState {
     pub fn from_doc(doc: CurveDoc, content_rel: &str) -> Self {
         Self {
             path: content_rel.to_string(),
-            used_by: Users::default(),
             file_size: 0,
             saved: doc.clone(),
             doc,

@@ -701,6 +701,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_file_without_links_changes_no_list_of_users() {
+        let mut registry = AssetRegistry::default();
+        let before = registry.references_revision;
+        registry.files_changed(["textures/a.png", "input/default.input"].into_iter());
+        assert_eq!(registry.references_revision, before);
+        registry.files_changed(["a.png", "materials/a.material"].into_iter());
+        assert_ne!(registry.references_revision, before);
+    }
+
+    #[test]
     fn the_folders_are_read_once_for_each_scan() {
         let root = std::env::temp_dir().join(format!("crusty_folders_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

@@ -6,6 +6,8 @@
 mod asset_docs;
 mod autosave;
 mod background;
+#[cfg(feature = "editor")]
+mod document_keys;
 mod input_rename;
 mod palette;
 mod prefab_apply;
@@ -1718,9 +1720,9 @@ impl App {
     }
 
     fn handle_editor_action(&mut self, action: EditorAction) {
-        // Route document edit actions to the focused graph tab, if any
-        // (Task 40 P5 edit-target focus routing). Docked graphs only — a graph
-        // in a float window handles its own keyboard.
+        // Route document edit actions to the document in front, if any
+        // (Task 40 P5 edit-target focus routing). Docked ones only: those in
+        // float windows have the keys there, `do_keys_of_floats`.
         #[cfg(feature = "editor")]
         if matches!(
             action,
@@ -1732,54 +1734,9 @@ impl App {
                 | EditorAction::Duplicate
                 | EditorAction::Delete
         ) {
-            if let Some(key) = self.active_graph_key() {
-                self.graph_edit(&key, action);
-                return;
-            }
-            // The curve editor claims the same focus routing (45-A P8b) — it
-            // just answers fewer verbs: there is no curve clipboard.
-            if let Some(key) = self.active_curve_key() {
-                if matches!(
-                    action,
-                    EditorAction::Undo | EditorAction::Redo | EditorAction::Delete
-                ) {
-                    self.curve_edit(&key, action);
-                    return;
-                }
-            }
-            if let Some(key) = self.active_blend_space_key() {
-                if matches!(
-                    action,
-                    EditorAction::Undo | EditorAction::Redo | EditorAction::Delete
-                ) {
-                    self.blend_space_edit(&key, action);
-                    return;
-                }
-            }
-            if let Some(key) = self.active_table_key() {
-                self.table_edit(&key, action);
-                return;
-            }
-            if let Some(key) = self
-                .edit_target_document()
-                .as_deref()
-                .and_then(|id| id.strip_prefix("mesh:"))
-            {
-                if let Some(mesh) = self.editor.scene.mesh_editors.get_mut(key) {
-                    match action {
-                        EditorAction::Undo => mesh.undo(),
-                        EditorAction::Redo => mesh.redo(),
-                        _ => {}
-                    }
-                }
-                return;
-            }
-            if let Some(doc) = self.active_asset_document() {
-                doc.edit(action);
-                return;
-            }
-            // Nor is the scene behind another document what the user means.
-            if self.edit_target_document().is_some() {
+            // Nor is the scene behind a document what the user means.
+            if let Some(document) = self.edit_target_document() {
+                self.edit_document(&document, action);
                 return;
             }
             // As Escape does. It may have done nothing yet, and what was before it stays.
@@ -4497,6 +4454,8 @@ impl App {
                     palette_open: palette.is_open(),
                 };
                 let keys_are_free = keymap::global_keys_free(ui.ctx(), &key_state);
+                let is_free = key_state.lets_through(ui.ctx());
+                document_keys::take_in_dock(ui.ctx_mut(), settings_keymap, &key_owner, is_free);
                 // The help would be in the way of a game that runs.
                 key_state.game_has_keys = current_play_mode == PlayMode::Playing;
                 let help_key_is_free = keymap::help_key_free(ui.ctx(), &key_state, settings_keymap);
@@ -4774,7 +4733,6 @@ impl App {
                                                 asset_browser: &mut *asset_browser,
                                                 icons,
                                                 focused: graph_focused_tab.as_deref() == Some(tab),
-                                                keymap: None,
                                                 float_thumbs: None,
                                             },
                                         ),
@@ -4852,9 +4810,6 @@ impl App {
                                                     selection_outline: graph_sel_outline,
                                                     focused: graph_focused_tab.as_deref()
                                                         == Some(tab),
-                                                    // Docked: the menu/winit
-                                                    // path owns the keyboard.
-                                                    keymap: None,
                                                 },
                                             );
                                         }
@@ -4882,7 +4837,6 @@ impl App {
                                                     selection_outline: graph_sel_outline,
                                                     focused: graph_focused_tab.as_deref()
                                                         == Some(tab),
-                                                    keymap: None,
                                                 },
                                             );
                                         }
@@ -4901,7 +4855,6 @@ impl App {
                                             icons,
                                             assets: &mut *asset_browser,
                                             focused: graph_focused_tab.as_deref() == Some(tab),
-                                            keymap: None,
                                         };
                                         table_editor_panel(ui, rect, ctx);
                                     }
@@ -6783,19 +6736,6 @@ impl App {
         }
     }
 
-    /// Content-relative key of the focused *main-dock* blend space tab, if
-    /// any (the `active_curve_key` rule).
-    #[cfg(feature = "editor")]
-    fn active_blend_space_key(&self) -> Option<String> {
-        let ft = self.edit_target_document()?;
-        let key = ft.strip_prefix("blendspace:")?.to_string();
-        self.editor
-            .scene
-            .blend_space_editors
-            .contains_key(&key)
-            .then_some(key)
-    }
-
     #[cfg(feature = "editor")]
     fn blend_space_edit(&mut self, key: &str, action: EditorAction) {
         let Some(st) = self.editor.scene.blend_space_editors.get_mut(key) else {
@@ -6870,20 +6810,6 @@ impl App {
                 "Failed to reload blend space '{key}': {e}"
             ))),
         }
-    }
-
-    /// Content-relative key of the focused *main-dock* curve tab, if any. The
-    /// `active_graph_key` rule, verbatim: a tab torn off into a float window
-    /// owns its own keyboard, so it does not answer here.
-    #[cfg(feature = "editor")]
-    fn active_curve_key(&self) -> Option<String> {
-        let ft = self.edit_target_document()?;
-        let key = ft.strip_prefix("curve:")?.to_string();
-        self.editor
-            .scene
-            .curve_editors
-            .contains_key(&key)
-            .then_some(key)
     }
 
     /// Apply a document edit action to the curve editor `key`.
@@ -7548,6 +7474,11 @@ impl App {
                 previews,
                 |ui, tab, icons, thumbs| {
                     inspector.escape_object_pick(ui);
+                    if !carries_tab {
+                        let graph = tab.strip_prefix("graph:");
+                        let graph = graph.and_then(|key| graph_editors.get(key));
+                        document_keys::take_in_float(ui.ctx_mut(), graph_keymap, tab, graph);
+                    }
                     let rect = ui.clip_rect();
                     match dock_crusty::parse_tab(tab) {
                         Some(EditorTab::Console) => console_panel(
@@ -7629,7 +7560,6 @@ impl App {
                                     asset_browser: &mut *asset_browser,
                                     icons,
                                     focused: !carries_tab,
-                                    keymap: Some(graph_keymap),
                                     float_thumbs: Some(thumbs),
                                 },
                             ),
@@ -7701,7 +7631,6 @@ impl App {
                                                 // it is OS-focused, so the panel
                                                 // owns its keyboard here.
                                                 focused: !carries_tab,
-                                                keymap: Some(graph_keymap),
                                             },
                                     );
                             }
@@ -7725,7 +7654,6 @@ impl App {
                                                     texture: mesh_tex.get(tab).copied(),
                                                     selection_outline: graph_sel_outline,
                                                     focused: !carries_tab,
-                                                    keymap: Some(graph_keymap),
                                                 },
                                         );
                                 }
@@ -7744,7 +7672,6 @@ impl App {
                                     icons,
                                     assets: &mut *asset_browser,
                                     focused: !carries_tab,
-                                    keymap: Some(graph_keymap),
                                 };
                                 table_editor_panel(ui, rect, ctx);
                             }
@@ -7758,7 +7685,7 @@ impl App {
                                 inspector: &mut *inspector,
                                 icons,
                                 focused: !carries_tab,
-                                float: Some((&mesh_tex, graph_keymap)),
+                                float: Some(&mesh_tex),
                             };
                             asset_docs.show(ui, rect, about);
                         }
@@ -7958,51 +7885,8 @@ impl App {
             self.open_blend_space_document(relative);
         }
         self.after_table_panels();
-        self.save_by_key_in_floats();
+        self.do_keys_of_floats();
         self.close_requested_floats();
-    }
-
-    /// Ctrl+S in a float window. The panel of a graph has it itself there.
-    fn save_by_key_in_floats(&mut self) {
-        use rust_engine::engine::editor::crusty_window::CrustyFloatWindow;
-        use rust_engine::engine::editor::keymap::{Action, Chord, Context};
-        use rust_engine::engine::gui::crusty::Modifiers;
-        use SecondaryWindowKind as K;
-        let keymap = &self.editor.services.keymap;
-        let is_pressed = |float: &&CrustyFloatWindow| {
-            let context = float.gui.context();
-            let pressed = keymap.pressed(&context.input, Context::Global);
-            let letter = |mods: Modifiers| !mods.intersects(Modifiers::CTRL | Modifiers::ALT);
-            let is_save = |(chord, action): &(Chord, Action)| {
-                *action == Action::SAVE && !(context.text_focused() && letter(chord.mods))
-            };
-            // One that was not drawn still has the keys of its last frame.
-            let carries_tab = float.drag_out.is_some() || float.state.is_dragging_tab();
-            float.is_drawn && !carries_tab && pressed.iter().any(is_save)
-        };
-        // The one that the panels beside a graph show.
-        let graph = self.focused_graph_key().map(|key| format!("graph:{key}"));
-        let target = |float: &CrustyFloatWindow| {
-            let mut tabs = Vec::new();
-            float.tree.collect_tabs(&mut tabs);
-            let focused = float.state.focused_tab.as_ref();
-            // Before any click it is the one that is there.
-            let tab = focused.filter(|tab| tabs.contains(tab)).or(tabs.first())?;
-            let kind = dock_crusty::parse_tab(tab).and_then(|tab| tab.to_window_kind());
-            if let Some((K::Graph, _)) = kind {
-                return None;
-            }
-            let document = match dock_crusty::is_document_id(tab) {
-                true => Some(&**tab),
-                false => graph.as_deref(),
-            };
-            Some(self.save_target(dock_crusty::key_owner(Some(tab), document)))
-        };
-        let floats = self.crusty_floats.values().filter(is_pressed);
-        let targets: Vec<_> = floats.filter_map(target).collect();
-        for target in targets {
-            self.after_typing(AfterTyping::Save(target));
-        }
     }
 
     /// What Ctrl+S and the Save button write when `owner` has the keys.
@@ -9253,7 +9137,6 @@ impl App {
             };
 
             let named = name.map(|name| target_dir.join(name));
-            let named = named.filter(|path| !path.exists());
             let Some(dest_path) = named.or_else(|| copy_destination(source_path, &target_dir))
             else {
                 self.editor.console.messages.push(LogMessage::error(format!(
@@ -9264,7 +9147,8 @@ impl App {
                 continue;
             };
 
-            // A file can appear between choosing a free name and writing it.
+            // A file can appear between choosing a free name and writing it. One that the
+            // user chose is that one or none.
             let copy = || -> std::io::Result<u64> {
                 let mut source = std::fs::File::open(source_path)?;
                 let mut dest = std::fs::File::create_new(&dest_path)?;
@@ -10153,8 +10037,10 @@ impl App {
     /// The host's shortcuts, after the panels had their turn with the keys. They
     /// are for what the user is working in.
     fn handle_shortcuts(&mut self, typing: bool) {
-        use rust_engine::engine::editor::keymap::{Action, Context};
+        use rust_engine::engine::editor::keymap::{is_for_text, taken_keys, Action, Context};
         use rust_engine::engine::gui::crusty::Modifiers;
+        // Those of a document, which its panel did not see.
+        let taken = taken_keys(self.crusty_gui.context_mut());
         if self.game_has_mouse() || self.editor.ui.settings.is_capturing_shortcut() {
             return;
         }
@@ -10189,9 +10075,14 @@ impl App {
             }
         }
         let input = &gui.input;
-        let pressed = self.editor.services.keymap.pressed(input, context);
-        for (chord, action) in pressed {
+        let left = self.editor.services.keymap.pressed(input, context);
+        let taken = taken.into_iter().map(|it| (it, true));
+        let pressed = taken.chain(left.into_iter().map(|it| (it, false)));
+        for ((chord, action), is_taken) in pressed {
             let letter = !chord.mods.intersects(Modifiers::CTRL | Modifiers::ALT);
+            // A key that is also a letter, or that the field has itself, is for the text.
+            let in_text = self.crusty_gui.context().text_focused() && is_for_text(chord);
+            let is_text = !is_taken && (typing && letter || in_text);
             let dialog = self.dialog_has_keys();
             let menu = self.crusty_gui.context().modal_any_open();
             // These act on a selection, and the asset browser has its own.
@@ -10205,15 +10096,13 @@ impl App {
                 _ => None,
             };
             if let Some(file) = file {
-                // As Save: a key that is also a letter is for the text.
-                if !(typing && letter) && !dialog && !menu {
+                if !is_text && !dialog && !menu {
                     self.handle_menu_action(file);
                 }
                 continue;
             }
             let edit = match action {
-                // The user may have given it a key that is also a letter.
-                Action::SAVE if typing && letter => continue,
+                Action::SAVE if is_text => continue,
                 Action::SAVE => {
                     self.save_by_key();
                     continue;
@@ -10243,7 +10132,7 @@ impl App {
                 && self.edit_target_document().is_some();
             let is_step = matches!(edit, EditorAction::Undo | EditorAction::Redo);
             let can_edit = self.play_mode() == PlayMode::Edit || is_step;
-            if (!typing || history) && !dialog && !menu && can_edit {
+            if (is_taken || !typing || history) && !dialog && !menu && can_edit {
                 self.handle_editor_action(edit);
             }
         }

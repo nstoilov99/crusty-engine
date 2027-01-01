@@ -71,25 +71,27 @@ impl App {
     /// is saved.
     pub(super) fn uses_of(&self, path: &str) -> AssetUses {
         let scene = &self.editor.scene;
-        let mut users = self.open_uses_of(path);
+        let mut users = self.open_uses_of(&[path]).remove(0);
         users.saved(path, &scene.files, &scene.asset_browser.registry);
         users
     }
 
-    /// Of that what is open. It reads no file.
-    pub(super) fn open_uses_of(&self, path: &str) -> AssetUses {
+    /// Of that what is open, for each of the `paths`. It reads no file, and it goes through
+    /// the scenes and writes the documents down once for all.
+    pub(super) fn open_uses_of(&self, paths: &[&str]) -> Vec<AssetUses> {
         let scene = &self.editor.scene;
-        let mut users = AssetUses::default();
-        users.scene(
-            path,
+        let users = paths.iter().map(|path| (*path, AssetUses::default()));
+        let mut users: Vec<_> = users.collect();
+        AssetUses::scene(
+            &mut users,
             &scene.components,
             self.core.game_world.hecs(),
             &scene.current_scene_relative,
             true,
         );
         for other in &scene.registry.dormant {
-            users.scene(
-                path,
+            AssetUses::scene(
+                &mut users,
                 &scene.components,
                 other.world.hecs(),
                 &other.relative_path,
@@ -100,12 +102,15 @@ impl App {
         // that still has the keyboard. Use the same snapshot as autosave.
         for (kind, key) in self.documents_to_save(true) {
             let of = CopyOf::Document(kind, key.clone());
-            match self.text_to_copy(&of) {
-                Ok(text) => users.document(path, &key, &text),
-                Err(_) => users.unreadable += 1,
+            let text = self.text_to_copy(&of);
+            for (path, users) in &mut users {
+                match &text {
+                    Ok(text) => users.document(path, &key, text),
+                    Err(_) => users.unreadable += 1,
+                }
             }
         }
-        users
+        users.into_iter().map(|(_, users)| users).collect()
     }
 
     /// The scenes and prefabs that have the prefab at `path` in them, or one that is in the

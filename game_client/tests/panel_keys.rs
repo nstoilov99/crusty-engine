@@ -142,6 +142,53 @@ fn save_in_a_document_leaves_the_scene_alone() {
     assert_eq!(content(&dir, settings), by_hand);
 }
 
+/// Of a curve 3 is a shape of a key, and here it is the key of the user for Save: it saves
+/// what there is, and changes nothing first. While a name is typed it is a 3.
+#[test]
+fn a_key_of_the_user_goes_before_that_of_the_panel() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let file = "curves/duck_hop.curve";
+    let dir = project("keys-user", &[file]);
+    let steps = |last: &'static str| {
+        let tab = |step: &str| step.replace("TAB", "dock/curve:curves|duck_hop.curve");
+        [
+            r#"Click(widget: "menu/Edit")"#.to_string(),
+            r#"Click(widget: "menu/Edit/Keyboard Shortcuts…")"#.into(),
+            r#"Click(widget: "Editor Preferences/search")"#.into(),
+            r#"Type("Save")"#.into(),
+            r#"Click(widget: "Editor Preferences/file.save")"#.into(),
+            r#"Tap(key: Digit3)"#.into(),
+            r#"Tap(key: Escape)"#.into(),
+            r#"Click(widget: "dock/assets/search")"#.into(),
+            r#"Type("duck_hop")"#.into(),
+            r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#.into(),
+            tab(r#"Click(widget: "TAB/Tracks/tracks/lean")"#),
+            tab(r#"Click(widget: "TAB/keys/2")"#),
+            tab(r#"AssertWidget(widget: "TAB/keys/2", checked: true)"#),
+            // Step, which is still a key of the panel.
+            r#"Tap(key: Digit1)"#.into(),
+            tab(last),
+            r#"Tap(key: Digit3)"#.into(),
+            r#"Tap(key: Escape)"#.into(),
+        ]
+    };
+    let drive = |last| {
+        let steps = steps(last);
+        run(&dir, &steps.each_ref().map(|step| step.as_str()));
+        content(&dir, file)
+    };
+    let before = content(&dir, file);
+    let in_name = drive(r#"DoubleClick(widget: "TAB/Tracks/tracks/lean")"#);
+    assert_eq!(in_name, before);
+    let after = drive("AssertNamed");
+    let count = |text: &str, interp: &str| text.matches(interp).count();
+    assert_eq!(count(&after, "Linear"), count(&before, "Linear") - 1);
+    assert_eq!(count(&after, "Constant"), 1);
+    assert_eq!(count(&after, "Cubic"), count(&before, "Cubic"));
+}
+
 /// Ctrl may be up again before the frame that reads the S.
 #[test]
 fn a_quick_ctrl_s_in_a_field_saves() {

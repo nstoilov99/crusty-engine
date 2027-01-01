@@ -10,7 +10,7 @@ use crusty_gui::ui_tree::UiTree;
 pub(super) struct TestScreen {
     pub ctx: Context,
     text: TextRenderer,
-    time: f64,
+    pub time: f64,
     pub size: Vec2,
 }
 

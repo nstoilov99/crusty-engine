@@ -25,7 +25,7 @@ pub use texture::TextureDoc;
 
 use std::collections::HashMap;
 
-use crusty_gui::context::{Direction, InputState, Ui, UiOptions};
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
@@ -35,7 +35,6 @@ use crusty_gui::widgets::{Button, Note};
 use super::asset_browser::AssetBrowserPanel;
 use super::command_palette::EditorAction;
 use super::inspector_panel::InspectorPanel;
-use super::keymap::{Action, Context, Keymap};
 use super::property_panel::beside_bars;
 use super::row_layout::{note_start, END_W};
 use super::secondary_kind::AssetDocKind;
@@ -174,26 +173,18 @@ pub struct AssetDocCtx<'a> {
     /// Has the colors that the user keeps, and the eyedropper.
     pub inspector: &'a mut InspectorPanel,
     pub icons: &'a HashMap<String, TextureId>,
-    /// The files that have this one in them. `None` before somebody looked.
-    pub used_by: Option<&'a [String]>,
     /// The keys are for this tab.
     pub focused: bool,
-    /// In a float window, where no menu does undo and redo: the keys for them.
-    pub keymap: Option<&'a Keymap>,
 }
 
 pub fn asset_doc_panel(ui: &mut Ui, rect: Rect, ctx: AssetDocCtx) {
     let is_typing = ui.ctx().text_has_keys();
     let has_keys = ctx.focused && !is_typing && !ui.ctx().input_blocked_by_modal();
-    if let Some(keymap) = ctx.keymap.filter(|_| has_keys) {
-        edit_by_key(&ui.ctx().input, ctx.doc, keymap);
-    }
     let panel = Panel {
         texture: ctx.texture,
         assets: ctx.assets,
         inspector: ctx.inspector,
         icons: ctx.icons,
-        used_by: ctx.used_by,
         has_keys,
     };
     match ctx.doc {
@@ -210,7 +201,6 @@ struct Panel<'a> {
     assets: &'a mut AssetBrowserPanel,
     inspector: &'a mut InspectorPanel,
     icons: &'a HashMap<String, TextureId>,
-    used_by: Option<&'a [String]>,
     has_keys: bool,
 }
 
@@ -227,19 +217,6 @@ impl Panel<'_> {
 
 fn plain_key(ui: &Ui, key: Key) -> bool {
     ui.ctx().input.modifiers.is_empty() && ui.ctx().input.key_pressed(key)
-}
-
-/// What a key does is what the user chose. The host saves by the same keys: one press never
-/// does two things.
-fn edit_by_key(input: &InputState, doc: &mut AssetDocument, keymap: &Keymap) {
-    for (_, action) in keymap.pressed(input, Context::Global) {
-        match action {
-            Action::UNDO => doc.edit(EditorAction::Undo),
-            Action::REDO => doc.edit(EditorAction::Redo),
-            Action::DELETE => doc.edit(EditorAction::Delete),
-            _ => {}
-        }
-    }
 }
 
 /// The bar above a picture, for what changes how it is shown. Returns the bar and the rest.

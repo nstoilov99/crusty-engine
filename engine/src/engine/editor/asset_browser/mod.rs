@@ -14,6 +14,8 @@ mod import;
 pub use import::{copy_destination, COPY_EXTENSIONS};
 mod registry;
 mod selection;
+mod used_by;
+pub use used_by::{UsedBy, UserOf};
 mod uses;
 pub use uses::{file_ref, files_with_links, AssetUses};
 pub mod templates;
@@ -185,6 +187,8 @@ pub struct AssetBrowserPanel {
     wants_to_show: bool,
     /// Asset registry with metadata
     pub registry: AssetRegistry,
+    /// For the tabs of assets, which all have this panel.
+    pub used_by: UsedBy,
     /// Thumbnail cache
     pub thumbnails: ThumbnailCache,
     /// Current asset selection
@@ -249,6 +253,7 @@ impl AssetBrowserPanel {
             replace: Default::default(),
             wants_to_show: false,
             registry,
+            used_by: UsedBy::default(),
             thumbnails: ThumbnailCache::new(assets_root, gpu_ctx),
             selection: AssetSelection::new(),
             view_mode: ViewMode::Grid,

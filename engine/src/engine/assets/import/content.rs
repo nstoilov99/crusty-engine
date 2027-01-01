@@ -118,6 +118,7 @@ pub fn add(
 }
 
 /// [`add`] for a source that is called something else there: `as_name`, with its ending.
+/// Somebody chose that one, so it is an error if another file has it.
 pub fn add_as(
     files: &AssetFiles,
     from: &Path,
@@ -174,10 +175,15 @@ pub(super) fn add_model(
             review.asset().to_owned(),
             ImportFile::read(files, review.asset())?,
         ),
-        None => (
-            free_source(&folder, to, as_name.unwrap_or(&name), &bytes),
-            ImportFile::default(),
-        ),
+        None => {
+            let source = free_source(&folder, to, as_name.unwrap_or(&name), &bytes);
+            if let Some(chosen) = as_name.map(|name| clean(&format!("{to}/{name}"))) {
+                if source != chosen {
+                    return Err(format!("'{chosen}' is there already").into());
+                }
+            }
+            (source, ImportFile::default())
+        }
     };
     let clips = name_clips(&previous.clips, &model.animations, stem(&source))?;
     std::fs::create_dir_all(folder.join(to))?;

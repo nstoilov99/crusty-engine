@@ -188,6 +188,12 @@ fn a_source_is_added_with_all_that_it_needs() {
     let added = add_as(&files, &from, Some("tree.obj"), "", &settings).expect("added");
     assert_eq!(added.source, "tree.obj");
     assert!(!files.exists("c.obj"));
+    // Another one there is not written over, nor is this one called `tree_1`.
+    project.write("content/rock.obj", TRIANGLE);
+    let refused = add_as(&files, &from, Some("rock.obj"), "", &settings).expect_err("taken");
+    assert!(refused.to_string().contains("rock.obj"), "{refused}");
+    assert_eq!(project.text("content/rock.obj"), TRIANGLE);
+    assert!(!files.exists("rock_1.obj") && !files.exists("rock.obj.import"));
 
     let from = project.write("elsewhere/c.obj", TRIANGLE.replace("sub/", "../"));
     project.write("paint.mtl", RED);

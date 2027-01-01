@@ -33,6 +33,8 @@ enum Given {
 
 /// Where a row of the list is: the object, the component, and the path in it.
 type Place = (Uuid, Part, Vec<Step>);
+/// The objects of the scene that something was asked for. To find them takes a look at all.
+type Objects = HashMap<Uuid, Entity>;
 
 /// What somebody gave for one place of an object.
 #[derive(Debug, Clone)]
@@ -89,11 +91,11 @@ impl Asked {
 
     /// Which of the parts that it gives are already so in the scene: the items of a list, the
     /// angles of a rotation, or the one value.
-    fn slots_as_in(&self, doc: &SceneDocument) -> Vec<usize> {
+    fn slots_as_in(&self, doc: &SceneDocument, found: &Objects) -> Vec<usize> {
         let Part::Component(key) = &self.part else {
             return Vec::new();
         };
-        let component = doc.registry.get(key).zip(doc.find(self.id));
+        let component = doc.registry.get(key).zip(found.get(&self.id).copied());
         let value = component.and_then(|(it, entity)| it.read(doc.world, entity));
         let now = value.as_ref().and_then(|it| it.at(&self.path));
         let is_so = |slot: &usize| match (&self.given, now) {
@@ -312,6 +314,10 @@ struct Outcome<'a> {
 impl<'a> Outcome<'a> {
     fn of(doc: &SceneDocument, asked: &[&'a Asked]) -> Self {
         let found = doc.find_all(&asked.iter().map(|it| it.id).collect());
+        Self::with(doc, asked, &found)
+    }
+
+    fn with(doc: &SceneDocument, asked: &[&'a Asked], found: &Objects) -> Self {
         let mut parts: Vec<(Uuid, Edited)> = Vec::new();
         let mut places: HashMap<Uuid, Vec<usize>> = HashMap::new();
         let mut left_out: Vec<(&Asked, _)> = Vec::new();
@@ -567,21 +573,21 @@ impl PlayEdits {
         // The game made the others.
         let found = doc.find_all(&asked.iter().map(|it| it.id).collect());
         asked.retain(|it| found.contains_key(&it.id));
-        let name = |(id, entity): (Uuid, Entity)| {
-            let name = doc.world.get::<&Name>(entity);
+        let name = |(id, entity): (&Uuid, &Entity)| {
+            let name = doc.world.get::<&Name>(*entity);
             (
-                id,
+                *id,
                 name.map_or_else(|_| "Unnamed".into(), |name| name.0.clone()),
             )
         };
-        let names = found.into_iter().map(name).collect();
+        let names = found.iter().map(name).collect();
         let mut changes = PlayChanges {
             is_dropped: vec![false; asked.len()],
             asked,
             names,
             rows: Vec::new(),
         };
-        changes.forget_taken_back(doc);
+        changes.forget_taken_back(doc, &found);
         changes.look_again(doc);
         changes
     }
@@ -687,36 +693,59 @@ impl PlayChanges {
     /// Forgets the numbers that somebody gave and then took back by hand: the last one is what
     /// the scene has. The list does not show them, and once the scene has another one there it
     /// would be lost. One that something else is different for stays.
-    fn forget_taken_back(&mut self, doc: &SceneDocument) {
+    fn forget_taken_back(&mut self, doc: &SceneDocument, found: &Objects) {
+        // Each component alone: nothing in another one goes along with it.
+        let mut components: HashMap<(Uuid, String), Vec<(usize, Asked)>> = HashMap::new();
+        let mut left = Vec::new();
+        for (at, asked) in std::mem::take(&mut self.asked).into_iter().enumerate() {
+            match &asked.part {
+                Part::Component(key) => {
+                    let of_it = components.entry((asked.id, key.to_string())).or_default();
+                    of_it.push((at, asked));
+                }
+                _ => left.push((at, asked)),
+            }
+        }
+        for mut asked in components.into_values() {
+            self.forget_in(&mut asked, doc, found);
+            left.append(&mut asked);
+        }
+        left.sort_by_key(|(at, _)| *at);
+        self.asked = left.into_iter().map(|(_, asked)| asked).collect();
+        self.is_dropped = vec![false; self.asked.len()];
+    }
+
+    /// The same for `all` that was asked for one component.
+    fn forget_in(&self, all: &mut Vec<(usize, Asked)>, doc: &SceneDocument, found: &Objects) {
         // The last word on each part of a place.
         let mut last: Vec<Asked> = Vec::new();
-        for asked in &self.asked {
+        for (_, asked) in &*all {
             match last.iter_mut().find(|it| it.is_at(asked)) {
                 Some(it) => it.take_in(asked.clone()),
                 None => last.push(asked.clone()),
             }
         }
         for of in last {
-            for slot in of.slots_as_in(doc) {
-                let without = self.asked.iter().map(|it| match it.is_at(&of) {
-                    true => it.without_slot(slot),
-                    false => Some(it.clone()),
+            for slot in of.slots_as_in(doc, found) {
+                let without = all.iter().filter_map(|(at, it)| match it.is_at(&of) {
+                    true => Some((*at, it.without_slot(slot)?)),
+                    false => Some((*at, it.clone())),
                 });
-                let without: Vec<Asked> = without.flatten().collect();
-                let rows = |asked: &[Asked]| {
-                    let beside = |it: &&Asked| (it.id, &it.part) == (of.id, &of.part);
-                    let rows = self.rows_of(doc, &asked.iter().filter(beside).collect::<Vec<_>>());
-                    let rows = rows.into_iter().map(|it| (it.place, it.now, it.left_out));
+                let without: Vec<_> = without.collect();
+                let rows = |asked: &[(usize, Asked)]| {
+                    let asked: Vec<&Asked> = asked.iter().map(|(_, it)| it).collect();
+                    let own = all.iter().map(|(_, it)| it);
+                    let rows = self.rows_with(doc, &asked, own, found).into_iter();
+                    let rows = rows.map(|it| (it.place, it.now, it.left_out));
                     rows.collect::<Vec<_>>()
                 };
                 // Nothing goes along with an angle, and the rest is not the same to the last digit.
                 let is_angle = matches!(of.given, Given::Turn(_));
-                if is_angle || rows(&without) == rows(&self.asked) {
-                    self.asked = without;
+                if is_angle || rows(&without) == rows(all) {
+                    *all = without;
                 }
             }
         }
-        self.is_dropped = vec![false; self.asked.len()];
     }
 
     /// Those that have their check.
@@ -800,7 +829,22 @@ impl PlayChanges {
 
     /// What `asked` makes of the scene, and what of it that cannot have.
     fn rows_of(&self, doc: &SceneDocument, asked: &[&Asked]) -> Vec<PlayChange> {
-        let outcome = Outcome::of(doc, asked);
+        let found = doc.find_all(&asked.iter().map(|it| it.id).collect());
+        self.rows_with(doc, asked, self.asked.iter(), &found)
+    }
+
+    /// `own`: those that know the materials of a mesh.
+    fn rows_with<'a>(
+        &self,
+        doc: &SceneDocument,
+        asked: &[&Asked],
+        own: impl Iterator<Item = &'a Asked>,
+        found: &Objects,
+    ) -> Vec<PlayChange> {
+        let outcome = Outcome::with(doc, asked, found);
+        // The last one counts.
+        let own = own.filter(|it| !it.own.is_empty());
+        let own: HashMap<Uuid, &[String]> = own.map(|it| (it.id, &it.own[..])).collect();
         let mut rows = Vec::new();
         for (id, part) in &outcome.parts {
             let Part::Component(key) = part.part() else {
@@ -809,9 +853,7 @@ impl PlayChanges {
             let Some(component) = doc.registry.get(key) else {
                 continue;
             };
-            let own = self.asked.iter().rev();
-            let own = own.filter(|it| it.id == *id && !it.own.is_empty());
-            let own = own.map(|it| &it.own[..]).next().unwrap_or_default();
+            let own = own.get(id).copied().unwrap_or_default();
             let places = differences(component.ty, part, own).into_iter();
             rows.extend(places.map(|(path, old, now)| PlayChange {
                 object: self.name_of(*id),
@@ -1067,4 +1109,51 @@ fn line_of(ty: &Type, path: &[Step]) -> Option<Field> {
     let kind = ty.kind_at(path)?;
     let is_long = matches!(kind, Kind::Type(_) | Kind::List(_) | Kind::Map(_));
     (!is_long).then(|| Field::new("item", kind.clone(), Value::None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::assets::asset_source::AssetFiles;
+    use crate::engine::ecs::components::{EntityGuid, PointLight};
+    use crate::engine::ecs::guid::LOOKS;
+    use crate::engine::editor::document::Roots;
+
+    /// A look at a large scene is slow, and somebody can change many objects at once.
+    #[test]
+    fn stop_looks_at_the_scene_as_often_for_many_objects_as_for_one() {
+        let looks_for = |count: usize| {
+            let registry = ComponentRegistry::engine();
+            let (mut world, mut roots) = (hecs::World::new(), Roots::default());
+            let ids: Vec<EntityGuid> = (0..count).map(|_| EntityGuid::new()).collect();
+            for id in &ids {
+                world.spawn((id.clone(), PointLight::default()));
+            }
+            let doc = &mut SceneDocument {
+                world: &mut world,
+                roots: &mut roots,
+                registry: &registry,
+                files: &AssetFiles::in_folder("none"),
+                path: "",
+            };
+            let mut edits = PlayEdits::default();
+            let usual = PointLight::default().intensity;
+            for intensity in [usual + 1.0, usual] {
+                let changes = ids.iter().map(|id| Change {
+                    id: id.0,
+                    part: Part::Component("PointLight".into()),
+                    path: vec![Step::Field("intensity".into())],
+                    value: Some(intensity.to_value()),
+                });
+                let step = ChangeCommand::new(changes.collect(), "Set");
+                edits.edit(step, doc).expect("set");
+                edits.finish();
+            }
+            LOOKS.set(0);
+            let changes = edits.changed(doc);
+            assert!(changes.is_empty() && changes.asked.is_empty());
+            LOOKS.get()
+        };
+        assert_eq!(looks_for(20), looks_for(1));
+    }
 }

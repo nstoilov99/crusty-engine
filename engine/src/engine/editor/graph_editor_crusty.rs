@@ -18,7 +18,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
+use crusty_gui::context::{Context as GuiContext, CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::layer::Order;
@@ -755,7 +755,7 @@ pub(super) enum InlineKind {
     /// Editable at L0 (`Checkbox`).
     Bool(bool),
     /// Editable at L0 (`TextEdit`). Focus is what keeps canvas shortcuts out
-    /// of the field: `overlay_has_focus` already returns true whenever any
+    /// of the field: `overlay_has_focus_excl` already returns true whenever any
     /// crusty text field holds focus, so `Del` deletes a character rather
     /// than the selected nodes.
     Str(String),
@@ -3268,11 +3268,6 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     }
 }
 
-/// Is a text field or overlay holding the keyboard right now?
-///
-/// One predicate, consumed by every canvas key gate, so a shortcut can never
-/// be added that forgets one of them: typing `c` in the palette's search must
-/// add a letter, not a group.
 /// Stack ids for the graph's own transient surfaces. They are drawn by the
 /// engine rather than by a crusty widget, so they register themselves.
 /// Per document, because two graphs can be on screen side by side.
@@ -3293,39 +3288,64 @@ fn own_pointer(ui: &mut Ui, id: Id, rect: Rect) {
     ui.set_area(Some(id));
 }
 
-fn overlay_has_focus(ui: &Ui, state: &GraphEditorState) -> bool {
-    overlay_has_focus_excl(ui, state, None)
-}
-
-/// [`overlay_has_focus`] for a canvas living *inside* a modal surface (the
+/// Is a text field or overlay holding the keyboard right now?
+///
+/// One predicate, consumed by every canvas key gate, so a shortcut can never
+/// be added that forgets one of them: typing `c` in the palette's search must
+/// add a letter, not a group.
+///
+/// `own_modal` is for a canvas living *inside* a modal surface (the
 /// rule peek, ticket 05): the surface registers itself on the modal stack to
 /// shield the machine underneath, but must not count as "an open modal" for
 /// its own body — only things stacked above it do.
 fn overlay_has_focus_excl(ui: &Ui, state: &GraphEditorState, own_modal: Option<Id>) -> bool {
-    // A dialog of the editor over the whole window.
-    ui.ctx().modal_window_open()
-        || state.palette.is_some()
-        || state.find.is_some()
+    overlay_is_open(ui.ctx(), state, own_modal)
         || state.editing.is_some()
-        // The variables strip's two transient surfaces: the Get/Set choice and
-        // a confirmation. Both own Escape while they are up.
-        || state.vars.drop.is_some()
-        || state.vars.confirm.is_some()
-        // The payload band's own confirmation and its in-flight name entry.
-        || state.payload.confirm.is_some()
         || state.payload.draft.is_some()
         // Any crusty text field holding focus counts, wherever it lives — an
         // inspector name box, a search field in another panel. Single-key
         // shortcuts must never fire mid-typing.
         || ui.ctx().text_has_keys()
+}
+
+/// The part of [`overlay_has_focus_excl`] that is no text field of the graph.
+fn overlay_is_open(ctx: &GuiContext, state: &GraphEditorState, own_modal: Option<Id>) -> bool {
+    // A dialog of the editor over the whole window.
+    ctx.modal_window_open()
+        || state.palette.is_some()
+        || state.find.is_some()
+        // The variables strip's two transient surfaces: the Get/Set choice and
+        // a confirmation. Both own Escape while they are up.
+        || state.vars.drop.is_some()
+        || state.vars.confirm.is_some()
+        // The payload band's own confirmation.
+        || state.payload.confirm.is_some()
         // An open menu/dropdown owns the keyboard too.
         || match own_modal {
-            Some(id) => ui.ctx().modal_any_open_above(id),
-            None => ui.ctx().modal_any_open(),
+            Some(id) => ctx.modal_any_open_above(id),
+            None => ctx.modal_any_open(),
         }
 }
 
-/// Tab-level shortcuts: clipboard, history, delete, save.
+/// The graph that has the keys — with a rule scope open that of the scope, whose own modal
+/// must not swallow the keys it exists to serve (ticket 05) — and that modal.
+fn keys_scope(state: &GraphEditorState) -> (&GraphEditorState, Option<Id>) {
+    match &state.rule_scope {
+        Some(scope) if !scope.full => (&scope.child, Some(rule_peek_modal_id())),
+        Some(scope) => (&scope.child, None),
+        None => (state, None),
+    }
+}
+
+/// Whether nothing over the graph has the keys, so that `Keymap::take_keys` may take its
+/// own. It asks for text fields itself.
+pub fn graph_has_keys(ctx: &GuiContext, state: &GraphEditorState) -> bool {
+    let (state, own_modal) = keys_scope(state);
+    !overlay_is_open(ctx, state, own_modal)
+}
+
+/// Tab-level shortcuts: clipboard and the debugger. History, delete and save are those of all
+/// documents, and were taken before: `Keymap::take_keys`.
 ///
 /// Chords no longer appear here — they live in the keymap, and this resolves
 /// whatever the user bound to each action. The Pass A gating still runs first:
@@ -3339,25 +3359,14 @@ fn handle_panel_keys(
     keymap: &Keymap,
     exec: Option<&GraphExecViz>,
 ) {
-    // With a rule scope open the gate consults the *peek's* surfaces — the
-    // scope's own modal must not swallow the keys it exists to serve
-    // (ticket 05). The actions below route into the scope at the state level.
-    let focus_taken = match &state.rule_scope {
-        Some(scope) if !scope.full => {
-            overlay_has_focus_excl(ui, &scope.child, Some(rule_peek_modal_id()))
-        }
-        Some(scope) => overlay_has_focus_excl(ui, &scope.child, None),
-        None => overlay_has_focus(ui, state),
-    };
-    if focus_taken {
+    // The actions below route into a rule scope at the state level.
+    let (scope, own_modal) = keys_scope(state);
+    if overlay_has_focus_excl(ui, scope, own_modal) {
         return;
     }
-    for action in keymap.dispatch(&ui.ctx().input, Context::GraphTab) {
+    // A key that the canvas has too is the canvas's, as in the dock.
+    for action in keymap.dispatch(&ui.ctx().input, Context::Canvas) {
         match action {
-            // The canvas has its own only where the pointer is over it.
-            Action::DELETE_SELECTION | Action::DELETE => state.delete_selection(registry),
-            Action::UNDO => state.undo(registry),
-            Action::REDO => state.redo(registry),
             Action::COPY => state.copy_selection(clipboard),
             Action::CUT => {
                 state.copy_selection(clipboard);
@@ -3373,17 +3382,11 @@ fn handle_panel_keys(
                 state.paste_clipboard(clipboard, at, registry);
             }
             Action::DUPLICATE => state.duplicate_selection(registry),
-            Action::SAVE => {
-                let abs = std::path::Path::new("content").join(&state.path);
-                if let Err(e) = state.save(&abs) {
-                    log::warn!("graph save failed: {e}");
-                }
-            }
             Action::TOGGLE_VARIABLES => {
                 state.toggle_variables();
                 // The canvas under the pointer would turn it back.
                 let input = &mut ui.ctx_mut().input;
-                keymap.consume(input, Context::GraphTab, action);
+                keymap.consume(input, Context::Canvas, action);
             }
             // The debugger transport again, for the tab that has focus with
             // the pointer somewhere else — the canvas dispatch below only runs
@@ -14885,9 +14888,37 @@ mod tests {
     use super::super::graph_editor::test_state;
     use super::super::panel_input_tests::Screen;
 
-    #[test]
-    fn typing_keeps_node() {
-        use crusty_gui::input::{Key, Modifiers};
+    fn show(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegistry, keymap: &Keymap) {
+        graph_editor_panel(
+            ui,
+            GraphEditorPanelCtx {
+                state,
+                registry,
+                clipboard: &mut None,
+                resolver: &BTreeMap::new(),
+                curves: &BTreeMap::new(),
+                subgraph_assets: &[],
+                open_subgraph: &mut None,
+                selection_outline: ui.style().palette.text,
+                wire_prefs: Default::default(),
+                wire_style_request: &mut None,
+                keymap,
+                zoom_min: 0.1,
+                zoom_max: 2.0,
+                focused: true,
+                handle_shortcuts: true,
+                exec: None,
+                exec_instances: &[],
+                exec_clear: &mut None,
+                anim: None,
+                anim_instances: &[],
+                vars_docked: true,
+            },
+        );
+    }
+
+    /// With a node that has a text, selected.
+    fn with_print() -> (GraphEditorState, NodeRegistry) {
         let mut state = test_state("test.graph");
         let mut reg = NodeRegistry::new();
         node_graph_types::register_std_nodes(&mut reg).unwrap();
@@ -14897,33 +14928,14 @@ mod tests {
             .insert("text".into(), PropValue::Str("hello".into()));
         state.doc.nodes.push(node);
         state.select_only(1);
-        let Some(mut screen) = Screen::new((state, reg), |ui, _, (state, registry), _| {
-            graph_editor_panel(
-                ui,
-                GraphEditorPanelCtx {
-                    state,
-                    registry,
-                    clipboard: &mut None,
-                    resolver: &BTreeMap::new(),
-                    curves: &BTreeMap::new(),
-                    subgraph_assets: &[],
-                    open_subgraph: &mut None,
-                    selection_outline: ui.style().palette.text,
-                    wire_prefs: Default::default(),
-                    wire_style_request: &mut None,
-                    keymap: &Keymap::default(),
-                    zoom_min: 0.1,
-                    zoom_max: 2.0,
-                    focused: true,
-                    handle_shortcuts: true,
-                    exec: None,
-                    exec_instances: &[],
-                    exec_clear: &mut None,
-                    anim: None,
-                    anim_instances: &[],
-                    vars_docked: true,
-                },
-            );
+        (state, reg)
+    }
+
+    #[test]
+    fn typing_keeps_node() {
+        use crusty_gui::input::{Key, Modifiers};
+        let Some(mut screen) = Screen::new(with_print(), |ui, _, (state, registry), _| {
+            show(ui, state, registry, &Keymap::default());
         }) else {
             return;
         };
@@ -14931,6 +14943,46 @@ mod tests {
         assert!(screen.state.0.selection.contains(&1));
         screen.key(Key::Delete, Modifiers::empty());
         assert_eq!(screen.state.0.doc.nodes.len(), 1);
+    }
+
+    /// The canvas has Q to straighten, and here it is the key of the user for Delete.
+    #[test]
+    fn a_key_of_the_user_in_a_graph() {
+        use super::super::command_palette::EditorAction;
+        use super::super::keymap::{Chord, KEYS_OF_DOCUMENTS};
+        use super::super::panel_input_tests::Keyed;
+        use crusty_gui::input::{Key, Modifiers};
+        assert!(KEYS_OF_DOCUMENTS.contains(&Action::DELETE_SELECTION));
+        let keys = [
+            (Action::SAVE, Chord::ctrl(Key::Char('d'))),
+            (Action::DUPLICATE, Chord::ctrl(Key::Char('e'))),
+            (Action::DELETE_SELECTION, Chord::plain(Key::Char('q'))),
+        ];
+        let Some(mut screen) = Screen::new(Keyed::new(with_print(), &keys), |ui, _, tab, _| {
+            tab.show(
+                ui,
+                Context::Canvas,
+                |ui, (state, registry), keymap| show(ui, state, registry, keymap),
+                |(state, registry), action| match action {
+                    EditorAction::Undo => state.undo(registry),
+                    EditorAction::Delete => state.delete_selection(registry),
+                    _ => {}
+                },
+            );
+        }) else {
+            return;
+        };
+        for (key, modifiers, nodes, saves) in [
+            (Key::Char('d'), Modifiers::CTRL, 1, 1),
+            (Key::Char('e'), Modifiers::CTRL, 2, 1),
+            (Key::Char('q'), Modifiers::empty(), 1, 1),
+            (Key::Char('z'), Modifiers::CTRL, 2, 1),
+            (Key::Char('z'), Modifiers::CTRL, 1, 1),
+        ] {
+            screen.key(key, modifiers);
+            assert_eq!(screen.state.doc.0.doc.nodes.len(), nodes, "{key:?}");
+            assert_eq!(screen.state.saves, saves, "{key:?}");
+        }
     }
 
     #[test]

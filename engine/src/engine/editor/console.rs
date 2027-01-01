@@ -3,6 +3,7 @@
 use chrono::{DateTime, Local, Utc};
 use crusty_gui::math::Color;
 use std::collections::VecDeque;
+use std::time::Instant;
 
 pub const MAX_CONSOLE_MESSAGES: usize = 2000;
 
@@ -114,7 +115,7 @@ pub struct ConsoleLog {
     warn_count: usize,
     error_count: usize,
     /// What Clear Log took away, and until when it can come back.
-    pub(crate) cleared: Option<(f64, VecDeque<LogMessage>)>,
+    pub(crate) cleared: Option<(Instant, VecDeque<LogMessage>)>,
 }
 
 impl ConsoleLog {

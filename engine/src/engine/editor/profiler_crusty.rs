@@ -129,12 +129,22 @@ pub fn profiler_panel(
         if has_space {
             state.toggle_pause();
         }
-        recording(ui, state, icons, tab_rect.height());
-        keep_to_capacity(state);
-        undo_clear(ui, state, tab_rect);
-        info_popup(ui, state);
-        tracy_popup(ui, state);
+        contents(ui, state, icons, tab_rect);
     });
+}
+
+/// All of the panel while it can measure.
+fn contents(
+    ui: &mut Ui,
+    state: &mut ProfilerState,
+    icons: &HashMap<String, TextureId>,
+    tab_rect: Rect,
+) {
+    recording(ui, state, icons, tab_rect.height());
+    keep_to_capacity(state);
+    undo_clear(ui, state, tab_rect);
+    info_popup(ui, state);
+    tracy_popup(ui, state);
 }
 
 /// After the panel was drawn, which counts the frames that were there: its settings are in a
@@ -3289,8 +3299,7 @@ mod tests {
     fn panel(ui: &mut Ui, state: &mut ProfilerState, size: Vec2) {
         let rect = Rect::from_min_size(Pos2::ZERO, size);
         ui.run_at(rect, Direction::TopDown, Id::new("panel"), BARE, |ui| {
-            recording(ui, state, &HashMap::new(), rect.height());
-            keep_to_capacity(state);
+            contents(ui, state, &HashMap::new(), rect);
         });
     }
 

@@ -74,8 +74,9 @@ pub struct ClipDoc {
     bones: Vec<String>,
     /// Never empty.
     clips: Vec<RawAnimationClip>,
-    /// The markers of each clip as they are in the file.
-    saved: Vec<Vec<AnimEventMarker>>,
+    /// The name and the markers of each clip as they are in the file, which can have other
+    /// clips by now.
+    saved: Vec<(String, Vec<AnimEventMarker>)>,
     shown: usize,
     stack: EditStack<MarkerEdit>,
     /// Goes on until the button is up or the field is left.
@@ -112,7 +113,7 @@ impl ClipDoc {
             path: path.into(),
             files,
             bones,
-            saved: markers_of(&clips),
+            saved: saved_of(&clips),
             clips,
             shown: 0,
             stack: EditStack::new(),
@@ -163,8 +164,20 @@ impl ClipDoc {
 
     /// Whether the markers are others than in the file, however they came to be so.
     pub fn is_dirty(&self) -> bool {
-        let now = self.clips.iter().map(|clip| &clip.events);
-        !now.eq(&self.saved)
+        let names = self.clips.iter().map(|clip| &clip.name);
+        let in_file: Vec<&[AnimEventMarker]> = match names.eq(self.saved.iter().map(|it| &it.0)) {
+            true => self.saved.iter().map(|it| &*it.1).collect(),
+            // Each by its name: a clip that the file has lost has no markers there.
+            false => {
+                let saved = |clip: &RawAnimationClip| {
+                    let saved = self.saved.iter().find(|it| it.0 == clip.name);
+                    saved.map_or(&[][..], |it| &it.1)
+                };
+                self.clips.iter().map(saved).collect()
+            }
+        };
+        let now = self.clips.iter().map(|clip| &*clip.events);
+        !now.eq(in_file)
     }
 
     /// Writes the `.anim`, or the `.import` file of the source.
@@ -172,7 +185,7 @@ impl ClipDoc {
         self.end_step();
         import::save_events(&self.files, &self.path, &self.bones, &self.clips)
             .map_err(|e| e.to_string())?;
-        self.saved = markers_of(&self.clips);
+        self.saved = saved_of(&self.clips);
         self.stack.mark_saved();
         self.changed_on_disk = false;
         Ok(())
@@ -454,9 +467,9 @@ impl ClipDoc {
             .iter()
             .map(|clip| &clip.name)
             .eq(self.clips.iter().map(|clip| &clip.name));
-        let is_same = has_same_names && markers_of(&clips) == self.saved;
+        let is_same = has_same_names && saved_of(&clips) == self.saved;
         if !is_same && self.is_dirty() {
-            self.saved = markers_of(&clips);
+            self.saved = saved_of(&clips);
             self.changed_on_disk = true;
             return;
         }
@@ -482,7 +495,7 @@ impl ClipDoc {
     }
 
     fn take(&mut self, bones: Vec<String>, clips: Vec<RawAnimationClip>) {
-        (self.saved, self.bones) = (markers_of(&clips), bones);
+        (self.saved, self.bones) = (saved_of(&clips), bones);
         self.clips = clips;
         self.shown = self.shown.min(self.clips.len() - 1);
         self.stack = EditStack::new();
@@ -502,6 +515,13 @@ fn read(files: &AssetFiles, path: &str) -> Result<(Vec<String>, Vec<RawAnimation
 
 fn markers_of(clips: &[RawAnimationClip]) -> Vec<Vec<AnimEventMarker>> {
     clips.iter().map(|clip| clip.events.clone()).collect()
+}
+
+fn saved_of(clips: &[RawAnimationClip]) -> Vec<(String, Vec<AnimEventMarker>)> {
+    let clips = clips.iter();
+    clips
+        .map(|clip| (clip.name.clone(), clip.events.clone()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -683,46 +703,56 @@ mod tests {
         assert_eq!(names(&doc), ["again"]);
     }
 
-    /// The host saves by the key that the user gave to Save: here it must do nothing more.
+    /// The tab has M for a new marker, and here it is the key of the user for Undo.
     #[test]
     fn a_key_does_only_what_the_user_chose() {
-        use crate::engine::editor::asset_docs::{edit_by_key, AssetDocument};
-        use crate::engine::editor::keymap::{Action, Chord, Keymap};
-        use crusty_gui::input::{Event, Key, RawInput};
+        use crate::engine::editor::asset_docs::{asset_doc_panel, AssetDocCtx, AssetDocument};
+        use crate::engine::editor::inspector_panel::InspectorPanel;
+        use crate::engine::editor::keymap::{Action, Chord, Context, Keymap};
+        use crate::engine::editor::panel_input_tests::{Keyed, Screen};
+        use crusty_gui::context::Ui;
+        use crusty_gui::input::{Key, Modifiers};
         let (_folder, mut doc) = of("keys", &[("Walk", &[])]);
         doc.add_marker(0.2);
         doc.add_marker(0.6);
-        let mut doc = AssetDocument::Clip(Box::new(doc));
-        let mut keymap = Keymap::default();
-        let (z, u) = (Chord::ctrl(Key::Char('z')), Chord::ctrl(Key::Char('u')));
-        let delete = Chord::plain(Key::Delete);
-        keymap.set_chords(Action::SAVE, vec![z, delete]);
-        keymap.set_chords(Action::UNDO, vec![u]);
-        keymap.set_chords(Action::DELETE, vec![Chord::plain(Key::F(8))]);
-        let mut press = |chord: Chord, left: usize| {
-            let mut gui = crusty_gui::context::Context::new();
-            let key = Event::Key {
-                key: chord.key,
-                pressed: true,
-                repeat: false,
-                modifiers: chord.mods,
+        let keys = [
+            (Action::SAVE, Chord::plain(Key::Delete)),
+            (Action::UNDO, Chord::plain(Key::Char('m'))),
+            (Action::DELETE, Chord::plain(Key::F(8))),
+        ];
+        let tab = Keyed::new(AssetDocument::Clip(Box::new(doc)), &keys);
+        let Some(mut screen) = Screen::new(tab, |ui, rect, tab, assets| {
+            let panel = |ui: &mut Ui, doc: &mut AssetDocument, _: &Keymap| {
+                let ctx = AssetDocCtx {
+                    doc,
+                    texture: None,
+                    assets,
+                    inspector: &mut InspectorPanel::new(),
+                    icons: &Default::default(),
+                    focused: true,
+                };
+                asset_doc_panel(ui, rect, ctx)
             };
-            gui.begin_frame(RawInput {
-                modifiers: chord.mods,
-                events: vec![key],
-                ..Default::default()
-            });
-            edit_by_key(&gui.input, &mut doc, &keymap);
-            let AssetDocument::Clip(doc) = &doc else {
+            tab.show(ui, Context::Global, panel, AssetDocument::edit);
+        }) else {
+            return;
+        };
+        // The name of a new marker has the keys.
+        screen.ctx.clear_focus();
+        screen.frame(vec![]);
+        for (key, left, saves) in [
+            (Key::Delete, 2, 1),
+            (Key::F(8), 1, 1),
+            (Key::Char('m'), 2, 1),
+            (Key::Char('m'), 1, 1),
+        ] {
+            screen.key(key, Modifiers::empty());
+            let AssetDocument::Clip(doc) = &screen.state.doc else {
                 unreachable!()
             };
-            assert_eq!(doc.markers().len(), left, "{chord}");
-        };
-        press(z, 2);
-        press(delete, 2);
-        press(Chord::plain(Key::F(8)), 1);
-        press(u, 2);
-        press(u, 1);
+            assert_eq!(doc.markers().len(), left, "{key:?}");
+            assert_eq!(screen.state.saves, saves, "{key:?}");
+        }
     }
 
     /// Another model took the place of the file, and its animation has another name.
@@ -752,6 +782,48 @@ mod tests {
         // Without them there is nothing to lose.
         doc.delete_marker(0);
         doc.save().expect("saved");
+    }
+
+    /// Nobody takes a clip out of the `.import` file whose source has lost it.
+    #[test]
+    fn markers_of_a_clip_that_only_the_settings_still_have_stay_unsaved() {
+        let folder = format!("clip_doc_settings_{}", std::process::id());
+        let folder = Folder(std::env::temp_dir().join(folder));
+        let content = folder.0.join("content");
+        std::fs::create_dir_all(&content).expect("a folder");
+        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/Defeated.fbx");
+        std::fs::copy(source, content.join("a.fbx")).expect("copied");
+        let files = AssetFiles::in_folder(&content);
+        import::record_clips(&files, "a.fbx").expect("recorded");
+        let mut doc = ClipDoc::open(files, "a.fbx").expect("opened");
+        doc.add_marker(0.5);
+
+        let path = content.join("a.fbx.import");
+        let other = std::fs::read_to_string(&path).expect("there");
+        let other = other.replace("source: \"mixamo.com\"", "source: \"Gone\"");
+        std::fs::write(&path, &other).expect("written");
+        let error = doc.save().expect_err("there is no place for it");
+        assert!(error.contains("no clip 'a'"), "{error}");
+        assert!(doc.is_dirty());
+    }
+
+    /// The new file has as many clips, and by their places the same markers.
+    #[test]
+    fn a_marker_on_a_clip_that_is_gone_is_not_taken_for_a_saved_one() {
+        let step: &[(f32, &str)] = &[(0.0, "Step")];
+        let (folder, mut doc) = of("replaced", &[("B", step), ("C", &[])]);
+        doc.delete_marker(0);
+        doc.show_clip(1);
+        doc.add_marker(0.0);
+        doc.rename_marker(0, "Step".into());
+        write(&folder, &[("A", &[]), ("B", step)]);
+        for _ in 0..2 {
+            doc.files_changed(|path| path == "a.anim");
+            assert!(doc.is_dirty() && doc.changed_on_disk);
+            assert_eq!((doc.names(), names(&doc)), (vec!["B", "C"], vec!["Step"]));
+        }
+        doc.read_again().expect("read");
+        assert_eq!((doc.names(), doc.is_dirty()), (vec!["A", "B"], false));
     }
 
     #[test]

@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use super::asset_docs::facts::Users;
 use crate::engine::camera::look_at;
 use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Quat, Vec3};
@@ -632,7 +631,6 @@ pub struct MeshEditorData {
     pub show_skeleton: bool,
     pub import_error: Option<String>,
     pub show_bounds: bool,
-    pub used_by: Users,
     /// Unsaved changes flag.
     pub dirty: bool,
     /// 3D preview state (lazily initialized).
@@ -665,7 +663,6 @@ impl MeshEditorData {
             preview_dirty: true,
             open: true,
             show_bounds: false,
-            used_by: Users::default(),
         }
     }
 
