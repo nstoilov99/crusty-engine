@@ -509,15 +509,12 @@ impl Bot {
                 NetEvent::Neighbour { zone_id, what } => match what {
                     NeighbourEvent::Opened(after) => {
                         if let Some(window) = windows.at(now) {
-                            let of = window.opened.entry(own).or_default();
-                            let ms = after.as_millis() as u64;
-                            *of.entry(zone_id).or_default().entry(ms).or_default() += 1;
+                            window.opened((own, zone_id), after);
                         }
                     }
                     NeighbourEvent::Closed => {
                         if let Some(window) = windows.at(now) {
-                            let of = window.closed.entry(own).or_default();
-                            *of.entry(zone_id).or_default() += 1;
+                            window.closed((own, zone_id));
                         }
                     }
                     NeighbourEvent::Lost(why) => {

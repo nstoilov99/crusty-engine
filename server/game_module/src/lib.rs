@@ -876,6 +876,7 @@ pub fn use_world(
     if (cfg.zone_id, cfg.collision_manifest_hash) != new {
         (cfg.zone_id, cfg.collision_manifest_hash) = new;
         ctx.db.config().id().update(cfg);
+        // `cargo xtask server-gate` reads the zone from this line (`zone_of`).
         log::info!(
             "this is zone {} of the world {world_hash:016x}",
             here.zone_id

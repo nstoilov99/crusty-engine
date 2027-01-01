@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 use crate::at;
 use crate::process::{end_tree, stop, wait};
 use crate::project::{cargo, root, target_dir};
-use crate::world::login;
 
 /// A cold start takes about a second.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -423,6 +422,22 @@ impl Throwaway {
     }
 }
 
+/// The login of a `spacetime` command. In memory only, and in no error text.
+pub fn login(mut spacetime: Command) -> Result<String, String> {
+    spacetime.args(["login", "show", "--token"]);
+    let output = spacetime.output().map_err(|e| format!("spacetime: {e}"))?;
+    // Without a login the command succeeds too.
+    token(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "`spacetime login show --token` shows no login: log in first".into())
+}
+
+fn token(shown: &str) -> Option<String> {
+    let line = shown.lines().find(|line| line.contains("auth token"))?;
+    let token = line.split_whitespace().last()?;
+    // Three parts in base64: a changed sentence must not pass for a login.
+    (token.split('.').count() == 3).then(|| token.to_string())
+}
+
 fn free_port() -> Result<u16, String> {
     let address = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|it| it.local_addr());
     Ok(address.map_err(|e| format!("no free port: {e}"))?.port())
@@ -544,6 +559,16 @@ pub fn identity(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_is_found_and_nothing_else_is_one() {
+        let shown = "You are logged in as c200ab\n\
+                     Your auth token (don't share this!) is aa.bb-b.c_c\n";
+        assert_eq!(token(shown).as_deref(), Some("aa.bb-b.c_c"));
+        let none = "You are not logged in. Run `spacetime login` to log in.";
+        assert_eq!(token(none), None);
+        assert_eq!(token("Your auth token is hidden"), None);
+    }
 
     #[test]
     fn a_server_by_address_name_or_host() {

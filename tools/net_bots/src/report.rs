@@ -84,6 +84,16 @@ impl Window {
         *ages.entry(age.as_millis() as u64).or_default() += 1;
     }
 
+    /// One's own zone and the one looked into, as in [`Self::beyond`].
+    pub fn opened(&mut self, (own, zone): (u32, u32), after: Duration) {
+        let times = self.opened.entry(own).or_default().entry(zone).or_default();
+        *times.entry(after.as_millis() as u64).or_default() += 1;
+    }
+
+    pub fn closed(&mut self, (own, zone): (u32, u32)) {
+        *self.closed.entry(own).or_default().entry(zone).or_default() += 1;
+    }
+
     /// An input that was due, sent this late. `Duration::MAX`: never.
     pub fn input(&mut self, late: Duration) {
         self.inputs_due += 1;

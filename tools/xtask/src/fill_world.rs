@@ -6,8 +6,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::project::root;
-use crate::spacetime::{Throwaway, address, check_cli, rows_at};
-use crate::world::{Division, Filler, Found, check_protocol, find_world, login};
+use crate::spacetime::{Throwaway, address, check_cli, login, rows_at};
+use crate::world::{Division, Filler, Found, check_protocol, find_world};
 
 const USAGE: &str = "usage: cargo xtask fill-world [--zones] --server <address or name> --module <name>\n       \
                      cargo xtask fill-world [--zones] --check [--wipe] --server <address or name> --module <name>  (before a publish)";
