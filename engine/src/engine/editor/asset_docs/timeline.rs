@@ -4,14 +4,19 @@
 use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::id::Id;
 use crusty_gui::input::Modifiers;
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, ChevronDirection, Tooltip};
 
 use crate::engine::editor::value_chip::{moment, ValueChip};
 
-pub(super) const RULER_H: f32 = 24.0;
+/// Of the ruler: the time of the playhead above, the numbers of the steps below it.
+pub(super) const RULER_H: f32 = 40.0;
+/// Of its upper part, for the chip of the playhead: that covers no number.
+const CHIP_H: f32 = 20.0;
+/// Each frame has a short line in the ruler from this many points between two on.
+const LEAST_FRAME: f32 = 6.0;
 /// Room at both sides, so that the first and the last moment can be taken by the pointer.
 const SIDE: f32 = 12.0;
 /// Between two numbers of the ruler.
@@ -19,7 +24,7 @@ const LEAST_STEP: f32 = 72.0;
 /// The least that can be seen at once, in seconds.
 const LEAST_SEEN: f32 = 0.05;
 /// Of the bar that moves what is seen.
-const BAR_H: f32 = 12.0;
+pub(super) const BAR_H: f32 = 12.0;
 
 /// The part of the time that is seen. All of it at first.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,6 +106,9 @@ pub(super) struct Timeline {
     /// In seconds.
     pub length: f32,
     pub seen: Seen,
+    /// How long a frame is, for what the arrow keys step through by frames. A sound has
+    /// none.
+    pub frame: Option<f32>,
 }
 
 impl Timeline {
@@ -148,6 +156,12 @@ impl Timeline {
             .unwrap_or(10.0 * ten)
     }
 
+    /// How long a frame is, where the ruler has room for a line at each of them.
+    fn frame_lines(&self) -> Option<f32> {
+        let frame = self.frame.filter(|frame| *frame > 0.0)?;
+        (frame >= self.seconds(LEAST_FRAME)).then_some(frame)
+    }
+
     /// A small zoom at the start should not hide a stopped playhead just past the edge.
     fn zoom_anchor(&self, x: f32, now: f32, factor: f32) -> f32 {
         if now == 0.0 && self.seen.from == 0.0 && self.seen.zoom * factor <= 1.05 {
@@ -184,16 +198,16 @@ impl Timeline {
         let most = (ruler.max.x - width).max(ruler.min.x);
         let left = (self.x_of(now) - width * 0.5).clamp(ruler.min.x, most);
         let bottom = match side {
-            Side::Inside => ruler.max.y - 5.0,
-            _ => ruler.max.y,
+            Side::Inside => ruler.min.y + CHIP_H - 1.0,
+            _ => ruler.min.y + CHIP_H,
         };
         let (min, max) = (Pos2::new(left, least), Pos2::new(left + width, bottom));
         (Rect::from_min_max(min, max), chip)
     }
 
-    /// On the ground of what is below it, as in a curve. `now` has its time in a tag of its own: a
-    /// number that this covers is left out.
-    pub fn paint_ruler(&self, ui: &mut Ui, now: f32) {
+    /// On `ground`, which is that of what is below it, as in a curve. `now` has its time in a
+    /// chip above the numbers, and its line goes down behind them: none is covered.
+    pub fn paint_ruler(&self, ui: &mut Ui, now: f32, ground: Color) {
         let style = ui.style();
         let (ruler, below) = (self.ruler(), self.below_ruler());
         if self.length <= 0.0 {
@@ -201,27 +215,52 @@ impl Timeline {
         }
         let step = self.step();
         let font = style.fonts.small;
-        let (tag, _) = self.tag(ui, now, false);
+        let line = style.palette.stroke;
         let last = self.time_at(ruler.max.x);
-        let first = (self.time_at(ruler.min.x) / step - 1e-3).ceil() as usize;
+        let first = self.time_at(ruler.min.x);
+        if let Some(frame) = self.frame_lines() {
+            let from = (first / frame - 1e-3).ceil() as usize;
+            for at in from..=(last / frame + 1e-3) as usize {
+                let x = self.x_of(at as f32 * frame);
+                let (top, bottom) = (Pos2::new(x, ruler.max.y - 3.0), Pos2::new(x, ruler.max.y));
+                ui.painter().line_segment(top, bottom, 1.0, line);
+            }
+        }
+        if self.side_of(now) == Side::Inside {
+            let (tag, _) = self.tag(ui, now, false);
+            ui.painter().rect_filled(
+                self.stem(now, tag.max.y, ruler.max.y),
+                0.0,
+                style.palette.text,
+            );
+        }
+        let numbers = ruler.max.y - (RULER_H - CHIP_H) * 0.5;
+        let first = (first / step - 1e-3).ceil() as usize;
         for at in first..=(last / step + 1e-3) as usize {
             let time = at as f32 * step;
             let x = self.x_of(time);
-            let line = style.palette.stroke;
-            let (top, bottom) = (Pos2::new(x, ruler.max.y - 5.0), Pos2::new(x, below.max.y));
+            let (top, bottom) = (Pos2::new(x, ruler.max.y - 6.0), Pos2::new(x, below.max.y));
             ui.painter().line_segment(top, bottom, 1.0, line);
             let text = step_in_words(time, step);
             let color = style.palette.text_secondary;
             let mut painter = ui.painter();
             let size = painter.measure_text_family(&text, font, None, FontFamily::Mono);
             let (left, right) = (x + 4.0, x + 4.0 + size.x);
-            let is_under = right > tag.min.x && left < tag.max.x;
             // The last one stays inside.
-            if right <= ruler.max.x && !is_under {
-                let at = Pos2::new(left, ruler.center().y - size.y * 0.5);
+            if right <= ruler.max.x {
+                let at = Pos2::new(left, numbers - size.y * 0.5);
+                let behind = Rect::from_min_size(at, size).expand(2.0);
+                painter.rect_filled(behind, 0.0, ground);
                 painter.text_family(at, &text, font, color, None, FontFamily::Mono);
             }
         }
+    }
+
+    /// The line of the playhead from `top` to `bottom`. At the left of its place: the line of
+    /// a marker at the same time is at the right.
+    fn stem(&self, now: f32, top: f32, bottom: f32) -> Rect {
+        let x = self.x_of(now).round();
+        Rect::from_min_max(Pos2::new(x - 1.0, top), Pos2::new(x, bottom))
     }
 
     /// Where the time starts and ends.
@@ -244,16 +283,13 @@ impl Timeline {
             let color = ui.style().palette.text;
             let (x, ruler) = (self.x_of(now).round(), self.ruler());
             let mut painter = ui.painter();
-            // At the left of its place: the line of a marker at the same time is at the right.
-            let line = Rect::from_min_max(
-                Pos2::new(x - 1.0, ruler.max.y),
-                Pos2::new(x, self.rect.max.y),
-            );
+            // In the ruler it is drawn with that, behind the numbers.
+            let line = self.stem(now, ruler.max.y, self.rect.max.y);
             painter.rect_filled(line, 0.0, color);
             painter.triangle(
                 Pos2::new(x - 4.5, tag.max.y),
                 Pos2::new(x + 3.5, tag.max.y),
-                Pos2::new(x - 0.5, ruler.max.y + 1.0),
+                Pos2::new(x - 0.5, tag.max.y + 5.0),
                 color,
             );
             chip.paint(ui, tag);
@@ -384,7 +420,29 @@ mod tests {
             rect: Rect::from_min_size(Pos2::new(50.0, 0.0), size),
             length,
             seen: Seen::default(),
+            frame: None,
         }
+    }
+
+    #[test]
+    fn frames_have_lines_in_the_ruler_where_they_are_six_points_apart() {
+        let frame = Some(1.0 / 30.0);
+        // 800 points for 4 s: a frame is 6.7 of them.
+        let wide = Timeline {
+            frame,
+            ..of(4.0, 800.0)
+        };
+        assert_eq!(wide.frame_lines(), frame);
+        let narrow = Timeline {
+            frame,
+            ..of(4.0, 700.0)
+        };
+        assert_eq!(narrow.frame_lines(), None);
+        // Zoomed in they come back, and a sound has none at any zoom.
+        let mut near = narrow;
+        near.seen.zoom = 2.0;
+        assert_eq!(near.frame_lines(), frame);
+        assert_eq!(of(0.1, 800.0).frame_lines(), None);
     }
 
     #[test]

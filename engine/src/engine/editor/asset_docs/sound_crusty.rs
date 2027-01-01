@@ -4,6 +4,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, FormRow, Note};
 
@@ -38,6 +39,8 @@ const STEP: Step = Step {
     seconds: 0.01,
     words: "10 ms",
 };
+/// Of the letter that says which ear a wave is for.
+const LANE_FONT: f32 = 12.0;
 /// The wave does not touch the edges.
 const FULL: f32 = 0.9;
 
@@ -74,8 +77,9 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut SoundDoc, panel: &Panel) {
         rect: view,
         length: doc.length,
         seen: doc.seen,
+        frame: None,
     };
-    line.paint_ruler(ui, doc.now);
+    line.paint_ruler(ui, doc.now, PREVIEW_BG);
     let below = line.below_ruler();
     let has_right = !doc.wave[1].is_empty();
     let height = below.height() / if has_right { 2.0 } else { 1.0 };
@@ -97,7 +101,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut SoundDoc, panel: &Panel) {
             Pos2::new(below.min.x, middle),
             Pos2::new(below.max.x, middle),
         );
-        let stroke = ui.style().palette.stroke;
+        let stroke = ui.style().palette.stroke_strong;
         ui.painter().line_segment(from, to, 1.0, stroke);
     }
     ui.record(
@@ -119,11 +123,11 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut SoundDoc, panel: &Panel) {
 fn lane_name(ui: &mut Ui, lane: Rect, name: &str) {
     let style = ui.style();
     let chip = Rect::from_min_size(lane.min + Vec2::new(18.0, 6.0), Vec2::splat(18.0));
-    let (font, color) = (style.fonts.body, style.palette.text);
+    let (font, color, medium) = (LANE_FONT, style.palette.text, FontFamily::Medium);
     let mut painter = ui.painter();
     painter.rect_filled(chip, style.rounding.small, style.palette.elevated);
-    let at = chip.center() - painter.measure_text(name, font, None) * 0.5;
-    painter.text(at, name, font, color, None);
+    let at = chip.center() - painter.measure_text_family(name, font, None, medium) * 0.5;
+    painter.text_family(at, name, font, color, None, medium);
     if ui.contains_pointer(chip) {
         let tip = if name == "L" {
             "Left channel"
@@ -256,6 +260,6 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
         note(ui, Note::new(text));
     });
     let nothing = "Nothing yet. Add an Audio Emitter to an entity and choose this sound in it.";
-    facts::about(ui, &doc.facts);
     facts::used_by(ui, &doc.path, nothing, panel);
+    facts::about(ui, &doc.facts);
 }

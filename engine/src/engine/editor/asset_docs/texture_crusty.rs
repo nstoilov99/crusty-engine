@@ -40,6 +40,10 @@ const LOOKS: [&str; 2] = ["Fit", "1:1"];
 const ZOOM_W: f32 = 64.0;
 /// With less room than this the words about a channel are left out.
 const LEAST_MEANING: f32 = 100.0;
+/// From this zoom on the pinned pixel has corners around it, and a cross below it.
+const CORNERS_FROM: f32 = 4.0;
+/// What a texture leaves to the material that uses it.
+const NOT_HERE: &str = "How it is filtered and repeated is set by the material.";
 /// One square of the pattern behind what can be seen through.
 const SQUARE: f32 = 12.0;
 
@@ -122,7 +126,12 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     let edge = ui.style().palette.stroke_strong;
     ui.painter().rect_stroke(place, 0.0, 1.0, edge);
     if let Some((x, y)) = doc.pinned {
-        pin_marks(ui, doc.pixel_rect(view, x, y));
+        let pixel = doc.pixel_rect(view, x, y);
+        // Corners around a small pixel would cover what is beside it.
+        match doc.zoom_in(view) < CORNERS_FROM {
+            true => pin_cross(ui, pixel),
+            false => pin_marks(ui, pixel),
+        }
     }
     if let Some((x, y, _)) = doc.sample(view, point).filter(|_| doc.zoom_in(view) >= 4.0) {
         let cell = doc.pixel_rect(view, x, y);
@@ -131,6 +140,34 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
         painter.rect_stroke(cell, 0.0, 1.0, Color::WHITE);
     }
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
+}
+
+/// The pinned pixel where it is small: a fine cross that ends before it, so that the pixel
+/// and those beside it stay seen.
+fn pin_cross(ui: &mut Ui, pixel: Rect) {
+    const GAP: f32 = 2.0;
+    const LONG: f32 = 7.0;
+    let (c, half) = (pixel.center(), pixel.size() * 0.5);
+    let arms = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)];
+    // Dark below light: seen on every picture.
+    let selection = theme::Palette::invariant_selection().outline;
+    for (width, color) in [(3.0, Color::BLACK), (1.0, selection)] {
+        let more = (width - 1.0) * 0.5;
+        for (x, y) in arms {
+            let from = Vec2::new(x * (half.x + GAP - more), y * (half.y + GAP - more));
+            let to = Vec2::new(
+                x * (half.x + GAP + LONG + more),
+                y * (half.y + GAP + LONG + more),
+            );
+            // As wide across as the line is.
+            let across = Vec2::new(y.abs(), x.abs()) * (width * 0.5);
+            let (a, b) = (c + from, c + to);
+            let min = Pos2::new(a.x.min(b.x), a.y.min(b.y)) - across;
+            let max = Pos2::new(a.x.max(b.x), a.y.max(b.y)) + across;
+            ui.painter()
+                .rect_filled(Rect::from_min_max(min, max), 0.0, color);
+        }
+    }
 }
 
 /// Four corners around the pinned pixel: one alone is lost in a picture.
@@ -330,7 +367,9 @@ fn readout(
     // All of ASCII, and all of one width.
     let place_w = most.len() as f32 * digit.x;
     let channel_w = 5.0 * digit.x + GAP;
-    let end = bar.max.x - style.spacing.padding;
+    const INSIDE: f32 = 8.0;
+    // With the room of the ground of a pinned one, always: nothing moves with a click.
+    let end = bar.max.x - style.spacing.padding - INSIDE;
     const PINNED: &str = "Pinned";
     let body = style.fonts.body;
     // Always with its room: nothing moves with a click.
@@ -340,8 +379,19 @@ fn readout(
         return start.max(left);
     };
     let middle = bar.center().y;
-    if doc.pinned.is_some() && start - pinned_w > left {
-        let at = start - pinned_w;
+    if doc.pinned.is_some() {
+        // What was pinned stays to be read: its colour and its numbers on one read ground.
+        let height = style.metrics.control_height;
+        let ground = Rect::from_min_max(
+            Pos2::new(start - INSIDE, middle - height * 0.5),
+            Pos2::new(end + INSIDE, middle + height * 0.5),
+        );
+        let fill = style.read_ground();
+        ui.painter()
+            .rect_filled(ground, style.rounding.widget, fill);
+    }
+    if doc.pinned.is_some() && start - INSIDE - pinned_w > left {
+        let at = start - INSIDE - pinned_w;
         line_text(ui, at, bar, pinned_w, PINNED, palette.text);
     }
     let [r, g, b, a] = texel;
@@ -376,7 +426,7 @@ fn readout(
         let at = Pos2::new(at.x + 2.0 * digit.x, top);
         painter.text_family(at, &value.to_string(), font, color, None, mono);
     }
-    (start - pinned_w - GAP).max(left)
+    (start - INSIDE - pinned_w - GAP).max(left)
 }
 
 fn texel_in_words((x, y, [r, g, b, a]): (u32, u32, [u8; 4])) -> String {
@@ -463,10 +513,11 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
         top_note(ui, Note::new(why).warning());
     }
-    // There is nothing to set, so this is what one comes for.
-    facts::about(ui, &doc.facts);
+    // There is nothing to set here: it says where that is done.
+    top_note(ui, Note::new(NOT_HERE));
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);
+    facts::about(ui, &doc.facts);
 }
 
 #[cfg(test)]
