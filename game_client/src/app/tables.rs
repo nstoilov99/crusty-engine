@@ -163,7 +163,13 @@ impl App {
                 }),
         );
         match result {
-            Ok(()) if is_as_before => toasts.success("The server has the saved abilities"),
+            Ok(()) if is_as_before => {
+                toasts.success("The server has the saved abilities");
+                // The tab says so beside its key, until a row changes.
+                if let Some(table) = self.editor.scene.table_editors.get_mut(Ability::PATH) {
+                    table.set_published();
+                }
+            }
             Ok(()) => {
                 let text = "The abilities were saved again meanwhile: publish them once more";
                 messages.push(LogMessage::warning(text));
