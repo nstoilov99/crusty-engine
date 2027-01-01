@@ -22,8 +22,8 @@ const ICON: f32 = 16.0;
 const PAD: f32 = 8.0;
 /// The list while it has no row: what says so, and its button.
 const NOTHING_H: f32 = 72.0;
-/// From the right edge of a row to the column with the group of a command, the folder of an
-/// asset or what an entity is in.
+/// From the right edge of a row with keys to the column with the group of a command, the
+/// folder of an asset or what an entity is in. Without keys it stands in their place.
 const GROUP_X: f32 = 230.0;
 
 /// Whether a dialog was open already when the palette opened.
@@ -300,7 +300,11 @@ fn entry_row(
         // The end of a path says the most.
         let detail = painter.elide(&entry.detail, small, room, Elide::Start);
         let color = if is_enabled { dim } else { color };
-        let at = Pos2::new(group_x, mid - small * 0.625);
+        let x = match right.is_empty() {
+            true => rect.max.x - PAD - painter.measure_text(&detail, small, None).x,
+            false => group_x,
+        };
+        let at = Pos2::new(x, mid - small * 0.625);
         painter.text(at, &detail, small, color, None);
     }
     pointer_released && is_active && hovered

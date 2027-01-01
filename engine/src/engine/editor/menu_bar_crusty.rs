@@ -169,7 +169,8 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                 }
                 ui.submenu("Open Recent", |ui| {
                     if recent_scenes.is_empty() {
-                        let _ = ui.menu_item_enabled("No recent scenes", false);
+                        let why = "The scenes that you open are listed here";
+                        ui.menu_item_blocked("No recent scenes", None, Some(why));
                     }
                     ui.menu_list(recent_scenes, |ui, scene| {
                         // Two folders may each have a scene of one name: the
