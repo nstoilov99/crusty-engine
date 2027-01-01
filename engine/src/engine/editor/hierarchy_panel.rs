@@ -186,11 +186,16 @@ pub(crate) fn shorter_name(
         .collect();
     let others: Vec<Other> = others.iter().map(|it| Other::new(&letters, it)).collect();
     let room = room - width('…');
-    let end = starts_alike.then(|| last_words(&letters, &widths, room));
-    let end = end.filter(|tail| *tail > 0 && !others.iter().any(|it| it.is_same(0, *tail)));
+    let is_taken = |(head, tail)| others.iter().any(|it| it.is_same(head, tail));
+    let end = starts_alike.then(|| (0, last_words(&letters, &widths, room)));
+    let end = end.filter(|(_, tail)| *tail > 0);
     let (head, tail) = match end {
-        Some(tail) => (0, tail),
-        None => one_cut(&letters, &widths, &others, room),
+        Some(end) if !is_taken(end) => end,
+        // Where no cut tells them apart, whole words at least can be read.
+        end => match one_cut(&letters, &widths, &others, room) {
+            cut if is_taken(cut) => end.unwrap_or(cut),
+            cut => cut,
+        },
     };
     let text = |letters: &[char]| letters.iter().collect::<String>();
     let end = letters.len() - tail;

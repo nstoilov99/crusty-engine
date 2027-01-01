@@ -1592,7 +1592,7 @@ fn draw_tabs(
                     lit,
                 )));
             }
-            if hovered || is_active {
+            if hovered || (is_active && opts.icon(tab).is_some()) {
                 let g = Rect::from_center_size(close_rect.center(), Vec2::splat(8.0));
                 let col = if over_close {
                     style.palette.text

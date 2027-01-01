@@ -281,7 +281,7 @@ rows share, and 24px at the end for the way back.
   160 px is never cut; the tabs without room are behind "3 more" at its right end, which lists those and no
   others. The
   tooltip has the whole name. The room of the cross is always kept, and that of the dot of an unsaved file
-  beside it; the one in front always shows its cross. The icons of those behind are at 60 %. Its menu opens under it. The arrow that folds a dock is always there, at its right end.
+  beside it; the file in front always shows its cross, a panel only under the pointer. The icons of those behind are at 60 %. Its menu opens under it. The arrow that folds a dock is always there, at its right end.
 - **What has no mesh** (a light, a camera, a sound, an effect, an empty entity) has a 16 px mark in the
   3D view, in `text_secondary` on a dark round ground of 24 px. Selected it is yellow, and shows
   how far it reaches as a yellow line of 1.5 px. A game that runs has neither.
