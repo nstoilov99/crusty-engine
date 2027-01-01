@@ -87,7 +87,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
 | M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | ✅ | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157), [#158](https://github.com/nstoilov99/crusty-engine/pull/158) and [#159](https://github.com/nstoilov99/crusty-engine/pull/159) (M16.8), [#172](https://github.com/nstoilov99/crusty-engine/pull/172), [#173](https://github.com/nstoilov99/crusty-engine/pull/173), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (M16.9), [#177](https://github.com/nstoilov99/crusty-engine/pull/177), [#178](https://github.com/nstoilov99/crusty-engine/pull/178), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (M16.10), [#181](https://github.com/nstoilov99/crusty-engine/pull/181) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (M16.11), [#191](https://github.com/nstoilov99/crusty-engine/pull/191), [#192](https://github.com/nstoilov99/crusty-engine/pull/192) and [#193](https://github.com/nstoilov99/crusty-engine/pull/193) (M16.12), [#199](https://github.com/nstoilov99/crusty-engine/pull/199) (M16.13), [#202](https://github.com/nstoilov99/crusty-engine/pull/202), [#203](https://github.com/nstoilov99/crusty-engine/pull/203), [#205](https://github.com/nstoilov99/crusty-engine/pull/205) and [#206](https://github.com/nstoilov99/crusty-engine/pull/206) (M16.14), [#209](https://github.com/nstoilov99/crusty-engine/pull/209) (M16.15), [#217](https://github.com/nstoilov99/crusty-engine/pull/217) (M16.16) |
-| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 and M17.2 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2) |
+| M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 to M17.3 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2), [#212](https://github.com/nstoilov99/crusty-engine/pull/212), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (M17.3) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | ✅ but for speeds on the owner's PC | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#194](https://github.com/nstoilov99/crusty-engine/pull/194), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (M18.10), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12), [#200](https://github.com/nstoilov99/crusty-engine/pull/200) (M18.13) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
@@ -468,8 +468,8 @@ player noticing a border.
 **What it replaces:** one database for the whole world becomes one for each zone, all
 from the same module. The collision has been in a table since M17.1, and one module runs as
 one zone or as four since M17.2. The client's
-one connection becomes one to the zone it is in and one to each neighbour it can see
-into. Kept as they are: the movement tick, the three rows of a player, the near ring,
+one connection is one to the zone it is in and one to each neighbour it can see
+into since M17.3. Kept as they are: the movement tick, the three rows of a player, the near ring,
 and a world of one zone, which works as today.
 
 **Demo (the MMO slice):** a packaged client walks across a zone border in
@@ -534,7 +534,7 @@ with SpacetimeDB 2.16.3 and 2.19.0, is in [`KNOWLEDGE.md`](../KNOWLEDGE.md) ▸ 
 **Decisions:** [ADR 0006](../adr/0006-zone-databases-and-handoff.md). A "decision" by
 number below is one of its ten.
 
-**Order:** by number. **Hot paths:** `game_client/` (M17.3, M17.5, M17.6), the root
+**Order:** by number. **Hot paths:** `game_client/` (M17.5, M17.6), the root
 `Cargo.lock` (M17.1) and `tools/xtask`, where `server-gate` and `host` are this track's.
 Each task starts with the part others need, in a small PR. The numbers of the
 abilities are rows in each zone since M18.7, and M17.6 changes how they are cast.
@@ -546,42 +546,8 @@ for tests that anybody may call, and a limit on the size of a call (M13.3's ledg
 
 **Done:** M17.1 Collision from a table
 ([close-out](COMPLETED.md#m171-collision-from-a-table)), M17.2 Many zones
-([close-out](COMPLETED.md#m172-many-zones)).
-
-### M17.3 Seeing across a seam
-
-**Goal:** a player near a border sees the other side as if there were none.
-
-**Scope:**
-- `SpacetimeNetClient` holds a connection to the zone it plays in and one to each zone
-  that has collision for a cell of its near ring, closed 64 m after. It asks for cells by
-  decision 5. The connections to neighbours only read: login, session, scene and
-  prediction belong to the first one.
-- Each connection has its own clock offset, used for everything that comes from it.
-- `cargo xtask server-gate` starts several zones and reports ticks and pings for each.
-  `net_bots` measures the age of players on the other side, and who is missing or there twice.
-
-**Out of scope:** crossing.
-
-**Depends on:** M17.2.
-
-**Acceptance:**
-- Live test: two players 10 m apart on two sides of a seam, and one in each zone at the corner
-  where four meet, see each other, with the right position, hp and death. So do two who have the
-  same `entity_id` in their zones, and one who stands 2 m outside their own zone, seen by
-  a client that logs in 120 m from the border.
-- Pacing along a border opens and closes no connection.
-- A neighbour that goes away or refuses the login takes its players with it; the client plays
-  on in its own zone, and they come back with the neighbour.
-- 250 bots within one near radius of a seam: age of the others p95 at most 250 ms.
-- **A first look at the gate's load:** 500 bots near the seams of four zones, without a handoff,
-  but walking, so that connections open and close. Late inputs at most 1%, cores and memory of
-  bots and server recorded. In M13, 500 bots took 3 to 6.4 cores with one connection each; here it
-  is up to four. If they are late, all connections of a process share one runtime. If that is not
-  enough, the owner decides about a second computer for the bots.
-
-**Verify:** live tests; `cargo xtask server-gate` with the new scenario; two clients on
-two sides, by script.
+([close-out](COMPLETED.md#m172-many-zones)), M17.3 Seeing across a seam
+([close-out](COMPLETED.md#m173-seeing-across-a-seam)).
 
 ### M17.4 Handoff on the server
 

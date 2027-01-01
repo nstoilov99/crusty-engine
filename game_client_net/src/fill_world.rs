@@ -1,5 +1,5 @@
 //! Makes published databases the zones of a world and gives each its collision and its
-//! abilities. Only the login that published them may do it. Used by the program `fill_collision` and the live tests.
+//! abilities. Only the login that published them may do it. Used by the program `fill_world` and the live tests.
 
 use std::path::Path;
 use std::sync::mpsc;

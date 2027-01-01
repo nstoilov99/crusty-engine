@@ -1,5 +1,5 @@
-//! M5 Package 4: client clock sync (plan D5) and proxy interpolation
-//! buffers (plan D6). Pure state machines — no ECS, unit-testable.
+//! Proxy interpolation buffers (M5, plan D6). A pure state machine — no ECS,
+//! unit-testable.
 
 use game_shared::net::protocol::EntityKind;
 use std::collections::VecDeque;
@@ -19,50 +19,6 @@ pub fn interp_delay_us(kind: EntityKind) -> u64 {
 const SNAP_GAP_US: u64 = 500_000;
 
 const BUFFER_CAP: usize = 32;
-
-/// EWMA weight for accepted clock offsets.
-const CLOCK_ALPHA: f64 = 0.1;
-
-/// Estimated server clock from NTP-style ping samples: outlier rejection on
-/// RTT (vs. rolling minimum), then EWMA on the offset.
-/// `server_time_us(t) = t + offset`, both on the backend's monotonic
-/// `local_time_us()` timeline.
-#[derive(Default)]
-pub struct NetClock {
-    offset_us: Option<f64>,
-    min_rtt_us: Option<u64>,
-    last_rtt_us: u64,
-}
-
-impl NetClock {
-    pub fn add_sample(&mut self, offset_us: i64, rtt_us: u64) {
-        let min = *self.min_rtt_us.get_or_insert(rtt_us);
-        if rtt_us < min {
-            self.min_rtt_us = Some(rtt_us);
-        } else if rtt_us > min.saturating_mul(2) {
-            return; // congestion spike: midpoint assumption is unreliable
-        }
-        self.last_rtt_us = rtt_us;
-        match &mut self.offset_us {
-            None => self.offset_us = Some(offset_us as f64),
-            Some(o) => *o += CLOCK_ALPHA * (offset_us as f64 - *o),
-        }
-    }
-
-    pub fn synced(&self) -> bool {
-        self.offset_us.is_some()
-    }
-
-    pub fn server_time_us(&self, local_us: u64) -> Option<u64> {
-        self.offset_us
-            .map(|o| (local_us as f64 + o).max(0.0) as u64)
-    }
-
-    /// Last accepted RTT (overlay/status display).
-    pub fn rtt_us(&self) -> u64 {
-        self.last_rtt_us
-    }
-}
 
 /// Per-proxy ring buffer of authoritative samples, evaluated at a delayed
 /// render time. Out-of-order or duplicate timestamps are dropped, so the
@@ -125,42 +81,6 @@ fn lerp_yaw(a: f32, b: f32, f: f32) -> f32 {
 mod tests {
     use super::*;
     use std::f32::consts::PI;
-
-    #[test]
-    fn clock_initializes_from_first_sample() {
-        let mut c = NetClock::default();
-        assert!(!c.synced());
-        c.add_sample(10_000, 20_000);
-        assert_eq!(c.server_time_us(100), Some(10_100));
-    }
-
-    #[test]
-    fn clock_ewma_moves_toward_new_offset() {
-        let mut c = NetClock::default();
-        c.add_sample(0, 20_000);
-        c.add_sample(10_000, 20_000);
-        // 0 + 0.1 * (10_000 - 0) = 1000
-        assert_eq!(c.server_time_us(0), Some(1000));
-    }
-
-    #[test]
-    fn clock_rejects_rtt_outliers() {
-        let mut c = NetClock::default();
-        c.add_sample(0, 20_000);
-        c.add_sample(1_000_000, 100_000); // >2× min RTT: rejected
-        assert_eq!(c.server_time_us(0), Some(0));
-        c.add_sample(10_000, 30_000); // within 2×: accepted
-        assert_eq!(c.server_time_us(0), Some(1000));
-    }
-
-    #[test]
-    fn clock_lowers_rolling_min() {
-        let mut c = NetClock::default();
-        c.add_sample(0, 40_000);
-        c.add_sample(0, 15_000); // new min, accepted
-        c.add_sample(5_000, 35_000); // >2×15k: now rejected
-        assert_eq!(c.server_time_us(0), Some(0));
-    }
 
     fn buf(times: &[u64]) -> InterpBuffer {
         let mut b = InterpBuffer::default();

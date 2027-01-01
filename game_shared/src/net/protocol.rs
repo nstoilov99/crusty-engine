@@ -25,10 +25,31 @@ pub enum ActorId {
 }
 
 impl ActorId {
+    /// Who a row of a zone is. The `character_id` of an NPC is 0.
+    pub fn of_row(row: NetId, character_id: u64) -> Self {
+        match character_id {
+            0 => Self::Npc {
+                zone_id: row.zone_id,
+                entity_id: row.entity_id,
+            },
+            _ => Self::Player(character_id),
+        }
+    }
+
     pub fn kind(self) -> EntityKind {
         match self {
             Self::Player(_) => EntityKind::Player,
             Self::Npc { .. } => EntityKind::Npc,
+        }
+    }
+}
+
+/// What the log, the entity list and the target frame call them.
+impl std::fmt::Display for ActorId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Player(character_id) => write!(f, "Player {character_id}"),
+            Self::Npc { zone_id, entity_id } => write!(f, "NPC {zone_id}/{entity_id}"),
         }
     }
 }
@@ -123,12 +144,15 @@ pub struct ClientInput {
 
 /// Completed clock sync sample (plan D5): the backend finishes the NTP-style
 /// ping round trip and reports the raw measurement; filtering (outlier
-/// rejection, EWMA) is game-side policy in `NetClock`.
+/// rejection, EWMA) is the client's `game_client_net::NetClock`, one per
+/// connection.
 ///
 /// `offset_us` is defined so that
 /// `estimated_server_time_us = local_time_us() + offset_us`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClockSample {
+    /// Whose clock.
+    pub zone_id: u32,
     pub offset_us: i64,
     pub rtt_us: u64,
 }

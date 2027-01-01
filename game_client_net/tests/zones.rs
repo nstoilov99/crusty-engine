@@ -189,7 +189,8 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
     let npcs: Vec<_> = seen
         .entities
         .iter()
-        .filter(|e| e.actor.kind() == EntityKind::Npc)
+        // The zone next to it has some, too, and may be there already.
+        .filter(|e| e.actor.kind() == EntityKind::Npc && e.row.zone_id == zone.zone_id)
         .collect();
     assert_eq!(npcs.len(), 4);
     for npc in npcs {
@@ -198,7 +199,7 @@ fn a_player_lives_in(zone: &Zone) -> u64 {
 
     // Walks, leaves and comes back: the same row at the same place.
     let own = *seen.own_state().expect("in the world");
-    assert!(seen.entities.iter().all(|e| e.row.zone_id == zone.zone_id));
+    assert_eq!(own.row.zone_id, zone.zone_id);
     let epoch = player.ack.0;
     for _ in 0..20 {
         player.step(1.0);

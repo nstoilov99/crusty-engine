@@ -39,7 +39,7 @@ function Invoke-InRepo([scriptblock]$Command) {
 # has no collision and lets nobody in.
 $checkArgs = @(if ($Wipe) { "--wipe" })
 Invoke-InRepo {
-    cargo xtask fill-collision --check @checkArgs --server $Server --module $Module
+    cargo xtask fill-world --check @checkArgs --server $Server --module $Module
 }
 if ($LASTEXITCODE -ne 0) {
     Write-Error "nothing was published, see above (exit $LASTEXITCODE)"
@@ -66,7 +66,7 @@ if ($LASTEXITCODE -ne 0) {
 
 # Until this has succeeded once, the server lets nobody in.
 Invoke-InRepo {
-    cargo xtask fill-collision --server $Server --module $Module
+    cargo xtask fill-world --server $Server --module $Module
 }
 if ($LASTEXITCODE -ne 0) {
     Write-Error "sending the collision or the abilities failed (exit $LASTEXITCODE) - run this script again"

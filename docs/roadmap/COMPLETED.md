@@ -5944,6 +5944,48 @@ and `benchmarks/baseline-5080.json` holds them.
 - **`net_bots` and `server-gate` know one zone,** until M17.3. Offline players outside it are refused.
 - **`OnlinePlayer` and `active_cast_of`** in `game_client_net` name somebody by the bare `entity_id`. That is enough for one connection; M17.3, which has several, gives them the `NetId`.
 
+### M17.3 Seeing across a seam
+**Status:** ✅ **Complete** (2027-01-01), in [#212](https://github.com/nstoilov99/crusty-engine/pull/212) (what the others need), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) (the links) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (the load tests). Closes CRU-179.
+
+**Goal:** a player near a border sees the other side as if there were none.
+
+**What changed**
+
+- **The client has a connection to each zone near it** (`Link`), and makes one picture of them. Those next to its own only look: no login, no
+  account, no input.
+- **Each connection has its own clock,** used for everything that comes from it.
+- **A neighbour that goes away takes its players with it,** and the player's own session goes on.
+- **All connections of a process share one runtime.** Before, each had a thread of its own, and to drop one stopped the game.
+- **`cargo xtask server-gate seam-250` and `seams-500`** run several zones, and say how old the players beyond the worst border are. `seam-250`, where everybody
+  sees everybody, also says for how long one was out of sight and whether one was there twice; `seams-500`, whether links open and close over each border.
+- **`cargo xtask fill-collision` is `fill-world`.**
+
+**Decisions**
+
+- **A link is a type of its own and not a second `SpacetimeNetClient`,** which would have brought a second login and its files.
+- **A neighbour that does not match stays connected** and shows nothing. The zones of a world are filled one after the other, so it matches a moment later.
+- **It opens at one cell from what the zone holds and closes at two.** Before it is open nobody is seen, a price that ADR 0006 names.
+- **Load tests at a border do not cast.** Whoever dies comes back at a spawn point, far from it.
+
+| Acceptance | |
+|---|---|
+| Two players 10 m apart over a border, one in each zone at the corner, two with one `entity_id`, and one 2 m outside their zone see each other | ✅ Live, `cargo xtask zones-check` |
+| Pacing along a border opens and closes nothing | ✅ Live, the same |
+| A neighbour that goes away or refuses the login, and comes back | ✅ Live, the same, with a proxy between client and server |
+| Two game clients on two sides, by script | ✅ Live on the agent machine, on virtual screens: each shows both characters, and one walks in both windows |
+| 250 bots around one border: age of the others p95 at most 250 ms | ✅ `server-gate seam-250`, 5 minutes on the agent machine: 51 ms over the worst border. At most 204 ms between two sights of somebody (a bot looks five times a second), and nobody was there twice. Server 0.7 cores and 539 MiB, bots 1.7 cores and 1,110 MiB |
+| 500 bots along the borders of four zones: late inputs at most 1% | ✅ `server-gate seams-500`, 5 minutes, the same: 0%. Age over the worst border 53 ms (p95), and over the rarest one links were opened 183 and closed 188 times. A link was usable 51 ms (p95) and at most 88 ms after it was wanted. Server 2.0 cores and 1,297 MiB, bots 4.9 cores and 3,780 MiB. No second computer is needed |
+| `uniform-250` as before | ✅ 3 minutes each, before and after: `move_tick` p95 5.31 ms both times, round trip p95 8.8 and 8.6 ms, server 0.5 cores both times |
+| Over a real network, with real delays | **Not run** |
+
+**Deferred ledger**
+
+- **A server that takes a connection and never answers** keeps that neighbour closed until the program ends. After 15 s the client says so. The SDK's
+  `build()` cannot be stopped.
+- **`NetEvent::Neighbour` is only printed.** The player is not told that a neighbour is gone.
+- **Who dies in the moment in which one goes out of range** is out of sight and not dead.
+- **`dev_new_character`** still makes the characters of tests in the other zones, until M17.4.
+
 ---
 
 ## M18: Editor data model

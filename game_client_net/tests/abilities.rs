@@ -11,7 +11,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use common::{env, login, own_home, publisher, Player};
-use game_client_net::collision::{AbilityFile, Publisher};
+use game_client_net::fill_world::{AbilityFile, Publisher};
 use game_client_net::module_bindings::{
     AbilityCooldownTableAccess, AbilityTableAccess, ActiveCastTableAccess, ConfigTableAccess,
     DbConnection, ProjectileTableAccess,
@@ -176,8 +176,8 @@ impl Game {
 
     fn cast(&mut self, id: u16) {
         let target = self.target.world.as_ref().and_then(|w| w.own_state());
-        let target = target.expect("in the world").row.entity_id;
-        self.caster.client.cast_ability(id, target);
+        let target = target.expect("in the world").row;
+        self.caster.client.cast_ability(id, Some(target));
     }
 
     /// Asks again and again for an ability, until it hits.
@@ -443,7 +443,7 @@ fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
     let hp = |game: &Game| game.caster.client.own_combat().expect("own rows").hp;
     game.wait("hurt", |game| hp(game) < 60.0);
     let before = hp(&game);
-    game.caster.client.cast_ability(HEAL.0, 0);
+    game.caster.client.cast_ability(HEAL.0, None);
     game.wait("healed", |game| hp(game) > before);
     assert_eq!(hp(&game), before + 3.0);
     game.owner.put_abilities(FILE.into()).expect("published");

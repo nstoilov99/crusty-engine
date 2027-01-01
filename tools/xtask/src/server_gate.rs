@@ -20,11 +20,11 @@ use crate::at;
 use crate::process::{stop, wait};
 use crate::project::{build_tool, root, target_dir, write_json};
 use crate::spacetime::{Server, check_cli};
-use crate::world::{Division, Filler};
+use crate::world::{Database, Division, Filler};
 
 const USAGE: &str = "usage: cargo xtask server-gate [--runs <n>] [--minutes <n>] \
                      [--offline <players>] [--soak] [uniform-<bots> | hotspot-<bots> | \
-                     churn-<bots> | thrash-<bots> …]";
+                     churn-<bots> | thrash-<bots> | seam-<bots> | seams-<bots> …]";
 
 /// What the gate asks for. Anything less is a look and no gate.
 const SCENARIOS: [&str; 4] = ["uniform-250", "hotspot-250", "churn-100", "thrash-50"];
@@ -46,6 +46,10 @@ const BOTS_PER_PROCESS: u32 = 50;
 /// Bots and offline players are spread over the square of ±this around the
 /// origin, inside the greybox.
 const EXTENT: f32 = 200.0;
+/// `seams`: how often a bot has to open the link to a zone that it comes near to and leaves
+/// again, in a minute. On its way it does so about 0.6 times; without it the run would say
+/// nothing about that.
+const OPENED_PER_MINUTE: f64 = 0.3;
 /// Not `cargo xtask host`'s, and always the same one: a run that was killed
 /// leaves its server behind, and the next run ends it.
 const PORT: u16 = 3190;
@@ -57,6 +61,21 @@ enum Kind {
     Hotspot,
     Churn,
     Thrash,
+    /// Around the border of two zones.
+    Seam,
+    /// Along the borders of four.
+    Seams,
+}
+
+impl Kind {
+    /// The bots play in this many of the zones, from the first on. 0: the world is one.
+    fn zones(self) -> usize {
+        match self {
+            Self::Seam => 2,
+            Self::Seams => 4,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,6 +153,8 @@ fn scenario(name: &str, minutes: u64) -> Result<Scenario, String> {
         "hotspot" => Kind::Hotspot,
         "churn" => Kind::Churn,
         "thrash" => Kind::Thrash,
+        "seam" => Kind::Seam,
+        "seams" => Kind::Seams,
         _ => return Err(wrong()),
     };
     let bots = bots.parse().ok().filter(|bots| *bots > 0);
@@ -172,6 +193,18 @@ impl Counts {
     }
 }
 
+/// By the zone of the bots and the one that they look into.
+type Borders<T> = BTreeMap<u32, BTreeMap<u32, T>>;
+
+fn add_borders<T: Default>(to: &mut Borders<T>, from: &Borders<T>, add: impl Fn(&mut T, &T)) {
+    for (own, zones) in from {
+        for (zone, value) in zones {
+            let of = to.entry(*own).or_default();
+            add(of.entry(*zone).or_default(), value);
+        }
+    }
+}
+
 /// `tools/net_bots/src/report.rs` explains the fields.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -187,6 +220,12 @@ struct Window {
     acks: u64,
     corrections: Counts,
     acks_off_record: u64,
+    zone_trips: BTreeMap<u32, Counts>,
+    beyond: Borders<Counts>,
+    longest_gap: u64,
+    twice: u64,
+    opened: Borders<Counts>,
+    closed: Borders<u64>,
 }
 
 impl Window {
@@ -201,6 +240,14 @@ impl Window {
         self.acks += other.acks;
         self.corrections.add(&other.corrections);
         self.acks_off_record += other.acks_off_record;
+        for (zone, trips) in &other.zone_trips {
+            self.zone_trips.entry(*zone).or_default().add(trips);
+        }
+        add_borders(&mut self.beyond, &other.beyond, Counts::add);
+        self.longest_gap = self.longest_gap.max(other.longest_gap);
+        self.twice += other.twice;
+        add_borders(&mut self.opened, &other.opened, Counts::add);
+        add_borders(&mut self.closed, &other.closed, |sum, n| *sum += n);
     }
 }
 
@@ -210,6 +257,9 @@ struct Report {
     main: Window,
     recovery: Option<Window>,
     unexpected_disconnects: u64,
+    neighbours_lost: u64,
+    /// Of the process that knew the fewest players when the window began.
+    known: Option<u64>,
 }
 
 impl Report {
@@ -219,6 +269,8 @@ impl Report {
             self.recovery.get_or_insert_default().add(other);
         }
         self.unexpected_disconnects += other.unexpected_disconnects;
+        self.neighbours_lost += other.neighbours_lost;
+        self.known = self.known.into_iter().chain(other.known).min();
     }
 }
 
@@ -467,7 +519,10 @@ fn prediction(window: &Window) -> [Line; 3] {
 /// Everything about one run of one scenario.
 struct Measured {
     report: Report,
+    /// Of the first zone, or the only one.
     ticks: Ticks,
+    /// Of each zone that had any, by its number.
+    zones: BTreeMap<u32, Ticks>,
     /// After the hotspot dispersed.
     recovery_ticks: Option<Ticks>,
     machine: Machine,
@@ -529,9 +584,12 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
         Kind::Uniform => UNIFORM,
         Kind::Hotspot => HOTSPOT,
         Kind::Churn => CHURN,
-        Kind::Thrash => NO_BARS,
+        Kind::Thrash | Kind::Seam | Kind::Seams => NO_BARS,
     };
-    let mut lines = timing(&run.ticks, main, bars);
+    let mut lines = match scenario.kind.zones() {
+        0 => timing(&run.ticks, main, bars),
+        _ => over_borders(scenario, run),
+    };
     if scenario.kind == Kind::Hotspot {
         let others = f64::from(scenario.bots - 1).min(200.0);
         let what = "others each client has, least";
@@ -560,8 +618,12 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     lines.push(shown("server CPU", cores(cpu)));
     lines.push(shown("bot CPU", cores(after.bots.cpu - before.bots.cpu)));
     let mib = |usage: &Usage| usage.bytes >> 20;
-    let memory = format!("{} to {} MiB", mib(&before.server), mib(&after.server));
-    lines.push(shown("server memory", memory));
+    let memory = |before, after| format!("{} to {} MiB", mib(before), mib(after));
+    lines.push(shown(
+        "server memory",
+        memory(&before.server, &after.server),
+    ));
+    lines.push(shown("bot memory", memory(&before.bots, &after.bots)));
     if let Some((after, bytes)) = &run.machine.stopped {
         lines.push(Line {
             bar: format!("≤ {} GiB", MEMORY_LIMIT >> 30),
@@ -591,6 +653,86 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
         }
         lines.extend(after);
     }
+    lines
+}
+
+/// The worst of all directions over a border. `None` if one of them is not there: what
+/// nobody saw is not good.
+fn worst<T>(
+    scenario: &Scenario,
+    borders: &Borders<T>,
+    value: impl Fn(&T) -> Option<f64>,
+    worse: impl Fn(f64, f64) -> f64,
+) -> Option<f64> {
+    let zones = 0..scenario.kind.zones() as u32;
+    let pairs = zones
+        .clone()
+        .flat_map(|own| zones.clone().map(move |zone| (own, zone)));
+    let mut worst = None;
+    for (own, zone) in pairs.filter(|(own, zone)| own != zone) {
+        let value = value(borders.get(&own)?.get(&zone)?)?;
+        worst = Some(worst.map_or(value, |worst| worse(worst, value)));
+    }
+    worst
+}
+
+/// What bots saw over the borders of zones, and how each zone did.
+fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
+    let main = &run.report.main;
+    let mut lines = Vec::new();
+    for zone in 0..scenario.kind.zones() as u32 {
+        let ticks = run.zones.get(&zone);
+        let trips = main.zone_trips.get(&zone);
+        let trip = |part| Some(trips?.percentile(part)? as f64 / 10.0);
+        let of = |what: &str| format!("zone {zone}: {what}");
+        let rate = ticks.map(Ticks::worst_rate);
+        lines.push(measured(&of("ticks, worst minute"), rate, "/s"));
+        let p95 = ticks.and_then(|ticks| ticks.percentile(0.95));
+        lines.push(measured(&of("move_tick p95"), p95, "ms"));
+        lines.push(measured(&of("round trip p50"), trip(0.5), "ms"));
+        lines.push(measured(&of("round trip p95"), trip(0.95), "ms"));
+    }
+    lines.push(pings(main));
+
+    // Of the bots of a zone half walk along each of its borders. So the link to a zone
+    // beside it is opened and closed again by one half, and the one across the corner by all.
+    let half = f64::from(scenario.bots) / 8.0;
+    let least = match scenario.kind {
+        Kind::Seams => half * scenario.minutes as f64 * OPENED_PER_MINUTE,
+        _ => 1.0,
+    };
+    let percentile = |part| move |counts: &Counts| counts.percentile(part).map(|ms| ms as f64);
+    let age = |ages: &Counts| percentile(0.95)(ages).filter(|_| ages.len() as f64 >= least);
+    let what = "age beyond the worst border, p95";
+    let age = worst(scenario, &main.beyond, age, f64::max);
+    lines.push(held(what, age, "ms", Bar::AtMost(250.0)));
+    if scenario.kind == Kind::Seam {
+        // Without any the process has not looked.
+        let gap = Some(main.longest_gap as f64).filter(|gap| *gap > 0.0);
+        let what = "longest between two sights of somebody";
+        lines.push(held(what, gap, "ms", Bar::AtMost(1000.0)));
+        let twice = gap.map(|_| main.twice as f64);
+        let what = "somebody was there twice";
+        lines.push(held(what, twice, "", Bar::AtMost(0.0)));
+        let known = run.report.known.map(|known| known as f64);
+        let all = Bar::AtLeast(f64::from(scenario.bots));
+        lines.push(held("players that each process knows", known, "", all));
+    } else {
+        let count = |links: &Counts| Some(links.len() as f64);
+        let opened = worst(scenario, &main.opened, count, f64::min);
+        let what = "links opened, over the rarest border";
+        lines.push(held(what, opened, "", Bar::AtLeast(least)));
+        let closed = worst(scenario, &main.closed, |n| Some(*n as f64), f64::min);
+        let what = "links closed, over the rarest border";
+        lines.push(held(what, closed, "", Bar::AtLeast(least)));
+        for (what, part) in [("p95", 0.95), ("longest", 1.0)] {
+            let what = format!("from wanted to a usable link, {what}");
+            let ms = worst(scenario, &main.opened, percentile(part), f64::max);
+            lines.push(measured(&what, ms, "ms"));
+        }
+    }
+    let lost = Some(run.report.neighbours_lost as f64);
+    lines.push(held("links lost", lost, "", Bar::AtMost(0.0)));
     lines
 }
 
@@ -663,6 +805,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let programs = Programs {
         bots: build_tool("net_bots", "net_bots", true)?,
         filler: Filler::build(true, Division::One, DATABASE)?,
+        zones: Filler::build(true, Division::Many, DATABASE)?,
     };
 
     let mut plan = Vec::new();
@@ -728,7 +871,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 
 struct Programs {
     bots: PathBuf,
+    /// The world as one zone, and as all of its zones.
     filler: Filler,
+    zones: Filler,
 }
 
 /// The server and the bots of one run. Whatever happens, none stays.
@@ -830,13 +975,26 @@ fn measure(
         bots: Vec::new(),
         samples: Vec::new(),
     };
-    run.server
-        .publish(&root.join("server/game_module"), DATABASE)?;
+    let filler = match scenario.kind.zones() {
+        0 => &programs.filler,
+        _ => &programs.zones,
+    };
+    let databases = filler.databases();
+    for Database { name, .. } in databases {
+        run.server.publish(&root.join("server/game_module"), name)?;
+    }
     let url = run.server.url();
-    programs.filler.fill(run.server.cli(), &url)?;
+    filler.fill(run.server.cli(), &url)?;
     let extent = EXTENT.to_string();
-    let seed = [offline.to_string(), extent.clone()];
-    run.server.call(DATABASE, "seed_offline_players", &seed)?;
+    let zones = databases.len() as u32;
+    for (Database { name, .. }, number) in databases.iter().zip(0..) {
+        let players = offline / zones + u32::from(number < offline % zones);
+        let seed = [players.to_string(), extent.clone()];
+        run.server.call(name, "seed_offline_players", &seed)?;
+    }
+    // The bots of one zone after another, by the zones' numbers.
+    let modules: Vec<_> = databases.iter().map(|d| d.name.as_str()).collect();
+    let modules = modules[..scenario.kind.zones().max(1)].join(",");
 
     let start = unix_time();
     let from = start + WARM_UP;
@@ -856,7 +1014,7 @@ fn measure(
         let kind = format!("{:?}", scenario.kind).to_lowercase();
         command.args(["--scenario", &kind]);
         command.args(["--bots", &count.to_string(), "--first", &first.to_string()]);
-        command.args(["--host", &run.server.url(), "--module", DATABASE]);
+        command.args(["--host", &run.server.url(), "--module", &modules]);
         command.args(["--extent", &extent]);
         command.args(["--from", &from.as_millis().to_string()]);
         command.args(["--to", &to.as_millis().to_string()]);
@@ -920,10 +1078,14 @@ fn measure(
         report.recovery = None;
     }
     let recovery = recovery.filter(|_| stopped.is_none());
+    let first = ticks.values().next().ok_or("no zone has a tick")?;
+    let measured = length.min(window.1.at.saturating_sub(from));
+    let whole = |ticks: &Vec<Tick>| Ticks::of(ticks, from, measured);
     Ok(Measured {
         report,
-        ticks: Ticks::of(&ticks, from, length.min(window.1.at.saturating_sub(from))),
-        recovery_ticks: recovery.map(|from| Ticks::of(&ticks, from, RECOVERY)),
+        ticks: whole(first),
+        zones: ticks.iter().map(|(id, of)| (*id, whole(of))).collect(),
+        recovery_ticks: recovery.map(|from| Ticks::of(first, from, RECOVERY)),
         machine: Machine {
             window,
             others: others(&run.samples),
@@ -932,21 +1094,38 @@ fn measure(
     })
 }
 
-/// Every timed `move_tick` in the module's log. Its files are read, one per
-/// day: `spacetime logs` knows only today's, and a run may cross midnight.
-fn ticks(data: &Path) -> Result<Vec<Tick>, String> {
-    // The server has one database, and this is its first replica.
-    let logs = data.join("replicas/1/module_logs");
-    let mut ticks = Vec::new();
-    for entry in fs::read_dir(&logs).map_err(at(&logs))? {
-        let path = entry.map_err(at(&logs))?.path();
-        let text = fs::read_to_string(&path).map_err(at(&path))?;
-        ticks.extend(text.lines().filter_map(tick));
+/// Every timed `move_tick` in the logs of the zones, by their numbers. The files of a log
+/// are read, one per day: `spacetime logs` knows only today's, and a run may cross
+/// midnight. A zone without players has no ticks.
+fn ticks(data: &Path) -> Result<BTreeMap<u32, Vec<Tick>>, String> {
+    let mut zones = BTreeMap::new();
+    // Each database has one, by a number of the server's.
+    let replicas = data.join("replicas");
+    for replica in fs::read_dir(&replicas).map_err(at(&replicas))? {
+        let logs = replica.map_err(at(&replicas))?.path().join("module_logs");
+        let mut text = String::new();
+        for entry in fs::read_dir(&logs).map_err(at(&logs))? {
+            let path = entry.map_err(at(&logs))?.path();
+            text += &fs::read_to_string(&path).map_err(at(&path))?;
+        }
+        let zone = text.lines().find_map(zone_of);
+        let zone = zone.ok_or_else(|| format!("no zone is named in {}", logs.display()))?;
+        let ticks: Vec<_> = text.lines().filter_map(tick).collect();
+        if !ticks.is_empty() && zones.insert(zone, ticks).is_some() {
+            return Err(format!("two databases are zone {zone}"));
+        }
     }
-    match ticks.is_empty() {
-        true => Err(format!("no move_tick in {}", logs.display())),
-        false => Ok(ticks),
+    match zones.is_empty() {
+        true => Err(format!("no move_tick in {}", replicas.display())),
+        false => Ok(zones),
     }
+}
+
+/// `{…,"message":"this is zone 2 of the world 0123456789abcdef"}`, which `use_world` logs.
+fn zone_of(line: &str) -> Option<u32> {
+    let line: serde_json::Value = serde_json::from_str(line).ok()?;
+    let rest = line["message"].as_str()?.strip_prefix("this is zone ")?;
+    rest.split(' ').next()?.parse().ok()
 }
 
 /// `{…,"ts":1798203421571906,…,"message":"Timing span \"move_tick\": 1.2ms"}`
@@ -1096,6 +1275,16 @@ mod tests {
         }
     }
 
+    const SEAMS: [&str; 2] = ["seam-250", "seams-250"];
+
+    #[test]
+    fn a_log_says_which_zone_it_is_of() {
+        let line = |message: &str| serde_json::json!({ "message": message }).to_string();
+        let zone = |message| zone_of(&line(message));
+        assert_eq!(zone("this is zone 12 of the world 00ff"), Some(12));
+        assert_eq!(zone("this is no zone"), None);
+    }
+
     #[test]
     fn a_tick_is_read_from_the_log() {
         let line = |message: &str| {
@@ -1158,6 +1347,13 @@ mod tests {
         assert_eq!(Counts::default().percentile(0.5), None);
     }
 
+    /// The same in each direction over the borders of four zones.
+    fn everywhere<T: Clone>(value: T) -> Borders<T> {
+        let zones = |own| (0..4).filter(move |zone| *zone != own);
+        let of = |own| zones(own).map(|zone| (zone, value.clone())).collect();
+        (0..4).map(|own| (own, of(own))).collect()
+    }
+
     /// A run in which every bar of every scenario holds, just.
     fn good() -> Measured {
         let from = Duration::from_secs(100);
@@ -1178,11 +1374,19 @@ mod tests {
             acks: 100,
             corrections: Counts::default(),
             acks_off_record: 0,
+            zone_trips: BTreeMap::new(),
+            beyond: everywhere(Counts([(250, 10)].into())),
+            longest_gap: 1000,
+            twice: 0,
+            opened: everywhere(Counts([(300, 10)].into())),
+            closed: everywhere(10),
         };
         let report = Report {
             main: window.clone(),
             recovery: Some(window),
             unexpected_disconnects: 0,
+            neighbours_lost: 0,
+            known: Some(250),
         };
         let ticks = || {
             let mut ticks = steady(from, 1170);
@@ -1193,6 +1397,7 @@ mod tests {
         Measured {
             report,
             ticks: ticks(),
+            zones: BTreeMap::new(),
             recovery_ticks: Some(ticks()),
             machine: Machine {
                 window: (sample(0, 0.0, 100, 0.0), sample(60, 60.0, 110, 150.0)),
@@ -1212,7 +1417,7 @@ mod tests {
 
     #[test]
     fn every_bar_holds_at_its_limit() {
-        for name in SCENARIOS {
+        for name in SCENARIOS.iter().chain(&SEAMS) {
             assert_eq!(failures(name, &good()), [""; 0], "{name}");
         }
     }
@@ -1220,7 +1425,7 @@ mod tests {
     #[test]
     fn every_bar_fails_beyond_its_limit() {
         type Change = fn(&mut Measured);
-        let cases: [(&str, &str, Change); 18] = [
+        let cases: [(&str, &str, Change); 27] = [
             ("uniform-250", "ticks, worst minute", |run| {
                 run.ticks.rates[0] = 19.49;
             }),
@@ -1279,6 +1484,41 @@ mod tests {
             ("hotspot-250", "dispersed: move_tick p95", |run| {
                 let ticks = run.recovery_ticks.as_mut().expect("measured");
                 ticks.ms.fill(35.1);
+            }),
+            ("seam-250", "age beyond the worst border, p95", |run| {
+                let old = Counts([(1, 94), (251, 6)].into());
+                run.report.main.beyond.entry(1).or_default().insert(0, old);
+            }),
+            (
+                "seam-250",
+                "longest between two sights of somebody",
+                |run| {
+                    run.report.main.longest_gap = 1001;
+                },
+            ),
+            ("seam-250", "somebody was there twice", |run| {
+                run.report.main.twice = 1;
+            }),
+            ("seam-250", "players that each process knows", |run| {
+                run.report.known = Some(249);
+            }),
+            // One direction in which nobody was seen, or too few to say something.
+            ("seams-250", "age beyond the worst border, p95", |run| {
+                run.report.main.beyond.entry(0).or_default().remove(&3);
+            }),
+            ("seams-250", "age beyond the worst border, p95", |run| {
+                let few = Counts([(1, 9)].into());
+                run.report.main.beyond.entry(0).or_default().insert(3, few);
+            }),
+            ("seams-250", "links opened, over the rarest border", |run| {
+                let few = Counts([(300, 9)].into());
+                run.report.main.opened.entry(2).or_default().insert(1, few);
+            }),
+            ("seams-250", "links closed, over the rarest border", |run| {
+                run.report.main.closed.remove(&2);
+            }),
+            ("seams-250", "links lost", |run| {
+                run.report.neighbours_lost = 1;
             }),
         ];
         for (scenario, what, change) in cases {

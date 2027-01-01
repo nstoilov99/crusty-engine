@@ -15,24 +15,33 @@
 //! - `churn`: uniform, and each bot leaves and comes back every 10 to 20 s.
 //! - `thrash`: every bot paces across a cell border, for the hysteresis of the
 //!   interest anchor.
+//! - `seam`: all in two interest cells on both sides of the border of two zones, so that
+//!   each one is near all others all the time.
+//! - `seams`: each bot walks along a border of its zone, away from the corner where four
+//!   meet and back, so that it opens and closes its looks into the two far ones.
+//!
+//! The databases of several zones are given in the order of their bots: the first bot
+//! plays in the first one. In those two nobody casts, so nobody dies and comes back
+//! somewhere else.
 
 mod report;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use game_client_net::prediction::Prediction;
-use game_client_net::SpacetimeNetClient;
+use game_client_net::{OnlinePlayer, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::MOVE_DT;
-use game_shared::net::protocol::{ClientInput, ModuleAddr};
+use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, NetId};
 use game_shared::net::schema::WORLD_COLLISION;
-use game_shared::net::traits::{DisconnectReason, NetClient, NetEvent};
+use game_shared::net::traits::{DisconnectReason, NeighbourEvent, NetClient, NetEvent};
 
-use report::{input_slots, Report, Window, INPUT_INTERVAL};
+use report::{input_slots, Presence, Report, Window, INPUT_INTERVAL};
 
 /// What one thread serves at 20 Hz when all bots see each other.
 const BOTS_PER_THREAD: usize = 5;
@@ -52,11 +61,37 @@ const PACE: f32 = 6.0;
 /// A bot that is this close to where it was put has arrived there.
 const ARRIVED: f32 = 2.0;
 
+/// Of `seam`: the middle of the cell beside the border of the first two zones that is
+/// farthest from the other two, and how far from it a bot has its place. With [`STRAY`] it
+/// stays where everybody else is near, and no zone but those two.
+const SEAM: [f32; 2] = [32.0, 224.0];
+const SEAM_SPREAD: f32 = 8.0;
+/// Of `seams`: how far from the corner a bot walks. The two far zones open and close
+/// between these.
+const ARM: (f32, f32) = (16.0, 210.0);
+
+/// On which side of the origin the zones of the greybox lie.
+fn side(zone: usize) -> [f32; 2] {
+    [[1.0, 1.0], [-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]][zone % 4]
+}
+
+/// That far from the corner and from the border. Every second bot of a zone walks along
+/// its border in x.
+fn on_arm(zone: usize, number: u64, [along, beside]: [f32; 2]) -> [f32; 2] {
+    let [x, y] = side(zone);
+    match number / 4 % 2 {
+        0 => [along * x, beside * y],
+        _ => [beside * x, along * y],
+    }
+}
+
 const CONTENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content");
 
 /// An answer to a ping counts until the client sends the next one.
 const LAST_ANSWERS: Duration = Duration::from_secs(3);
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+/// How often a bot of `seam` looks who is there.
+const LOOK_INTERVAL: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Scenario {
@@ -64,6 +99,8 @@ enum Scenario {
     Hotspot,
     Churn,
     Thrash,
+    Seam,
+    Seams,
 }
 
 struct Args {
@@ -72,7 +109,8 @@ struct Args {
     /// The number of the first bot. No two processes of a run share numbers:
     /// a bot's login, place and habits come from it.
     first: u64,
-    addr: ModuleAddr,
+    /// Of the zones, by their numbers. One without zones.
+    addrs: Vec<ModuleAddr>,
     /// Bots live in the square of ±this around the origin.
     extent: f32,
     /// The measured window.
@@ -92,7 +130,7 @@ fn load_collision() -> Result<(Arc<ChunkStore>, u64), String> {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut values = std::collections::HashMap::new();
+    let mut values = HashMap::new();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
@@ -108,6 +146,8 @@ fn parse_args() -> Result<Args, String> {
         "hotspot" => Scenario::Hotspot,
         "churn" => Scenario::Churn,
         "thrash" => Scenario::Thrash,
+        "seam" => Scenario::Seam,
+        "seams" => Scenario::Seams,
         other => return Err(format!("no scenario is called '{other}'")),
     };
     // From wall-clock time once; everything after is on a clock that no time
@@ -128,9 +168,13 @@ fn parse_args() -> Result<Args, String> {
         scenario,
         bots: number(take("--bots")?)?,
         first: number(take("--first")?)?,
-        addr: ModuleAddr {
-            host: take("--host")?,
-            module: take("--module")?,
+        addrs: {
+            let (host, modules) = (take("--host")?, take("--module")?);
+            let addr = |module: &str| ModuleAddr {
+                host: host.clone(),
+                module: module.to_string(),
+            };
+            modules.split(',').map(addr).collect()
         },
         extent: take("--extent")?
             .parse()
@@ -203,7 +247,19 @@ impl Rng {
     }
 }
 
+/// Everybody whom some bot of this process has seen before the window began, and those
+/// bots, with the zone that each is in.
+type Known = Mutex<HashMap<ActorId, u32>>;
+
+/// How old the state of a player is.
+fn age(unix: u64, p: &OnlinePlayer) -> Duration {
+    Duration::from_micros(unix.saturating_sub(p.server_time_us))
+}
+
 struct Bot {
+    number: u64,
+    /// The place of its zone in the list.
+    zone: usize,
     client: SpacetimeNetClient,
     rng: Rng,
     events: Vec<NetEvent>,
@@ -234,7 +290,7 @@ struct Bot {
     next_cast: Instant,
     next_sample: Instant,
     /// Another player who is alive.
-    target: Option<u64>,
+    target: Option<NetId>,
     /// `churn`: when it leaves or comes back.
     next_flip: Instant,
     connected: bool,
@@ -245,6 +301,13 @@ struct Bot {
     /// current stretch of [`report::SWAP_WINDOW`], and which stretch that is.
     swaps: (u32, u32, u64),
     unexpected_disconnects: u64,
+    neighbours_lost: u64,
+    /// `seam`: who is there.
+    presence: Presence<ActorId>,
+    next_look: Instant,
+    /// `seams`: away from the corner, and where it last was when it came on.
+    outward: bool,
+    progress: ([f32; 2], Instant),
 }
 
 impl Bot {
@@ -253,13 +316,40 @@ impl Bot {
         let mut scatter = |center: f32, spread: f32| rng.range(center - spread, center + spread);
         let home = [scatter(0.0, args.extent), scatter(0.0, args.extent)];
         let spot = HOTSPOT.map(|center| scatter(center, HOTSPOT_SPREAD));
+        let zone = number as usize % args.addrs.len();
+        let home = match args.scenario {
+            Scenario::Seam => {
+                let place = SEAM.map(|center| scatter(center, SEAM_SPREAD));
+                [place[0] * side(zone)[0], place[1]]
+            }
+            // How far it is on its way, and how far beside the border.
+            Scenario::Seams => {
+                let (near, far) = ARM;
+                [
+                    scatter((near + far) / 2.0, (far - near) / 2.0),
+                    scatter(8.0, 4.0),
+                ]
+            }
+            _ => home,
+        };
         let mut client = SpacetimeNetClient::new().without_world_events();
-        client.set_net_id(format!("bot-{number}"));
+        let name = format!("bot-{number}");
+        if args.addrs.len() > 1 {
+            // It begins in any zone. The first is the start zone, which has the name.
+            client.set_world(args.addrs[0].module.clone());
+            client.set_test_player(&name);
+        } else {
+            client.set_net_id(name);
+        }
         client.set_expected_collision_hash(args.collision_hash);
-        client.connect(&args.addr);
+        client.connect(&args.addrs[zone]);
+        // Drawn only there: the bots of the other scenarios stay the same ones.
+        let outward = args.scenario == Scenario::Seams && rng.next().is_multiple_of(2);
         // Bots must not all act in the same moment.
         let stagger = |interval: Duration| now + interval.mul_f32(number as f32 * 0.618 % 1.0);
         Self {
+            number,
+            zone,
             client,
             heading: rng.range(0.0, std::f32::consts::TAU),
             next_flip: now + rng.seconds(10.0, 20.0),
@@ -286,10 +376,15 @@ impl Bot {
             pings_sent: 0,
             swaps: (0, 0, 0),
             unexpected_disconnects: 0,
+            neighbours_lost: 0,
+            presence: Presence::default(),
+            next_look: stagger(LOOK_INTERVAL),
+            outward,
+            progress: ([0.0; 2], now),
         }
     }
 
-    fn step(&mut self, args: &Args, windows: &mut Windows) {
+    fn step(&mut self, args: &Args, windows: &mut Windows, known: &Known) {
         let now = Instant::now();
         // Queued first, so that the poll sends it.
         let due = self.queue_input(now, args, windows);
@@ -311,6 +406,10 @@ impl Bot {
             self.next_sample += SAMPLE_INTERVAL;
             self.sample(now, args, windows);
         }
+        if args.scenario == Scenario::Seam && now >= self.next_look {
+            self.next_look = now + LOOK_INTERVAL;
+            self.look(now, args, windows, known);
+        }
         if !self.in_world {
             return;
         }
@@ -320,12 +419,11 @@ impl Bot {
             self.client.dev_teleport([place[0], place[1], 30.0]);
             self.placed = Some(place);
         }
-        if now >= self.next_cast && self.alive {
+        let peaceful = matches!(args.scenario, Scenario::Seam | Scenario::Seams);
+        if now >= self.next_cast && self.alive && !peaceful {
             self.next_cast = now + self.rng.seconds(3.0, 6.0);
-            match self.target {
-                Some(target) => self.client.cast_ability(STRIKE, target),
-                None => self.client.cast_ability(NOVA, 0),
-            }
+            let ability = self.target.map_or(NOVA, |_| STRIKE);
+            self.client.cast_ability(ability, self.target);
         }
     }
 
@@ -359,7 +457,7 @@ impl Bot {
     fn poll(&mut self, windows: &mut Windows) {
         let mut events = std::mem::take(&mut self.events);
         self.client.poll(&mut events);
-        let now = Instant::now();
+        let (now, own) = (Instant::now(), self.zone as u32);
         if self.client.pings_sent() != self.pings_sent {
             self.pings_sent = self.client.pings_sent();
             let unanswered = self.open_ping.replace(now);
@@ -402,12 +500,28 @@ impl Bot {
                     self.alive = alive;
                     self.in_world = true;
                 }
-                NetEvent::ClockSample(sample) => {
+                NetEvent::ClockSample(sample) if Some(sample.zone_id) == self.client.zone_id() => {
                     let window = self.open_ping.take().and_then(|sent| windows.at(sent));
                     if let Some(window) = window {
-                        window.round_trip(sample.rtt_us);
+                        window.round_trip(sample.zone_id, sample.rtt_us);
                     }
                 }
+                NetEvent::Neighbour { zone_id, what } => match what {
+                    NeighbourEvent::Opened(after) => {
+                        if let Some(window) = windows.at(now) {
+                            window.opened((own, zone_id), after);
+                        }
+                    }
+                    NeighbourEvent::Closed => {
+                        if let Some(window) = windows.at(now) {
+                            window.closed((own, zone_id));
+                        }
+                    }
+                    NeighbourEvent::Lost(why) => {
+                        self.neighbours_lost += 1;
+                        eprintln!("no sight of zone {zone_id}: {why}");
+                    }
+                },
                 NetEvent::Disconnected(reason) => {
                     self.in_world = false;
                     if !matches!(reason, DisconnectReason::UserRequested) {
@@ -437,7 +551,7 @@ impl Bot {
             self.open_ping = None;
             self.next_flip = now + self.rng.seconds(1.0, 3.0);
         } else {
-            self.client.connect(&args.addr);
+            self.client.connect(&args.addrs[self.zone]);
             self.next_flip = now + self.rng.seconds(10.0, 20.0);
         }
         self.connected = !self.connected;
@@ -447,7 +561,7 @@ impl Bot {
     /// moved.
     fn sample(&mut self, now: Instant, args: &Args, windows: &mut Windows) {
         let players = self.client.online_players();
-        self.target = players.iter().find(|p| p.alive).map(|p| p.entity_id);
+        self.target = players.iter().find(|p| p.alive).map(|p| p.row);
         let swaps = self.client.interest_swap_count();
         let Some(window) = windows.at(now) else {
             self.swaps = (swaps, swaps, 0);
@@ -469,12 +583,53 @@ impl Bot {
             players.len(),
             alive.map(|p| unix.saturating_sub(p.server_time_us)),
         );
+        // `seam` counts them in each look.
+        if args.scenario == Scenario::Seams {
+            let own = self.zone as u32;
+            for p in players.iter().filter(|p| p.row.zone_id != own) {
+                window.beyond((own, p.row.zone_id), age(unix, p));
+            }
+        }
+    }
+
+    /// Who is there, of all whom this process knows.
+    fn look(&mut self, now: Instant, args: &Args, windows: &mut Windows, known: &Known) {
+        let players = self.client.online_players();
+        let there: Vec<_> = players.iter().map(|p| p.actor).collect();
+        let (me, own) = (self.client.actor(), self.zone as u32);
+        let known = {
+            let mut known = known.lock().expect("no thread panics and goes on");
+            // Whom nobody has seen by then is missing in the report.
+            if now < args.from {
+                known.extend(players.iter().map(|p| (p.actor, p.row.zone_id)));
+                known.extend(me.map(|me| (me, own)));
+            }
+            known.clone()
+        };
+        let Some(window) = windows.at(now) else {
+            return;
+        };
+        let others = known.keys().copied().filter(|who| Some(*who) != me);
+        let look = self.presence.look(others, &there, args.from, now);
+        window.longest_gap = window.longest_gap.max(look.longest.as_millis() as u64);
+        window.twice += look.twice;
+        let unix = unix_micros();
+        let ages = players.iter().map(|p| (p.row.zone_id, age(unix, p)));
+        let missing = look.missing.iter().map(|(who, gap)| (known[who], *gap));
+        for (zone, age) in ages.chain(missing).filter(|(zone, _)| *zone != own) {
+            window.beyond((own, zone), age);
+        }
     }
 
     /// Where it belongs now.
     fn place(&self, now: Instant, args: &Args) -> [f32; 2] {
         match args.scenario {
-            Scenario::Uniform | Scenario::Churn => self.home,
+            Scenario::Uniform | Scenario::Churn | Scenario::Seam => self.home,
+            Scenario::Seams if self.placed.is_none() => on_arm(self.zone, self.number, self.home),
+            Scenario::Seams => {
+                let end = if self.outward { ARM.1 } else { ARM.0 };
+                on_arm(self.zone, self.number, [end, self.home[1]])
+            }
             Scenario::Hotspot if now < args.to => self.spot,
             Scenario::Hotspot => self.home,
             Scenario::Thrash => [BORDER, self.home[1]],
@@ -486,7 +641,19 @@ impl Bot {
         let place = self.place(now, args);
         let to_place = [place[0] - self.pos[0], place[1] - self.pos[1]];
         let mut sprint = false;
-        if args.scenario == Scenario::Thrash {
+        if args.scenario == Scenario::Seams {
+            let gone = |[x, y]: [f32; 2]| (x - self.pos[0]).hypot(y - self.pos[1]);
+            if gone(self.progress.0) > 2.0 {
+                self.progress = ([self.pos[0], self.pos[1]], now);
+            }
+            // At the end, or something is in the way.
+            let stuck = now.duration_since(self.progress.1) > Duration::from_secs(3);
+            if gone(place) < ARRIVED || stuck {
+                self.outward = !self.outward;
+                self.progress.1 = now;
+            }
+            self.heading = to_place[1].atan2(to_place[0]);
+        } else if args.scenario == Scenario::Thrash {
             if to_place[0].abs() > PACE {
                 self.heading = 0f32.atan2(to_place[0]);
             }
@@ -501,24 +668,29 @@ impl Bot {
     }
 }
 
-fn play(args: &Args, numbers: std::ops::Range<u64>, stop: &AtomicBool) -> Report {
+fn play(args: &Args, numbers: std::ops::Range<u64>, stop: &AtomicBool, known: &Known) -> Report {
     let mut windows = Windows::new(args);
     let now = Instant::now();
     let mut bots: Vec<Bot> = numbers.map(|n| Bot::new(n, args, now)).collect();
     let end = windows.end() + LAST_ANSWERS;
     while Instant::now() < end && !stop.load(Ordering::Relaxed) {
         for bot in &mut bots {
-            bot.step(args, &mut windows);
+            bot.step(args, &mut windows, known);
         }
         std::thread::sleep(Duration::from_millis(2));
     }
     for bot in &mut bots {
         bot.client.disconnect();
+        let gap = bot.presence.at_the_end(args.to).as_millis() as u64;
+        let longest = &mut windows.main.2.longest_gap;
+        *longest = gap.max(*longest);
     }
     Report {
         main: windows.main.2,
         recovery: windows.recovery.map(|(_, _, window)| window),
         unexpected_disconnects: bots.iter().map(|bot| bot.unexpected_disconnects).sum(),
+        neighbours_lost: bots.iter().map(|bot| bot.neighbours_lost).sum(),
+        known: known.lock().map_or(0, |known| known.len()) as u64,
     }
 }
 
@@ -534,6 +706,7 @@ fn main() -> Result<(), String> {
     let end = args.first + args.bots;
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
+    let known = Known::default();
     // Never joined: in most runs it waits to the end.
     std::thread::spawn(move || {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
@@ -544,8 +717,8 @@ fn main() -> Result<(), String> {
             .step_by(BOTS_PER_THREAD)
             .map(|first| {
                 let numbers = first..end.min(first + BOTS_PER_THREAD as u64);
-                let (args, stop) = (&args, &stop);
-                scope.spawn(move || play(args, numbers, stop))
+                let (args, stop, known) = (&args, &stop, &known);
+                scope.spawn(move || play(args, numbers, stop, known))
             })
             .collect();
         for thread in threads {
