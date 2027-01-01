@@ -6560,8 +6560,8 @@ pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: 
 
 /// The view after going to a node: as it is now if all of the node is in it, else moved just far
 /// enough. `own` is the box of the node, and `around` with those that belong to it, which are
-/// in view too where they fit: for them the view may get smaller, but not below the zoom at
-/// which nodes can be read. `covers` are the tools over the canvas, from its top left.
+/// in view too where they fit: for them the view may get smaller, but not below
+/// [`EASY_ZOOM`]. `covers` are the tools over the canvas, from its top left.
 pub fn shown_view(
     mut view: CanvasView,
     own: (Vec2, Vec2),
@@ -6575,7 +6575,7 @@ pub fn shown_view(
     let size = around.1 - around.0;
     let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
     if fit < view.zoom {
-        if fit >= READABLE_ZOOM {
+        if fit >= EASY_ZOOM {
             view.pan += viewport * (0.5 / view.zoom - 0.5 / fit);
             view.zoom = fit;
         } else {
@@ -6669,6 +6669,9 @@ pub const OPENING_LEAST_ZOOM: f32 = 0.5;
 /// The smallest zoom at which the text of a node can be read: smaller, nodes are blocks with
 /// a name ([`super::graph_editor_crusty::ZoomLod`]).
 pub const READABLE_ZOOM: f32 = 0.8;
+/// The smallest zoom that the editor goes to by itself to show more than one asked for: the
+/// names of pins and the values are 11 px high there.
+const EASY_ZOOM: f32 = 0.92;
 
 /// Read-only display string for a stored input constant.
 pub fn prop_display(v: &PropValue) -> String {
@@ -9168,9 +9171,9 @@ mod tests {
         assert!(on_screen(&view, under.0).y >= 40.0 + 24.0);
 
         // With those beside it if that leaves them large enough to read, else alone.
-        let around = (Vec2::new(-200.0, 0.0), Vec2::new(700.0, 400.0));
+        let around = (Vec2::new(-100.0, 0.0), Vec2::new(700.0, 400.0));
         let view = shown_view(start, seen, around, viewport, &[]);
-        assert!(view.zoom < 1.0 && view.zoom >= READABLE_ZOOM);
+        assert!(view.zoom < 1.0 && view.zoom >= EASY_ZOOM);
         assert!(on_screen(&view, around.0).x >= 23.9);
         assert!(on_screen(&view, around.1).x <= 800.0 - 23.9);
         let wide = (Vec2::new(-3000.0, 0.0), Vec2::new(3000.0, 400.0));
