@@ -161,6 +161,16 @@ impl<'open> Window<'open> {
         ui: &mut Ui,
         body: impl FnOnce(&mut Ui) -> R,
     ) -> Option<WindowResponse<R>> {
+        let unsaved = self.unsaved;
+        self.show_with_changes(ui, |ui| (body(ui), unsaved))
+    }
+
+    /// The body reports whether the title needs its dot after this frame's edits.
+    pub fn show_with_changes<R>(
+        self,
+        ui: &mut Ui,
+        body: impl FnOnce(&mut Ui) -> (R, bool),
+    ) -> Option<WindowResponse<R>> {
         if let Some(open) = &self.open
             && !**open
         {
@@ -429,81 +439,6 @@ impl<'open> Window<'open> {
             });
         }
 
-        // Chevron (collapse) + title + close.
-        let title_text_x = if collapsible {
-            chev_rect.max.x + 6.0
-        } else {
-            title_rect.min.x + 12.0
-        };
-        if self.title_bar {
-            let Ui { ctx, text, .. } = ui;
-            if collapsible {
-                let chev_color = if chev_hovered {
-                    style.palette.accent_active
-                } else {
-                    style.palette.text_secondary
-                };
-                crate::widgets::paint_chevron(
-                    &mut ctx.paint,
-                    chev_rect.center(),
-                    style.fonts.small * 0.32,
-                    (style.fonts.small * 0.13).max(1.5),
-                    crate::widgets::ChevronDirection::disclosure(!collapsed),
-                    chev_color,
-                );
-            }
-            let medium = crate::text::FontFamily::Medium;
-            let title_size = text.measure_family(&self.title, style.fonts.body, None, medium);
-            text.add_text_family(
-                &mut ctx.paint,
-                &self.title,
-                style.fonts.body,
-                Pos2::new(title_text_x, title_rect.center().y - title_size.y * 0.5),
-                style.palette.text,
-                None,
-                medium,
-            );
-            let mut left = title_text_x + title_size.x + 10.0;
-            if self.unsaved {
-                let center = Pos2::new(left + 3.0, title_rect.center().y);
-                let dot = Rect::from_center_size(center, Vec2::splat(6.0));
-                ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                    dot,
-                    3.0,
-                    style.palette.accent_active,
-                )));
-                left += 16.0;
-            }
-            if let Some(scope) = &self.scope {
-                let font = style.fonts.small;
-                let size = text.measure(scope, font, None);
-                let middle = title_rect.center().y;
-                let chip = Rect::from_min_max(
-                    Pos2::new(left, (middle - size.y * 0.5 - 2.0).round()),
-                    Pos2::new(left + size.x + 12.0, (middle + size.y * 0.5 + 2.0).round()),
-                );
-                let ground = RectShape::fill(chip, style.rounding.small, style.palette.hover);
-                ctx.paint.push(PaintCmd::Rrect(ground));
-                let at = Pos2::new(chip.min.x + 6.0, middle - size.y * 0.5);
-                let color = style.palette.text_secondary;
-                text.add_text(&mut ctx.paint, scope, font, at, color, None);
-            }
-            if has_close {
-                if close_hovered {
-                    ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                        close_rect,
-                        style.rounding.widget,
-                        style.palette.hover,
-                    )));
-                }
-                let color = match close_hovered {
-                    true => style.palette.text,
-                    false => style.palette.text_secondary,
-                };
-                super::paint_cross(&mut ctx.paint, close_rect.center(), 4.0, color);
-            }
-        }
-
         // Names: the window, its title-bar buttons and its body, all in
         // the window's own area.
         {
@@ -548,6 +483,7 @@ impl<'open> Window<'open> {
         // Body (clipped so mid-collapse and undersized windows truncate
         // cleanly instead of spilling).
         let mut inner = None;
+        let mut unsaved = self.unsaved;
         let mut content_bottom = None;
         if body_h > 1.0 {
             ui.ctx_mut().paint.push(PaintCmd::PushClip(body_rect));
@@ -565,11 +501,88 @@ impl<'open> Window<'open> {
                 id.with("body"),
             );
             body_ui.set_area(Some(id));
-            inner = Some(body(&mut body_ui));
+            let (result, changed) = body(&mut body_ui);
+            inner = Some(result);
+            unsaved = changed;
             content_bottom = Some(body_ui.cursor().y);
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
         }
         ui.end_scope();
+
+        // Chevron (collapse) + title + close.
+        let title_text_x = if collapsible {
+            chev_rect.max.x + 6.0
+        } else {
+            title_rect.min.x + 12.0
+        };
+        if self.title_bar {
+            let Ui { ctx, text, .. } = ui;
+            if collapsible {
+                let chev_color = if chev_hovered {
+                    style.palette.accent_active
+                } else {
+                    style.palette.text_secondary
+                };
+                crate::widgets::paint_chevron(
+                    &mut ctx.paint,
+                    chev_rect.center(),
+                    style.fonts.small * 0.32,
+                    (style.fonts.small * 0.13).max(1.5),
+                    crate::widgets::ChevronDirection::disclosure(!collapsed),
+                    chev_color,
+                );
+            }
+            let medium = crate::text::FontFamily::Medium;
+            let title_size = text.measure_family(&self.title, style.fonts.body, None, medium);
+            text.add_text_family(
+                &mut ctx.paint,
+                &self.title,
+                style.fonts.body,
+                Pos2::new(title_text_x, title_rect.center().y - title_size.y * 0.5),
+                style.palette.text,
+                None,
+                medium,
+            );
+            let mut left = title_text_x + title_size.x + 10.0;
+            if unsaved {
+                let center = Pos2::new(left + 3.0, title_rect.center().y);
+                let dot = Rect::from_center_size(center, Vec2::splat(6.0));
+                ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                    dot,
+                    3.0,
+                    style.palette.accent_active,
+                )));
+                left += 16.0;
+            }
+            if let Some(scope) = &self.scope {
+                let font = style.fonts.small;
+                let size = text.measure(scope, font, None);
+                let middle = title_rect.center().y;
+                let chip = Rect::from_min_max(
+                    Pos2::new(left, (middle - size.y * 0.5 - 2.0).round()),
+                    Pos2::new(left + size.x + 12.0, (middle + size.y * 0.5 + 2.0).round()),
+                );
+                let ground = RectShape::fill(chip, style.rounding.small, style.palette.hover);
+                ctx.paint.push(PaintCmd::Rrect(ground));
+                let at = Pos2::new(chip.min.x + 6.0, middle - size.y * 0.5);
+                let color = style.palette.text_secondary;
+                text.add_text(&mut ctx.paint, scope, font, at, color, None);
+            }
+            if has_close {
+                if close_hovered {
+                    ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                        close_rect,
+                        style.rounding.widget,
+                        style.palette.hover,
+                    )));
+                }
+                let color = match close_hovered {
+                    true => style.palette.text,
+                    false => style.palette.text_secondary,
+                };
+                super::paint_cross(&mut ctx.paint, close_rect.center(), 4.0, color);
+            }
+        }
 
         // Fit height to the measured content (applies next frame).
         if let (true, Some(bottom)) = (self.auto_size, content_bottom) {

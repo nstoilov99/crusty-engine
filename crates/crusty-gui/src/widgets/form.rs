@@ -71,6 +71,7 @@ pub struct FormRow<'a> {
     has_end: bool,
     enabled: bool,
     warning: Option<&'a str>,
+    blocking: bool,
     fix: Option<&'a str>,
     also_fix: Option<&'a str>,
     destructive: bool,
@@ -107,6 +108,7 @@ impl<'a> FormRow<'a> {
             has_end: true,
             enabled: true,
             warning: None,
+            blocking: false,
             fix: None,
             also_fix: None,
             destructive: false,
@@ -194,6 +196,12 @@ impl<'a> FormRow<'a> {
         self
     }
 
+    /// A problem that prevents saving, as opposed to advice.
+    pub fn blocking(mut self, blocks: bool) -> Self {
+        self.blocking = blocks;
+        self
+    }
+
     /// A button at the [`warning`](Self::warning), for when there is one answer to it.
     pub fn fix(mut self, label: Option<&'a str>) -> Self {
         self.fix = label;
@@ -216,12 +224,27 @@ impl<'a> FormRow<'a> {
     /// `field` draws in the column of the fields, where `ui.available_size().x` is its
     /// width, and everything in it is in the middle of the row.
     pub fn show<R>(self, ui: &mut Ui, field: impl FnOnce(&mut Ui) -> R) -> FormRowOutput<R> {
+        let mut row = self;
+        let reset = row.reset.take();
+        row.show_with_reset(ui, |ui| (field(ui), reset))
+    }
+
+    /// Decide whether to offer a reset using the value after the field has been edited.
+    pub fn show_with_reset<R>(
+        self,
+        ui: &mut Ui,
+        field: impl FnOnce(&mut Ui) -> (R, Option<String>),
+    ) -> FormRowOutput<R> {
         // As in a panel that scrolls: its tooltips do not cover the next row.
         let panel = ui.clip_rect();
         ui.rows_of_panel(panel, |ui| self.show_row(ui, field))
     }
 
-    fn show_row<R>(self, ui: &mut Ui, field: impl FnOnce(&mut Ui) -> R) -> FormRowOutput<R> {
+    fn show_row<R>(
+        self,
+        ui: &mut Ui,
+        field: impl FnOnce(&mut Ui) -> (R, Option<String>),
+    ) -> FormRowOutput<R> {
         let style = ui.style();
         let palette = style.palette;
         let control = style.metrics.control_height;
@@ -242,13 +265,6 @@ impl<'a> FormRow<'a> {
             .painter()
             .elide(self.label, style.fonts.body, room, Elide::End);
         let line = ui.painter().measure_text(&shown, style.fonts.body, None).y;
-        let color = match (self.enabled, self.reset.is_some()) {
-            (false, _) => palette.text_disabled,
-            (true, true) => palette.text,
-            (true, false) => palette.label(),
-        };
-        let at = Pos2::new(label.min.x, label.center().y - line * 0.5);
-        marked_text(ui, at, &shown, self.mark, style.fonts.body, color);
         let tip = match (shown == self.label, self.help.is_empty()) {
             (true, _) => self.help.to_string(),
             (false, true) => self.label.to_string(),
@@ -271,12 +287,21 @@ impl<'a> FormRow<'a> {
         };
         let memory = &mut ui.ctx_mut().memory;
         (memory.field_of_row, memory.wrong_of_row) = (None, None);
-        let (inner, used) = ui.run_at(place, Direction::LeftToRight, id, options, |ui| {
-            ui.named_field(self.name, |ui| ui.row(height, field))
-        });
+        let ((inner, default), used) =
+            ui.run_at(place, Direction::LeftToRight, id, options, |ui| {
+                ui.named_field(self.name, |ui| ui.row(height, field))
+            });
 
+        let color = match (self.enabled, default.is_some()) {
+            (false, _) => palette.text_disabled,
+            (true, _) if self.blocking && self.warning.is_some() => palette.danger_text,
+            (true, true) => palette.text,
+            (true, false) => palette.label(),
+        };
+        let at = Pos2::new(label.min.x, label.center().y - line * 0.5);
+        marked_text(ui, at, &shown, self.mark, style.fonts.body, color);
         let mut reset = false;
-        if let (true, Some(default)) = (self.has_end, &self.reset) {
+        if let (true, Some(default)) = (self.has_end, &default) {
             let x = match self.resets_beside {
                 true => used.max.x + RESET_GAP,
                 false => place.max.x + 4.0,
@@ -314,12 +339,15 @@ impl<'a> FormRow<'a> {
         };
         if let Some(text) = text {
             // The sign is below the field. Of several fields the one that is wrong has it, too.
-            if let Some(wrong) = ui.ctx_mut().memory.field_of_row.take() {
+            if let Some(wrong) = ui.ctx_mut().memory.field_of_row.take()
+                && !self.blocking
+            {
                 warning_sign(ui, wrong);
             }
             let note = Note::new(text).warning().button(answer);
             let mut note = note.also(self.also_fix.filter(|_| !is_typed));
             note.destructive = self.destructive;
+            note.blocking = self.blocking || is_typed;
             // As wide as the field, so that the button is near. A narrow one has no room for text.
             const ENOUGH: f32 = 240.0;
             let room = match place.width() >= ENOUGH {
@@ -641,6 +669,7 @@ impl<'a> ReadSlot<'a> {
 pub struct Note<'a> {
     text: &'a str,
     is_warning: bool,
+    blocking: bool,
     button: Option<&'a str>,
     also: Option<&'a str>,
     destructive: bool,
@@ -652,6 +681,7 @@ impl<'a> Note<'a> {
         Self {
             text,
             is_warning: false,
+            blocking: false,
             button: None,
             also: None,
             destructive: false,
@@ -707,7 +737,11 @@ impl<'a> Note<'a> {
             }
         });
         let also_w = also.as_ref().map_or(0.0, |it| it.desired_size(ui).x + GAP);
-        let icon = ui.ctx().icons.warning.filter(|_| self.is_warning);
+        let icon = ui
+            .ctx()
+            .icons
+            .warning
+            .filter(|_| self.is_warning && !self.blocking);
         let icon_w = icon.map_or(0.0, |_| ICON + GAP);
         let width = ui.available_size().x;
         let beside = button_size.map_or(0.0, |size| size.x + GAP) + also_w;
@@ -738,6 +772,7 @@ impl<'a> Note<'a> {
         let top = rect.min.y + (line_h - text.y) * 0.5;
         // The icon says what it is. The words are to be read.
         let color = match (self.is_warning, icon.is_some()) {
+            _ if self.blocking => palette.danger_text,
             (true, true) => palette.text,
             (true, false) => palette.warning,
             (false, _) => palette.text_secondary,
