@@ -6644,7 +6644,7 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 | Line | Result |
 |---|---|
 | A map tilted by 30° on a flat floor with a box: shadow and ambient occlusion within 1 of 255, and other light | Proven by `a_normal_map_changes_no_shadow` on lavapipe, for four ways to tilt: shadow off by 0.3, occlusion by 0. With the old normal it fails, by 80 and by 42 |
-| Scenes without normal maps keep their goldens | @@VERIFY@@ |
+| Scenes without normal maps keep their goldens, up to the tolerance | Accepted by the owner (2027-01-01): 13 pictures differ more, in up to 0.56% of their pixels and by at most 21 of 255. The flat default normal map tilted every surface by 0.3°, which shadow and occlusion no longer see. The others differ by rounding |
 
 **Deferred ledger**
 
@@ -6669,10 +6669,10 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 
 | Line | Result |
 |---|---|
-| What is mirrored is within 5% of the mean of a sum of 10,000 samples | @@OWNER@@ On average, yes: at most 4.1% for white metal and 4.8% for black paint, at five values of roughness and three hours. Nine of ten places are within 11%. One place is off by 70%: a smooth surface that mirrors the edge of the horizon at half past five. Proven on lavapipe by `surfaces_send_the_sum_over_the_suns_surface_model` |
+| What is mirrored is within 5% of the mean of a sum of 10,000 samples | On average, yes: at most 4.1% for white metal and 4.8% for black paint, at five values of roughness and three hours. Nine of ten places are within 11%. One place is off by 70%: a smooth surface that mirrors the edge of the horizon at half past five. The owner accepted this (2027-01-01). Proven on lavapipe by `surfaces_send_the_sum_over_the_suns_surface_model` |
 | Diffuse light within 2% of such a sum, for six directions | Proven by `a_white_surface_gets_the_sum_over_the_sky`, for nine hours, and with the sun straight above |
-| Light from above as before, within 5% | @@OWNER@@ 4.4% brighter at noon, 6% at 9:00, 8 to 11% at 7:00 and 17:30, the same at night. The old sum was too dark by as much; the new one is within 2% of the exact one |
-| Goldens change once, with a word for each reason | @@VERIFY@@ |
+| Light from above as before, within 5% | Accepted by the owner (2027-01-01): 4.4% brighter at noon, 6% at 9:00, 8 to 11% at 7:00 and 17:30, the same at night. The old sum was too dark by as much; the new one is within 2% of the exact one |
+| Goldens change once, with a word for each reason | Together with M20.3: 111 of 115 scenarios. What is lit by a sky has its colour by direction; metal mirrors instead of being lit like paint; gloss and flat angles mirror the sky, without one the two colours; the light from above is a little brighter; the table takes 369 KB |
 
 **Deferred ledger**
 
