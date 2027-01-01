@@ -1139,7 +1139,7 @@ impl<'a> Rows<'a> {
                     }
                     clicked
                 } else {
-                    if matches!(end, Some(End::Prefab { .. })) {
+                    if matches!(end, Some(End::Prefab { .. } | End::Was(_))) {
                         return self.node(ui, about, inner, value, end);
                     }
                     // Its button leads to nothing, which is more than the default.
@@ -2306,16 +2306,13 @@ mod tests {
         };
         screen.was = vec![
             was("base_damage", Some(Value::F32(4.0))),
-            was("limit", None),
+            was("limit", Some(Value::F32(2.0))),
         ];
         screen.click("Base damage/reset");
         screen.click("Limit/reset");
         let damage = screen.value.field("base_damage");
         assert_eq!(damage, Some(&Value::F32(4.0)));
-        assert!(matches!(
-            screen.value.field("limit"),
-            None | Some(Value::None)
-        ));
+        assert_eq!(screen.value.field("limit"), Some(&Value::F32(2.0)));
         // It is as it was, and that is not the default.
         screen.edits();
         screen.click("Base damage/reset");

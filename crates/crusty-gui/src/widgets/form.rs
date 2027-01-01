@@ -713,9 +713,11 @@ impl<'a> Note<'a> {
         let palette = style.palette;
         let font = style.fonts.body;
         let control = style.metrics.control_height;
-        let button = self.button.map(Button::new);
+        // After a click the keys are where they were: Ctrl+Z must still undo.
+        let new = |label| Button::new(label).takes_focus(false).tab_stop();
+        let button = self.button.map(new);
         let button_size = button.as_ref().map(|button| button.desired_size(ui));
-        let also = self.also.map(Button::new).map(|button| {
+        let also = self.also.map(new).map(|button| {
             if self.destructive {
                 button.danger_outline()
             } else {

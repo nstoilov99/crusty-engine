@@ -469,10 +469,11 @@ fn what_a_body_is_made_of_can_be_changed() {
     let body = r#"(type: "Transform"),(type: "RigidBody"),(type: "Collider"),"#;
     let mut scene = Scene::new("body", &[], &entity("Box", 1, None, body));
     scene.play();
-    let one = 1.0f32.to_value();
+    // The default is 1, and no change.
+    let two = 2.0f32.to_value();
     for (key, path, value) in [
-        ("RigidBody", field("gravity_scale"), one.clone()),
-        ("Collider", field("friction"), one),
+        ("RigidBody", field("gravity_scale"), two.clone()),
+        ("Collider", field("friction"), two),
         ("Transform", field("position"), glam::Vec3::ONE.to_value()),
     ] {
         let done = scene.try_step(change(id(1), key, path, value));
