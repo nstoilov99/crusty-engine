@@ -8,7 +8,6 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, FilterChip, Popup, ScrollArea, Slider};
 
@@ -149,9 +148,8 @@ fn tools(
         .data_get::<PictureSize>(picture_size_key())
         .copied();
     let can_size = panel.view_mode == ViewMode::Grid;
-    let count_size =
-        ui.painter()
-            .measure_text_family(count_text, style.fonts.small, None, FontFamily::Mono);
+    let font = style.fonts.body;
+    let count_size = ui.painter().measure_text(count_text, font, None);
     let count_w = count_size.x.max(64.0) + GAP;
     let layout = |count_w: f32| Layout::new(width, around_search, views_w + count_w, can_size);
     // The count is the first to go: before the search gets smaller.
@@ -283,14 +281,8 @@ fn tools(
             place.max.x - count_size.x - 4.0,
             place.center().y - count_size.y * 0.5,
         );
-        ui.painter().text_family(
-            point,
-            count_text,
-            style.fonts.small,
-            style.palette.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
+        let color = style.palette.text_secondary;
+        ui.painter().text(point, count_text, font, color, None);
     }
     if has_size {
         let mut rect = next(SIZE_W + 22.0);
@@ -342,7 +334,10 @@ fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
     if searches(panel) {
         // The folder is still the one that is open when the search ends.
         let line = Rect::from_min_size(Pos2::new(row.min.x, y), Vec2::new(row.width(), CRUMB_H));
-        let says = format!("Results in {CONTENT_NAME}");
+        let says = match panel.search_text.is_empty() {
+            true => format!("{CONTENT_NAME} · Filtered"),
+            false => format!("Results in {CONTENT_NAME}"),
+        };
         let id = Id::new("ab_results");
         ui.name_next("results");
         ui.record(id, WidgetKind::Label, &says, line);

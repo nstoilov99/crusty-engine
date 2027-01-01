@@ -3,7 +3,7 @@
 //! Defines the structures for storing and representing profiling data
 //! extracted from puffin.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use super::tracy::TracyState;
@@ -288,6 +288,9 @@ pub struct ProfilerState {
     pub collapsed_threads: HashSet<String>,
     /// Threads that show all their rows, also where there is no room for them
     pub unfolded_threads: HashSet<String>,
+    /// The most rows that a thread had while frames are recorded: a call that is wide enough in
+    /// every other frame would make the lanes jump
+    pub rows_seen: HashMap<String, usize>,
     /// Calls of the table whose own calls are put away: paths of the call tree
     pub folded_calls: HashSet<String>,
     /// Profiler settings
@@ -343,6 +346,7 @@ impl Default for ProfilerState {
             filter_text: String::new(),
             collapsed_threads: HashSet::new(),
             unfolded_threads: HashSet::new(),
+            rows_seen: HashMap::new(),
             folded_calls: HashSet::new(),
             settings,
             flamegraph_pan_ms: 0.0,

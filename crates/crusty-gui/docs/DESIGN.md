@@ -250,8 +250,9 @@ rows share, and 24px at the end for the way back.
   tooltip: the key of a command stays in its place. Checks come before actions. A menu of one row is
   a button instead. What only names a group of rows stands at their right end.
 - **A tab.** The one in front has the gray fill. The orange line on top is for the document in work,
-  and for a panel while it has the keyboard. In a full bar the longest names are cut first, and the
-  tooltip has the whole one. The arrow that folds a dock is always there, at its right end.
+  and for a panel while it has the keyboard. In a full bar the longest names are cut first, to
+  an icon and 8 letters; the tabs without room are behind "+3" at its right end, which lists all. The
+  tooltip has the whole name. The cross lies over the end of the name under the pointer. The arrow that folds a dock is always there, at its right end.
 - **What has no mesh** (a light, a camera, a sound, an effect, an empty entity) has a 16 px mark in the
   3D view, in `text_secondary` on a dark round ground of 24 px. Selected it is yellow, and shows
   how far it reaches as a yellow line of 1.5 px. A game that runs has neither.

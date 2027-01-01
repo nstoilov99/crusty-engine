@@ -1497,7 +1497,7 @@ pub fn hide_panel_button(ui: &mut Ui, slot: &TabBarSlot, chord: Option<&str>) ->
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, style.rounding.small, style.palette.hover);
-        let key = chord.map(|key| format!(" ({key})")).unwrap_or_default();
+        let key = chord.map(|key| format!("  {key}")).unwrap_or_default();
         let tip = format!("Hide Panel{key}\nThe status bar brings it back.");
         crusty_gui::widgets::show_tooltip_for(ui, rect, &tip);
     }
