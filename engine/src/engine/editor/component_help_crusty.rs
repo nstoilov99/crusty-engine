@@ -1072,7 +1072,7 @@ struct Page<'a> {
     place: Option<(f32, f32)>,
     /// Where that begins that the marked one is in.
     group: Option<f32>,
-    /// Where the case in use begins and ends.
+    /// Where the case of the marked one that is in use begins and ends.
     case: Option<(f32, f32)>,
     left: f32,
     right: f32,
@@ -1307,7 +1307,9 @@ impl Page<'_> {
             let (from, to) = (Pos2::new(x, name.max.y + 4.0), Pos2::new(x, end));
             ui.painter().line_segment(from, to, 1.0, palette.stroke);
         }
-        if is_used {
+        // That of another field says nothing of the marked one.
+        let choice = self.path.split_last().map(|(_, choice)| choice);
+        if is_used && choice == Some(self.asked) {
             self.case = Some((top, end));
         }
         self.path.pop();
