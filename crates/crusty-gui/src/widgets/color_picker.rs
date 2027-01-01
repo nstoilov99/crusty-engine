@@ -246,6 +246,7 @@ impl<'a> ColorPicker<'a> {
         let (color, alpha) = (*self.color, self.alpha);
         ui.record_scope(id, WidgetKind::Button, "", trigger_rect, |node| {
             node.value = Some(format_hex(color.to_srgb_u8(), alpha));
+            node.say_its_name();
         });
 
         in_hsv(ui);
