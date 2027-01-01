@@ -245,7 +245,10 @@ rows share, and 24px at the end for the way back.
   word or number is always whole. What shows at its end under the pointer or on the selected row has room of
   its own, and never lies over a letter: in a tab that room is always kept, in a row the name is cut for it.
 - **The same width, the same cut.** Rows of one list that are cut all have the same room for the name, at
-  rest, under the pointer and selected: a name does not change when one points at it.
+  rest, under the pointer and selected: a name does not change when one points at it. Names that start
+  alike are cut at their start: "…0_down_1".
+- **Keys in a list, tiles or a tree.** All of it is one stop for Tab, Down in its search goes into it, and
+  the arrows go over what is drawn, folders too. What they reach is scrolled into sight and has the ring.
 - **A part that folds** has two looks: the bar of a section, and inside one an arrow with normal words
   ("Advanced · Pressed"). Small capitals are a heading and never fold.
 - **Labels** start at the left edge, fields at one second edge, and the three places behind them at a
@@ -275,9 +278,10 @@ rows share, and 24px at the end for the way back.
   a button instead, at the left under the list, and for the value of a row it is the arrow. What only names a group of rows stands at their right end.
 - **A tab.** The one in front has the gray fill. The orange line on top is for the document in work,
   and for a panel while it has the keyboard. A name of up to
-  160 px is never cut; the tabs without room are behind "3 more" at its right end, which lists those first and
-  then the others. The
-  tooltip has the whole name. The room of the cross is always kept. The arrow that folds a dock is always there, at its right end.
+  160 px is never cut; the tabs without room are behind "3 more" at its right end, which lists those and no
+  others. The
+  tooltip has the whole name. The room of the cross is always kept, and that of the dot of an unsaved file
+  beside it; the one in front always shows its cross. The icons of those behind are at 60 %. Its menu opens under it. The arrow that folds a dock is always there, at its right end.
 - **What has no mesh** (a light, a camera, a sound, an effect, an empty entity) has a 16 px mark in the
   3D view, in `text_secondary` on a dark round ground of 24 px. Selected it is yellow, and shows
   how far it reaches as a yellow line of 1.5 px. A game that runs has neither.
