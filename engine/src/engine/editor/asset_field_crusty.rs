@@ -122,6 +122,9 @@ pub(super) struct AssetSlot<'a> {
     pub note: Option<&'a str>,
     /// The list alone, without the two keys: a cell of a table, whose row has them in its menu.
     pub is_bare: bool,
+    /// A row of a list of them: the key that shows the asset keeps its room where nothing
+    /// is set, so that the fields of all rows end at one place.
+    pub keeps_keys: bool,
 }
 
 impl<'a> AssetSlot<'a> {
@@ -143,6 +146,7 @@ impl<'a> AssetSlot<'a> {
             empty_label: "None",
             note: None,
             is_bare: false,
+            keeps_keys: false,
         }
     }
 
@@ -228,7 +232,8 @@ impl<'a> AssetSlot<'a> {
         let locate = meta.as_ref().filter(|_| self.has_locate());
         let locate = locate.map(|meta| meta.id);
         // At the right end in all, so that they are below each other in a panel.
-        let keys = usize::from(self.has_eyedropper()) + usize::from(locate.is_some());
+        let has_room = locate.is_some() || self.keeps_keys && self.has_locate();
+        let keys = usize::from(self.has_eyedropper()) + usize::from(has_room);
         let keys_w = keys as f32 * (ICON_BUTTON + GAP);
         let keys_y = rect.center().y - ICON_BUTTON * 0.5;
         let buttons = Pos2::new(rect.max.x - keys_w + GAP, keys_y);
