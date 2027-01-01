@@ -1019,7 +1019,7 @@ fn save_all_does_not_stop_the_game() {
             r#"Tap(key: F8)"#,
             r#"Click(widget: "status/unsaved")"#,
             r#"Click(widget: "status/unsaved/Save All")"#,
-            r#"AssertWidget(widget: "status/state", text: "Playing \u{b7} Ejected")"#,
+            r#"AssertWidget(widget: "dock/viewport:0/play state", text: "Playing \u{b7} Ejected")"#,
             r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
         ],
     ]
@@ -1076,8 +1076,8 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
     // The grid has lines only where there is cooked collision.
     // The menu stays open after a tick, for the next one.
     let grid = [
-        r#"Click(widget: "menu/Debug")"#,
-        r#"Click(widget: "menu/Debug/Collision Parts")"#,
+        r#"Click(widget: "dock/viewport:0/view menu")"#,
+        r#"Click(widget: "dock/viewport:0/view menu/Collision parts")"#,
         r#"Tap(key: Escape)"#,
         r#"MoveTo(At(640, 300))"#,
     ];

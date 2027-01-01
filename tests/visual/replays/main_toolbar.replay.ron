@@ -35,7 +35,7 @@
     (frame: 57, do: AssertWidget(widget: "toolbar/pause", enabled: true)),
     (frame: 58, do: Click(widget: "toolbar/pause")),
     // Pause is lit now, and a click on it would go on.
-    (frame: 63, do: AssertWidget(widget: "status/state", text: "Paused")),
+    (frame: 63, do: AssertWidget(widget: "dock/viewport:0/play state", text: "Paused")),
     (frame: 63, do: AssertWidget(widget: "toolbar/pause", enabled: true)),
     (frame: 63, do: AssertWidget(widget: "toolbar/play", enabled: true)),
     (frame: 63, do: Capture("paused")),

@@ -297,8 +297,7 @@ fn a_value_is_changed_while_the_game_runs_and_is_back_after_it() {
         all,
         r#"Type("-9")"#,
         r#"Tap(key: F5)"#,
-        // Stopped, and not "Ready": something is not saved.
-        r#"AssertWidget(widget: "status/state", exists: false)"#,
+        r#"AssertWidget(widget: "dock/viewport:0/play state", exists: false)"#,
         &is("-0.5"),
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         r#"AssertWidget(widget: "status/unsaved", exists: false)"#,

@@ -73,6 +73,7 @@ use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
 };
+use rust_engine::engine::editor::status_bar_crusty::{SaveOffer, STOP_TO_SAVE};
 use rust_engine::engine::editor::table_editor::TableEditorState;
 use rust_engine::engine::editor::table_editor_crusty::{table_editor_panel, TableEditorPanelCtx};
 use rust_engine::engine::editor::viewport::CameraPose;
@@ -2093,6 +2094,10 @@ impl App {
                 self.add_entity(&what, at);
             }
             MenuAction::OpenCommandPalette => self.open_palette(),
+            MenuAction::SearchCommands(text) => {
+                self.open_palette();
+                self.editor.services.palette.search_for(text);
+            }
             MenuAction::CookCollision => self.cook_scene_collision(),
             MenuAction::Exit => self.request_exit(),
             MenuAction::Undo => self.handle_editor_action(EditorAction::Undo),
@@ -2151,10 +2156,6 @@ impl App {
             }
             MenuAction::ToggleEject => self.toggle_eject(),
             MenuAction::RebuildShaders => self.rebuild_all_shaders(),
-            MenuAction::ToggleCollisionGridDraw => {
-                let shown = &mut self.editor.viewport.settings.collision_grid_visible;
-                *shown = !*shown;
-            }
         }
     }
 
@@ -3491,46 +3492,9 @@ impl App {
         let editor_dirty = self.dirty_document_tabs();
         let active_scene_id = self.editor.scene.registry.active_id;
         let current_scene_name = self.editor.scene.current_scene_name.clone();
-        let debug_toggles = rust_engine::engine::editor::menu_bar_crusty::DebugToggles {
-            collision_grid: self.editor.viewport.settings.collision_grid_visible,
-        };
         let save_row = self.save_name();
         let scene_in_front = self.edit_target_document().is_none();
-        let mut save_reimports = false;
-        let (save_name, save_unsaved, save_blocked) = match self.save_target(self.key_owner()) {
-            SaveTarget::Document(kind, key) => {
-                let tab = self.edit_target_document().unwrap_or_default();
-                let unsaved = editor_dirty.contains(&tab);
-                let scene = &mut self.editor.scene;
-                save_reimports = kind == SecondaryWindowKind::Mesh
-                    && scene
-                        .mesh_editors
-                        .get(&key)
-                        .is_some_and(|it| it.reimports_on_save());
-                let blocked = match kind {
-                    SecondaryWindowKind::BlendSpace => scene
-                        .blend_space_editors
-                        .get(&key)
-                        .and_then(|it| it.save_blocked()),
-                    SecondaryWindowKind::Table => {
-                        scene.table_editors.get_mut(&key).and_then(|it| {
-                            (!it.mistakes().is_empty()
-                                || it.open_cell().is_some_and(|c| c.wrong.is_some()))
-                            .then(|| "Fix the highlighted table values".to_string())
-                        })
-                    }
-                    _ => None,
-                };
-                (key, unsaved, blocked)
-            }
-            _ => (
-                current_scene_name.clone(),
-                active_dirty,
-                (self.play_mode() != PlayMode::Edit).then(|| {
-                    rust_engine::engine::editor::status_bar_crusty::STOP_TO_SAVE.to_string()
-                }),
-            ),
-        };
+        let save_offer = self.save_offer();
 
         // Compute layout rects for the crusty pass, in points.
         use rust_engine::engine::editor::dock_crusty::{Pos2 as CPos2, Rect as CRect};
@@ -4228,9 +4192,7 @@ impl App {
                 mesh_editor_panel, MeshEditorPanelCtx,
             };
             use rust_engine::engine::editor::profiler_crusty::profiler_panel;
-            use rust_engine::engine::editor::status_bar_crusty::{
-                status_bar_panel, SaveTarget, StatusBarCtx,
-            };
+            use rust_engine::engine::editor::status_bar_crusty::{status_bar_panel, StatusBarCtx};
             use rust_engine::engine::editor::toasts_crusty::toasts_panel;
             use rust_engine::engine::editor::viewport_crusty::{viewport_panel, ViewportPanelCtx};
             // A tab dragged out of a float window: the OS window follows the
@@ -4538,7 +4500,7 @@ impl App {
             let mut save_layout_answer = None;
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
-            let save_key = settings_keymap.chord_label(keymap::Action::SAVE);
+            let save_all_key = settings_keymap.chord_label(keymap::Action::SAVE_ALL);
             let focus_key = settings_keymap.chord_label(keymap::Action::FOCUS_SELECTION);
             let full_size = crusty_dock.is_full_size();
             let focused_document = self.focused_document.clone();
@@ -4631,7 +4593,6 @@ impl App {
                         console_messages: &mut console.messages,
                         icons,
                         recent_scenes: &settings.prefs.recent_scenes,
-                        debug: debug_toggles,
                         in_prefab,
                         plugin_panels: &plugin_panel_entries,
                         keymap: graph_keymap,
@@ -4641,12 +4602,7 @@ impl App {
                         graph_in_front,
                         save_name: save_row,
                         any_unsaved: !unsaved.is_empty(),
-                        save_blocked: match save_unsaved
-                            || (scene_in_front && settings.project_dirty())
-                        {
-                            true => save_blocked.as_deref(),
-                            false => Some("Nothing to save"),
-                        },
+                        save_blocked: save_offer.refused(),
                     },
                 );
                 crusty_menu_action = menu_action;
@@ -5220,7 +5176,7 @@ impl App {
                         area: dock_rect,
                         inspector: inspector_rect,
                     };
-                    let asks_shortcuts = component_help_crusty::component_help_window(
+                    let asks = component_help_crusty::component_help_window(
                         ui,
                         &mut inspector.help,
                         components,
@@ -5236,8 +5192,8 @@ impl App {
                             Some((value, name.map_or(String::new(), |it| it.0.clone())))
                         },
                     );
-                    if asks_shortcuts {
-                        crusty_menu_action = MenuAction::OpenKeyboardShortcuts;
+                    if asks != MenuAction::None {
+                        crusty_menu_action = asks;
                     }
                 }
                 {
@@ -5256,27 +5212,6 @@ impl App {
                 // Project Settings can change both files in the window above.
                 unsaved.retain(|item| !unsaved::is_settings_file(item));
                 unsaved.extend(unsaved::settings_files(settings));
-                let saves_settings =
-                    settings.project_open || (scene_in_front && settings.project_dirty());
-                let files = settings.unsaved_files().collect::<Vec<_>>().join(", ");
-                let name = match (settings.project_open, saves_settings) {
-                    (true, _) if files.is_empty() => "Project Settings".to_string(),
-                    (true, _) => files,
-                    (_, true) => format!("{save_name} and {files}"),
-                    _ => save_name.clone(),
-                };
-                let dirty = if settings.project_open {
-                    settings.project_dirty()
-                } else {
-                    save_unsaved || saves_settings
-                };
-                let blocked = if settings.project_open {
-                    settings.save_blocked()
-                } else {
-                    save_blocked
-                        .clone()
-                        .or_else(|| saves_settings.then(|| settings.save_blocked()).flatten())
-                };
                 // After the panels, so that Tab reaches it after them.
                 let status_action = status_bar_panel(
                     ui,
@@ -5292,14 +5227,10 @@ impl App {
                         unsaved: &unsaved,
                         bottom_panel_key: bottom_panel_key.as_deref(),
                         play: play_view,
-                        settings_open: settings.project_open,
-                        save: SaveTarget {
-                            name: &name,
-                            unsaved: dirty,
-                            blocked: blocked.as_deref(),
-                            key: save_key.as_deref(),
-                            reimports: save_reimports && !settings.project_open,
-                        },
+                        shows_scene: viewport_tab.is_some(),
+                        save: (!settings.project_open && !settings.prefs_open)
+                            .then_some(&save_offer),
+                        save_all_key: save_all_key.as_deref(),
                     },
                 );
                 if status_action != MenuAction::None {
@@ -8140,6 +8071,51 @@ impl App {
         }
     }
 
+    /// What Save would do now, for the button, the menu and the palette.
+    fn save_offer(&mut self) -> SaveOffer {
+        let keymap = &self.editor.services.keymap;
+        let key = keymap.chord_label(keymap::Action::SAVE);
+        let is_playing = self.play_mode() != PlayMode::Edit;
+        let target = self.save_target(self.key_owner());
+        let SaveTarget::Document(kind, key_of) = target else {
+            let scene = &self.editor.scene;
+            return SaveOffer {
+                name: scene.current_scene_name.clone(),
+                unsaved: self.has_unsaved_edits(),
+                blocked: is_playing.then(|| STOP_TO_SAVE.to_string()),
+                key,
+                reimports: false,
+                is_untitled: scene.current_scene_relative.is_empty(),
+            };
+        };
+        let unsaved = self.documents_to_save(true);
+        let unsaved = unsaved.contains(&(kind, key_of.clone()));
+        let scene = &mut self.editor.scene;
+        let mesh = scene.mesh_editors.get(&key_of);
+        let mesh = mesh.filter(|_| kind == SecondaryWindowKind::Mesh);
+        let reimports = mesh.is_some_and(|it| it.reimports_on_save());
+        let blocked = match kind {
+            SecondaryWindowKind::BlendSpace => {
+                let it = scene.blend_space_editors.get(&key_of);
+                it.and_then(|it| it.save_blocked())
+            }
+            SecondaryWindowKind::Table => scene.table_editors.get_mut(&key_of).and_then(|it| {
+                let is_wrong = !it.mistakes().is_empty()
+                    || it.open_cell().is_some_and(|cell| cell.wrong.is_some());
+                is_wrong.then(|| "Fix the highlighted table values".to_string())
+            }),
+            _ => None,
+        };
+        SaveOffer {
+            name: key_of,
+            unsaved,
+            blocked,
+            key,
+            reimports,
+            is_untitled: false,
+        }
+    }
+
     /// The Save button and its key.
     fn save_focused(&mut self) {
         let target = self.save_target(self.key_owner());
@@ -8179,21 +8155,6 @@ impl App {
         let name = self.editor.scene.current_scene_name.clone();
         if let Err(error) = self.write_active_scene(relative.clone(), name) {
             self.report_save_failure(&relative, &error.to_string());
-        }
-
-        // Project settings ride along with Ctrl+S.
-        if self.editor.ui.settings.project_dirty() {
-            match self.editor.ui.settings.save_project() {
-                Ok(()) => {
-                    self.editor
-                        .console
-                        .messages
-                        .push(LogMessage::info("Saved project settings".to_string()));
-                }
-                Err(e) => self.editor.console.messages.push(LogMessage::error(format!(
-                    "Failed to save project settings: {e}"
-                ))),
-            }
         }
     }
 
@@ -10281,6 +10242,7 @@ impl App {
                 Action::NEW_SCENE => Some(MenuAction::NewScene(SceneTemplate::Basic)),
                 Action::OPEN_SCENE => Some(MenuAction::OpenScene),
                 Action::SAVE_SCENE_AS => Some(MenuAction::SaveSceneAs),
+                Action::SAVE_ALL => Some(MenuAction::SaveAll),
                 Action::PREFERENCES => Some(MenuAction::OpenEditorPreferences),
                 _ => None,
             };

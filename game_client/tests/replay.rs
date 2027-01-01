@@ -1088,7 +1088,7 @@ mod editor {
                 (frame: 16, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
                 (frame: 20, do: Type(\"{query}\")),
                 (frame: 23, do: Tap(key: Enter)),
-                (frame: 30, do: AssertWidget(widget: \"status/state\", text: \"Paused\")),
+                (frame: 30, do: AssertWidget(widget: \"dock/viewport:0/play state\", text: \"Paused\")),
             ])"
             );
             let file = dir.join("ui.json");

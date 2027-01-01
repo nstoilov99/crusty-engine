@@ -74,7 +74,7 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
 
     // While the game runs, and behind another tab, and in front again.
     let play = "Tap(key: F5)";
-    let playing = r#"AssertWidget(widget: "status/state", text: "Playing")"#;
+    let playing = r#"AssertWidget(widget: "dock/viewport:0/play state", text: "Playing")"#;
     let other = r#"Click(widget: "dock/new tab")"#;
     let back = r#"Click(widget: "dock/tabs/viewport:1")"#;
     for steps in [
@@ -89,7 +89,7 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
             "Tap(key: Escape)",
             play,
             // It does not play, and is not "Ready": something is not saved.
-            r#"AssertWidget(widget: "status/state", exists: false)"#,
+            r#"AssertWidget(widget: "dock/viewport:0/play state", exists: false)"#,
         ],
         &[RESTORE, other],
         &[RESTORE, other, back, UNSAVED],
