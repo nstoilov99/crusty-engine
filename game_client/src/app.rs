@@ -5287,6 +5287,7 @@ impl App {
                         unsaved: &unsaved,
                         bottom_panel_key: bottom_panel_key.as_deref(),
                         play: play_view,
+                        settings_open: settings.project_open,
                         save: SaveTarget {
                             name: &name,
                             unsaved: dirty,

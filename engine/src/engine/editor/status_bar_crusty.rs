@@ -43,6 +43,8 @@ pub struct StatusBarCtx<'a> {
     pub stops_build: bool,
     pub unsaved: &'a [UnsavedItem],
     pub save: SaveTarget<'a>,
+    /// Project Settings already has links to the errors in its footer.
+    pub settings_open: bool,
     pub play: PlayView,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
@@ -486,7 +488,7 @@ fn save_button(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> (f32, Me
 /// runs the bar says that already.
 fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> f32 {
     let is_edited = ctx.play.mode == PlayMode::Edit;
-    let Some(reason) = ctx.save.blocked.filter(|_| is_edited) else {
+    let Some(reason) = ctx.save.blocked.filter(|_| is_edited && !ctx.settings_open) else {
         return right + 4.0;
     };
     let text = ui
