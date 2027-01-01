@@ -24,5 +24,5 @@
     // The game has the mouse until F1.
     (frame: 124, do: Tap(key: F1)),
     (frame: 126, do: Click(widget: "toolbar/stop")),
-    (frame: 132, do: AssertWidget(widget: "dock/inspector/Sky/Hour", value: "17.0 h")),
+    (frame: 132, do: AssertWidget(widget: "dock/inspector/Sky/Hour", value: "17:00")),
 ])
