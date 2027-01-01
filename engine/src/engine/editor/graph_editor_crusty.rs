@@ -39,16 +39,16 @@ use super::dialogs_crusty::{confirm_dialog, question_dialog};
 use super::graph_dock_panels_crusty::OUTLINE_X;
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, below_tools,
-    centered_view, clear_of, frame_view, name_matches, nodes_captured_by_rect, opening_view,
+    centered_view, frame_view, name_matches, nodes_captured_by_rect, opening_view,
     payload_reader_count, pin_type_label, prop_display, region_find_matches,
-    retype_default_outcome, rule_scope_registry, shown_view, variable_matches, variable_mismatch,
-    variable_slug, variable_use_nodes, variables_view, watch_chip_text, AlignMode, Annotation,
-    AnnotationDrag, AnnotationEdit, AnnotationResize, ConnectDrag, DomainError, FindState,
-    GraphDomain, GraphEdit, GraphEditorState, GraphFragment, GraphOpenRequest, MarqueeMode,
-    NewVarDraft, NodeDrag, PaletteDragSource, PaletteState, PayloadConfirm, PayloadDraft, PeekDrag,
-    PeekDragKind, ResizeHandle, VarConfirm, VarDrop, VarListRow, Watch, ANNOTATION_MIN_H,
-    ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE, READABLE_ZOOM, TOAST_MS,
-    WATCH_STALE_SECS,
+    retype_default_outcome, rule_scope_registry, variable_matches, variable_mismatch,
+    variable_slug, variable_use_nodes, variables_view, watch_chip_text, with_whole_nodes,
+    AlignMode, Annotation, AnnotationDrag, AnnotationEdit, AnnotationResize, ConnectDrag,
+    DomainError, FindState, GraphDomain, GraphEdit, GraphEditorState, GraphFragment,
+    GraphOpenRequest, MarqueeMode, NewVarDraft, NodeDrag, PaletteDragSource, PaletteState,
+    PayloadConfirm, PayloadDraft, PeekDrag, PeekDragKind, ResizeHandle, VarConfirm, VarDrop,
+    VarListRow, Watch, ANNOTATION_MIN_H, ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE,
+    READABLE_ZOOM, TOAST_MS, WATCH_STALE_SECS,
 };
 use super::graph_exec_viz::{DebugRequest, ExecInstance, GraphExecViz, STEADY_HOT_HZ};
 use super::graph_node_look::{
@@ -139,8 +139,6 @@ const NODE_TITLE: f32 = 1.05;
 const NO_FIT_VEIL: f32 = 0.68;
 /// The hairline around a node: a trace of light, not a frame.
 const NODE_EDGE: f32 = 0.05;
-/// How much of its color a node without a readable title is filled with.
-const FAR_BLOCK: f32 = 0.5;
 /// Half a line of text as a share of its font size: a line drawn this far
 /// above a row's center sits in the middle of the row.
 pub(super) const TEXT_MID: f32 = 0.65;
@@ -316,7 +314,7 @@ impl ZoomLod {
     }
 
     /// The rows and the fields of a node are drawn (L0). Further out they are too small to
-    /// read: a node is a block of its color with its name. The rows keep their height, so no
+    /// read: a node is its name under a strip of its color. The rows keep their height, so no
     /// pin and no wire moves while zooming.
     fn reads(self) -> bool {
         self == Self::L0
@@ -2970,7 +2968,9 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // the bottom before anything else measures — the vars strip and the
     // canvas both stop above it (the curve editor's footer idiom, per the
     // spec's placement ruling).
-    let preview_h = if state.domain.is_animation() {
+    // Not while the Preview panel says itself why it shows nothing.
+    let says_why = |a: &AnimPreview| a.disabled.is_some() && a.instance == PANEL_INSTANCE_NAME;
+    let preview_h = if state.domain.is_animation() && !anim.is_some_and(says_why) {
         let st = ui.style();
         PREVIEW_H * (st.metrics.row_height / BASE_ROW_H).max(0.1)
     } else {
@@ -3133,15 +3133,8 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         state.locate_request = Some(id);
     } else if let Some(id) = locate {
         state.select_only(id);
-        let near = neighbours(&state.doc, id);
-        let own = geoms_bbox(out.inner.iter().filter(|g| g.id == id));
-        let around = geoms_bbox((out.inner.iter()).filter(|g| g.id == id || near.contains(&g.id)));
-        if let Some((own, around)) = own.zip(around) {
-            let origin = out.rect.min;
-            let covers = [Some(tool_rects.zoom), tool_rects.instance]
-                .map(|it| it.map(|rect| rect.translate(Pos2::ZERO - origin)));
-            let covers: Vec<Rect> = covers.into_iter().flatten().collect();
-            state.view = shown_view(state.view, own, around, out.rect.size(), &covers);
+        if let Some((min, max)) = geoms_bbox(out.inner.iter().filter(|g| g.id == id)) {
+            state.view = centered_view(min, max, out.rect.size(), state.view.zoom);
         }
     }
     canvas_hints(ui, out.rect, state, keymap);
@@ -3593,7 +3586,7 @@ fn draw_and_interact(
                     Pos2::new(size.x, tools),
                 );
                 let view = opening_view(content, start, next, &boxes, size, tools);
-                let view = clear_of(view, corner, size, start, &boxes);
+                let view = with_whole_nodes(view, corner, size, start, &boxes);
                 state.opened = Some((view, size));
                 *frame_request = Some(view);
             }
@@ -5839,8 +5832,8 @@ fn breadcrumb_band(ui: &mut Ui, state: &GraphEditorState) -> BreadcrumbClick {
     };
     let rule = state.rule_scope.as_ref().map(|s| s.owner);
     let machine = state.is_machine_scope();
-    // An animation graph always has its line, so that the canvas does not move on the way in.
-    if !state.domain.is_animation() && rule.is_none() && !machine {
+    // Not at the top of a graph: its tab has the name already.
+    if chain.is_empty() && rule.is_none() && !machine {
         return BreadcrumbClick::None;
     }
     let st = ui.style();
@@ -8238,7 +8231,12 @@ fn instance_tools(
     use super::viewport_crusty::{group, GROUP_PAD};
     let st = ui.style();
     let status = Palette::invariant_status();
-    // With only one there is nothing to choose.
+    // With only one there is nothing to choose, or to follow.
+    let (live, several) = match state.exec_bind {
+        _ if instances.len() < 2 => ("Running on ", "Running on "),
+        Some(id) if instances.iter().any(|it| it.id == id) => ("Pinned to ", "Pinned to "),
+        _ => ("Following ", "Running on "),
+    };
     if let ([only], None, None) = (instances, exec, state.exec_bind) {
         state.exec_bind = Some(only.id);
     }
@@ -8258,15 +8256,11 @@ fn instance_tools(
             Popup::close(ui, run_list_id(state));
             return None;
         }
-        ChipState::Killed => ("Stopped on: ", one.unwrap_or_default().into(), status.error),
-        ChipState::Live => (
-            "Running on: ",
-            one.unwrap_or_default().into(),
-            status.success,
-        ),
+        ChipState::Killed => ("Stopped on ", one.unwrap_or_default().into(), status.error),
+        ChipState::Live => (live, one.unwrap_or_default().into(), status.success),
         ChipState::Unbound(n) => match one {
-            Some(name) => ("Running on: ", name.to_string(), status.success),
-            None => ("Running on ", format!("{n} entities"), status.success),
+            Some(name) => (live, name.to_string(), status.success),
+            None => (several, format!("{n} entities"), status.success),
         },
     };
     state.running_on = (!killed).then(|| who.clone());
@@ -10734,7 +10728,7 @@ fn draw_comment_body(
     fs: f32,
     zoom: f32,
 ) {
-    let px = st.fonts.small * fs * zoom;
+    let px = st.fonts.body * fs * zoom;
     let pad = m.pad_x * zoom;
     let mut x = sr.min.x + pad;
     let mut y = sr.min.y + bar_h + m.label_gap * zoom;
@@ -10901,7 +10895,7 @@ fn comment_ref_at(
         }
         let fs = c.clamped_font_scale();
         let bar_h = m.comment_bar * fs;
-        let px = st.fonts.small * fs;
+        let px = st.fonts.body * fs;
         let pad = m.pad_x;
         let mut x = wr.min.x + pad;
         let mut y = wr.min.y + bar_h + m.label_gap;
@@ -12044,9 +12038,9 @@ fn draw_nodes(
             let tone = faded_tone(&tone, dim, bg);
             paint_body(&mut p, srect, title.height(), round.nw, st, zoom);
             let alone = card.subtitle.is_none();
-            paint_title(&mut p, title, round.nw, &tone, st, zoom, alone);
-            if !lod.reads() {
-                p.rect_filled(srect, round, fade(tone.line, FAR_BLOCK, bg));
+            match lod.reads() {
+                true => paint_title(&mut p, title, round.nw, &tone, st, zoom, alone),
+                false => paint_far(&mut p, srect, round.nw, tone.line, st, m),
             }
             if let Some(name) = far {
                 name.paint(&mut p, m, fade(st.palette.text, dim, bg));
@@ -12133,10 +12127,9 @@ fn draw_nodes(
         let alone = srect.max.y - title_rect.max.y < 1.0;
         let tone = faded_tone(&tone, dim, bg);
         paint_body(&mut p, srect, title_rect.height(), round.nw, st, zoom);
-        paint_title(&mut p, title_rect, round.nw, &tone, st, zoom, alone);
-        // Too far away to read: a block in the color of its kind, with its name.
-        if !lod.reads() {
-            p.rect_filled(srect, round, fade(tone.line, FAR_BLOCK, bg));
+        match lod.reads() {
+            true => paint_title(&mut p, title_rect, round.nw, &tone, st, zoom, alone),
+            false => paint_far(&mut p, srect, round.nw, tone.line, st, m),
         }
         if let Some(name) = far {
             name.paint(&mut p, m, fade(st.palette.text, dim, bg));
@@ -14027,31 +14020,6 @@ fn geoms_bbox<'a>(gs: impl Iterator<Item = &'a NodeGeom>) -> Option<(Vec2, Vec2)
     any.then_some((Vec2::new(minx, miny), Vec2::new(maxx, maxy)))
 }
 
-/// The states that a transition leads to or from `id`, for a state of a machine.
-fn neighbours(doc: &GraphDoc, id: u64) -> BTreeSet<u64> {
-    use crate::engine::animation::graph::plan::{
-        ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID,
-    };
-    let is = |id: u64, kinds: &[&str]| {
-        (doc.node(id)).is_some_and(|node| kinds.contains(&node.type_id.as_str()))
-    };
-    if !is(id, &[ANIM_STATE_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID]) {
-        return BTreeSet::new();
-    }
-    let beside = |id: u64| {
-        doc.edges.iter().filter_map(move |e| match id {
-            _ if e.from_node == id => Some(e.to_node),
-            _ if e.to_node == id => Some(e.from_node),
-            _ => None,
-        })
-    };
-    let near = beside(id).flat_map(|it| match is(it, &[ANIM_TRANSITION_TYPE_ID]) {
-        true => beside(it).collect(),
-        false => vec![it],
-    });
-    near.filter(|it| *it != id).collect()
-}
-
 /// The box of the node a graph opens on: the ENTRY of a state machine, the leftmost event
 /// that runs something, else the leftmost node.
 fn start_node(geoms: &[NodeGeom]) -> Option<u64> {
@@ -14075,13 +14043,28 @@ fn start_node(geoms: &[NodeGeom]) -> Option<u64> {
 /// does not shrink with the zoom.
 const FAR_NAME_PX: f32 = 11.0;
 
-/// The name of a node that is a block of color: its lines, and their place.
+/// The strip in the color of its kind at the top of such a node, base units.
+const FAR_STRIP: f32 = 4.0;
+
+/// A node that is too small to be read: its dark body, and the strip that says its kind.
+fn paint_far(p: &mut Painter, node: Rect, round: f32, color: Color, st: &Style, m: &GraphMetrics) {
+    p.rect_filled(node, round, st.palette.elevated);
+    let strip = Vec2::new(node.width(), (FAR_STRIP * m.scale).min(node.height()));
+    let corners = Rounding {
+        nw: round,
+        ne: round,
+        ..Rounding::ZERO
+    };
+    p.rect_filled(Rect::from_min_size(node.min, strip), corners, color);
+}
+
+/// The name of a node that is too small to be read: its lines, and their place.
 struct FarName {
     lines: Vec<String>,
     rect: Rect,
 }
 
-/// The names of all nodes, when the nodes are only blocks of color: what they are
+/// The names of all nodes, when nothing else of them can be read: what they are
 /// is what a reader wants from up there. In two lines at most, and none over another
 /// node or its name: where there is no room beside a node, its name is cut to its
 /// width. Those of events come first, where a script starts, then from left to right.
@@ -14122,9 +14105,14 @@ fn far_names(
                 .iter()
                 .map(|line| p.elide(line, px, room, Elide::End))
                 .collect();
+            // Dots alone name nothing: the colour of the node says more.
+            if lines.iter().any(|line| line.starts_with('…')) {
+                continue;
+            }
             let widths = lines.iter().map(|line| p.measure_text(line, px, None).x);
             let size = Vec2::new(widths.fold(0.0, f32::max), line_h * lines.len() as f32);
-            let rect = Rect::from_center_size(node.center(), size);
+            let middle = node.center() + Vec2::new(0.0, FAR_STRIP * m.scale * 0.5);
+            let rect = Rect::from_center_size(middle, size);
             let name = FarName { lines, rect };
             let block = name.block(*node, m);
             let covers = |other: Rect| overlaps(other, block);
@@ -14142,10 +14130,11 @@ fn far_names(
 }
 
 impl FarName {
-    /// The block of color of a node at `node`: at least as large as its name.
+    /// The body of a node at `node`: at least as large as its name, below the strip.
     fn block(&self, node: Rect, m: &GraphMetrics) -> Rect {
         let around = Vec2::new(4.0, 2.0) * m.scale;
-        let name = Rect::from_min_max(self.rect.min - around, self.rect.max + around);
+        let strip = Vec2::new(0.0, FAR_STRIP * m.scale);
+        let name = Rect::from_min_max(self.rect.min - around - strip, self.rect.max + around);
         node.union(name)
     }
 
@@ -15712,32 +15701,6 @@ mod tests {
         assert!(config_rows(&test_node(9, "event_tick"), &docd).is_empty());
     }
 
-    #[test]
-    fn the_neighbours_of_a_state_are_those_behind_its_transitions() {
-        use crate::engine::animation::graph::plan::{ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID};
-        use crate::engine::node_graph::{Edge, GraphDoc};
-        let to = |from: u64, node: u64| Edge {
-            from_node: from,
-            from_pin: "out".into(),
-            to_node: node,
-            to_pin: "in".into(),
-        };
-        // 1 -> 4 -> 2 -> 5 -> 3: three states and the two transitions between them.
-        let states = [1, 2, 3].map(|id| test_node(id, ANIM_STATE_TYPE_ID));
-        let ways = [4, 5].map(|id| test_node(id, ANIM_TRANSITION_TYPE_ID));
-        let doc = GraphDoc {
-            nodes: states.into_iter().chain(ways).collect(),
-            edges: vec![to(1, 4), to(4, 2), to(2, 5), to(5, 3)],
-            ..Default::default()
-        };
-        assert_eq!(neighbours(&doc, 2), BTreeSet::from([1, 3]));
-        assert_eq!(neighbours(&doc, 1), BTreeSet::from([2]));
-        assert!(neighbours(&doc, 4).is_empty(), "it is not a state");
-    }
-
-    /// State aliases (ticket 02): the pill's subtitle and the selected card's
-    /// config band — Global alone while global, else one Bool row per state
-    /// in document order whose tick folds into the one `states` property.
     #[test]
     fn an_alias_has_a_global_row_and_one_row_per_state() {
         use crate::engine::animation::graph::plan::{ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID};

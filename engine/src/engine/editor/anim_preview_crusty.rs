@@ -14,7 +14,7 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::Button;
+use crusty_gui::widgets::{Button, EmptyState};
 use std::collections::HashMap;
 
 use super::anim_graph_preview::AnimGraphPreview;
@@ -170,7 +170,11 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
                 // The glyph changes with the state; the name does not.
                 ui.name_next("play");
                 let play = Button::new("")
-                    .icon(icons.get(if paused { "play" } else { "pause" }).copied())
+                    .icon(
+                        icons
+                            .get(if paused { "caret-right" } else { "pause" })
+                            .copied(),
+                    )
                     .tooltip(if paused {
                         "Play preview"
                     } else {
@@ -187,7 +191,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         }
         clock_x = brect.max.x + pad;
     }
-    let clock = format!("{time:.2} s");
+    let clock = format!("{time:.3} s");
     let (small, mono) = (st.fonts.small, FontFamily::Mono);
     let at = Pos2::new(clock_x, bar.center().y - small * 0.62);
     let color = st.palette.text_secondary;
@@ -225,7 +229,9 @@ pub struct AnimPreviewPanelCtx<'a> {
 /// The chip names the active state (`Idle → Walk` mid-fade);
 /// a mirrored entity adds a `LIVE · name` line and hides play/pause, since
 /// the pose is the entity's to drive.
-pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
+///
+/// Returns the node to go to, when there is nothing to show until something is chosen there.
+pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) -> Option<u64> {
     let AnimPreviewPanelCtx {
         icons,
         preview: pv,
@@ -233,6 +239,15 @@ pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
         texture,
     } = ctx;
     pv.shown = true;
+    let is_own = pv.mirror.is_none();
+    if let (true, Some(why), Some(node)) = (is_own, &pv.status, pv.status_node) {
+        let ground = ui.style().palette.panel;
+        ui.painter().rect_filled(rect, 0.0, ground);
+        let button = Button::new("Show in Graph");
+        let said = EmptyState::new(why).button(button);
+        ui.name_next("show in graph");
+        return said.show(ui, rect).then_some(node);
+    }
     let s = (ui.style().metrics.row_height / 22.0).max(0.1);
     let id = Id::new(("anim_preview_panel", key));
     // The state alone: a mesh is often named like a state ("Defeated").
@@ -274,4 +289,5 @@ pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
             time,
         },
     );
+    None
 }

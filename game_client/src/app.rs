@@ -10677,7 +10677,7 @@ fn anim_preview_body(
     ui: &mut rust_engine::engine::gui::crusty::Ui,
     rect: rust_engine::engine::editor::dock_crusty::Rect,
     focused_graph_key: Option<&str>,
-    graph_editors: &std::collections::HashMap<
+    graph_editors: &mut std::collections::HashMap<
         String,
         rust_engine::engine::editor::graph_editor::GraphEditorState,
     >,
@@ -10695,12 +10695,12 @@ fn anim_preview_body(
         anim_preview_panel, AnimPreviewPanelCtx,
     };
     use rust_engine::engine::editor::dock_crusty;
-    let focused = focused_graph_key.and_then(|k| graph_editors.get(k).map(|s| (k, s)));
+    let focused = focused_graph_key.and_then(|k| graph_editors.get_mut(k).map(|s| (k, s)));
     match focused {
         Some((key, state)) if state.domain.is_animation() => {
             let pv = panel.entry(key.to_string()).or_default();
             pv.tick(&state.doc, &state.path, state.revision, mesh_assets);
-            anim_preview_panel(
+            let go_to = anim_preview_panel(
                 ui,
                 rect,
                 AnimPreviewPanelCtx {
@@ -10710,6 +10710,7 @@ fn anim_preview_body(
                     texture,
                 },
             );
+            state.locate_request = go_to.or(state.locate_request);
         }
         Some(_) => dock_crusty::placeholder_panel(ui, "Not an animation graph"),
         None => dock_crusty::placeholder_panel(ui, "No graph focused"),

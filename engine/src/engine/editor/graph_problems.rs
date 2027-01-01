@@ -138,6 +138,22 @@ pub(super) fn named_message(message: &str, node: Option<&str>) -> String {
     }
 }
 
+/// What to do about `message`, for a view that shows nothing until it is done: "Choose a Blend
+/// Space for Jump". The name of the field is that of its row.
+pub(super) fn what_to_do(message: &str, node: Option<&str>) -> String {
+    let missing = property_of(message).and_then(|property| match property {
+        "clip" => Some("a Clip"),
+        "space" => Some("a Blend Space"),
+        "graph" => Some("a Graph"),
+        "trigger" => Some("a Trigger"),
+        _ => None,
+    });
+    match (missing, node, nested(message)) {
+        (Some(what), Some(node), None) => format!("Choose {what} for {node}"),
+        _ => named_message(message, node),
+    }
+}
+
 /// `error` in plain words. The node it is about is not named: the text is
 /// always shown with that node.
 pub(super) fn explain(error: &GraphError, docd: &DocDescriptors) -> String {
@@ -340,6 +356,11 @@ mod tests {
         }
         assert_eq!(property_of("x (property `clip`: y)"), Some("clip"));
         assert_eq!(property_of("no Output Pose"), None);
+        let space = "state 'Jump' names no blend space (property `space`)";
+        let told = what_to_do(space, Some("Jump"));
+        assert_eq!(told, "Choose a Blend Space for Jump");
+        let bones = "layer 'Upper' names no bones (property `bones`)";
+        assert_eq!(what_to_do(bones, Some("Upper")), "Upper: No bones are set.");
     }
 
     /// `property_of` and `plain_message` read the compiler's text. Its real
