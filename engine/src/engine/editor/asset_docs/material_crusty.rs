@@ -154,9 +154,10 @@ fn turn_light(target: &mut MeshPreviewState, yaw: f32, pitch: f32) {
 
 fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     if doc.changed_on_disk && read_again(ui, "this file") {
-        if let Err(why) = doc.read_again() {
-            log::warn!("{}: {why}", doc.path);
-        }
+        let _ = doc.read_again();
+    }
+    if let Some(why) = &doc.problem {
+        ui.named("reload", |ui| super::top_note(ui, Note::new(why).warning()));
     }
     if doc.is_instance() {
         let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
