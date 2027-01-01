@@ -579,6 +579,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize the asset source before anything else.
     init_asset_source()?;
     say_tables();
+    if std::env::var("POOL").is_ok() {
+        let files = rust_engine::engine::assets::asset_source::AssetFiles::game();
+        rust_engine::engine::world::pool::make_file(&files);
+        return Ok(());
+    }
 
     let args: Vec<String> = std::env::args().collect();
 

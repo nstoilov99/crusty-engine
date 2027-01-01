@@ -129,6 +129,7 @@ pub fn make(tree: &Tree, built: &Tree, region: [Vec2; 2], near: [Vec2; 2], middl
     assert!(sites.len() <= 262_144, "too many");
 
     let directions = directions();
+    let capture = std::time::Instant::now();
     let seen: Vec<[u32; 2]> = sites
         .par_iter()
         .flat_map_iter(|site| {
@@ -154,6 +155,13 @@ pub fn make(tree: &Tree, built: &Tree, region: [Vec2; 2], near: [Vec2; 2], middl
         })
         .collect();
     pool.hits = seen.concat();
+    let took = capture.elapsed().as_secs_f32();
+    println!(
+        "capture: {} rays in {took:.2} s, {:.1} M/s on {} threads",
+        seen.len(),
+        seen.len() as f32 / took / 1e6,
+        rayon::current_num_threads()
+    );
     println!("seen after {:.1} s", start.elapsed().as_secs_f32());
 
     let mut nearest_of = Vec::new();
@@ -525,31 +533,27 @@ impl Pool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::assets::asset_source::AssetFiles;
+/// `SCENE` of the files is made into the file `POOL`, for the sun from one direction.
+pub fn make_file(files: &crate::engine::assets::asset_source::AssetFiles) {
     use crate::engine::world::still;
-
-    /// `PROJECT` is a folder with `content`, `SCENE` a path in it, `POOL` the file to write, and
-    /// `HOUR` stands for a direction of the sun here.
-    #[test]
-    #[ignore]
-    fn make_village() {
-        let env = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
-        let files = AssetFiles::in_folder(std::path::PathBuf::from(env("PROJECT")).join("content"));
-        let start = std::time::Instant::now();
-        let cells: Vec<IVec2> = (0..121).map(|i| IVec2::new(i % 11 - 5, i / 11 - 5)).collect();
-        let still = still::read(&files, &env("SCENE"), &cells).expect("readable");
-        println!("{} triangles in {:.1} s", still.triangles.len(), start.elapsed().as_secs_f32());
-        let tree = Tree::new(still.triangles);
-        let built = Tree::new(still::read(&files, &env("SCENE"), &[]).expect("readable").triangles);
-        println!("a tree after {:.1} s", start.elapsed().as_secs_f32());
-        let square = |low: f32, high: f32| [Vec2::splat(low), Vec2::splat(high)];
-        let to_sun = Vec3::new(-0.5, 0.3, 0.8).normalize();
-        let pool = make(&tree, &built, square(-192.0, 256.0), square(-64.0, 64.0), square(-128.0, 192.0), to_sun);
-        let sizes = pool.parts().map(|it| it.len() * 4 / 1000);
-        println!("{} probes, kB {sizes:?}, {} blocks", pool.places.len(), pool.blocks);
-        pool.write(Path::new(&env("POOL")));
-    }
+    let env = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
+    let start = std::time::Instant::now();
+    let cells: Vec<IVec2> = (0..121).map(|i| IVec2::new(i % 11 - 5, i / 11 - 5)).collect();
+    let still = still::read(files, &env("SCENE"), &cells).expect("readable");
+    println!("{} triangles in {:.1} s", still.triangles.len(), start.elapsed().as_secs_f32());
+    let tree = Tree::new(still.triangles);
+    let all = still::read(files, &env("SCENE"), &[]).expect("readable").triangles;
+    // Without a ground that is one box.
+    let is_built = |it: &light_trace::Triangle| {
+        let [a, b, c] = it.corners;
+        (a.max(b).max(c) - a.min(b).min(c)).max_element() < 64.0
+    };
+    let built = Tree::new(all.into_iter().filter(is_built).collect());
+    println!("a tree after {:.1} s", start.elapsed().as_secs_f32());
+    let square = |low: f32, high: f32| [Vec2::splat(low), Vec2::splat(high)];
+    let to_sun = Vec3::new(-0.5, 0.3, 0.8).normalize();
+    let pool = make(&tree, &built, square(-192.0, 256.0), square(-64.0, 64.0), square(-128.0, 192.0), to_sun);
+    let sizes = pool.parts().map(|it| it.len() * 4 / 1000);
+    println!("{} probes, kB {sizes:?}, {} blocks", pool.places.len(), pool.blocks);
+    pool.write(Path::new(&env("POOL")));
 }
