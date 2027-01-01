@@ -55,6 +55,14 @@ pub struct Scenario {
     /// what it is compared with exactly. `--bless` does not lift it.
     #[serde(default)]
     pub similar_to: Option<Similar>,
+    /// The game's own anti-aliasing. Without it a picture shows each pixel as it is drawn,
+    /// and one frame is enough.
+    #[serde(default)]
+    pub anti_aliasing: bool,
+    /// The scene is drawn at so many percent of the picture's size each way
+    /// (`--render-scale`). Only with `anti_aliasing`.
+    #[serde(default)]
+    pub render_scale_percent: Option<u32>,
     /// A thing has crossed the picture before the captured frames, and nothing
     /// of it may be left. `--bless` does not lift it.
     #[serde(default)]
@@ -118,7 +126,7 @@ pub struct Trail {
 }
 
 /// The flags that [`Scenario::client_args`] sets.
-const OWN_FLAGS: [&str; 8] = [
+const OWN_FLAGS: [&str; 10] = [
     "--headless",
     "--scene",
     "--frames",
@@ -127,6 +135,8 @@ const OWN_FLAGS: [&str; 8] = [
     "--capture-frames",
     "--capture",
     "--replay",
+    "--no-anti-aliasing",
+    "--render-scale",
 ];
 
 /// The arguments of the client that change how an edge is drawn, and not what is there.
@@ -184,6 +194,13 @@ impl Scenario {
             args.push("--replay".into());
             args.push(replay.clone());
         }
+        if !self.anti_aliasing {
+            args.push("--no-anti-aliasing".into());
+        }
+        if let Some(percent) = self.render_scale_percent {
+            args.push("--render-scale".into());
+            args.push(percent.to_string());
+        }
         args.extend(self.args.iter().cloned());
         args
     }
@@ -239,6 +256,11 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         // A replay's own steps may capture. Without one, `verify` fails the run.
         if scenario.capture.is_empty() && scenario.replay.is_none() {
             return Err(format!("scenario {name} captures no frame"));
+        }
+        if scenario.render_scale_percent.is_some() && !scenario.anti_aliasing {
+            return Err(format!(
+                "scenario {name} has a render_scale_percent, which needs anti_aliasing"
+            ));
         }
         // Only what a replay does writes to the project.
         if !scenario.writes.is_empty() && scenario.replay.is_none() {
@@ -518,8 +540,27 @@ mod tests {
         assert_eq!(
             scenario.client_args(Path::new("out/demo")).join(" "),
             "--headless --scene scenes/demo.scene --frames 30 --size 960x540 \
-             --capture-frames 0,29 --capture out/demo"
+             --capture-frames 0,29 --capture out/demo --no-anti-aliasing"
         );
+    }
+
+    #[test]
+    fn a_scenario_with_anti_aliasing_does_not_turn_it_off() {
+        let text = ONE.replace("capture:", "anti_aliasing: true, capture:");
+        let args = parse(&text).expect("parses")[0].client_args(Path::new("out"));
+        assert!(!args.contains(&"--no-anti-aliasing".into()), "{args:?}");
+    }
+
+    #[test]
+    fn a_smaller_scene_needs_anti_aliasing() {
+        let text = ONE.replace("capture:", "render_scale_percent: 67, capture:");
+        let alone = parse(&text).expect("parses");
+        assert!(validate(&alone).is_err());
+        let text = text.replace("capture:", "anti_aliasing: true, capture:");
+        let scenarios = parse(&text).expect("parses");
+        assert_eq!(validate(&scenarios), Ok(()));
+        let args = scenarios[0].client_args(Path::new("out")).join(" ");
+        assert!(args.ends_with("--capture out --render-scale 67"), "{args}");
     }
 
     #[test]
@@ -534,7 +575,7 @@ mod tests {
         assert_eq!(
             scenarios[0].client_args(Path::new("out/demo")).join(" "),
             "--headless --scene scenes/demo.scene --frames 30 --preset floor \
-             --capture-frames 0,29 --capture out/demo --dt 0.5"
+             --capture-frames 0,29 --capture out/demo --no-anti-aliasing --dt 0.5"
         );
     }
 
@@ -549,7 +590,8 @@ mod tests {
         assert_eq!(
             scenarios[0].client_args(Path::new("out/demo")).join(" "),
             "--headless --scene scenes/demo.scene --frames 30 --size 960x540 \
-             --capture out/demo --replay tests/visual/replays/demo.replay.ron"
+             --capture out/demo --replay tests/visual/replays/demo.replay.ron \
+             --no-anti-aliasing"
         );
     }
 
@@ -558,6 +600,7 @@ mod tests {
         let mut scenario = parse(ONE).expect("parses").remove(0);
         scenario.preset = Some("floor".into());
         scenario.replay = Some("demo.replay.ron".into());
+        scenario.render_scale_percent = Some(67);
         let mut set = scenario.client_args(Path::new("out/demo"));
         set.retain(|arg| arg.starts_with("--"));
         set.sort();

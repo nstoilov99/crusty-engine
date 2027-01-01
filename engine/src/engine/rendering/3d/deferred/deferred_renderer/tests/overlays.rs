@@ -128,6 +128,99 @@ fn what_is_drawn_over_the_picture_stands_still_when_the_scene_jitters() {
     }
 }
 
+/// Where a surface ends, the jittered depth of a pixel is that of the surface in one frame and
+/// of what is behind it in the next. What lies along such an edge must not follow it.
+#[test]
+fn what_lies_along_an_edge_stands_still_when_the_scene_jitters() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [first, second, third] = some_entities();
+    let turned_box = turned(first, &cube);
+    let plate = |entity: hecs::Entity, at: Vec3, size: Vec3| Thing {
+        entity,
+        mesh: &cube,
+        model: Mat4::from_translation(at) * Mat4::from_scale(size),
+        palette: &[],
+    };
+    // Close behind the box: less than a tenth of the depth from its far edges.
+    let wall = plate(second, PLACE + Vec3::X * 4.0, Vec3::new(0.1, 30.0, 30.0));
+    // Two blocks side by side, the second a little nearer: so they stand in a level.
+    let block = plate(first, PLACE, Vec3::splat(2.0));
+    let neighbour = plate(third, PLACE + Vec3::new(-0.4, 1.8, 0.4), Vec3::splat(2.0));
+    // The ground, which ends before the camera does.
+    let floor = plate(
+        second,
+        Vec3::new(8.0, 4.0, -0.5),
+        Vec3::new(10.0, 10.0, 1.0),
+    );
+    // The edges of the box, as a collision shape has them.
+    let corner = |index: usize| {
+        let side = |axis: usize| (index >> axis & 1) as f32 - 0.5;
+        let at = Vec3::new(side(0), side(1), side(2));
+        turned_box.model.transform_point3(at)
+    };
+    let edges: Vec<_> = (0..8)
+        .flat_map(|from| [1, 2, 4].map(|bit| (from, from | bit)))
+        .filter(|(from, to)| from != to)
+        .map(|(from, to)| [corner(from), corner(to)])
+        .collect();
+    let mut low = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+    low.look_at(Vec3::new(-6.0, 1.0, 2.0), Vec3::new(13.0, 6.0, 0.0));
+    let mut moved = Vec::new();
+    for (what, things) in [
+        ("the edges of a box", vec![turned_box]),
+        ("the edges of a box before a wall", vec![turned_box, wall]),
+        ("an outline beside a block", vec![block, neighbour]),
+        ("the grid past the edge of a floor", vec![floor]),
+    ] {
+        stage.grid = what.starts_with("the grid");
+        stage.lines = match what.starts_with("the edges") {
+            true => lines(&stage, &edges, true),
+            false => DebugDrawData::empty(),
+        };
+        stage.outline = match what.starts_with("an outline") {
+            true => green(&things[0]),
+            false => Outline::default(),
+        };
+        let camera = match stage.grid {
+            true => low.view(),
+            false => front().view(),
+        };
+        let mut picture = |jitter| {
+            stage.jitter = jitter;
+            stage.draw(&camera, &things);
+            stage.picture()
+        };
+        let still = picture(Vec2::ZERO);
+        assert!(lit(&still) > 100, "{what}: {} pixels", lit(&still));
+        for sample in 0..SAMPLES {
+            let picture = picture(jitter(sample));
+            let off = picture.iter().zip(&still).filter(|(a, b)| a != b).count();
+            if off > 0 {
+                moved.push(format!("{what}, sample {sample}: {off} pixels"));
+            }
+        }
+    }
+    assert!(moved.is_empty(), "{moved:#?}");
+}
+
+#[test]
+fn the_scene_is_drawn_once_more_only_for_what_it_can_hide() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    stage.jitter = jitter(1);
+    let line = [[PLACE, PLACE + Vec3::Y]];
+    for can_be_hidden in [false, true] {
+        stage.lines = lines(&stage, &line, can_be_hidden);
+        stage.draw(&front().view(), &[]);
+        let depth = stage.renderer.still_depth_pass.target();
+        assert_eq!(depth.is_some(), can_be_hidden);
+    }
+}
+
 #[test]
 fn a_line_before_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
     let Some(mut stage) = dark() else {
@@ -247,10 +340,13 @@ fn a_line_that_comes_out_behind_an_edge_is_not_seen_through_it() {
         .collect();
     let camera = front().view();
     stage.lines = lines(&stage, &behind, true);
+    // Where the plate is without a jitter: the lines are drawn without one too.
+    stage.draw(&camera, &[plate]);
+    let depth = stage.depth();
     for jitter in [Vec2::ZERO].into_iter().chain((0..SAMPLES).map(jitter)) {
         stage.jitter = jitter;
         stage.draw(&camera, &[plate]);
-        let (picture, depth) = (stage.picture(), stage.depth());
+        let picture = stage.picture();
         assert!(lit(&picture) > 20, "{jitter}: they go on past it");
         let through = (0..depth.len()).filter(|&at| depth[at] > 0.0 && picture[at][1] > 8);
         assert_eq!(through.count(), 0, "{jitter}");
@@ -343,6 +439,88 @@ fn a_line_across_the_picture_does_not_flicker_at_the_border() {
                 let seen = border.iter().filter(|&&at| picture[at][1] > 8).count();
                 assert_eq!(seen, 1, "{along}, {jitter}, from pixel {}", border[0]);
             }
+        }
+    }
+}
+
+/// The scene has 67 and 50% of the picture's pixels each way, and what is drawn over it all of
+/// them.
+#[test]
+fn what_is_drawn_over_a_smaller_scene_is_as_fine_as_the_picture() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [entity] = some_entities();
+    let thing = turned(entity, &cube);
+    let floor = Thing {
+        model: Mat4::from_translation(Vec3::new(3.0, 4.0, -0.5))
+            * Mat4::from_scale(Vec3::new(4000.0, 4000.0, 1.0)),
+        ..thing
+    };
+    let [before, behind, edge] = [
+        [[-0.53, -0.35, -0.35], [-0.53, 0.35, 0.3]],
+        [[0.5, -0.35, -0.35], [0.5, 0.35, 0.3]],
+        [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5]],
+    ]
+    .map(|ends| [ends.map(|end| thing.model.transform_point3(end.into()))])
+    .map(|line| lines(&stage, &line, true));
+    let mut low = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+    low.look_at(Vec3::new(3.0, 4.0, 2.0), Vec3::new(13.0, 6.0, 0.0));
+    // It covers the middle of the last column and no more, so a jitter to the right moves it out
+    // of the picture. The line is a meter behind it.
+    let on_the_right = |ahead: f32, pixels: f32| {
+        let ndc = 1.0 - 2.0 * pixels / SIZE[0] as f32;
+        let view = front().view();
+        let a_meter = view
+            .clip_from_relative()
+            .project_point3(Vec3::new(ahead, 1.0, 0.0))
+            .x;
+        view.position + Vec3::new(ahead, ndc / a_meter, 0.0)
+    };
+    let plate = Thing {
+        model: Mat4::from_translation(on_the_right(10.0, 0.75) + Vec3::Y)
+            * Mat4::from_scale(Vec3::new(1e-3, 2.0, 20.0)),
+        ..thing
+    };
+    let last = on_the_right(11.0, 0.5);
+    let last = lines(&stage, &[[last - Vec3::Z, last + Vec3::Z]], true);
+    let nothing = DebugDrawData::empty;
+    for (what, things, lines, grid) in [
+        ("the grid", vec![], nothing(), true),
+        ("the grid under a floor", vec![floor], nothing(), true),
+        ("a line", vec![thing], before, false),
+        ("a line behind it", vec![thing], behind, false),
+        ("a line on its edge", vec![thing], edge, false),
+        ("a line behind the last column", vec![plate], last, false),
+        ("an outline", vec![thing], nothing(), false),
+    ] {
+        stage.grid = grid;
+        stage.lines = lines;
+        stage.outline = match what {
+            "an outline" => green(&things[0]),
+            _ => Outline::default(),
+        };
+        let camera = if grid { low.view() } else { front().view() };
+        stage.settings.anti_aliasing = false;
+        stage.draw(&camera, &things);
+        let whole = stage.picture();
+        let is_hidden = ["behind", "under"].iter().any(|word| what.contains(word));
+        assert_eq!(lit(&whole) < 20, is_hidden, "{what}: {}", lit(&whole));
+        stage.settings.anti_aliasing = true;
+        for percent in [67, 50] {
+            stage.settings.render_scale_percent = percent;
+            for frame in 0..32 {
+                stage.draw(&camera, &things);
+                let picture = stage.picture();
+                let others = picture.iter().zip(&whole).filter(|(a, b)| a != b).count();
+                assert_eq!(others, 0, "{what} at {percent}%, frame {frame}");
+            }
+            let [width, height] = render_size(SIZE, percent);
+            let depth = stage.renderer.still_depth_pass.target().expect("a depth");
+            let sizes = [&stage.renderer.gbuffer.framebuffer, &depth.framebuffer];
+            let sizes = sizes.map(|framebuffer| framebuffer.extent());
+            assert_eq!(sizes, [[width, height], SIZE]);
         }
     }
 }

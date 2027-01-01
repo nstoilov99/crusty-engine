@@ -5691,6 +5691,73 @@ collision and at times the ground. That is not the gate's number, which counts o
 
 - **Whoever changes a shader on Windows** needs Ubuntu 24.04 (WSL, or the build server) for the files to commit.
 
+### M16.14 Temporal anti-aliasing
+**Status:** ✅ **Complete** (2026-12-31), in [#202](https://github.com/nstoilov99/crusty-engine/pull/202) (the harness), [#203](https://github.com/nstoilov99/crusty-engine/pull/203) (one owner of the last frame), [#205](https://github.com/nstoilov99/crusty-engine/pull/205) (grid, lines and outline) and [#206](https://github.com/nstoilov99/crusty-engine/pull/206) (the resolve). Closes CRU-212, CRU-148, CRU-160 and CRU-163.
+
+**Goal:** edges stand still and look smooth.
+
+**What changed**
+
+- **Each frame is drawn at another of 8 places in the pixel and joins the mean of the last ones** (`resolve_pass.rs`, `resolve.frag`), after the particles and before bloom, exposure and tone mapping. Up to 20 frames count where nothing moves, 10 elsewhere.
+- **The harness has a reference:** `--supersample` draws a captured frame 16 times. A scenario asks for a similarity with it, over the whole picture and at the edges, and that nothing is left where a thing was (`trail`).
+- **`LastFrame` alone decides whether a frame goes on from the last one.** A respawn, and a correction of the own player by more than 5 m, begin a new picture.
+- **Grid, debug lines and outline** are drawn after the resolve, without a jitter, and read a depth of the scene that has none either (the meshes are drawn once more for it).
+- **Exposure measures the resolved picture** (CRU-163), and `ssao_intensity`, which nothing read, is gone (CRU-160).
+
+**Decisions**
+
+- **What is thinner than a pixel has a memory of its own.** Holding the mean to the colours around the pixel is what keeps ghosts away, and it also wipes out a wire that this frame missed. How much something stood out in two directions or more is remembered for a few frames, but not where it moves against what is behind it.
+- **The edge of what moves is remembered too:** if the last frame had one and this frame does not, the mean is dropped. The depth alone does not tell for a thing that is never the whole 3 x 3 pixels.
+- **No sharpening:** the ground is similar enough without it, and a fixed step would sharpen what stands still as well.
+
+| Acceptance | |
+|---|---|
+| Still pictures like the reference: at least 0.95, and at the edges 0.98 | ✅ `verify`: `reference_ssao` 0.9994 and 0.9933, `greybox` 0.9995 and 0.9960, wires and leaves 0.9989 and 0.9956 |
+| Nothing left of what has gone, 8 frames and 1 s later | ✅ `falling_after_smooth`, `spark_after_smooth`: 0 pixels |
+| A cut shows no trace in its first frame | ✅ test: the same, bit by bit, as a first frame |
+| With the setting off, images are unchanged | ✅ `verify`: every scenario from before runs with it off, and no picture changed by the resolve |
+| The ground stays sharp while the camera turns: at least 0.9 | ✅ 0.9922, held at 0.98 |
+| At most 0.3 ms at 1920 x 1080 on the RTX 5080 | Measured on the owner's PC before the merge: the numbers are in #206 |
+
+**Deferred ledger**
+
+- **A wire thinner than a pixel flickers while the camera walks past it,** as it did before. Holding it needs the way that it went, which a frame that misses it does not know.
+- **A line without a velocity,** such as a wire's shadow that moves, is too weak, and a fine crease on a moving character too light.
+- **Something a pixel wide that starts from rest by several pixels in one frame,** right beside what stays, leaves a trace there.
+- **The ground has 80 to 90% of the contrast of the reference.** A mip chosen a little finer would help; M16.15 has to choose it anyway.
+
+### M16.15 Upsampling
+**Status:** ✅ **Complete** (2026-12-31), in [#209](https://github.com/nstoilov99/crusty-engine/pull/209). Closes CRU-213.
+
+**Goal:** a slower card draws fewer pixels and shows nearly the same picture.
+
+**What changed**
+
+- **The scene is drawn at 50 to 100% of the picture's size each way,** and the resolve of anti-aliasing writes the picture at its full size. The setting `render_scale_percent` is in the quality presets, in the editor under View, and `--render-scale` headless.
+- **Render size and output size are two values:** the scene has the first; the resolve, bloom, exposure, tone mapping, what is drawn over the picture, levels of detail and streaming have the second.
+- **Textures are as fine as the picture shows them,** by a bias of the mip, and for the painted ground by its derivatives.
+- **The preset `floor_67`** is the floor with a scene at 67%, and the benchmark `big_world_67` measures it.
+
+**Decisions**
+
+- **A frame counts by how near its texel is to the pixel,** and not as a whole. So the mean takes most from the frames that saw this pixel, and needs no other number of frames for each scale.
+- **At 100% the shader takes the way of M16.14,** so that no golden changed.
+- **Only a resolved frame is drawn smaller.** Without anti-aliasing, in wireframe and in a debug view it is 100%: nothing would fill in the pixels.
+
+| Acceptance | |
+|---|---|
+| At 67% like the native picture: at least 0.92, on every golden whose scene stands still | ✅ `verify`: `greybox` at five hours 0.9986 to 0.9998, `prefab_links` 0.9951, `wires` 0.9971; and of those that move, a walking character 0.9994 and a turn over the painted ground 0.9949 |
+| At 100% the picture of M16.14, byte for byte | ✅ `verify`: no picture changed |
+| A changed scale or window size, odd ones included, without a validation error | ✅ `smoke` goes through 67, 50 and 100% twice, and to a window of 1119 x 629 |
+| No trail of a moving object and a turning sky at an odd size and 67% | ✅ tests of `resolve.rs` at 321 x 181 |
+| At most 0.4 ms at 1920 x 1080 on the RTX 5080, with `floor_67` | Measured on the owner's PC before the merge: the numbers are in [#209](https://github.com/nstoilov99/crusty-engine/pull/209) |
+
+**Deferred ledger**
+
+- **While the camera turns, the picture is off by 1.8 times as much as at 100%:** what comes into view has been seen by few frames.
+- **A dark wire about a pixel wide is too strong,** 2.1 to 2.6 times at 67 and 50%, and 1.6 to 1.8 times at 100%.
+- **At 50% a still picture flickers more,** by up to 8% of the brightest light at its edges, against 5% at 100%.
+
 ---
 
 ## M17: Server scale II

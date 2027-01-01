@@ -1,0 +1,21 @@
+// The floor preset with the scene drawn at 67% of the picture each way.
+(
+    size: (1920, 1080),
+    post_processing: (
+        anti_aliasing: true,
+        render_scale_percent: 67,
+        bloom_enabled: true,
+        bloom_intensity: 0.04,
+        bloom_threshold: 1.0,
+        bloom_mip_count: 6,
+        ssao_enabled: false,
+        ssao_radius: 0.5,
+        ssao_bias: 0.025,
+        exposure_mode: Manual(1.0),
+        vignette_intensity: 0.0,
+        tone_map_mode: Reinhard,
+    ),
+    shadows: (
+        cascade_sizes: (40.0, 120.0, 360.0, 1080.0),
+    ),
+)
