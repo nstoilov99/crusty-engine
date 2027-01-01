@@ -15,7 +15,9 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(crate) struct InputUsers {
     pub open: Vec<String>,
+    pub scenes: Vec<String>,
     pub other: Vec<String>,
+    pub unchecked: Vec<String>,
     pub pictures: HashMap<String, &'static str>,
     pub rename: bool,
     pub playing: bool,
@@ -109,6 +111,23 @@ impl SettingsState {
         scenes: impl Iterator<Item = (&'a str, &'a str, &'a hecs::World)>,
         playing: bool,
     ) {
+        // Recheck on return from editing the scene, never read the files every frame.
+        let mut scenes = scenes;
+        if !self.project_open {
+            self.input.refresh_uses = true;
+        } else if std::mem::take(&mut self.input.refresh_uses) && !self.input.remaining.is_empty() {
+            let opened: Vec<_> = scenes.by_ref().collect();
+            self.input.remaining.retain(|usage| {
+                if let Some((_, _, world)) = opened.iter().find(|(path, _, _)| *path == usage.path) {
+                    let mut found = false;
+                    usage.from.visit(registry, world, |_, _, _| found = true);
+                    found
+                } else {
+                    usage.from.used_in(registry, files, &usage.path).unwrap_or(true)
+                }
+            });
+            return;
+        }
         let Some(selected) = self.input.asked_about() else {
             self.input.users = None;
             return;
@@ -135,6 +154,7 @@ impl SettingsState {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| title.into())
             };
+            let before = users.open.len();
             selected.visit(registry, world, |entity, _, _| {
                 let name = world
                     .get::<&Name>(entity)
@@ -145,6 +165,9 @@ impl SettingsState {
                 users.pictures.insert(label.clone(), icon);
                 users.open.push(label);
             });
+            if users.open.len() > before {
+                users.scenes.push(scene);
+            }
         }
         users.open.sort();
         for path in assets
@@ -158,7 +181,7 @@ impl SettingsState {
             match selected.used_in(registry, files, &path) {
                 Ok(true) => users.other.push(path),
                 Ok(false) => (),
-                Err(_) => users.other.push(format!("Couldn’t check {path}")),
+                Err(_) => users.unchecked.push(format!("Couldn’t check {path}")),
             }
         }
         users.other.sort();

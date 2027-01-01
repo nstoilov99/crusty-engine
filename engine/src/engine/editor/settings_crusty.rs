@@ -996,6 +996,13 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         opens_prefs = rows.opens_other;
         state.project_dirty()
     });
+    if let Some(file) = state.input.open_file.take() {
+        if let Some(asset) = ctx.assets.registry.get_by_path(std::path::Path::new(&file)) {
+            let id = asset.id;
+            ctx.assets.events.push(super::asset_browser::AssetBrowserEvent::AssetOpened { id });
+            open = false;
+        }
+    }
     if opens_prefs {
         open = false;
         state.prefs_open = true;

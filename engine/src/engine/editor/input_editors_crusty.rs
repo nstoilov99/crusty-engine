@@ -121,6 +121,7 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
             };
             let id = Id::new("input detail").with((kind, name));
             ui.named(kind, |ui| {
+                let renaming = page.renaming();
                 let head_h = style.metrics.control_height + PAD;
                 let head = Rect::from_min_size(detail.min, Vec2::new(detail.width(), head_h));
                 let options = UiOptions {
@@ -129,8 +130,7 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                 };
                 let ([renames, deletes], used) =
                     ui.run_at(head, Direction::TopDown, id.with("head"), options, |ui| {
-                        if page.renaming() {
-                            inline_name(ui, page);
+                        if renaming {
                             return [false, false];
                         }
                         heading(ui, name, icons)
@@ -149,8 +149,23 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                     page.users = None;
                     page.deleting = Some(row.clone());
                 }
-                detail.min.y += head_h.max(used.height() + PAD);
-                scrolling(ui, detail, id, |ui| {
+                if !renaming {
+                    detail.min.y += head_h.max(used.height() + PAD);
+                }
+                scrolling(ui, detail, id.with(renaming), |ui| {
+                    if renaming {
+                        inline_name(ui, page);
+                    } else {
+                        for usage in &page.remaining {
+                            if usage.to != row || page.contains(&usage.from) {
+                                continue;
+                            }
+                            let (Selected::Action(old) | Selected::Context(old)) = &usage.from;
+                            if below(ui, LABEL_W, f32::MAX, |ui| other_file(ui, &usage.path, Some(old))) {
+                                page.open_file = Some(usage.path.clone());
+                            }
+                        }
+                    }
                     if reveal && ui.cursor().y < ui.clip_rect().min.y {
                         ui.scroll_to(Rect::from_min_size(ui.cursor(), Vec2::splat(1.0)));
                     }
@@ -179,97 +194,121 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
     }
 }
 
+/// The file name is a link. Leave enough room to read what still needs doing.
+fn other_file(ui: &mut Ui, path: &str, old: Option<&str>) -> bool {
+    let style = ui.style();
+    let font = style.fonts.body;
+    let width = ui.available_size().x;
+    let suffix = match old {
+        Some(old) => format!(" still uses “{}”. Open it to rename it there.", pretty_name(old)),
+        None => " uses it too. Open it to rename it there.".into(),
+    };
+    let shown = super::row_layout::cut_path(ui, path, font, width);
+    let name = ui.painter().measure_text(&shown, font, None);
+    let words = format!("{shown}{suffix}");
+    let size = ui.painter().measure_text(&words, font, Some(width));
+    let line = ui.allocate(Vec2::new(width, size.y.max(ROW_H)));
+    let id = ui.alloc_id(("input use", path));
+    ui.name_next(path);
+    let (link, focus) = ui.interact_focusable(id, line);
+    ui.record(id, WidgetKind::Button, &words, line);
+    let at = Pos2::new(line.min.x, line.center().y - size.y * 0.5);
+    let color = style.palette.text;
+    ui.painter().text(at, &words, font, color, Some(width));
+    let start = at + Vec2::new(0.0, name.y - 1.0);
+    ui.painter().line_segment(start, start + Vec2::new(name.x, 0.0), style.metrics.border, color);
+    if focus {
+        ui.painter().focus_ring(line, style.rounding.widget, &style);
+    }
+    if link.hovered {
+        show_tooltip_for(ui, line, &format!("Open {path}"));
+    }
+    link.clicked
+}
+
 fn inline_name(ui: &mut Ui, page: &mut InputPage) {
     let Some(mut naming) = page.naming.take() else {
         return;
     };
-    let mut submit = false;
-    let mut cancel = false;
-    ui.row(ROW_H, |ui| {
-        ui.set_spacing(PAD);
-        Label::new("New name")
-            .wrap(false)
-            .color(ui.style().palette.text_secondary)
-            .show(ui);
-        ui.name_next("name");
-        let out = TextEdit::new(&mut naming.name)
-            .width(240.0)
-            .request_focus(naming.just_opened)
-            .show_full(ui);
-        let problem = if naming.name.trim().is_empty() {
-            Some("Enter a name")
-        } else if page.is_taken(&naming) {
-            Some("This name is taken")
-        } else {
-            None
-        };
-        cancel = Button::new("Cancel").show(ui).clicked || out.cancelled;
-        let apply = Button::new("Rename")
-            .primary()
-            .blocked(problem)
-            .show(ui)
-            .clicked;
-        submit = (out.submitted || apply) && problem.is_none();
-        naming.just_opened = out.submitted && !submit;
-    });
-    let dim = ui.style().palette.text_secondary;
-    if naming.name.trim().is_empty() {
-        Note::new("Enter a name").warning().show(ui);
-    } else if page.is_taken(&naming) {
-        let next = page.free_name(&naming);
-        if super::dialogs_crusty::taken_name(ui, &next, None).0 {
-            naming.name = next;
-        }
-    } else if naming.name.trim() != naming.saved_as() {
-        Note::new(&format!("Will be saved as {}", naming.saved_as())).show(ui);
+    let out = FormRow::new("New name").name("name").label_width(LABEL_W)
+        .max_field(FIELD_W).no_reset().show(ui, |ui| {
+            TextEdit::new(&mut naming.name)
+                .width(ui.available_size().x)
+                .request_focus(naming.just_opened)
+                .show_full(ui)
+        }).inner;
+    let field = out.response.rect;
+    if out.response.hovered {
+        show_tooltip_for(ui, field, &naming.saved_as());
     }
-    let users_line = |ui: &mut Ui, text: String| {
-        let row = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
-        line_at(
-            ui,
-            Pos2::new(row.min.x, row.center().y),
-            &text,
-            dim,
-            row.width(),
-        );
-        show_tooltip_for(ui, row, &text);
+    let problem = if naming.name.trim().is_empty() {
+        Some("Enter a name")
+    } else if page.is_taken(&naming) {
+        Some("This name is taken")
+    } else {
+        None
     };
-    if let Some(users) = &mut page.users {
-        if !users.open.is_empty() {
-            users_line(ui, format!("Used by {}", users.open.join(", ")));
-            if users.playing {
-                Note::new("Stop the game to rename in open scenes.").show(ui);
-            } else {
-                ui.row(ROW_H, |ui| {
-                    Checkbox::new(&mut users.rename, "Rename there too").show(ui);
-                });
+    ui.add_space(GAP);
+    let (cancel, apply) = below(ui, LABEL_W, f32::MAX, |ui| {
+        ui.set_spacing(GAP);
+        if let Some(why) = problem {
+            Note::new(why).blocking_at(ui, field).show(ui);
+            if page.is_taken(&naming) {
+                let next = page.free_name(&naming);
+                let label = pretty_name(&next);
+                let room = ui.available_size().x - 60.0;
+                let font = ui.style().fonts.body;
+                let shown = ui.painter().elide(&label, font, room, Elide::Middle);
+                ui.name_next(&format!("Use {next}"));
+                if Button::new(format!("Use “{shown}”")).tooltip(&next).show(ui).clicked {
+                    naming.name = label;
+                }
             }
         }
-        if !users.other.is_empty() {
-            users_line(
-                ui,
-                format!("Update separately in {}", users.other.join(", ")),
-            );
+        if let Some(users) = &mut page.users {
+            if !users.open.is_empty() {
+                if users.playing {
+                    Note::new("Stop the game to rename in open scenes.").show(ui);
+                } else {
+                    let names = users.scenes.join(", ");
+                    let text = format!("Also rename it in {names} (open)");
+                    let font = ui.style().fonts.body;
+                    let width = ui.available_size().x - 28.0;
+                    let shown = ui.painter().elide(&text, font, width, Elide::Middle);
+                    ui.name_next("Rename there too");
+                    let check = Checkbox::new(&mut users.rename, shown).show(ui);
+                    if check.hovered {
+                        show_tooltip_for(ui, check.rect, &format!("{text}\n{}", users.open.join("\n")));
+                    }
+                }
+            }
+            for path in &users.other {
+                if other_file(ui, path, None) {
+                    page.open_file = Some(path.clone());
+                }
+            }
+            for why in &users.unchecked {
+                Note::new(why).warning().show(ui);
+            }
         }
-    }
-    if cancel {
-        return;
-    }
-    if submit {
-        let to = naming.saved_as();
-        if page
-            .users
-            .as_ref()
-            .is_some_and(|users| users.rename && !users.open.is_empty())
-        {
-            let from = match &naming.what {
-                Named::Action(name) => Selected::Action(name.clone()),
-                Named::Context(name) => Selected::Context(name.clone()),
-                _ => return,
-            };
-            page.rename = Some(super::input_page::InputRename { from, to });
-        }
-        page.give_name(naming);
+        ui.add_space(GAP);
+        ui.row(ROW_H, |ui| {
+            ui.set_spacing(PAD);
+            (Button::new("Cancel").show(ui).clicked,
+             Button::new("Rename").primary().blocked(problem).show(ui).clicked)
+        })
+    });
+    let submit = (out.submitted || apply) && problem.is_none();
+    naming.just_opened = out.submitted && !submit;
+    if out.cancelled || cancel {
+        ui.ctx_mut().clear_focus();
+    } else if submit {
+        let from = match &naming.what {
+            Named::Action(name) => Selected::Action(name.clone()),
+            Named::Context(name) => Selected::Context(name.clone()),
+            _ => return,
+        };
+        page.rename_input(from, naming);
         ui.ctx_mut().clear_focus();
     } else {
         page.naming = Some(naming);
@@ -317,7 +356,7 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage, icons: &Icon
         let why = format!("Delete “{}” and its keys?", pretty_name(name));
         let more = |ui: &mut Ui| {
             if let Some(users) = &page.users {
-                let names: Vec<_> = users.open.iter().chain(&users.other).cloned().collect();
+                let names: Vec<_> = users.open.iter().chain(&users.other).chain(&users.unchecked).cloned().collect();
                 if !names.is_empty() {
                     Note::new("These references will stop working.").show(ui);
                     super::asset_browser_crusty::used_by(ui, &names, &users.pictures, icons);
@@ -393,10 +432,17 @@ fn left_side(
     };
     let id = Id::new("input list");
     ui.run_at(area, Direction::TopDown, id, options, |ui| {
+        super::settings_crusty::page_title(ui, "Input");
         list_heading(ui, page, "Actions", Named::NewAction);
         SearchField::new(&mut page.search, "Search actions and keys")
             .name("search actions")
             .show(ui);
+        let without = page.edited().actions.keys()
+            .filter(|name| !has_keys(page.edited(), name)).count();
+        ui.row(ROW_H, |ui| {
+            ui.name_next("without a key");
+            Checkbox::new(&mut page.unbound_only, format!("Without a key ({without})")).show(ui);
+        });
         let actions = found_actions(page)
             .into_iter()
             .map(Selected::Action)
@@ -443,39 +489,11 @@ fn list_heading(ui: &mut Ui, page: &mut InputPage, title: &str, what: Named) {
     let size = add.desired_size(ui);
     let row = ui.allocate(Vec2::new(ui.available_size().x, size.y));
     let button = Rect::from_min_size(Pos2::new(row.max.x - size.x, row.min.y), size);
-    let mut end = Pos2::new(button.min.x - PAD, row.max.y);
+    let end = Pos2::new(button.min.x - PAD, row.max.y);
     let options = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,
     };
-    if what == Named::NewAction {
-        let without = page
-            .edited()
-            .actions
-            .keys()
-            .filter(|name| !has_keys(page.edited(), name))
-            .count();
-        if without > 0 || page.unbound_only {
-            let text = format!("{without} without a key");
-            let font = ui.style().fonts.body;
-            let width = ui.painter().measure_text(&text, font, None).x.ceil() + 26.0;
-            let place = Rect::from_min_size(
-                Pos2::new(end.x - width, row.min.y),
-                Vec2::new(width, row.height()),
-            );
-            ui.run_at(
-                place,
-                Direction::LeftToRight,
-                Id::new("unbound"),
-                options,
-                |ui| {
-                    ui.name_next("without a key");
-                    Checkbox::new(&mut page.unbound_only, &text).show(ui);
-                },
-            );
-            end.x = place.min.x - GAP;
-        }
-    }
     let label = Rect::from_min_max(row.min + Vec2::new(0.0, (size.y - 18.0) * 0.5), end);
     ui.run_at(label, Direction::TopDown, Id::new(title), options, |ui| {
         SectionTitle::new(title).first().show(ui);
@@ -807,7 +825,7 @@ fn heading(ui: &mut Ui, name: &str, icons: &Icons) -> [bool; 2] {
     let press = ui.interact(id, title_area);
     ui.record(id, WidgetKind::Label, &title, title_area);
     if press.hovered {
-        show_tooltip_for(ui, title_area, "Double-click to rename (F2)");
+        show_tooltip_for(ui, title_area, &format!("Rename   F2\n{name}"));
     }
     let mut renames = press.double_clicked(ui);
     let mut deletes = false;
@@ -881,7 +899,7 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         choice(ui, "input value", value_type, VALUE_TYPES, value_type_label);
     });
     let value_type = action.value_type;
-    ui.add_space(2.0);
+    ui.add_space(PAD);
     explain(ui, value_type_help(value_type));
     let start = ui.cursor();
     let label = "Block lower contexts";
@@ -890,25 +908,12 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         Checkbox::new(&mut action.consumes_input, "").show(ui);
     });
     label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
+    ui.add_space(PAD);
     explain(ui, blocks);
 
     let contexts = by_priority(page.edited());
-    let empty: Vec<_> = contexts
-        .iter()
-        .filter(|&&at| {
-            bindings_in(page.edited(), at, name).is_empty()
-                && page
-                    .listening
-                    .as_ref()
-                    .is_none_or(|it| it.binding.context != at)
-                && page.picking.as_ref().is_none_or(|it| it.context != at)
-        })
-        .map(|&at| pretty_name(&page.edited().contexts[at].name))
-        .collect();
-    if !empty.is_empty() {
-        ui.add_space(PAD);
-        Note::new(&format!("No keys in {}.", empty.join(", "))).show(ui);
-    }
+    ui.add_space(8.0);
+    SectionTitle::new("Keys").first().show(ui);
     for context in contexts {
         let title = page.edited().contexts[context].name.clone();
         ui.named(&title, |ui| {
@@ -936,7 +941,7 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         }
     }
 
-    ui.add_space(PAD + GAP);
+    ui.add_space(10.0);
     let goes_to = page.goes_to.take();
     let [to_trigger, to_modifier] = match &goes_to {
         Some(Place::Trigger(of, item)) if of == name => [Some(*item), None],
@@ -961,12 +966,14 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         false,
     ) {
         ui.named("Triggers", |ui| {
-            ui.add_space(6.0);
+            ui.add_space(PAD);
             Note::new("Triggers decide when the action starts, such as after a long press.")
                 .show(ui);
+            ui.add_space(PAD);
             trigger_list(ui, &mut action.triggers, name, &others, icons, to_trigger);
         });
     }
+    ui.add_space(10.0);
     if group_is_open(
         ui,
         modifiers_id(name),
@@ -975,8 +982,9 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         false,
     ) {
         ui.named("Modifiers", |ui| {
-            ui.add_space(6.0);
+            ui.add_space(PAD);
             Note::new("Modifiers change the value from all keys of this action.").show(ui);
+            ui.add_space(PAD);
             modifier_list(
                 ui,
                 &mut action.modifiers,
@@ -1137,23 +1145,12 @@ fn context_bindings(
     if bindings.is_empty() && !is_new {
         return;
     }
-    let title = format!("Keys in {context_name}");
-    let id = Id::new("context keys").with((action, context));
-    let needs_key = page
-        .listening
-        .as_ref()
-        .is_some_and(|it| it.binding.context == context);
-    if needs_key
-        || is_new
-        || matches!(&page.goes_to,Some(Place::Key(key,_)) if key.context==context)
-    {
-        ui.ctx_mut().memory.get_or_default(id).bool_state = true;
-    }
     ui.add_space(PAD);
-    if !group_is_open(ui, id, &title, &title, true) {
-        return;
+    let label = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
+    super::pick_list::name_text(ui, label.min.x, label, label.width(), &context_name, ui.style().palette.text_secondary);
+    if ui.contains_pointer(label) {
+        show_tooltip_for(ui, label, &format!("Context · {context_name}"));
     }
-    ui.add_space(6.0);
     let mut removed = None;
     for (index, before) in bindings.iter().enumerate() {
         let mut binding = before.clone();
