@@ -210,7 +210,8 @@ pub(super) struct Bar<'a> {
     /// A small button at its end while it is open, which does something with all of its rows:
     /// `Show fewer`. Scripts call it `more`. See [`Section::is_asked`].
     pub button: Option<&'a str>,
-    /// It is at the top of the panel as long as one of its rows is in sight.
+    /// While it is open it is never above the top of the panel, also when its rows are. What comes
+    /// after it is drawn [`below`] it.
     pub stays: bool,
     /// A button for its menu, with this picture. See [`Section::opens_menu`].
     pub more: Option<Option<TextureId>>,
@@ -230,8 +231,6 @@ pub(super) struct Section<'a> {
     row: Rect,
     /// The place where it is drawn, for one that [`stays`](Bar::stays).
     drawn: Rect,
-    /// Keeps how high its rows are.
-    high: Option<Id>,
     /// Below the button of its menu, when that was clicked.
     clicked: Option<Pos2>,
     /// Its [`button`](Bar::button) was clicked.
@@ -275,11 +274,12 @@ impl<'a> Bar<'a> {
         let (left, right) = (room.min.x, room.max.x);
         let place = ui.allocate(Vec2::new(room.width(), BAR_H));
         let id = self.id.unwrap_or(Self::id_of(self.title));
-        let high = self.stays.then(|| id.with("high"));
-        let down = match high.and_then(|id| ui.ctx().memory.data_get::<f32>(id).copied()) {
-            // The bar below pushes it out.
-            Some(high) => (ui.clip_rect().min.y - place.min.y).min(high).max(0.0),
-            None => 0.0,
+        // Before `interact`, which itself creates the memory entry.
+        let known = ui.ctx().memory.get(id).map(|it| it.bool_state);
+        let is_new = known.is_none();
+        let down = match self.stays && known.unwrap_or(self.is_open) {
+            true => (ui.clip_rect().min.y - place.min.y).max(0.0),
+            false => 0.0,
         };
         let row = place.translate(Vec2::new(0.0, down));
         // The button of the menu is where the arrows of the rows are, and no part of what
@@ -292,9 +292,6 @@ impl<'a> Bar<'a> {
             Some(_) => menu.min.x - 2.0,
             None => right - MARGIN,
         };
-        // Before `interact`, which itself creates the memory entry.
-        let known = ui.ctx().memory.get(id).map(|it| it.bool_state);
-        let is_new = known.is_none();
         let button = self.button.filter(|_| known.unwrap_or(self.is_open));
         let button = button.map(|label| Button::new(label).takes_focus(false));
         // It ends where the fields do.
@@ -390,7 +387,6 @@ impl<'a> Bar<'a> {
             is_open,
             row: place,
             drawn: row,
-            high,
             clicked: clicked.then_some(below),
             is_asked,
         }
@@ -398,6 +394,16 @@ impl<'a> Bar<'a> {
 }
 
 impl Section<'_> {
+    /// Where it is, if it stays at the top and its own place is above that: for [`below`].
+    pub fn stuck(&self) -> Option<Rect> {
+        (self.is_open && self.drawn != self.row).then_some(self.drawn)
+    }
+
+    /// Brings its own place into sight.
+    pub fn show_all(&self, ui: &mut Ui) {
+        ui.scroll_to(self.row);
+    }
+
     /// Where its menu opens now: its button and a right-click do that.
     pub fn opens_menu(&self, ui: &mut Ui) -> Option<Pos2> {
         context_menu_opens(ui, self.drawn).or(self.clicked)
@@ -416,9 +422,6 @@ impl Section<'_> {
     fn body_from(self, ui: &mut Ui, left: f32, spacing: f32, body: impl FnOnce(&mut Ui)) {
         // Folding one section must not change the ids of all that comes after it.
         let id = ui.alloc_id(("section", self.name));
-        if let Some(high) = self.high.filter(|_| !self.is_open) {
-            ui.ctx_mut().memory.data_remove::<f32>(high);
-        }
         if !self.is_open {
             // The next bar begins where this one ends: one line, and not two with a gap.
             ui.set_cursor(Pos2::new(ui.cursor().x, self.row.max.y));
@@ -433,28 +436,32 @@ impl Section<'_> {
             padding: Vec2::ZERO,
             spacing,
         };
-        let view = ui.clip_rect();
-        let is_under = self.drawn != self.row;
-        if is_under {
-            // Nothing of its rows is over it, or under it for the pointer.
-            let top = Pos2::new(view.min.x, self.drawn.max.y.min(view.max.y));
-            let clip = Rect::from_min_max(top, view.max);
-            ui.set_clip(clip);
-            ui.ctx_mut().paint.push(PaintCmd::PushClip(clip));
-        }
-        let (_, used) = ui.named(self.name, |ui| {
-            ui.run_at(place, Direction::TopDown, id, options, body)
+        let stuck = self.stuck();
+        let (_, used) = below(ui, stuck, |ui| {
+            ui.named(self.name, |ui| {
+                ui.run_at(place, Direction::TopDown, id, options, body)
+            })
         });
-        ui.set_clip(view);
-        if is_under {
-            ui.ctx_mut().paint.push(PaintCmd::PopClip);
-        }
-        if let Some(high) = self.high {
-            ui.ctx_mut().memory.data_insert(high, used.height());
-        }
         ui.allocate(Vec2::new(left + used.width(), used.height()));
         ui.add_space(2.0);
     }
+}
+
+/// Draws `rest` below a bar that stays at the top: nothing of it is over the bar `stuck`, or under it
+/// for the pointer.
+pub(super) fn below<R>(ui: &mut Ui, stuck: Option<Rect>, rest: impl FnOnce(&mut Ui) -> R) -> R {
+    let Some(bar) = stuck else {
+        return rest(ui);
+    };
+    let view = ui.clip_rect();
+    let top = Pos2::new(view.min.x, bar.max.y.min(view.max.y));
+    let clip = Rect::from_min_max(top, view.max);
+    ui.set_clip(clip);
+    ui.ctx_mut().paint.push(PaintCmd::PushClip(clip));
+    let result = rest(ui);
+    ui.set_clip(view);
+    ui.ctx_mut().paint.push(PaintCmd::PopClip);
+    result
 }
 
 /// What a click opens (▶) or closes (▼), drawn like in the hierarchy.

@@ -14,6 +14,22 @@ use schema::Value;
 
 use super::theme::Palette;
 
+/// How far from the labels a note of a panel begins: where the fields do, or where the labels do
+/// if it were a narrow column of words there. `icon`: what its sign takes before the words.
+pub(super) fn note_start(ui: &mut Ui, lines: &[&str], icon: f32) -> f32 {
+    const MOST_LINES: f32 = 2.0;
+    let font = ui.style().fonts.body;
+    let width = ui.available_size().x;
+    let fields = label_width(width);
+    let room = Some((width - END_W - fields - icon).max(1.0));
+    let one = ui.painter().measure_text("0", font, None).y;
+    let high = |line: &&str| ui.painter().measure_text(line, font, room).y;
+    match lines.iter().map(high).sum::<f32>() <= one * MOST_LINES + 1.0 {
+        true => fields,
+        false => 0.0,
+    }
+}
+
 /// Of a field: `Metrics::control_height`.
 pub(super) const FIELD_H: f32 = 24.0;
 /// Of the column at the end, for the arrow back or the button that takes something out.
@@ -88,8 +104,8 @@ impl End<'_> {
         is_loud: bool,
     ) -> bool {
         // Where `FormRow` has it.
-        let at = Pos2::new(line.max.x - END_W + 4.0, line.min.y + 2.0);
-        let rect = Rect::from_min_size(at, Vec2::splat(FIELD_H - 4.0));
+        let at = Pos2::new(line.max.x - END_W, line.min.y);
+        let rect = Rect::from_min_size(at, Vec2::new(END_W, FIELD_H));
         let options = UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
