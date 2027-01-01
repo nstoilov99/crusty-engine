@@ -29,8 +29,9 @@ use crate::engine::assets::import::asset_label;
 
 /// Default share of the right-hand column the preview pane takes.
 pub const DEFAULT_SPLIT: f32 = 0.55;
-/// Minimum height of either pane at UI scale 1.0.
-pub const MIN_PANE: f32 = 160.0;
+/// Minimum height of either pane at UI scale 1.0: the picture gives what a low tab needs
+/// for three rows of samples.
+pub const MIN_PANE: f32 = 140.0;
 
 /// Clamp the preview-pane fraction so both panes keep `min_px` of
 /// `total_px`; halfway when the column cannot fit both minimums.
@@ -88,13 +89,13 @@ pub fn arm_clips_to_skeleton(
     }
 }
 
-/// The input the preview evaluates at: the preview point, else the axis
-/// minimums.
+/// The input the preview evaluates at: the preview point, else 0 of each axis, or the end
+/// of its range that is nearest to 0.
 pub fn preview_input(doc: &BlendSpaceDoc, point: Option<[f32; 2]>) -> [f32; 2] {
     point.unwrap_or_else(|| {
         let mut v = [0.0; 2];
         for (k, a) in doc.active_axes().iter().enumerate() {
-            v[k] = a.min.min(a.max);
+            v[k] = 0.0_f32.clamp(a.min.min(a.max), a.max.max(a.min));
         }
         v
     })
