@@ -41,7 +41,7 @@ use crate::engine::utils::window_config::VSyncMode;
 /// Of both windows: it fits a screen of 1280 by 720, and the pages Input and Plugins have two
 /// columns.
 fn window_size(screen: Vec2) -> Vec2 {
-    (screen - Vec2::splat(120.0)).min(Vec2::new(960.0, 780.0))
+    (screen - Vec2::splat(120.0)).min(Vec2::new(1024.0, 780.0))
 }
 const PAGES_W: f32 = 180.0;
 const PAGE_H: f32 = 24.0;
@@ -974,7 +974,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    let shown = Window::new("Project Settings").scope("This project");
+    let shown = Window::new("Project Settings");
     window(shown, &mut open, ui, |ui| {
         let shell = shell(ui, PAGES_W);
         search_field(
@@ -1095,14 +1095,7 @@ fn project_footer(
     };
     let keys = ctx.keymap.chord_label(Action::SAVE);
     let keys = keys.map_or(String::new(), |keys| format!(" ({keys})"));
-    let save = Button::new(if many {
-        "Save All"
-    } else if state.input.dirty() {
-        "Save Input"
-    } else {
-        "Save"
-    })
-    .primary();
+    let save = Button::new("Save").primary();
     let save = save
         .tab_stop()
         .tooltip(format!("Save {pages}{keys}"))
@@ -1119,25 +1112,17 @@ fn project_footer(
         state.input.revert();
     }
 
+    if state.input.renaming() {
+        footer_text(
+            ui,
+            footer,
+            [buttons.left, buttons.right],
+            "Finish renaming or cancel",
+            ui.style().palette.text_secondary,
+        );
+        return step;
+    }
     if !errors.is_empty() {
-        if errors.len() == 1 && errors[0].page != state.project_page {
-            let page = project_pages::PAGES[errors[0].page];
-            let jump = Button::new(format!("Save blocked by {page}")).tooltip(&errors[0].why);
-            if buttons.show(ui, jump, "fix", 0.0) {
-                state.open_at(ui, 0);
-            }
-            if state.input.renaming() {
-                let palette = ui.style().palette;
-                footer_text(
-                    ui,
-                    footer,
-                    [buttons.left, buttons.right],
-                    "Finish renaming or cancel",
-                    palette.text_secondary,
-                );
-            }
-            return step;
-        }
         let room = Rect::from_min_max(
             Pos2::new(buttons.left, footer.min.y),
             Pos2::new(buttons.right, footer.max.y),
@@ -1189,11 +1174,11 @@ mod tests {
     fn settings_leave_room_around_the_window() {
         assert_eq!(
             window_size(Vec2::new(1280.0, 720.0)),
-            Vec2::new(960.0, 600.0)
+            Vec2::new(1024.0, 600.0)
         );
         assert_eq!(
             window_size(Vec2::new(1920.0, 1080.0)),
-            Vec2::new(960.0, 780.0)
+            Vec2::new(1024.0, 780.0)
         );
     }
 
