@@ -372,11 +372,12 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                             render_folder_pane(ui, &mut cell.borrow_mut(), icons, &tree);
                         },
                         |ui| {
-                            render_content(ui, &mut cell.borrow_mut(), icons, &rows, &visible_ids);
+                            let panel = &mut cell.borrow_mut();
+                            render_content(ui, panel, icons, &rows, &visible_ids, true);
                         },
                     );
             } else {
-                render_content(ui, panel, icons, &rows, &visible_ids);
+                render_content(ui, panel, icons, &rows, &visible_ids, false);
             }
 
             render_delete_confirmation(ui, panel, icons);
@@ -1373,6 +1374,7 @@ fn render_content(
     icons: &HashMap<String, TextureId>,
     rows: &[AssetRow],
     visible_ids: &[AssetId],
+    has_tree: bool,
 ) {
     // Below the toolbar, which is in the same `Ui` while there are no folders.
     let mut content_rect = ui.available();
@@ -1400,7 +1402,7 @@ fn render_content(
     }
 
     let over_row = ui.named("items", |ui| {
-        let rows = fold_folders(ui, panel, rows, visible_ids.len());
+        let rows = fold_folders(ui, panel, rows, visible_ids.len(), has_tree);
         match panel.view_mode {
             ViewMode::Grid => render_grid(ui, panel, icons, rows, visible_ids),
             ViewMode::List => render_list(ui, panel, icons, rows, visible_ids),
@@ -1411,12 +1413,14 @@ fn render_content(
 }
 
 /// Above the files, where the folders leave no room for two rows of them: how many folders there
-/// are, in one row that opens them. Returns what is to be shown below it.
+/// are, in one row that opens them. Beside the tree, which has the same folders, not even that.
+/// Returns what is to be shown below it.
 fn fold_folders<'a>(
     ui: &mut Ui,
     panel: &AssetBrowserPanel,
     rows: &'a [AssetRow],
     files: usize,
+    has_tree: bool,
 ) -> &'a [AssetRow] {
     let folders = rows.len() - files;
     if folders < 2 || files == 0 {
@@ -1425,9 +1429,12 @@ fn fold_folders<'a>(
     let view = ui.available_size() - Vec2::new(0.0, BOTTOM);
     let (before, needs) = match panel.view_mode {
         ViewMode::Grid => {
-            let grid = Grid::files(view, panel.grid_item_size);
+            let longest = longest_name(ui, &rows[folders..]);
+            let grid = Grid::files(view, panel.grid_item_size, longest);
             let two_rows = grid.pitch(files.min(2 * grid.columns)) - grid.gap;
-            (grid.folders().pitch(folders), two_rows + grid.inset)
+            let wide = folder_width(ui, &rows[..folders]);
+            let folders = grid.folders(view.x, wide).pitch(folders);
+            (folders, two_rows + grid.inset)
         }
         ViewMode::List => (
             LIST_HEAD_H + folders as f32 * LIST_ROW_H,
@@ -1436,6 +1443,9 @@ fn fold_folders<'a>(
     };
     if before + needs <= view.y {
         return rows;
+    }
+    if has_tree {
+        return &rows[folders..];
     }
     // Opened by hand, for as long as this folder is the one that is shown.
     let key = Id::new("ab_open_folders");
@@ -1521,55 +1531,77 @@ pub(super) fn tile_width(size: f32) -> f32 {
 const GRID_FOLDER_H: f32 = 26.0;
 /// Beside the picture of a low tile: 220 px in all at the usual size.
 const LOW_TILE_TEXT: f32 = 180.0;
+/// The same where the names are longer, if there is room.
+const LOW_TILE_TEXT_MOST: f32 = 260.0;
 /// A name and what it is, with air around them.
 const TILE_TEXT_H: f32 = 42.0;
+/// The second line of a name.
+const NAME_LINE: f32 = 16.0;
+/// Beside the name in a tile with the picture above it, and in one with it beside the name.
+const HIGH_PAD: f32 = 11.0;
+const LOW_PAD: f32 = 13.0;
+/// A folder is as wide as the longest name needs, within this.
+const FOLDER_TILE_W: std::ops::RangeInclusive<f32> = 100.0..=220.0;
 
-/// Folders are low rows, and files fill the same columns below them. Their geometry is
-/// together so keyboard reveal uses the same offsets as painting.
+/// Folders are low rows in columns of their own, above the files. Their geometry is together so
+/// keyboard reveal uses the same offsets as painting.
 struct Grid {
     columns: usize,
     size: Vec2,
     thumb: f32,
     gap: f32,
     inset: f32,
+    /// The names have two lines: the longest does not fit in one.
+    two_lines: bool,
 }
 
 impl Grid {
-    /// Tiles with the picture above the name.
-    fn high(width: f32, columns: usize) -> Self {
+    /// Tiles with the picture above the name. `longest`: how wide the longest name is.
+    fn high(width: f32, columns: usize, longest: f32) -> Self {
         let (gap, inset) = (8.0, 8.0);
         let w = (width - 2.0 * inset + gap) / columns as f32 - gap;
+        let two_lines = longest > w - HIGH_PAD;
+        let more = if two_lines { NAME_LINE } else { 0.0 };
         Self {
             columns,
-            size: Vec2::new(w, w + TILE_TEXT_H),
+            size: Vec2::new(w, w + TILE_TEXT_H + more),
             thumb: w - 4.0,
             gap,
             inset,
+            two_lines,
         }
     }
 
-    /// Tiles with the picture beside the name. They are as wide in every folder: in a panel
-    /// with room for one only, that has all of it.
-    fn low(view: Vec2, wanted: f32) -> Self {
+    /// Tiles with the picture beside the name. In a panel with room for one only, that has all
+    /// of it, and a name that is still too long a second line.
+    fn low(view: Vec2, wanted: f32, longest: f32) -> Self {
         let (gap, inset) = (4.0, 3.0);
         let side = compact_thumbnail(wanted).min((view.y - 10.0).max(32.0));
         let room = (view.x - 2.0 * inset).max(1.0);
-        let wide = side + LOW_TILE_TEXT;
-        let columns = (((room + gap) / (wide + gap)).floor() as usize).max(1);
-        let w = if columns == 1 { room } else { wide };
+        let wide = side + (longest + LOW_PAD).clamp(LOW_TILE_TEXT, LOW_TILE_TEXT_MOST);
+        let fit = |wide: f32| (((room + gap) / (wide + gap)).floor() as usize).max(1);
+        // Longer names do not cost the second column.
+        let columns = fit(wide).max(fit(side + LOW_TILE_TEXT).min(2));
+        let w = match columns {
+            1 => room,
+            _ => wide.min((room + gap) / columns as f32 - gap),
+        };
+        let two_lines = columns == 1 && longest > w - side - LOW_PAD;
+        let more = if two_lines { NAME_LINE } else { 0.0 };
         Self {
             columns,
-            size: Vec2::new(w, TILE_TEXT_H.max(side + 4.0)),
+            size: Vec2::new(w, (TILE_TEXT_H + more).max(side + 4.0)),
             thumb: side,
             gap,
             inset,
+            two_lines,
         }
     }
 
     /// The form in which a whole tile has room in `view`. `wanted`: the size that the user
     /// chose.
-    fn files(view: Vec2, wanted: f32) -> Self {
-        let low = || Self::low(view, wanted);
+    fn files(view: Vec2, wanted: f32, longest: f32) -> Self {
+        let low = || Self::low(view, wanted, longest);
         if view.x < 270.0 || wanted < 80.0 {
             return low();
         }
@@ -1577,21 +1609,29 @@ impl Grid {
         let high = Self::high(
             view.x,
             (columns(tile_width(wanted)).floor() as usize).max(1),
+            longest,
         );
-        let most = view.y - 2.0 * high.inset - TILE_TEXT_H;
-        if high.size.x <= most {
+        let room = view.y - 2.0 * high.inset;
+        if high.size.y <= room {
             return high;
         }
-        let smaller = Self::high(view.x, (columns(most.max(1.0)).ceil() as usize).max(1));
+        let most = (room - TILE_TEXT_H - NAME_LINE).max(1.0);
+        let smaller = Self::high(view.x, (columns(most).ceil() as usize).max(1), longest);
         match smaller.size.x >= 124.0 {
             true => smaller,
             false => low(),
         }
     }
 
-    fn folders(&self) -> Self {
+    /// The folders above them in a panel of this `width`, each of which wants to be `wide`.
+    fn folders(&self, width: f32, wide: f32) -> Self {
+        let room = (width - 2.0 * self.inset).max(1.0);
+        let wide = wide.clamp(*FOLDER_TILE_W.start(), *FOLDER_TILE_W.end());
+        let columns = (((room + self.gap) / (wide + self.gap)).floor() as usize).max(1);
+        let w = if columns == 1 { room } else { wide };
         Self {
-            size: Vec2::new(self.size.x, GRID_FOLDER_H),
+            columns,
+            size: Vec2::new(w, GRID_FOLDER_H),
             thumb: 16.0,
             ..*self
         }
@@ -1630,9 +1670,11 @@ fn render_grid(
     let view = ui.available_size() - Vec2::new(0.0, BOTTOM);
     let count = rows.len() - visible_ids.len();
     let wanted = panel.grid_item_size;
+    let longest = longest_name(ui, &rows[count..]);
+    let wide = folder_width(ui, &rows[..count]);
     let layout = |width: f32| {
-        let files = Grid::files(Vec2::new(width, view.y), wanted);
-        let folders = files.folders();
+        let files = Grid::files(Vec2::new(width, view.y), wanted, longest);
+        let folders = files.folders(width, wide);
         let between = if count > 0 && count < rows.len() {
             4.0
         } else {
@@ -1689,16 +1731,7 @@ fn render_grid(
                 }
                 over_card |= ui.contains_pointer(card);
                 let beside = || names_beside(group, i);
-                render_grid_card(
-                    ui,
-                    panel,
-                    icons,
-                    row,
-                    card,
-                    grid.thumb,
-                    visible_ids,
-                    &beside,
-                );
+                render_grid_card(ui, panel, icons, row, card, &grid, visible_ids, &beside);
             }
         }
     });
@@ -1728,14 +1761,48 @@ fn cut_name(ui: &mut Ui, name: &str, room: f32, beside: &dyn Fn() -> Vec<String>
     })
 }
 
+/// Where the second line of a name begins: after the last space or `_` that leaves a first line
+/// in `room`, or else after the last letter that does. `width` is that of a text.
+fn second_line(name: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> usize {
+    let ends = name.char_indices().map(|(at, it)| at + it.len_utf8());
+    let fits: Vec<usize> = ends
+        .take_while(|end| width(&name[..*end]) <= room)
+        .collect();
+    let word = fits.iter().rev().find(|end| {
+        let before = &name[..**end];
+        before.ends_with([' ', '_', '-']) && !before.trim_end_matches([' ', '_', '-']).is_empty()
+    });
+    word.or(fits.last()).copied().unwrap_or(name.len())
+}
+
+/// How wide a folder is in the grid with the longest name of `rows` and the count after it.
+fn folder_width(ui: &mut Ui, rows: &[AssetRow]) -> f32 {
+    let most = rows.iter().filter_map(|it| it.folder_count).max();
+    let note = folder_note(most.unwrap_or(0));
+    let font = ui.style().fonts.body;
+    let note = ui.painter().measure_text(&note, font, None).x;
+    (FOLDER_NAME_X + longest_name(ui, rows) + 6.0 + note + 14.0).ceil()
+}
+
+/// Where the name of a folder begins in the grid, after its picture.
+const FOLDER_NAME_X: f32 = 28.0;
+
+/// The same small picture as in the grid also in the list; below this it is a smudge.
+const LEAST_PICTURE: f32 = 20.0;
+
 fn thumbnail(ui: &mut Ui, icons: &HashMap<String, TextureId>, row: &AssetRow, thumb: Rect) {
     let style = ui.style();
+    let picture = row.thumb.filter(|_| thumb.width() >= LEAST_PICTURE);
     if row.folder_count.is_none() {
+        // A tile with a sign alone is no hole beside the pictures.
+        let ground = match picture {
+            None if thumb.width() > LEAST_PICTURE => style.palette.elevated,
+            _ => style.palette.window,
+        };
         ui.painter()
-            .rect_filled(thumb, style.rounding.small, style.palette.window);
+            .rect_filled(thumb, style.rounding.small, ground);
     }
-    // Smaller than that a picture is a smudge, and says less than the sign of its kind.
-    if let Some(texture) = row.thumb.filter(|_| thumb.width() >= 24.0) {
+    if let Some(texture) = picture {
         if row.asset_type == AssetType::Texture {
             let step = if thumb.width() < 48.0 { 4.0 } else { 8.0 };
             let mut y = thumb.min.y;
@@ -1769,7 +1836,7 @@ fn thumbnail(ui: &mut Ui, icons: &HashMap<String, TextureId>, row: &AssetRow, th
             ui,
             tex,
             thumb.center(),
-            (thumb.height() * 0.72).clamp(16.0, 40.0),
+            (thumb.height() * 0.72).clamp(16.0, 48.0),
             own_colors(false),
         );
     }
@@ -1782,10 +1849,11 @@ fn render_grid_card(
     icons: &HashMap<String, TextureId>,
     row: &AssetRow,
     card: Rect,
-    thumb_h: f32,
+    grid: &Grid,
     visible_ids: &[AssetId],
     beside: &dyn Fn() -> Vec<String>,
 ) {
+    let thumb_h = grid.thumb;
     let is_selected = panel.selection.is_selected(row.id);
     let is_renaming = matches!(
         &panel.renaming,
@@ -1818,7 +1886,7 @@ fn render_grid_card(
         let count = folder_note(count);
         let font = style.fonts.body;
         let count_w = ui.painter().measure_text(&count, font, None).x;
-        let x = center.x + 14.0;
+        let x = card.min.x + FOLDER_NAME_X;
         let room = (card.max.x - 6.0 - x).max(0.0);
         let name = truncate_to_width(ui, &row.label, font, room - count_w - 6.0);
         let name_w = ui.painter().measure_text(&name, font, None).x;
@@ -1891,24 +1959,48 @@ fn render_grid_card(
         let x = label_rect.min.x;
         let max = label_rect.max.x - x;
         let query = &panel.search_text;
-        let name = cut_name(ui, &row.name, max, beside);
-        // Under a picture all names start on one line, beside one they stand in its middle.
+        let mut first = row.name.as_str();
+        let mut second = None;
+        if grid.two_lines && ui.painter().measure_text(first, body, None).x > max {
+            let mut painter = ui.painter();
+            let at = second_line(first, max, |it| painter.measure_text(it, body, None).x);
+            second = Some(painter.elide(&first[at..], body, max, Elide::Middle));
+            first = first[..at].trim_end();
+        }
+        let first = match second {
+            Some(_) => first.to_owned(),
+            None => cut_name(ui, first, max, beside),
+        };
+        // Under a picture all names start on one line, and so does what they are. Beside a
+        // picture the words stand in its middle.
+        let lines = 1.0 + if second.is_some() { 1.0 } else { 0.0 };
         let y = if compact {
-            (label_rect.center().y - 16.0).floor()
+            (label_rect.center().y - (lines + 1.0) * 0.5 * NAME_LINE).floor()
         } else {
             label_rect.min.y + 4.0
         };
-        crusty_gui::widgets::marked_text(ui, Pos2::new(x, y), &name, query, body, name_color);
+        let kind_y = match compact {
+            true => y + lines * NAME_LINE,
+            false => y + if grid.two_lines { 2.0 } else { 1.0 } * NAME_LINE,
+        };
+        let marked = crusty_gui::widgets::marked_text;
+        marked(ui, Pos2::new(x, y), &first, query, body, name_color);
+        if let Some(second) = second {
+            let at = Pos2::new(x, y + NAME_LINE);
+            marked(ui, at, &second, query, body, name_color);
+        }
         let size = style.fonts.small.max(11.0);
         let mut kind = row.kind().to_string();
         if searches(panel) {
-            // What is found is from any folder. Of a long path the end says which.
-            kind += " · ";
-            let room = max - ui.painter().measure_text(&kind, size, None).x;
-            kind += &ui.painter().elide(&row.folder(), size, room, Elide::Start);
+            // What is found is from any folder. The tooltip has the whole path.
+            let folder = row.folder();
+            let last = folder.rsplit('/').next().unwrap_or(&folder);
+            kind = ui
+                .painter()
+                .elide(&format!("{kind} · {last}"), size, max, Elide::End);
         }
         ui.painter().text(
-            Pos2::new(x, y + 16.0),
+            Pos2::new(x, kind_y),
             &kind,
             size,
             style.palette.text_secondary.lerp(style.palette.text, 0.18),
@@ -2516,8 +2608,10 @@ mod tests {
         for width in [200.0, 480.0, 1110.0, 1440.0] {
             for height in [60.0, 102.0, 210.0, 260.0, 700.0] {
                 for wanted in [48.0, 96.0, 192.0] {
-                    let grid = Grid::files(Vec2::new(width, height), wanted);
-                    assert!(grid.size.y + 2.0 * grid.inset <= height.max(TILE_TEXT_H + 6.0));
+                    let grid = Grid::files(Vec2::new(width, height), wanted, 200.0);
+                    assert!(
+                        grid.size.y + 2.0 * grid.inset <= height.max(TILE_TEXT_H + NAME_LINE + 6.0)
+                    );
                     let end = grid.offset(grid.columns - 1).x + grid.size.x;
                     assert!(end + 2.0 * grid.inset <= width + 0.01);
                     assert_eq!(grid.offset(grid.columns).y, grid.pitch(1));
@@ -2529,18 +2623,49 @@ mod tests {
     }
 
     #[test]
+    fn a_long_name_breaks_between_its_words() {
+        let split = |name: &str, letters: f32| {
+            let at = second_line(name, letters, |it| it.chars().count() as f32);
+            let (first, second) = name.split_at(at);
+            [first.to_owned(), second.to_owned()]
+        };
+        let name = "Defeated_Beta_HighLimbsGeoSG3";
+        assert_eq!(split(name, 17.0), ["Defeated_Beta_", "HighLimbsGeoSG3"]);
+        assert_eq!(split("one two three", 9.0), ["one two ", "three"]);
+        // No word ends there.
+        assert_eq!(split("LocomotionDemo", 8.0), ["Locomoti", "onDemo"]);
+        assert_eq!(split("_LocomotionDemo", 8.0), ["_Locomot", "ionDemo"]);
+    }
+
+    #[test]
     fn low_tiles_are_as_wide_in_every_panel() {
+        let view = |width: f32| Vec2::new(width, 102.0);
         for width in [480.0, 1110.0, 1400.0] {
-            let grid = Grid::low(Vec2::new(width, 102.0), 96.0);
+            let grid = Grid::low(Vec2::new(width, 102.0), 96.0, 90.0);
             assert_eq!(grid.size, Vec2::new(220.0, 44.0));
-            // Folders are in the columns of the files.
-            let folders = grid.folders();
-            assert_eq!(folders.offset(1).x, grid.offset(1).x);
-            assert_eq!(folders.pitch(1), GRID_FOLDER_H);
+            assert!(!grid.two_lines);
+            // Longer names get more, to a limit.
+            let long = |longest: f32| {
+                let grid = Grid::low(view(width), 96.0, longest);
+                (grid.columns.min(2), grid.size.x)
+            };
+            let most: f32 = if width < 500.0 { 235.0 } else { 300.0 };
+            assert_eq!(long(200.0), (2, most.min(253.0)));
+            assert_eq!(long(900.0), (2, most));
+            // Folders are as wide as their names, to a limit.
+            let folders = grid.folders(width, 133.4);
+            assert_eq!(folders.size, Vec2::new(133.4, GRID_FOLDER_H));
+            assert_eq!(grid.folders(width, 900.0).size.x, *FOLDER_TILE_W.end());
+            let end = folders.offset(folders.columns - 1).x + folders.size.x;
+            assert!(end + 2.0 * folders.inset <= width);
         }
-        // A panel at the side has one column, and all of its width.
-        let side = Grid::low(Vec2::new(200.0, 300.0), 96.0);
+        // A panel at the side has one column, and all of its width; a long name two lines.
+        let side = Grid::low(Vec2::new(200.0, 300.0), 96.0, 90.0);
         assert_eq!((side.columns, side.size.x), (1, 194.0));
+        assert!(!side.two_lines);
+        let long = Grid::low(Vec2::new(200.0, 300.0), 96.0, 200.0);
+        assert_eq!((long.two_lines, long.size.y), (true, 58.0));
+        assert!(long.is_low());
     }
 
     #[test]
