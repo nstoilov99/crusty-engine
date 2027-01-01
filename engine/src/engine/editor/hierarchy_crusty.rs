@@ -729,8 +729,8 @@ fn draw_mark(
 /// have: first the lock goes, then the eye. The menu of the row has them, too.
 pub(super) fn flag_columns(room: f32) -> usize {
     match room {
-        _ if room >= 92.0 + 2.0 * FLAG_WIDTH => 2,
-        _ if room >= 78.0 + FLAG_WIDTH => 1,
+        _ if room >= 68.0 + 2.0 * FLAG_WIDTH => 2,
+        _ if room >= 60.0 + FLAG_WIDTH => 1,
         _ => 0,
     }
 }

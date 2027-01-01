@@ -1899,13 +1899,14 @@ fn render_grid_card(
             label_rect.min.y + 4.0
         };
         crusty_gui::widgets::marked_text(ui, Pos2::new(x, y), &name, query, body, name_color);
-        // What is found is from any folder.
-        let kind = match searches(panel) {
-            true => format!("{} · {}", row.kind(), row.folder()),
-            false => row.kind().to_string(),
-        };
         let size = style.fonts.small.max(11.0);
-        let kind = truncate_to_width(ui, &kind, size, max);
+        let mut kind = row.kind().to_string();
+        if searches(panel) {
+            // What is found is from any folder. Of a long path the end says which.
+            kind += " · ";
+            let room = max - ui.painter().measure_text(&kind, size, None).x;
+            kind += &ui.painter().elide(&row.folder(), size, room, Elide::Start);
+        }
         ui.painter().text(
             Pos2::new(x, y + 16.0),
             &kind,
