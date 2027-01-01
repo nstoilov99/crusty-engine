@@ -5,7 +5,7 @@
 
 use super::console::LogMessage;
 use super::local_server::publish_command;
-use crate::engine::utils::stoppable::Stop;
+use crate::engine::utils::stoppable::{spawn_apart, Stop};
 use game_shared::net::protocol::ModuleAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -353,13 +353,11 @@ impl BuildDialog {
                     }
                     Ok(Err(e)) => {
                         messages.push(LogMessage::error(format!("[build] BUILD FAILED: {}", e)));
-                        self.state = BuildState::Failed { error: e };
+                        self.fail(e);
                     }
                     Err(_) => {
                         messages.push(LogMessage::error("[build] Build thread panicked"));
-                        self.state = BuildState::Failed {
-                            error: "Build thread panicked".to_string(),
-                        };
+                        self.fail("Build thread panicked".to_string());
                     }
                 }
             }
@@ -380,19 +378,24 @@ impl BuildDialog {
                     Ok(Err(_)) if self.stop.is_stopped() => self.say_stopped(&mut messages),
                     Ok(Err(e)) => {
                         messages.push(LogMessage::error(format!("[build] Packing failed: {}", e)));
-                        self.state = BuildState::Failed { error: e };
+                        self.fail(e);
                     }
                     Err(_) => {
                         messages.push(LogMessage::error("[build] Pack thread panicked"));
-                        self.state = BuildState::Failed {
-                            error: "Pack thread panicked".to_string(),
-                        };
+                        self.fail("Pack thread panicked".to_string());
                     }
                 }
             }
         }
 
         messages
+    }
+
+    /// The window has the log, and that ends with why it failed.
+    fn fail(&mut self, error: String) {
+        let lines = format!("error: {error}");
+        self.recent.extend(lines.lines().map(str::to_string));
+        self.state = BuildState::Failed { error };
     }
 
     fn say_stopped(&mut self, messages: &mut Vec<LogMessage>) {
@@ -414,7 +417,7 @@ impl BuildDialog {
         let program = format!("game{}", std::env::consts::EXE_SUFFIX);
         let started = std::path::absolute(&self.settings.output_dir).and_then(|folder| {
             let mut game = std::process::Command::new(folder.join(program));
-            game.current_dir(&folder).spawn()
+            spawn_apart(game.current_dir(&folder))
         });
         if let Err(error) = started {
             let error = format!("The game did not start: {error}");
@@ -845,6 +848,40 @@ mod tests {
         dialog.start_build();
         finish(&mut dialog);
         assert_eq!(dialog.state, BuildState::Success { binary_size: 7 });
+    }
+
+    #[test]
+    fn the_log_of_the_window_says_why_it_failed() {
+        let compiles = Packager {
+            build: |_, log, _| {
+                log("Compiling game".into());
+                Err("cargo did not start\nis it installed?".into())
+            },
+            ..NEVER
+        };
+        let packs = Packager {
+            build: |_, _, _| Ok("game".into()),
+            pack: |_, _, log, _| {
+                log("12 files are in the pak".into());
+                Err("build/unfinished-package: Permission denied".into())
+            },
+        };
+        for (packager, line, plain) in [
+            (compiles, "error: cargo did not start", false),
+            (
+                packs,
+                "error: build/unfinished-package: Permission denied",
+                true,
+            ),
+        ] {
+            let mut dialog = BuildDialog::new(packager);
+            dialog.start_build();
+            finish(&mut dialog);
+            assert!(matches!(dialog.state, BuildState::Failed { .. }));
+            let lines = dialog.recent_lines();
+            assert!(lines.iter().any(|it| it == line), "{lines:?}");
+            assert_eq!(in_plain_words(lines).is_some(), plain);
+        }
     }
 
     #[test]

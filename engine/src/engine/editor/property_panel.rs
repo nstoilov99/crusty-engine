@@ -467,7 +467,7 @@ fn below<R>(ui: &mut Ui, stuck: Option<Rect>, rest: impl FnOnce(&mut Ui) -> R) -
         return rest(ui);
     };
     let view = ui.clip_rect();
-    let top = Pos2::new(view.min.x, bar.max.y.clamp(view.min.y, view.max.y));
+    let top = Pos2::new(view.min.x, bar.max.y.max(view.min.y).min(view.max.y));
     clipped(ui, Rect::from_min_max(top, view.max), rest)
 }
 

@@ -1,6 +1,6 @@
 //! Console panel. The log index tracks appended messages and only visible rows are drawn.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use crate::engine::ecs::SceneView;
@@ -82,7 +82,6 @@ struct LogView {
     anchor: Option<u64>,
     has_keys: bool,
     keyboard: bool,
-    cleared: Option<(f64, VecDeque<LogMessage>)>,
     completion: Completion,
     /// What is further down than the log shows, if something is: how many errors.
     below: Option<usize>,
@@ -102,20 +101,15 @@ struct LogView {
 impl LogView {
     fn clear(&mut self, log: &mut ConsoleLog, time: f64) {
         if log.iter().next().is_some() {
-            self.cleared = Some((time + 10.0, log.take_messages()));
+            log.cleared = Some((time + 10.0, log.take_messages()));
             self.selected.clear();
             self.anchor = None;
             self.wrapped.clear();
         }
     }
 
-    /// Whether the bar has the way back from Clear Log. An empty log has it in its middle.
-    fn can_undo(&self, log: &ConsoleLog) -> bool {
-        self.cleared.is_some() && log.iter().next().is_some()
-    }
-
     fn restore(&mut self, log: &mut ConsoleLog) {
-        if let Some((_, saved)) = self.cleared.take() {
+        if let Some((_, saved)) = log.cleared.take() {
             log.restore_messages(saved);
             self.index = LogIndex::default();
             self.selected.clear();
@@ -311,13 +305,18 @@ fn actions_width(ui: &mut Ui, can_undo: bool) -> f32 {
     copy + 4.0 + clear + if can_undo { size + 4.0 } else { 0.0 }
 }
 
+/// Whether the bar has the way back from Clear Log. An empty log has it in its middle.
+fn can_undo(log: &ConsoleLog) -> bool {
+    log.cleared.is_some() && log.iter().next().is_some()
+}
+
 /// Undo of Clear, Copy All and Clear Log: in a narrow panel the rows of a menu. Returns whether
 /// to copy all that the log shows.
 fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow: bool) -> bool {
     let size = ui.style().metrics.control_height;
     let now = ui.ctx().time();
     let is_empty = ctx.messages.iter().next().is_none();
-    let can_undo = view.can_undo(ctx.messages);
+    let can_undo = can_undo(ctx.messages);
     let nothing = view.index.runs.is_empty();
     let no_copy = nothing.then_some("There are no visible messages to copy");
     let no_clear = is_empty.then_some("The log is empty");
@@ -387,8 +386,8 @@ fn head(
 ) -> bool {
     let width = ui.available_size().x;
     let now = ui.ctx().time();
-    view.cleared.take_if(|(until, _)| now >= *until);
-    let can_undo = view.can_undo(ctx.messages);
+    ctx.messages.cleared.take_if(|(until, _)| now >= *until);
+    let can_undo = can_undo(ctx.messages);
     let actions_w = actions_width(ui, can_undo);
     if width >= ONE_ROW {
         return ui.row(height, |ui| {
@@ -502,8 +501,9 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         let one = view.selected.first().copied();
         let one = one.filter(|_| view.selected.len() == 1);
         let width = ui.available_size().x;
+        let is_compact = width - ScrollArea::GUTTER < COMPACT;
         let text = one
-            .filter(|_| width >= COMPACT)
+            .filter(|_| !is_compact)
             .and_then(|id| whole_text(ui, ctx.messages.message(id), width));
         let detail_h = text
             .as_ref()
@@ -514,7 +514,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             false => detail_h,
         };
         let chosen = one.filter(|_| detail_h > 0.0);
-        let grown = one.filter(|_| width < COMPACT);
+        let grown = one.filter(|_| is_compact);
         let is_new = one.is_some() && one != view.detailed;
         view.detailed = one;
         let log_h = room - detail_h;
@@ -525,17 +525,22 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         let was_at_end = std::mem::take(&mut view.below).is_none();
         if view.index.runs.is_empty() {
             let empty = ctx.messages.iter().next().is_none();
-            let cleared = view.cleared.as_ref().filter(|_| empty).map(|(_, saved)| {
-                format!(
-                    "Cleared {} {}",
-                    group_digits(saved.len() as u64),
-                    if saved.len() == 1 {
-                        "message"
-                    } else {
-                        "messages"
-                    }
-                )
-            });
+            let cleared = ctx
+                .messages
+                .cleared
+                .as_ref()
+                .filter(|_| empty)
+                .map(|(_, saved)| {
+                    format!(
+                        "Cleared {} {}",
+                        group_digits(saved.len() as u64),
+                        if saved.len() == 1 {
+                            "message"
+                        } else {
+                            "messages"
+                        }
+                    )
+                });
             let state = if let Some(title) = &cleared {
                 ui.name_next("undo clear");
                 EmptyState::new(title).button(bar_button(ctx.icons.get("undo"), "Undo Clear"))
@@ -740,7 +745,8 @@ fn newest_button(ui: &Ui, errors: usize) -> Button {
 /// How high each message is in a panel that is not wide enough for rows of one line.
 fn row_heights(ui: &mut Ui, ctx: &ConsolePanelCtx, view: &mut LogView, width: f32) -> Vec<f32> {
     if width >= COMPACT {
-        return vec![ROW; view.index.runs.len()];
+        let runs = view.index.runs.iter();
+        return runs.map(|run| run.lines as f32 * ROW).collect();
     }
     let font = ui.style().fonts.body;
     let mono = FontFamily::Mono;
@@ -1575,6 +1581,7 @@ fn command(
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_screen::TestScreen;
     use super::*;
     #[test]
     fn names_come_before_short_ones() {
@@ -1707,6 +1714,57 @@ mod tests {
         assert_eq!(view.hidden(&log), 3);
         view.index.update(&log, &errors, "nothing");
         assert_eq!(view.hidden(&log), 4);
+    }
+
+    /// The panel forgets its view when another tab is in front for some frames.
+    #[test]
+    fn a_cleared_log_comes_back_after_the_tab_was_away() {
+        let mut log = ConsoleLog::new();
+        log.push(LogMessage::error("lost"));
+        LogView::default().clear(&mut log, 1.0);
+        log.push(LogMessage::info("since then"));
+        assert!(can_undo(&log));
+        LogView::default().restore(&mut log);
+        let texts: Vec<_> = log.iter().map(|it| it.text.as_str()).collect();
+        assert_eq!(texts, ["lost", "since then"]);
+        assert!(!can_undo(&log));
+    }
+
+    /// At every width, also where a row with its time begins to have room.
+    #[test]
+    fn a_message_of_some_lines_is_not_over_the_next_one() {
+        let mut log = ConsoleLog::new();
+        log.extend(["one\ntwo\nthree", "next"].map(LogMessage::info));
+        let world = hecs::World::new();
+        let mut assets = AssetBrowserPanel::new("no such folder".into(), None);
+        let mut commands = ConsoleCommandSystem::new();
+        for width in [460.0, 490.0, 496.0, 499.0, 500.0, 700.0] {
+            // With what the panel has at its sides.
+            let Some(mut screen) = TestScreen::new(Vec2::new(width + 16.0, 400.0)) else {
+                return;
+            };
+            for _ in 0..3 {
+                let rect = Rect::from_min_size(Pos2::ZERO, screen.size);
+                screen.frame(vec![], |ui| {
+                    let ctx = ConsolePanelCtx {
+                        messages: &mut log,
+                        filter: &mut LogFilter::default(),
+                        command_system: &mut commands,
+                        input: &mut String::new(),
+                        scene: SceneView::new(&world),
+                        show_stat_fps: &mut false,
+                        icons: &Icons::new(),
+                        assets: &mut assets,
+                    };
+                    console_panel(ui, rect, ctx);
+                });
+            }
+            let tree = screen.tree();
+            let of = |name: &str| tree.find(name).expect(name).rect;
+            let (long, next) = (of("message 0"), of("message 1"));
+            assert!(long.height() >= 2.0 * LINE + ROW, "{width}: {long:?}");
+            assert!(next.min.y >= long.max.y, "{width}: {long:?} {next:?}");
+        }
     }
 
     #[test]

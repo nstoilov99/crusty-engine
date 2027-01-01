@@ -341,7 +341,7 @@ fn from_the_project(
     icons: &HashMap<String, TextureId>,
 ) {
     const NAME: &str = "Start scene";
-    let scene = &mut project.project.default_scene;
+    let scene = &project.project.default_scene;
     let is_missing = !asset_source::exists(scene);
     let problem = is_missing.then_some(NO_SCENE);
     let mut chosen = None;
@@ -359,7 +359,7 @@ fn from_the_project(
             chosen = slot.show(ui, scene, assets, icons);
         });
     if let Some(chosen) = chosen {
-        *scene = chosen;
+        project.choose_start_scene(chosen);
     }
 
     let names = build.settings.exported_plugins.iter();

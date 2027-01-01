@@ -231,6 +231,8 @@ mod table_editor_crusty_tests;
 mod table_editor_tests;
 #[cfg(feature = "editor")]
 pub mod table_samples;
+#[cfg(all(test, feature = "editor"))]
+mod test_screen;
 #[cfg(feature = "editor")]
 pub mod toasts_crusty;
 #[cfg(feature = "editor")]

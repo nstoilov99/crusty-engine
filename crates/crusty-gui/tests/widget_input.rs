@@ -12,7 +12,7 @@ use crusty_gui::input::{Event, Key, Modifiers, MouseButton};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
     Checkbox, ComboBox, DragValue, MENU_WIDTH, Popup, SelectableValue, Splitter, TextEdit,
-    context_menu_for,
+    context_menu_for, segmented_control,
 };
 
 fn key(key: Key) -> Vec<Event> {
@@ -635,6 +635,38 @@ fn a_divider_stays_where_it_was_put() {
         later = frame(&mut h, Vec::new());
     }
     assert_eq!(later, put);
+    // And after a time without the second part.
+    h.run_frames(30, |ui| {
+        Splitter::horizontal("sides").show_first(ui, |_| {});
+    });
+    assert_eq!(frame(&mut h, Vec::new()), put);
+}
+
+#[test]
+fn an_arrow_key_chooses_the_first_segment_when_none_is_chosen() {
+    for (pressed, active, expected) in [
+        (Key::ArrowRight, usize::MAX, Some(0)),
+        (Key::ArrowLeft, usize::MAX, Some(0)),
+        (Key::ArrowRight, 2, Some(0)),
+        (Key::ArrowRight, 0, Some(1)),
+        (Key::ArrowRight, 1, None),
+        (Key::ArrowLeft, 1, Some(0)),
+        (Key::ArrowLeft, 0, None),
+    ] {
+        let mut h = harness_or_skip!([300, 200]);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 24.0));
+        let frame = |h: &mut common::Harness, events| {
+            let mut chosen = None;
+            h.frame(events, |ui: &mut Ui| {
+                chosen = segmented_control(ui, "brush", rect, &["Raise", "Lower"], active, true);
+            });
+            chosen
+        };
+        frame(&mut h, Vec::new());
+        frame(&mut h, key(Key::Tab));
+        let chosen = frame(&mut h, key(pressed));
+        assert_eq!(chosen, expected, "{pressed:?} at {active}");
+    }
 }
 
 #[test]

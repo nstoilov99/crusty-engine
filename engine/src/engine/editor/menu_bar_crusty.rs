@@ -383,6 +383,11 @@ fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
     {
         return;
     }
+    // Or it is forgotten after some frames, as of a widget that is gone.
+    ui.ctx_mut()
+        .memory
+        .get_or_default(about_id())
+        .seen_this_frame = true;
     let mut open = true;
     let mut close = ui.ctx().input.key_pressed(Key::Escape);
     let window = dialog_window(&format!("About {PROGRAM}"), 400.0).open(&mut open);
@@ -434,3 +439,33 @@ const LICENCES: [&str; 2] = [
     "IBM Plex Sans and JetBrains Mono, the fonts of the editor: SIL Open Font License 1.1.",
     "Vulkano, Rapier, hecs, cosmic-text and the other Rust libraries: MIT or Apache 2.0.",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_screen::TestScreen;
+    use super::*;
+
+    #[test]
+    fn about_stays_until_it_is_closed() {
+        let Some(mut screen) = TestScreen::new(Vec2::new(900.0, 700.0)) else {
+            return;
+        };
+        let memory = &mut screen.ctx.memory;
+        memory.get_or_default(about_id()).bool_state = true;
+        for _ in 0..30 {
+            screen.frame(vec![], |ui| about_window(ui, &HashMap::new()));
+        }
+        assert!(screen.ctx.modal_window_open());
+        let close = screen.tree().widgets.iter();
+        let close = close
+            .map(|it| it.path.clone())
+            .find(|it| it.ends_with("Close"));
+        screen.click(&close.expect("a button"), |ui| {
+            about_window(ui, &HashMap::new());
+        });
+        for _ in 0..2 {
+            screen.frame(vec![], |ui| about_window(ui, &HashMap::new()));
+        }
+        assert!(!screen.ctx.modal_window_open());
+    }
+}

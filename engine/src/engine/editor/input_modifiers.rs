@@ -568,7 +568,9 @@ fn explain_line(
     let inner_x = zero + inner * whole;
     let outer_x = zero + outer * whole;
     // Keep the words apart even for two nearly equal thresholds.
-    let outer_left = (outer_x - 14.0).clamp(room.min.x + 42.0, room.max.x - 34.0);
+    let outer_left = (outer_x - 14.0)
+        .min(room.max.x - 34.0)
+        .max(room.min.x + 42.0);
     let inner_left = (inner_x - 14.0).clamp(room.min.x, outer_left - 38.0);
     for (text, x, left, color) in [
         ("Inner", inner_x, inner_left, palette.text),

@@ -130,10 +130,20 @@ pub fn profiler_panel(
             state.toggle_pause();
         }
         recording(ui, state, icons, tab_rect.height());
+        keep_to_capacity(state);
         undo_clear(ui, state, tab_rect);
         info_popup(ui, state);
         tracy_popup(ui, state);
     });
+}
+
+/// After the panel was drawn, which counts the frames that were there: its settings are in a
+/// list that is drawn in the middle of it.
+fn keep_to_capacity(state: &mut ProfilerState) {
+    let most = state.settings.history_capacity;
+    if state.frame_history.len() > most {
+        state.resize_history(most);
+    }
 }
 
 fn recording(
@@ -488,7 +498,6 @@ fn target_popup(ui: &mut Ui, state: &mut ProfilerState, anchor: Rect, is_clicked
     if is_clicked {
         Popup::toggle(ui, id);
     }
-    let before = state.settings.history_capacity;
     let (mut shows_help, mut shows_tracy) = (false, false);
     Popup::new(id, anchor, 340.0).show(ui, |ui| {
         let rect = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, 0.0));
@@ -524,10 +533,6 @@ fn target_popup(ui: &mut Ui, state: &mut ProfilerState, anchor: Rect, is_clicked
         });
         ui.allocate(Vec2::new(rect.width(), used.height() + 12.0));
     });
-    let capacity = state.settings.history_capacity;
-    if before != capacity {
-        state.resize_history(capacity);
-    }
     if shows_help || shows_tracy {
         (state.show_info, state.show_tracy_popup) = (shows_help, shows_tracy);
         Popup::close(ui, id);
@@ -683,6 +688,8 @@ fn strip_scale(display: &[(usize, f64)], budget: f64) -> f64 {
 const BAR: (f32, f32) = (5.0, 24.0);
 /// At the right of the strip: its scale.
 const SCALE: f32 = 60.0;
+/// How wide the line through the chosen frame is.
+const CHOSEN: f32 = 2.0;
 
 /// How many of `total` frames have room in `width`, and how wide each one is.
 fn bars_in(width: f32, total: usize, most: usize) -> (usize, f32) {
@@ -698,6 +705,9 @@ fn frame_strip(ui: &mut Ui, state: &mut ProfilerState, strip: Rect, opens_budget
     let palette = style.palette;
     let budget = f64::from(state.settings.slow_threshold_ms);
     let chart = Rect::from_min_max(strip.min, strip.max - Vec2::new(SCALE, 0.0));
+    if chart.width() < CHOSEN {
+        return;
+    }
     let total = state.frame_history.len();
     let (n, stride) = bars_in(chart.width(), total, state.settings.max_display_bars);
     let overflow = total - n;
@@ -918,9 +928,12 @@ fn selected_frame(ui: &mut Ui, chart: Rect, x: f32, number: Option<u64>) {
     let style = ui.style();
     let (font, mono) = (style.fonts.small, FontFamily::Mono);
     let yellow = Palette::invariant_selection().outline;
-    let x = (x - 1.0).round().clamp(chart.min.x, chart.max.x - 2.0);
+    let x = (x - 1.0).round().clamp(chart.min.x, chart.max.x - CHOSEN);
     let mut p = ui.painter();
-    let line = Rect::from_min_max(Pos2::new(x, chart.min.y), Pos2::new(x + 2.0, chart.max.y));
+    let line = Rect::from_min_max(
+        Pos2::new(x, chart.min.y),
+        Pos2::new(x + CHOSEN, chart.max.y),
+    );
     p.rect_filled(line, 0.0, yellow);
     let Some(number) = number else {
         return;
@@ -928,6 +941,9 @@ fn selected_frame(ui: &mut Ui, chart: Rect, x: f32, number: Option<u64>) {
     let text = group_digits(number);
     let size = p.measure_text_family(&text, font, None, mono);
     let cap = Vec2::new(size.x + 6.0, 13.0);
+    if cap.x > chart.width() {
+        return;
+    }
     let left = (x + 1.0 - cap.x * 0.5).clamp(chart.min.x, chart.max.x - cap.x);
     let cap = Rect::from_min_size(Pos2::new(left, chart.min.y), cap);
     p.rect_filled(cap, style.rounding.small, yellow);
@@ -2705,7 +2721,8 @@ struct BudgetRow {
     limit: Option<f64>,
 }
 
-/// The frame, its parts, and what none of them measured: together they are the whole.
+/// The frame, its parts, and the time in which none of them ran. Parts can run at the same time,
+/// and one can be inside another: physics is one of the ECS systems.
 fn budgets(frame: &ProfileFrame, settings: &ProfilerSettings) -> Vec<BudgetRow> {
     let whole = frame.duration_ms();
     let mut rows = vec![BudgetRow {
@@ -2722,7 +2739,7 @@ fn budgets(frame: &ProfileFrame, settings: &ProfilerSettings) -> Vec<BudgetRow> 
             });
         }
     }
-    let rest = whole - rows[1..].iter().map(|row| row.ms).sum::<f64>();
+    let rest = whole - budget::measured_ms(frame);
     if rest >= 0.005 {
         rows.push(BudgetRow {
             name: "Not measured",
@@ -3187,6 +3204,7 @@ fn tracy_popup(ui: &mut Ui, state: &mut ProfilerState) {
 #[cfg(test)]
 mod tests {
     use super::super::profiler::ProfileThread;
+    use super::super::test_screen::TestScreen;
     use super::*;
     #[test]
     fn zoom_pan_and_resize_stay_in_the_recording() {
@@ -3253,13 +3271,74 @@ mod tests {
         let parts: f64 = rows[1..].iter().map(|it| it.ms).sum();
         assert!((rows[0].ms - parts).abs() < 1e-9);
         assert_eq!(rows[2].limit, None);
-        // Nothing is left where threads that ran at the same time took longer.
-        let step = || call("physics_step", 0, 30, vec![]);
+        // What runs at the same time, or inside of another part, takes its time once.
+        let step = |from, ms| call("physics_step", from, ms, vec![]);
+        let systems = call("ecs_systems", 0, 20, vec![step(5, 10)]);
         let both = frame(vec![
-            thread("a", 0, vec![step()]),
-            thread("b", 0, vec![step()]),
+            thread("a", 1, vec![systems]),
+            thread("b", 0, vec![step(10, 15)]),
         ]);
-        assert_eq!(budgets(&both, &settings).len(), 2);
+        let rows = budgets(&both, &settings);
+        let rest = rows.last().unwrap();
+        assert_eq!((rest.name, rest.ms.round()), ("Not measured", 15.0));
+        let all = frame(vec![thread("a", 0, vec![step(0, 40)])]);
+        assert_eq!(budgets(&all, &settings).len(), 2, "nothing is left");
+    }
+
+    /// The panel where it has `size`.
+    fn panel(ui: &mut Ui, state: &mut ProfilerState, size: Vec2) {
+        let rect = Rect::from_min_size(Pos2::ZERO, size);
+        ui.run_at(rect, Direction::TopDown, Id::new("panel"), BARE, |ui| {
+            recording(ui, state, &HashMap::new(), rect.height());
+            keep_to_capacity(state);
+        });
+    }
+
+    /// With so many frames, paused at the newest one.
+    fn paused_at_the_newest(count: u64) -> ProfilerState {
+        let mut state = ProfilerState::default();
+        state.settings.history_capacity = count as usize;
+        for frame_number in 0..count {
+            let work = call("physics_step", 0, 30, vec![]);
+            let frame = ProfileFrame {
+                frame_number: 1_000_000 + frame_number,
+                ..frame(vec![thread("main", 0, vec![work])])
+            };
+            state.push_frame(frame.into());
+        }
+        state.is_paused = true;
+        assert_eq!(state.selected_frame_index, Some(count as usize - 1));
+        state
+    }
+
+    #[test]
+    fn a_narrow_strip_has_no_room_for_the_number_and_then_for_no_line() {
+        let Some(mut screen) = TestScreen::new(Vec2::new(1000.0, 900.0)) else {
+            return;
+        };
+        for is_paused in [true, false] {
+            let mut state = paused_at_the_newest(300);
+            state.is_paused = is_paused;
+            for width in (20..200).rev() {
+                let size = Vec2::new(width as f32, 800.0);
+                screen.frame(vec![], |ui| panel(ui, &mut state, size));
+            }
+        }
+    }
+
+    #[test]
+    fn fewer_frames_to_keep_leave_the_strip_whole() {
+        let Some(mut screen) = TestScreen::new(Vec2::new(1000.0, 900.0)) else {
+            return;
+        };
+        // All but the 300 that it keeps by default go with the click on Reset.
+        let mut state = paused_at_the_newest(500);
+        let size = Vec2::new(300.0, 800.0);
+        for button in ["frame budget", "Reset"] {
+            screen.click(button, |ui| panel(ui, &mut state, size));
+        }
+        assert_eq!(state.frame_history.len(), 300);
+        assert_eq!(state.selected_frame_index, Some(299));
     }
 
     #[test]

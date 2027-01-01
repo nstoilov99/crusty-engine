@@ -93,6 +93,9 @@ pub struct ComponentHelp {
     /// leads on, and Back comes home.
     back: Vec<(Name, Vec<Step>)>,
     forward: Vec<(Name, Vec<Step>)>,
+    /// The page that was open before the search went to what it found: one of the way back
+    /// once something is chosen.
+    before_search: Option<(Name, Vec<Step>)>,
     /// The field that the Inspector is asked to show. It takes this.
     pub(super) shows_in_panel: Option<(Name, Vec<Step>)>,
 }
@@ -117,17 +120,35 @@ impl ComponentHelp {
 
     /// Goes on to another page, and keeps this one for the way back.
     fn visit(&mut self, component: Name, path: &[Step]) {
-        let now = self.component.clone().map(|it| (it, self.field.clone()));
+        let left = [self.before_search.take(), self.page()];
         self.go_to(component, path);
-        let is_other = |now: &(Name, Vec<Step>)| Some(&now.0) != self.component.as_ref();
-        if let Some(now) = now.filter(|now| is_other(now) || now.1 != self.field) {
-            self.back.push(now);
-            self.forward.clear();
+        for page in left.into_iter().flatten() {
+            let is_open = Some(&page) == self.page().as_ref();
+            if !is_open && self.back.last() != Some(&page) {
+                self.back.push(page);
+                self.forward.clear();
+            }
         }
+    }
+
+    fn page(&self) -> Option<(Name, Vec<Step>)> {
+        let component = self.component.clone()?;
+        Some((component, self.field.clone()))
+    }
+
+    /// Shows what the search found while somebody types.
+    fn preview(&mut self, component: Name, path: &[Step]) {
+        self.before_search = self.before_search.take().or_else(|| self.page());
+        self.go_to(component, path);
     }
 
     /// Back to the page before this one, or forward again to the one that Back left.
     fn step(&mut self, back: bool) {
+        if let Some(page) = self.before_search.take() {
+            if Some(&page) != self.page().as_ref() {
+                self.back.push(page);
+            }
+        }
         let (from, to) = match back {
             true => (&mut self.back, &mut self.forward),
             false => (&mut self.forward, &mut self.back),
@@ -417,8 +438,9 @@ pub fn component_help_window(
                 icons,
             );
             match chosen {
-                Some((component, path, true)) => help.visit(component, &path),
-                Some((component, path, false)) => help.go_to(component, &path),
+                Some((component, path, Goes::Chosen)) => help.visit(component, &path),
+                Some((component, path, Goes::Found)) => help.preview(component, &path),
+                Some((component, path, Goes::Past)) => help.go_to(component, &path),
                 None => {}
             }
         });
@@ -439,9 +461,19 @@ fn shortcuts_button(ui: &mut Ui, foot: Rect) -> bool {
     button.at(Rect::from_min_size(at, size)).show(ui).clicked
 }
 
+/// How the list goes to a row.
+#[derive(Clone, Copy)]
+enum Goes {
+    /// A click or Enter, which Back leads back from.
+    Chosen,
+    /// What is typed finds it.
+    Found,
+    /// The arrow keys.
+    Past,
+}
+
 /// The search and, below it, the components by their groups. Returns the row that was
-/// clicked, or that a key or the search went to, and whether that was a choice: a click
-/// or Enter, which Back leads back from.
+/// clicked, or that a key or the search went to.
 fn component_list(
     ui: &mut Ui,
     rect: Rect,
@@ -450,7 +482,7 @@ fn component_list(
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
     asks: &mut MenuAction,
-) -> Option<(Name, Vec<Step>, bool)> {
+) -> Option<(Name, Vec<Step>, Goes)> {
     let options = UiOptions {
         padding: Vec2::new(0.0, SEARCH_PAD),
         spacing: 0.0,
@@ -505,7 +537,12 @@ fn component_list(
             (Some(open), step) => Some(open.saturating_add_signed(step as isize)),
         };
         if let Some(row) = to.and_then(|to| rows().nth(to.min(rows().count() - 1))) {
-            chosen = Some((row.ty.key.clone(), row.path.clone(), keys.submitted));
+            let goes = match typed {
+                _ if keys.submitted => Goes::Chosen,
+                true => Goes::Found,
+                false => Goes::Past,
+            };
+            chosen = Some((row.ty.key.clone(), row.path.clone(), goes));
         }
         // Enter took the keyboard from the search: the arrow keys go on from there.
         help.takes_keys |= keys.submitted;
@@ -555,7 +592,7 @@ fn component_list(
                     group_row(ui, group);
                     for row in rows {
                         if entry_row(ui, row, open == Some(place), &help.search, icons) {
-                            chosen = Some((row.ty.key.clone(), row.path.clone(), true));
+                            chosen = Some((row.ty.key.clone(), row.path.clone(), Goes::Chosen));
                             // The click took the keyboard from the search.
                             help.takes_keys = true;
                         }
@@ -1697,6 +1734,35 @@ mod tests {
         assert!(help.forward.is_empty());
         help.step(true);
         assert_eq!(page(&help), "sky");
+    }
+
+    #[test]
+    fn back_from_what_a_search_found_leads_to_the_page_before_it() {
+        let page = |help: &ComponentHelp| help.component.clone().unwrap_or_default();
+        let mut help = ComponentHelp::default();
+        help.show("camera".into(), &[]);
+        // Letter for letter, and then Enter on what it found last.
+        for found in ["player", "sky", "rigid_body"] {
+            help.preview(found.into(), &[]);
+        }
+        help.visit("rigid_body".into(), &[]);
+        help.visit("rigid_body".into(), &[]);
+        assert_eq!(help.back.len(), 1);
+        help.step(true);
+        assert_eq!(page(&help), "camera");
+        help.step(false);
+        assert_eq!(page(&help), "rigid_body");
+        // A link of a page that was only found: it was read, so it is a page of its own.
+        help.preview("sky".into(), &[]);
+        help.visit("player".into(), &[]);
+        help.step(true);
+        assert_eq!(page(&help), "sky");
+        help.step(true);
+        assert_eq!(page(&help), "rigid_body");
+        // What was there already is no step.
+        help.preview("rigid_body".into(), &[]);
+        help.visit("rigid_body".into(), &[]);
+        assert_eq!(help.back.len(), 1);
     }
 
     #[test]
