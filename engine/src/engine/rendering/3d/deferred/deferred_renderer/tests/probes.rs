@@ -75,7 +75,7 @@ struct Volume {
 
 /// Probes around a place, and what each counts.
 #[derive(Clone, Copy, Default)]
-struct Around([(u32, f32); 8]);
+struct Around([(u32, f32); 8], [f32; 8], [f32; 6]);
 
 fn spread(count: usize) -> Vec<Vec3> {
     let golden = PI * (3.0 - 5f32.sqrt());
@@ -218,6 +218,10 @@ impl Volume {
                 continue;
             };
             let mut around = Around::default();
+            for axis in 0..3 {
+                around.2[axis * 2] = normal[axis].max(0.0).powi(2);
+                around.2[axis * 2 + 1] = normal[axis].min(0.0).powi(2);
+            }
             let mut sum = 0.0;
             for (i, site) in (0..).zip(sites) {
                 let it = &self.sites[site as usize];
@@ -234,6 +238,7 @@ impl Volume {
                 };
                 if weight > 0.0 && self.sees(tree, site, at) {
                     around.0[i as usize] = (site, weight);
+                    around.1[i as usize] = (it.place - place).dot(normal).clamp(-1.0, 1.0);
                     sum += weight;
                 }
             }
@@ -428,17 +433,43 @@ impl<'a> Lit<'a> {
         }
     }
 
+    /// Adds what arrives at a surface at the probe that faces along each axis, and at one that
+    /// lies `SHIFT` behind it.
+    fn shifted(&self, this: usize, light: f32, before: &mut [f32; 6], after: &mut [f32; 6]) {
+        let along = self.volume.directions[this % self.volume.directions.len()];
+        for i in 0..6 {
+            let axis = if i % 2 == 0 { Vec3::AXES[i / 2] } else { -Vec3::AXES[i / 2] };
+            let facing = along.dot(axis);
+            before[i] += light * facing.max(0.0);
+            let Some(it) = &self.volume.seen[this] else {
+                after[i] += light * facing.max(0.0);
+                continue;
+            };
+            let way = along * it.distance + axis * SHIFT;
+            let far = way.length();
+            let turned = (-way.dot(it.normal) / far).max(0.0);
+            let was = (-along.dot(it.normal)).max(0.1);
+            let wide = (it.distance / far).powi(2) * turned / was;
+            after[i] += light * way.dot(axis).max(0.0) / far * wide.min(4.0);
+        }
+    }
+
     /// What the probes keep after so many rounds, and by how much the last one changed the mean.
     /// `sun` is how much of it each of `seen` gets, `sky` what comes from each direction.
-    fn rounds(&self, sun: &[Vec3], sky: &[Vec3], rounds: usize) -> (Vec<Vec3>, f32) {
+    fn rounds(&self, sun: &[Vec3], sky: &[Vec3], rounds: usize) -> (Kept, f32) {
         let count = self.volume.way.keep.count();
         let directions = self.volume.way.directions;
-        let mut kept = vec![Vec3::ZERO; self.volume.sites.len() * count];
+        let mut kept = Kept {
+            light: vec![Vec3::ZERO; self.volume.sites.len() * count],
+            slopes: vec![[0.0; 6]; self.volume.sites.len()],
+        };
         let mut change = 0.0;
         for _ in 0..rounds {
             let sites = self.volume.sites.par_iter().enumerate();
-            let new: Vec<Vec3> = sites
-                .flat_map_iter(|(number, site)| {
+            let new: Vec<(Vec<Vec3>, [f32; 6])> = sites
+                .map(|(number, site)| {
+                    let mut before = [0.0; 6];
+                    let mut after = [0.0; 6];
                     let mut sum = vec![Vec3::ZERO; count];
                     if !site.is_solid {
                         for i in 0..directions {
@@ -450,38 +481,59 @@ impl<'a> Lit<'a> {
                                     it.color * (sun[this] + from(around, read, &kept))
                                 }
                             };
+                            self.shifted(this, luminance(light), &mut before, &mut after);
                             for (sum, share) in sum.iter_mut().zip(&self.gather[i]) {
                                 *sum += light * *share;
                             }
                         }
                     }
-                    sum
+                    let slope = |i: usize| match before[i] > 1e-9 {
+                        true => (after[i] / before[i]).clamp(0.1, 4.0).ln() / SHIFT,
+                        false => 0.0,
+                    };
+                    (sum, std::array::from_fn(slope))
                 })
                 .collect();
+            let slopes = new.iter().map(|it| it.1).collect();
+            let new: Vec<Vec3> = new.into_iter().flat_map(|it| it.0).collect();
             let total = |all: &[Vec3]| {
                 all.iter().step_by(count).map(|it| luminance(*it)).sum::<f32>()
             };
-            change = 1.0 - total(&kept) / total(&new).max(1e-9);
-            kept = new;
+            change = 1.0 - total(&kept.light) / total(&new).max(1e-9);
+            kept = Kept { light: new, slopes };
         }
         (kept, change)
     }
 }
 
+const SHIFT: f32 = 0.5;
+
+struct Kept {
+    light: Vec<Vec3>,
+    /// The logarithm of how much more there is a metre further back, along each axis.
+    slopes: Vec<[f32; 6]>,
+}
+
 /// Mixed as their roots, so that a bright one beside dark ones counts less.
-fn from(around: &Around, read: &[f32], kept: &[Vec3]) -> Vec3 {
-    static ROOT: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| {
-        std::env::var("ROOT").map_or(1.0, |it| it.parse().expect("a number"))
+fn from(around: &Around, read: &[f32], kept: &Kept) -> Vec3 {
+    static ROOT: std::sync::LazyLock<[f32; 2]> = std::sync::LazyLock::new(|| {
+        ["ROOT", "SLOPE"].map(|name| {
+            std::env::var(name).map_or(1.0, |it| it.parse().expect("a number"))
+        })
     });
+    let [root, slope] = *ROOT;
     let mut sum = Vec3::ZERO;
-    for (site, weight) in around.0 {
+    for (i, (site, weight)) in around.0.into_iter().enumerate() {
         if weight > 0.0 {
-            let numbers = &kept[site as usize * read.len()..][..read.len()];
+            let numbers = &kept.light[site as usize * read.len()..][..read.len()];
             let one: Vec3 = numbers.iter().zip(read).map(|(it, share)| *it * *share).sum();
-            sum += one.max(Vec3::ZERO).powf(1.0 / *ROOT) * weight;
+            let slopes = &kept.slopes[site as usize];
+            let steep: f32 = slopes.iter().zip(&around.2).map(|(a, b)| a * b).sum();
+            let there = (steep * around.1[i] * slope).exp();
+            sum += (one.max(Vec3::ZERO) * there).powf(1.0 / root) * weight;
         }
     }
-    sum.powf(*ROOT)
+    sum.powf(root)
 }
 
 /// Of a scene at an hour, kept in a file: it takes long.
@@ -604,7 +656,7 @@ fn try_it(case: &Case, way: Way) {
                     println!("    {:.2}% at {:?}", found[i] / outside * 100.0, points[i]);
                     for (site, weight) in around.0.iter().filter(|it| it.1 > 0.0) {
                         let count = way.keep.count();
-                        let kept = luminance(kept[*site as usize * count]) * 0.282 / outside * 100.0;
+                        let kept = luminance(kept.light[*site as usize * count]) * 0.282 / outside * 100.0;
                         println!("      {weight:.3} of {} with {kept:.2}%", volume.sites[*site as usize].place);
                     }
                 }
