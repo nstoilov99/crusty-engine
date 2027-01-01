@@ -15,7 +15,7 @@ use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::{
     guid::object_by_id,
-    hierarchy::{can_set_parent, children_of, MissingParent},
+    hierarchy::{can_set_parent, children_of, MissingParent, NotInScene},
     Camera, Children, DirectionalLight, EntityGuid, MeshRenderer, Name, Parent, ParticleEffect,
     PointLight, SceneView, Sky, SpotLight,
 };
@@ -664,10 +664,8 @@ impl HierarchyPanel {
         self.found = found.as_ref().map(|found| (found.matches, found.entities));
         self.entities = match &found {
             Some(found) => found.entities,
-            None => {
-                let roots = roots.order().iter();
-                roots.map(|root| count_below(scene, *root)).sum()
-            }
+            // hecs knows the length from the matching archetypes, even for closed branches.
+            None => scene.query::<()>().without::<&NotInScene>().iter().len(),
         };
         self.collect_folder(scene, found.as_ref(), &inside, None, None);
     }
@@ -958,13 +956,6 @@ impl HierarchyPanel {
 struct Inside {
     folders: Vec<Uuid>,
     roots: Vec<Entity>,
-}
-
-/// `entity` and all below it.
-fn count_below(scene: SceneView<'_>, entity: Entity) -> usize {
-    let children = scene.get::<&Children>(entity);
-    let below = |all: hecs::Ref<'_, Children>| all.0.iter().map(|it| count_below(scene, *it)).sum();
-    1 + children.map_or(0, below)
 }
 
 /// What a search finds.

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
-use hecs::{Entity, World};
+use hecs::{Entity, Or, Without, World};
 
 use super::super::hierarchy_panel::HierarchyPanel;
 use crate::engine::audio::AudioEmitter;
@@ -77,25 +77,17 @@ pub struct Mark {
 pub fn marks(world: &World, camera: &CameraView, selected: &HashMap<Entity, bool>) -> Vec<Mark> {
     let scene = SceneView::new(world);
     let mut found = Vec::new();
+    // Exclude ordinary meshes by archetype. A mesh with a light (or sound, etc.) still
+    // has a mark, as does a leaf with no mesh at all.
+    type Lights<'a> = Or<&'a DirectionalLight, Or<&'a PointLight, &'a SpotLight>>;
+    type Marked<'a> = Or<Or<&'a Camera, Lights<'a>>, Or<&'a AudioEmitter, &'a ParticleEffect>>;
     let mut all = world
-        .query::<(
-            Option<&MeshRenderer>,
-            Option<&Children>,
-            Option<&AudioEmitter>,
-            Option<&ParticleEffect>,
-        )>()
+        .query::<Or<Without<Option<&Children>, &MeshRenderer>, Marked>>()
         .with::<&Transform>()
         .without::<&NotInScene>();
-    for (entity, (mesh, children, sound, particles)) in all.iter() {
-        // A group is where its children are, and they can be found.
-        let is_empty = mesh.is_none() && children.is_none_or(Children::is_empty);
-        let is_marked_kind = sound.is_some()
-            || particles.is_some()
-            || scene.has::<Camera>(entity)
-            || scene.has::<DirectionalLight>(entity)
-            || scene.has::<PointLight>(entity)
-            || scene.has::<SpotLight>(entity);
-        if !(is_empty || is_marked_kind) || !is_editor_visible(world, entity) {
+    for (entity, kind) in all.iter() {
+        let group = matches!(kind, Or::Left(Some(children)) if !children.is_empty());
+        if group || !is_editor_visible(world, entity) {
             continue;
         }
         let place = get_world_transform(world, entity).w_axis.truncate();
@@ -137,19 +129,47 @@ pub fn marks(world: &World, camera: &CameraView, selected: &HashMap<Entity, bool
 pub fn fan_out(marks: &mut [Mark], size: Vec2) {
     let mut order: Vec<usize> = (0..marks.len()).collect();
     order.sort_by_key(|&i| (!marks[i].is_selected, marks[i].entity));
-    let mut taken: Vec<Vec2> = Vec::with_capacity(marks.len());
-    for i in order {
+    let mut cells = HashMap::<_, Vec<(usize, Vec2)>>::new();
+    let cell = |at: Vec2| (at / TOO_CLOSE).floor().as_ivec2();
+    for (rank, i) in order.into_iter().enumerate() {
         let own = marks[i].at * size;
-        let free = |at: &Vec2| taken.iter().all(|it| it.distance(*at) >= TOO_CLOSE);
-        let beside = taken.iter().find(|it| it.distance(own) < TOO_CLOSE);
+        // Only these nine cells can contain a neighbour. Where several do, keep the
+        // first in placement order, irrespective of how the cells are visited.
+        let neighbour = |at: Vec2, need_first: bool| {
+            let here = cell(at);
+            let mut first = None;
+            for y in here.y - 1..=here.y + 1 {
+                for x in here.x - 1..=here.x + 1 {
+                    let Some(nearby) = cells.get(&glam::IVec2::new(x, y)) else {
+                        continue;
+                    };
+                    for &(other, point) in nearby {
+                        if first.is_some_and(|(earlier, _)| earlier <= other) {
+                            break;
+                        }
+                        if point.distance_squared(at) < TOO_CLOSE * TOO_CLOSE {
+                            if !need_first {
+                                return Some(point);
+                            }
+                            first = Some((other, point));
+                            break;
+                        }
+                    }
+                }
+            }
+            first.map(|(_, point)| point)
+        };
+        let beside = neighbour(own, true);
         let at = beside.and_then(|one| {
-            let places = BESIDE.iter().map(|way| *one + Vec2::from(*way) * FAN);
-            places.into_iter().find(free)
+            let mut places = BESIDE.iter().map(|way| one + Vec2::from(*way) * FAN);
+            places.find(|at| neighbour(*at, false).is_none())
         });
         // Where there are too many, the rest lie on each other.
         let at = at.unwrap_or(own);
         marks[i].at = at / size;
-        taken.push(at);
+        if beside != Some(at) {
+            cells.entry(cell(at)).or_default().push((rank, at));
+        }
     }
 }
 
@@ -657,5 +677,42 @@ mod tests {
             "{:?}",
             found[0].at
         );
+    }
+
+    #[test]
+    fn many_lights_in_a_closed_group() {
+        use crate::engine::ecs::hierarchy::Parent;
+        use crate::engine::editor::document::Roots;
+        use std::time::Instant;
+
+        let mut world = World::new();
+        let root = world.spawn((Transform::default(),));
+        let lights = (0..4096)
+            .map(|i| {
+                let at = Vec3::new(100.0, (i % 64) as f32 - 32.0, (i / 64) as f32 - 32.0);
+                world.spawn((Transform::new(at), PointLight::default(), Parent(root)))
+            })
+            .collect();
+        world.insert_one(root, Children(lights)).unwrap();
+        world.spawn((ahead(1.0), NotInScene));
+        let roots = Roots::new(vec![root]);
+        let mut panel = HierarchyPanel::new();
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let start = Instant::now();
+            panel.build_visible_rows(SceneView::new(&world), &roots);
+            let rows = start.elapsed();
+            assert_eq!((panel.flat_rows.len(), panel.entities), (1, 4097));
+            let start = Instant::now();
+            let mut found = marks(&world, &camera(), &HashMap::new());
+            let gather = start.elapsed();
+            assert_eq!(found.len(), 4096);
+            let start = Instant::now();
+            fan_out(&mut found, Vec2::new(1600.0, 900.0));
+            let fan = start.elapsed();
+            assert!(found.iter().all(|it| it.at.is_finite()));
+            times.push((rows, gather, fan));
+        }
+        eprintln!("rows, marks, fan_out: {times:?}");
     }
 }
