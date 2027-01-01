@@ -272,7 +272,7 @@ impl Strip<'_> {
             self.lines(ui);
         }
         // Their arrows lead to zero, and they are not in the list.
-        if self.at.is_empty() && (*is_open || count == 0) {
+        if self.at.is_empty() && *is_open && count > 0 {
             ui.named("place", |ui| {
                 Note::new("Position and rotation belong to this instance").show(ui)
             });
