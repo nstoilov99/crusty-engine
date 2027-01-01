@@ -1,11 +1,10 @@
-//! Values that break something, and so cannot be saved. The field has the edge of a warning
-//! and says why, its page in the list has the icon, and the footer has a link to it. What
+//! Values that cannot be saved. Their labels, explanations and links appear in red. What
 //! only looks unusual is a warning ([`Rows::problem`](super::settings_rows::Rows::problem)):
 //! that one can be saved.
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::show_tooltip_for;
@@ -42,7 +41,6 @@ impl FieldError {
     }
 }
 
-const ICON: f32 = 16.0;
 /// Between two links.
 const BETWEEN: f32 = 16.0;
 
@@ -67,12 +65,6 @@ pub(crate) fn error_link<'a>(
     let style = ui.style();
     let palette = style.palette;
     let mut left = room.min.x;
-    if let (Some(icon), false) = (ui.ctx().icons.warning, errors.is_empty()) {
-        let center = Pos2::new(left + ICON * 0.5, room.center().y);
-        let place = ui.ctx().snap_square(center, ICON);
-        ui.painter().image(place, icon, Color::WHITE);
-        left += ICON + 6.0;
-    }
     let font = style.fonts.body;
     let most = (room.max.x - left).max(0.0);
     let links: Vec<String> = errors.iter().map(|error| error.link(pages)).collect();
@@ -98,15 +90,14 @@ pub(crate) fn error_link<'a>(
         ui.name_next(if nth == 0 { "fix" } else { "fix 2" });
         let (link, focused) = ui.interact_focusable(id, place);
         ui.record(id, WidgetKind::Button, text, place);
-        ui.painter().text(at, &shown, font, palette.text, None);
+        ui.painter()
+            .text(at, &shown, font, palette.danger_text, None);
         // The line says that it leads somewhere.
         let line = Pos2::new(at.x, at.y + size.y);
         let line = Rect::from_min_size(line, Vec2::new(size.x, style.metrics.border));
-        let color = match link.hovered {
-            true => palette.text,
-            false => palette.text_secondary,
-        };
-        ui.painter().rect_filled(line, 0.0, color);
+        if link.hovered {
+            ui.painter().rect_filled(line, 0.0, palette.danger_text);
+        }
         if focused {
             ui.painter()
                 .focus_ring(place, style.rounding.widget, &style);

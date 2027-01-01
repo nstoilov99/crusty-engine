@@ -11,7 +11,6 @@ use crusty_gui::widgets::{
 };
 
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
-use super::property_panel::Bar;
 use super::settings_rows::{below, Found, Rows, FIELD_W, GAP, LABEL_W};
 
 /// Of the field with the keys of an action. One with more keys is as wide as they need.
@@ -98,15 +97,9 @@ pub(super) fn show(
         }
         for (group, actions) in groups {
             let title = format!("{place} · {group}");
-            ui.add_space(GAP);
-            // Keep the action ids independent of the group while filtering.
-            let clip = ui.clip_rect();
-            let mut edge = clip;
-            edge.max.x = ui.available().max.x;
-            ui.set_clip(edge);
-            let bar = Bar::new(None, &title).show(ui);
-            ui.set_clip(clip);
-            if bar.is_open {
+            let id = Id::new("shortcut group").with(&title);
+            let name = if place == "Everywhere" { group } else { &title };
+            if super::settings_rows::group_is_open(ui, id, &title, name, true) {
                 ui.add_space(6.0);
                 for action in actions {
                     let label_w = LABEL_W - (ui.cursor().x - left);
@@ -176,6 +169,7 @@ fn presets(ui: &mut Ui, rows: &mut Rows, keymap: &mut Keymap) -> bool {
             let dim = ui.style().palette.text_secondary;
             Label::new(why).color(dim).wrap(false).show(ui);
         }
+        false
     });
     let counts = is_own && rows.is_first_pass();
     rows.changed[super::prefs_pages::SHORTCUTS_PAGE] += usize::from(counts);
@@ -372,10 +366,20 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool, is_own: bool
     }
     let (text, why) = match action.status() {
         ActionStatus::Live => {
-            if resp.hovered {
-                show_tooltip_for(ui, rect, "Click to change");
-            } else if focused {
-                say(ui, "Press Enter to change", palette.text_secondary, beside);
+            if resp.hovered || focused {
+                let hint = "Click, then press the keys";
+                let end =
+                    rect.max.x - 8.0 - ui.painter().measure_text(hint, style.fonts.body, None).x;
+                say(
+                    ui,
+                    hint,
+                    palette.text_secondary,
+                    if x <= end && !labels.is_empty() {
+                        end
+                    } else {
+                        beside
+                    },
+                );
             }
             return resp.clicked;
         }

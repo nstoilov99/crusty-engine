@@ -135,7 +135,7 @@ fn all_rows(
 
 const NAME: &str = "Name";
 const VERSION: &str = "Version";
-const FIRST_SCENE: &str = "Game starts with";
+const FIRST_SCENE: &str = "Start scene";
 const UNLOAD_RADIUS: &str = "Collision unload radius";
 const ADDRESS: &str = "Server address";
 const MODULE: &str = "Module name";
@@ -228,7 +228,7 @@ fn project(
     scene_row(ui, rows, words, scene, &saved.default_scene, false, ctx);
     let words = [
         "Editor opens with",
-        "The scene that is open when the editor starts. None is the one of the game",
+        "The scene that is open when the editor starts. Leave this empty to use the start scene.",
     ];
     let scene = &mut c.editor_startup_scene;
     let was = &saved.editor_startup_scene;
@@ -264,6 +264,7 @@ fn project(
                 .width(super::settings_rows::LIST_W)
                 .whole_path()
                 .show(ui);
+            now != saved
         },
     );
     if back {
@@ -291,11 +292,11 @@ fn scene_row(
     can_be_none: bool,
     ctx: &mut ProjectCtx,
 ) {
-    let mut chosen = None;
     let was = || saved.to_string();
     let back = rows.row(ui, words, *scene != saved, was, |ui| {
         let slot = AssetSlot {
             can_be_none,
+            empty_label: if can_be_none { "Start scene" } else { "None" },
             // A scene has no picture of its own.
             is_compact: true,
             in_window: true,
@@ -313,7 +314,7 @@ fn scene_row(
             padding: Vec2::ZERO,
             spacing: 0.0,
         };
-        chosen = ui
+        let mut chosen = ui
             .run_at(
                 place,
                 Direction::LeftToRight,
@@ -323,11 +324,13 @@ fn scene_row(
             )
             .0;
         ui.is_the_field(place);
+        if let Some(new) = chosen.take() {
+            *scene = new;
+        }
+        *scene != saved
     });
     if back {
         *scene = saved.to_string();
-    } else if let Some(chosen) = chosen {
-        *scene = chosen;
     }
 }
 
@@ -360,6 +363,7 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     };
     let rate = &mut c.fixed_timestep_hz;
     rows.number(ui, words, rate, saved.fixed_timestep_hz, span);
+    rows.note(ui, "Higher rates improve accuracy but use more CPU time.");
 
     rows.section("Streaming");
     let words = [
@@ -398,19 +402,17 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     };
     let time = &mut c.stream_budget_ms;
     rows.number(ui, words, time, saved.stream_budget_ms, span);
+    rows.note(
+        ui,
+        "A larger budget loads cells faster but can cause stuttering.",
+    );
     let words = [
         "Cells loaded in parallel",
         "So many cells are read from disk at the same time",
     ];
     let cells = &mut c.stream_max_in_flight;
-    rows.count(
-        ui,
-        words,
-        cells,
-        saved.stream_max_in_flight,
-        1..=64,
-        "cells",
-    );
+    rows.count(ui, words, cells, saved.stream_max_in_flight, 1..=64, "");
+    rows.note(ui, "Loading more cells at once uses more memory.");
 }
 
 fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectConfig) {
@@ -446,10 +448,14 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
         let scene = scene.map(|it| it.to_string_lossy()).unwrap_or_default();
         ReadSlot::new(&scene)
             .width(super::settings_rows::LIST_W)
-            .note("Set in server code")
             .why("Built into the server: only a programmer can change it")
             .show(ui);
+        false
     });
+    rows.note(ui, "Set in server code.");
+    if rows.is_page_shown() {
+        rows.title(ui, "Play");
+    }
     let other = "The Play button has settings of its own.";
     rows.note_of_other(ui, other, "Play Settings…");
 }

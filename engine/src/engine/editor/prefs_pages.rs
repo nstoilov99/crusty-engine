@@ -1,4 +1,4 @@
-//! The pages of Editor Preferences. Keyboard Shortcuts is in `shortcuts_page`.
+//! The pages of Editor Preferences. Keys and Mouse is in `shortcuts_page`.
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
@@ -18,13 +18,13 @@ use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
 
-pub(super) const PAGES: [&str; 4] = ["General", "Viewport", "Graph", SHORTCUTS];
-pub(super) const SHORTCUTS: &str = "Keyboard Shortcuts";
-pub(super) const SHORTCUTS_PAGE: usize = 3;
+pub(super) const PAGES: [&str; 5] = ["General", "Panels", "Viewport", "Graph", SHORTCUTS];
+pub(super) const SHORTCUTS: &str = "Keys and Mouse";
+pub(super) const SHORTCUTS_PAGE: usize = 4;
 
 const _: () = assert!(matches!(
     PAGES[SHORTCUTS_PAGE].as_bytes(),
-    b"Keyboard Shortcuts"
+    b"Keys and Mouse"
 ));
 
 /// All rows but those of the shortcuts.
@@ -40,10 +40,11 @@ pub(super) fn show(
     general(ui, rows, prefs, &default);
     play(ui, rows, &mut prefs.play, &default.play);
     frames(ui, rows, vsync, waits_for_restart);
-    panels(ui, rows, prefs, &default);
     rows.page(1);
-    viewport(ui, rows, prefs, &default);
+    panels(ui, rows, prefs, &default);
     rows.page(2);
+    viewport(ui, rows, prefs, &default);
+    rows.page(3);
     graph(ui, rows, prefs, &default);
 }
 
@@ -69,6 +70,7 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         for (at, theme) in themes.iter().enumerate() {
             swatch(ui, start + Vec2::new(each * at as f32, 0.0), *theme);
         }
+        *theme != usual
     });
     if back {
         *theme = usual;
@@ -102,11 +104,13 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         decimals: 2,
     };
     rows.number(ui, words, &mut p.ui_scale, d.ui_scale, span);
+    rows.note(ui, "Applies immediately.");
     let words = [
         "Translucent menus",
         "What is behind a menu or a list shines through it",
     ];
     rows.check(ui, words, &mut p.popover_translucent, d.popover_translucent);
+    rows.section("Start");
     let words = [
         "Show the start screen",
         "Show the recent scenes when the editor starts",
@@ -115,14 +119,7 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
 
     rows.section("Editing");
     let words = ["Undo steps", "So many changes of a scene can be taken back"];
-    rows.count(
-        ui,
-        words,
-        &mut p.undo_limit,
-        d.undo_limit,
-        10..=1000,
-        "steps",
-    );
+    rows.count(ui, words, &mut p.undo_limit, d.undo_limit, 10..=1000, "");
     let words = [
         "Auto-save every",
         "The copies are offered when the editor starts after a crash. 0 turns it off",
@@ -164,7 +161,7 @@ fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart
         "Whether a frame waits for the monitor. Without it the picture can tear, but the \
          mouse feels quicker",
     ];
-    let modes = [VSyncMode::Off, VSyncMode::Mailbox, VSyncMode::On];
+    let modes = [VSyncMode::Off, VSyncMode::On, VSyncMode::Mailbox];
     rows.choice(
         ui,
         words,
@@ -173,7 +170,7 @@ fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart
         &modes,
         |mode| match mode {
             VSyncMode::Off => "Off",
-            VSyncMode::Mailbox => "Fast",
+            VSyncMode::Mailbox => "Newest frame",
             VSyncMode::On => "On",
         },
     );
@@ -192,7 +189,7 @@ fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart
 fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.section("Camera");
     // As the speed button of the viewport writes it.
-    let as_there = format_number(p.camera_speed, 0, 2) + "\u{d7}";
+    let as_there = format!("×{}", format_number(p.camera_speed, 1, 2));
     let help = format!(
         "How fast the camera flies with the right mouse button and W, A, S, D. The speed \
          button of the viewport shows it as {as_there}"
@@ -212,7 +209,7 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
     }
     let words = [
         "Speed with Shift",
-        "The fly speed times this, for very large scenes. 1\u{d7} leaves it as it is",
+        "The fly speed times this, for very large scenes. ×1.0 leaves it as it is.",
     ];
     let speed = &mut p.camera_speed_scalar;
     rows.number(
@@ -300,6 +297,7 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
             Checkbox::new(on, "").show(ui);
             ui.name_next("value");
             number(ui, step, &span, is_changed);
+            *on != on_default || *step != step_default
         });
         if back {
             (*on, *step) = (on_default, step_default);
@@ -320,14 +318,7 @@ fn panels(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.section("Console");
     let words = ["Console lines to keep", "Older lines go away"];
     let lines = &mut p.console_max_lines;
-    rows.count(ui, words, lines, d.console_max_lines, 100..=20000, "lines");
-    let words = ["Show information", "Lines that only say what happened"];
-    rows.check(ui, words, &mut p.console_show_info, d.console_show_info);
-    let words = ["Show warnings", "Lines about what may be wrong"];
-    let on = &mut p.console_show_warning;
-    rows.check(ui, words, on, d.console_show_warning);
-    let words = ["Show errors", "Lines about what did not work"];
-    rows.check(ui, words, &mut p.console_show_error, d.console_show_error);
+    rows.count(ui, words, lines, d.console_max_lines, 100..=20000, "");
 }
 
 fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {

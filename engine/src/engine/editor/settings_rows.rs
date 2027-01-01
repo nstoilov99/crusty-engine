@@ -7,12 +7,14 @@
 use std::ops::RangeInclusive;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    decimals_of, format_number, quantity, show_tooltip_for, unit_suffix, with_unit_of, Button,
-    Checkbox, ComboBox, DragValue, DragValueOutput, FormRow, Note, ReadSlot, SectionTitle,
-    SelectableValue, TextEdit, RESET_BESIDE_W,
+    decimals_of, format_number, quantity, show_tooltip_for, with_unit_of, Button, Checkbox,
+    ComboBox, DragValue, DragValueOutput, FormRow, Note, ReadSlot, SectionTitle, SelectableValue,
+    TextEdit, RESET_BESIDE_W,
 };
 use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::ModuleAddr;
@@ -20,11 +22,40 @@ use game_shared::net::protocol::ModuleAddr;
 use super::field_errors::FieldError;
 use super::widgets::segmented_control;
 
+/// A group that can fold, with the same heading as the fixed groups.
+pub(super) fn group_is_open(ui: &mut Ui, id: Id, name: &str, title: &str, initially: bool) -> bool {
+    let left = ui.cursor().x;
+    let mut row = ui.horizontal(|ui| {
+        ui.add_space(14.0);
+        SectionTitle::new(title).show(ui)
+    });
+    row.min.x = left;
+    let first = ui.ctx().memory.get(id).is_none();
+    ui.name_next(name);
+    let (response, _) = ui.interact_focusable(id, row);
+    let memory = ui.ctx_mut().memory.get_or_default(id);
+    if first {
+        memory.bool_state = initially;
+    }
+    memory.bool_state ^= response.clicked;
+    let open = memory.bool_state;
+    if let Some(node) = ui.record(id, WidgetKind::Header, title, row) {
+        node.checked = Some(open);
+    }
+    super::property_panel::chevron(
+        ui,
+        Pos2::new(left + 6.0, row.max.y - 9.0),
+        open,
+        response.hovered,
+    );
+    open
+}
+
 pub(super) const LABEL_W: f32 = 190.0;
 /// Room for the field, its range or a repair.
 pub(super) const FIELD_W: f32 = 460.0;
 /// Of a number, however long its range: the unit is at its end, and near.
-pub(super) const NUMBER_W: f32 = 160.0;
+pub(super) const NUMBER_W: f32 = LIST_W;
 /// Of a list, a path or a short text.
 pub(super) const LIST_W: f32 = 240.0;
 pub(super) const CHOICE_W: f32 = 360.0;
@@ -176,6 +207,10 @@ impl<'a> Rows<'a> {
         error.or(self.problems[at].as_deref())
     }
 
+    pub fn blocked(&self, page: usize) -> bool {
+        self.errors.iter().any(|error| error.page == page)
+    }
+
     /// What the search is for.
     pub fn query(&self) -> &str {
         &self.query
@@ -315,9 +350,8 @@ impl<'a> Rows<'a> {
         words: Words,
         is_changed: bool,
         default: impl FnOnce() -> String,
-        field: impl FnOnce(&mut Ui),
+        field: impl FnOnce(&mut Ui) -> bool,
     ) -> bool {
-        self.changed[self.at] += usize::from(is_changed && self.is_first_pass());
         (self.is_fixed, self.is_also_fixed) = (false, false);
         let also = self.also.take();
         let value = std::mem::take(&mut self.value);
@@ -325,12 +359,16 @@ impl<'a> Rows<'a> {
         let is_here = |error: &&FieldError| error.page == self.at && error.field == label;
         let error = self.errors.iter().find(is_here).map(|it| it.why.clone());
         let (advice, fix) = self.problem.take().unwrap_or_default();
+        let blocks = error.is_some();
         let why = error.unwrap_or(advice);
         let problem = (!why.is_empty() && self.idle.is_none()).then_some((why, fix));
         if let Some((why, _)) = &problem {
             self.problems[self.at] = Some(why.clone());
         }
         if !self.shows(ui, label, &[help]) {
+            if self.is_first_pass() {
+                self.changed[self.at] += usize::from(is_changed);
+            }
             return false;
         }
         let idle = self.idle;
@@ -341,25 +379,34 @@ impl<'a> Rows<'a> {
             .help(help)
             .mark(&self.query)
             .warning(why.as_deref())
+            .blocking(blocks)
             .fix(fix.as_ref().and_then(|fix| fix.as_deref()))
             .also_fix(also)
             .label_width(LABEL_W)
             .max_field(FIELD_W)
             .reset_to(self.reset_to)
             .resets_beside()
-            .reset((is_changed && idle.is_none()).then(default))
-            .show(ui, |ui| match idle {
-                None if goes_here => ui.focus_first(field),
-                None => field(ui),
-                // What it is set to, to read, and the way to the row that brings it to life.
-                Some(idle) => {
-                    if !value.is_empty() {
-                        ReadSlot::new(&value).width(NUMBER_W).show(ui);
+            .show_with_reset(ui, |ui| {
+                let changed = match idle {
+                    None if goes_here => ui.focus_first(field),
+                    None => field(ui),
+                    // What it is set to, to read, and the way to the row that brings it to life.
+                    Some(idle) => {
+                        if !value.is_empty() {
+                            ReadSlot::new(&value).width(NUMBER_W).show(ui);
+                        }
+                        ui.name_next("show");
+                        leads = Button::new(idle.shows).show(ui).clicked;
+                        is_changed
                     }
-                    ui.name_next("show");
-                    leads = Button::new(idle.shows).show(ui).clicked;
-                }
+                };
+                (changed, (changed && idle.is_none()).then(default))
             });
+        if row.inner && !row.reset && (self.is_first_pass() || !is_changed) {
+            self.changed[self.at] += 1;
+        } else if !self.is_first_pass() && is_changed && (!row.inner || row.reset) {
+            self.changed[self.at] -= 1;
+        }
         if row.invalid_entry {
             self.invalid_entry = Some(label.to_owned());
         }
@@ -385,15 +432,13 @@ impl<'a> Rows<'a> {
 
     pub fn check(&mut self, ui: &mut Ui, words: Words, value: &mut bool, default: bool) {
         let say = || if default { "on" } else { "off" }.into();
-        let start = ui.cursor();
-        let can_change = self.idle.is_none();
         self.value = if *value { "On" } else { "Off" }.into();
         let back = self.row(ui, words, *value != default, say, |ui| {
+            let start = ui.cursor() - Vec2::new(LABEL_W, 0.0);
             Checkbox::new(value, "").show(ui);
-        });
-        if self.was_shown && can_change {
             label_toggles(ui, start, (LABEL_W, words[0]), value);
-        }
+            *value != default
+        });
         if back {
             *value = default;
         }
@@ -408,6 +453,7 @@ impl<'a> Rows<'a> {
             let field = TextEdit::new(value).width(width).show(ui);
             // The edge of a warning goes around the field, which is shorter than its room.
             ui.is_the_field(field.rect);
+            *value != default
         });
         if back {
             *value = default.into();
@@ -420,6 +466,7 @@ impl<'a> Rows<'a> {
         let is_changed = *value != default;
         let back = self.row(ui, words, is_changed, say, |ui| {
             number(ui, value, &span, is_changed);
+            *value != default
         });
         if back {
             *value = default;
@@ -456,6 +503,7 @@ impl<'a> Rows<'a> {
             if let (true, Ok(now)) = (field.changed, now.try_into()) {
                 *value = now;
             }
+            *value != default
         });
         if back {
             *value = default;
@@ -471,6 +519,7 @@ impl<'a> Rows<'a> {
         let mut is_wanted = false;
         self.row(ui, words, false, String::new, |ui| {
             is_wanted = Button::new(does).show(ui).clicked;
+            false
         });
         if is_wanted {
             self.opened = Some(self.at);
@@ -493,11 +542,9 @@ impl<'a> Rows<'a> {
         let id = format!("{} {}", self.title, words[0]);
         self.value = label(*value).into();
         let back = self.row(ui, words, *value != default, say, |ui| {
-            let width =
-                ui.available_size()
-                    .x
-                    .min(if options.len() == 3 { CHOICE_W } else { LIST_W });
+            let width = ui.available_size().x.min(CHOICE_W);
             choice_in(ui, &id, width, value, options, &label);
+            *value != default
         });
         if back {
             *value = default;
@@ -593,12 +640,13 @@ fn limits_beside(
     unit: &str,
     is_changed: bool,
 ) {
-    let unit = unit_suffix(unit);
+    let from = with_unit_of(from, unit);
+    let to = with_unit_of(to, unit);
     if let Some(becomes) = &field.becomes {
-        let why = format!("Has to be from {from} to {to}{unit}.");
+        let why = format!("Has to be from {from} to {to}.");
         ui.is_typed_wrong(why, format!("Use {becomes}"));
     }
-    let limits = &format!("From {from} to {to}{unit}");
+    let limits = &format!("From {from} to {to}");
     let is_wrong = field.becomes.is_some();
     let field = &field.response;
     ui.is_the_field(field.rect);

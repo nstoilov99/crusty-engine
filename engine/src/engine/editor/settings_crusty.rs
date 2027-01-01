@@ -77,6 +77,7 @@ pub struct SettingsState {
     prefs_dirty_at: Option<Instant>,
     pub prefs_open: bool,
     prefs_search: String,
+    from_networking: bool,
     prefs_page: usize,
     prefs_history: SettingsHistory<Prefs>,
     /// The row of the preferences that a button of the search leads to.
@@ -91,7 +92,7 @@ pub struct SettingsState {
     /// The page of Project Settings that is in view.
     project_page: usize,
     /// The Input page, saved with the others but in its own file.
-    input: InputPage,
+    pub(super) input: InputPage,
     project_history: SettingsHistory<Project>,
     /// The field that the link of the footer leads to.
     goes_to: Option<&'static str>,
@@ -157,6 +158,7 @@ impl SettingsState {
             prefs_dirty_at: None,
             prefs_open: false,
             prefs_search: String::new(),
+            from_networking: false,
             prefs_page: 0,
             prefs_history: SettingsHistory::default(),
             prefs_goes_to: None,
@@ -224,7 +226,16 @@ impl SettingsState {
     }
 
     pub fn project_dirty(&self) -> bool {
-        self.is_project_file_dirty() || self.is_input_file_dirty()
+        self.unsaved_files().next().is_some()
+    }
+
+    pub fn unsaved_files(&self) -> impl Iterator<Item = &'static str> {
+        [
+            self.is_project_file_dirty().then_some(PROJECT_FILE),
+            self.is_input_file_dirty().then_some(INPUT_FILE_SHOWN),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub fn is_project_file_dirty(&self) -> bool {
@@ -316,12 +327,33 @@ impl SettingsState {
     /// exported net_config passthrough) and the input actions; Ctrl+S path. Nothing is saved
     /// while a value in it breaks something: the footer of the window has a link to that one.
     pub fn save_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(error) = self.project_errors().first() {
+        self.save_files(true, true)
+    }
+
+    /// The exit dialog can save one file while discarding changes to the other.
+    pub fn save_files(
+        &mut self,
+        project: bool,
+        input: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(error) = self.project_errors().iter().find(|error| {
+            if error.page == ProjectPage::Input as usize {
+                input
+            } else {
+                project
+            }
+        }) {
             return Err(format!("{} first", error.link(&project_pages::PAGES)).into());
         }
-        let result = self.write_project();
+        let result = self.write_project(project, input);
         self.save_error = result.as_ref().err().map(ToString::to_string);
         result
+    }
+
+    pub fn save_blocked(&self) -> Option<String> {
+        self.project_errors()
+            .first()
+            .map(|error| format!("{} first", error.link(&project_pages::PAGES)))
     }
 
     /// What cannot be saved, on all pages.
@@ -358,13 +390,17 @@ impl SettingsState {
         }
     }
 
-    fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if self.input.dirty() {
+    fn write_project(
+        &mut self,
+        project: bool,
+        input: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if input && self.input.dirty() {
             // Also when it is refused: it has read what the file says now.
             self.to_apply = true;
             self.input.save()?;
         }
-        if self.project != self.project_saved {
+        if project && self.is_project_file_dirty() {
             let saved = self.project.save();
             saved.map_err(|error| format!("{PROJECT_FILE}: {error}"))?;
             self.project_saved = self.project.clone();
@@ -446,6 +482,9 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, project: bool) -> Option<usiz
         let id = Id::new("settings page").with(*name);
         let is_current = rows.selected() == at && !rows.is_searching();
         let resp = ui.named("categories", |ui| {
+            if *name == prefs_pages::SHORTCUTS {
+                ui.name_next("Keyboard Shortcuts");
+            }
             let resp = ui.interact(id, row);
             if let Some(node) = ui.record(id, WidgetKind::Selectable, name, row) {
                 node.checked = Some(is_current);
@@ -474,12 +513,17 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, project: bool) -> Option<usiz
             let at = Pos2::new(x, row.center().y - size.y * 0.5);
             ui.painter().text(at, text, line, color, None);
         };
+        let color = if rows.blocked(at) {
+            palette.danger_text
+        } else {
+            color
+        };
         text(ui, row.min.x + 8.0, name, color);
         if rows.is_searching() {
             let found = found.to_string();
             let width = ui.painter().measure_text(&found, line, None).x;
             text(ui, row.max.x - 8.0 - width, &found, color);
-        } else if let Some(why) = rows.problem_of(at) {
+        } else if let Some(why) = rows.problem_of(at).filter(|_| !rows.blocked(at)) {
             let center = Pos2::new(row.max.x - 14.0, row.center().y);
 
             if let Some(icon) = ui.ctx().icons.warning {
@@ -494,11 +538,23 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, project: bool) -> Option<usiz
             ui.painter().circle_filled(dot, 3.0, dot_color);
 
             if resp.hovered {
-                let changed = match rows.changed[at] {
-                    1 => format!("1 setting is {changed}"),
-                    count => format!("{count} settings are {changed}"),
+                let tip = if project {
+                    let file = if at == ProjectPage::Input as usize {
+                        INPUT_FILE_SHOWN
+                    } else {
+                        PROJECT_FILE
+                    };
+                    match rows.problem_of(at) {
+                        Some(why) => format!("{file} is {changed}\n{why}"),
+                        None => format!("{file} is {changed}"),
+                    }
+                } else {
+                    match rows.changed[at] {
+                        1 => format!("1 setting is {changed}"),
+                        count => format!("{count} settings are {changed}"),
+                    }
                 };
-                show_tooltip_for(ui, row, &changed);
+                show_tooltip_for(ui, row, &tip);
             }
         }
     }
@@ -637,7 +693,8 @@ impl Footer {
         let size = Vec2::splat(ui.style().metrics.control_height + 2.0);
         for (name, icon, action, enabled, is_back) in both {
             let keys = keymap.chord_label(action);
-            let tip = keys.map_or(name.to_string(), |keys| format!("{name} ({keys})"));
+            let text = format!("{name} the last change here");
+            let tip = keys.map_or(text.clone(), |keys| format!("{text} ({keys})"));
             let nothing = format!("Nothing to {} here", name.to_lowercase());
             let button = Button::new("").icon(icons.get(icon).copied()).ghost();
             let button = button.tooltip(tip).blocked((!enabled).then_some(nothing));
@@ -672,7 +729,12 @@ fn is_changing(ui: &Ui) -> bool {
 }
 
 /// Of both windows with settings.
-fn window(window: Window, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+fn window<'a>(
+    window: Window<'a>,
+    open: &'a mut bool,
+    ui: &mut Ui,
+    body: impl FnOnce(&mut Ui) -> bool,
+) {
     window
         .modal(true)
         .resizable(false)
@@ -680,7 +742,7 @@ fn window(window: Window, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut U
         .anchor_center(true)
         .default_size(window_size(ui.ctx().screen_rect().size()))
         .open(open)
-        .show(ui, body);
+        .show_with_changes(ui, |ui| ((), body(ui)));
 }
 
 // ── Editor Preferences ───────────────────────────────────────────────────
@@ -719,6 +781,15 @@ pub fn editor_prefs_window(
         let mut rows = Rows::new(&search, &prefs_pages::PAGES, selected, "the default")
             .errors(Vec::new(), state.prefs_goes_to.take());
         let id = Id::new("prefs page").with((!rows.is_searching()).then_some(selected));
+        if state.from_networking {
+            let back = Button::new("Back to Networking").ghost();
+            let size = back.desired_size(ui);
+            let at = Pos2::new(
+                shell.content.max.x - 16.0 - size.x,
+                shell.content.min.y + 8.0,
+            );
+            opens_project = back.at(Rect::from_min_size(at, size)).show(ui).clicked;
+        }
         let mut wants_reset = false;
         scrolling(ui, shell.content, id, |ui| {
             if !rows.is_searching() {
@@ -736,7 +807,7 @@ pub fn editor_prefs_window(
                 wants_reset |= shortcuts_page::show(ui, &mut rows, keymap, rebinding);
             }
         });
-        opens_project = rows.opens_other;
+        opens_project |= rows.opens_other;
         if wants_reset {
             state.asks_to_reset = Some(Reset::Shortcuts);
         }
@@ -758,8 +829,12 @@ pub fn editor_prefs_window(
             icons,
             rows.invalid_entry,
         ));
+        false
     });
     state.prefs_open = open && !opens_project;
+    if !state.prefs_open {
+        state.from_networking = false;
+    }
     if opens_project {
         state.open_project(ProjectPage::Networking);
     }
@@ -817,20 +892,18 @@ fn prefs_footer(
         state.prefs_history.can_redo(),
     ];
     let step = buttons.undo_redo(ui, icons, keymap, can);
-    buttons.left = footer_file(ui, footer, buttons.left, PREFS_FILE);
+    let reset = Button::new("Reset Preferences…").name("Reset all preferences…");
+    let size = reset.desired_size(ui);
+    let at = Pos2::new(buttons.left, footer.center().y - size.y * 0.5);
+    if reset.at(Rect::from_min_size(at, size)).show(ui).clicked {
+        state.asks_to_reset = Some(Reset::Prefs);
+    }
+    buttons.left = footer_file(ui, footer, buttons.left + size.x + PAD, PREFS_FILE);
     let color = ui.style().palette.text_secondary;
     let text = invalid.as_deref().map_or_else(
         || "Changes are saved at once".to_string(),
         |label| format!("{label} is not saved"),
     );
-    if buttons.show(
-        ui,
-        Button::new("Reset Preferences…"),
-        "Reset all preferences…",
-        0.0,
-    ) {
-        state.asks_to_reset = Some(Reset::Prefs);
-    }
     let font = ui.style().fonts.body;
     let width = ui.painter().measure_text(&text, font, None).x.ceil();
     if let Some(label) = invalid {
@@ -876,7 +949,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         .filter(|(project, _)| *project == state.project)
         .and_then(|(_, input)| state.input.missing_after_rename(input));
     if state.input.naming.is_some() || state.input.deleting.is_some() {
-        input_page_dialogs(ui, &mut state.input);
+        input_page_dialogs(ui, &mut state.input, ctx.icons);
     } else if state.plugins.pending_cascade.is_some() {
         plugin_dialog(ui, &mut state.plugins, &mut state.project);
     } else if !state.is_listening() {
@@ -885,7 +958,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    let shown = Window::new("Project Settings").unsaved(state.project_dirty());
+    let shown = Window::new("Project Settings");
     window(shown, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.project_search);
@@ -906,23 +979,29 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         if rows.found_nothing() {
             nothing_found(ui, shell.content, &mut state.project_search);
         }
+        step = step.or(project_footer(ui, shell.footer, state, &ctx));
+        if !state.is_project_file_dirty() {
+            rows.changed.fill(0);
+        }
         rows.changed[ProjectPage::Input as usize] = usize::from(state.input.dirty());
         let plugins_changed = state.project.plugins != state.project_saved.plugins;
         rows.changed[ProjectPage::Plugins as usize] = usize::from(plugins_changed);
         let opened = rows.opened.take();
+        rows = rows.errors(state.project_errors(), None);
         let page = ui.rows_of_panel(shell.pages, |ui| page_list(ui, shell.pages, &rows, true));
         if let Some(page) = opened.or(page) {
             state.project_page = page;
             state.project_search.clear();
         }
-        step = step.or(project_footer(ui, shell.footer, state, &ctx, &rows));
         opens_prefs = rows.opens_other;
+        state.project_dirty()
     });
     if opens_prefs {
         open = false;
         state.prefs_open = true;
         state.prefs_page = 0;
         state.prefs_goes_to = Some("Play as".into());
+        state.from_networking = true;
         state.prefs_search.clear();
     }
     state.project_open = open;
@@ -959,7 +1038,6 @@ fn project_footer(
     footer: Rect,
     state: &mut SettingsState,
     ctx: &ProjectCtx,
-    rows: &Rows,
 ) -> Option<bool> {
     let dirty = state.project_dirty();
     let mut buttons = Footer::new(footer);
@@ -969,14 +1047,9 @@ fn project_footer(
     ];
     let step = buttons.undo_redo(ui, ctx.icons, ctx.keymap, can);
     let errors = state.project_errors();
-    let changed: Vec<_> = rows
-        .pages()
-        .iter()
-        .zip(&rows.changed)
-        .filter_map(|(name, count)| (*count > 0).then_some(*name))
-        .collect();
-    let many = changed.len() > 1;
-    let pages = changed.join(", ");
+    let files: Vec<_> = state.unsaved_files().collect();
+    let many = files.len() > 1;
+    let pages = files.join(", ");
     let nothing = (!dirty).then_some("Nothing to save");
     let wrong = match errors.len() {
         0 => None,
@@ -1016,20 +1089,12 @@ fn project_footer(
         return step;
     }
     let status = super::theme::Palette::invariant_status();
-    let files = [
-        state.is_project_file_dirty().then_some(PROJECT_FILE),
-        state.is_input_file_dirty().then_some(INPUT_FILE_SHOWN),
-    ];
-    let files: Vec<&str> = files.into_iter().flatten().collect();
+    let files: Vec<_> = state.unsaved_files().collect();
     let palette = ui.style().palette;
     let (text, color, dot) = match &state.save_error {
         Some(error) => (format!("Not saved: {error}"), status.error, None),
-        None if dirty => (
-            if changed.is_empty() {
-                "Unsaved changes".into()
-            } else {
-                format!("Unsaved changes in {}", changed.join(", "))
-            },
+        None if !files.is_empty() => (
+            format!("{} unsaved", files.len()),
             palette.text,
             Some(palette.accent_active),
         ),

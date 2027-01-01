@@ -17,8 +17,7 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    Button, Checkbox, CollapsingHeader, EmptyState, FormRow, Label, ReadSlot, ScrollArea,
-    SectionTitle,
+    Button, Checkbox, EmptyState, FormRow, Label, ReadSlot, ScrollArea, SectionTitle,
 };
 
 use super::dialogs_crusty::confirm_dialog;
@@ -619,7 +618,7 @@ fn plugin_list(
     icons: &HashMap<String, TextureId>,
 ) {
     let options = UiOptions {
-        padding: Vec2::splat(8.0),
+        padding: Vec2::new(16.0, 8.0),
         spacing: 0.0,
     };
     let id = Id::new("plugin list");
@@ -838,7 +837,8 @@ fn plugin_detail(
         }
         ui.add_space(8.0);
 
-        CollapsingHeader::new("Technical details").show(ui, |ui| {
+        let title = "Technical details";
+        if super::settings_rows::group_is_open(ui, id.with("details"), title, title, false) {
             ui.add_space(4.0);
             let none = "Always built in".to_string();
             let feature = row.cargo_feature.as_ref().unwrap_or(&none);
@@ -856,7 +856,7 @@ fn plugin_detail(
                     fact(ui, label, value, palette.text);
                 }
             }
-        });
+        }
     });
 }
 
