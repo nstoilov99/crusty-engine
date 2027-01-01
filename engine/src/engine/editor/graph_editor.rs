@@ -6616,7 +6616,8 @@ pub fn shown_view(
 /// The view a graph without a saved one opens on: all of it, below the tools of the canvas,
 /// which are `tools` high, if that fits at 100%. Else its first nodes at 100%, where their text
 /// is easy to read, near the top left: `start`, which it begins with, and what is beside it.
-/// Where `next`, the node after the start, would be cut, both are as small as that needs.
+/// Where a pane is so narrow that `next`, the node after the start, would be cut, both are as
+/// small as that needs.
 /// `nodes` are the boxes of all of them. ([`frame_view`] answers `Home`: always all.)
 pub fn opening_view(
     content: (Vec2, Vec2),
@@ -6630,6 +6631,8 @@ pub fn opening_view(
     const MARGIN: f32 = 48.0;
     /// And at each side of two that hardly fit.
     const LEAST_MARGIN: f32 = 24.0;
+    /// A canvas that is wider is no half of a split one: there the text counts more.
+    const NARROW: f32 = 640.0;
     let fit = |(min, max): (Vec2, Vec2), margin: Vec2| {
         let (size, room) = (max - min, viewport - margin * 2.0);
         (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0))
@@ -6639,6 +6642,7 @@ pub fn opening_view(
             centered_view(content.0, content.1, room, 1.0)
         });
     }
+    let next = next.filter(|_| viewport.x < NARROW);
     let first = next.map_or(start, |next| {
         let (min, max) = (Vec2::min, Vec2::max);
         (min(start.0, next.0), max(start.1, next.1))
@@ -9224,6 +9228,12 @@ mod tests {
         let on_screen = |x: f32| (x - view.pan.x) * view.zoom;
         assert!(on_screen(0.0) >= 23.9 && on_screen(480.0) <= vp.x - 23.9);
         assert!(view.zoom < READABLE_ZOOM, "{}", view.zoom);
+        // With more room the text stays large, also if the second one is cut.
+        let vp = Vec2::new(700.0, 430.0);
+        let nodes = [nodes[0], node(600.0, 220.0), nodes[2]];
+        let view = opening_view(content, nodes[0], Some(nodes[1]), &nodes, vp, TOOLS);
+        assert_eq!(view.zoom, 1.0);
+        assert_eq!(0.0 - view.pan.x, 48.0);
     }
 
     /// What leads into the start is not cut: it is in view too where there is room for it.
