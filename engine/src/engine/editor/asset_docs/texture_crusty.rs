@@ -7,17 +7,18 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Note};
+use crusty_gui::widgets::{show_tooltip_for, DragValue, Note};
 
 use super::facts;
-use super::texture::{Channels, Ground, Look, Shown, TextureDoc};
-use super::{split_bar, top_note, Panel};
+use super::texture::{Channels, Ground, Look, Shown, TextureDoc, LEAST_ZOOM, MOST_ZOOM};
+use super::{in_place, split_bar, top_note, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::PREVIEW_BG;
+use crate::engine::editor::theme;
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 
 const HINTS: &[(&str, &str)] = &[
@@ -35,8 +36,8 @@ const PINNED_HINTS: &[(&str, &str)] = &[
     HINTS[3],
 ];
 const LOOKS: [&str; 2] = ["Fit", "1:1"];
-/// Room for `6400 %`.
-const ZOOM_W: f32 = 48.0;
+/// Of the field with the zoom.
+const ZOOM_W: f32 = 64.0;
 /// With less room than this the words about a channel are left out.
 const LEAST_MEANING: f32 = 100.0;
 /// One square of the pattern behind what can be seen through.
@@ -145,8 +146,9 @@ fn pin_marks(ui: &mut Ui, pixel: Rect) {
         (around.max, -1.0, -1.0),
     ];
     // Dark below light: seen on every picture.
-    for (width, color) in [(3.0, Color::BLACK), (1.0, Color::WHITE)] {
-        let more = (width - 1.0) * 0.5;
+    let selection = theme::Palette::invariant_selection().outline;
+    for (width, color) in [(4.0, Color::BLACK), (2.0, selection)] {
+        let more = (width - 2.0) * 0.5;
         for (at, x, y) in corners {
             let across = [
                 (at.x - more * x, at.x + (LONG + more) * x),
@@ -184,12 +186,17 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
     if let Some(chosen) = clicked.and_then(|at| Channels::ALL.get(at)) {
         doc.channels = *chosen;
     }
-    divider(ui, bar, &mut left);
 
+    // At the right end, as everywhere. The rest of the bar ends before it.
+    let whole = bar;
+    let pad = ui.style().spacing.padding;
+    let looks_w = segmented_width(ui, &LOOKS);
+    let mut at = bar.max.x - pad - looks_w;
+    let zoom_at = at - 6.0 - ZOOM_W;
     let known = [Look::FIT.zoom, Look::ONE_TO_ONE.zoom];
     let now = known.iter().position(|zoom| *zoom == doc.look.zoom);
     let tip = "Zoom\nFit (F) shows all of it, 1:1 (1) one pixel for each texel";
-    let clicked = choice(ui, bar, &mut left, "zoom", &LOOKS, now, true, tip);
+    let clicked = choice(ui, whole, &mut at, "zoom", &LOOKS, now, true, tip);
     let is_pressed = |key| panel.has_key(ui, Key::Char(key));
     let by_key = [is_pressed('f'), is_pressed('1')].iter().position(|it| *it);
     match by_key.or(clicked) {
@@ -197,25 +204,25 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
         Some(_) => doc.look = Look::ONE_TO_ONE,
         None => {}
     }
+    let has_zoom = zoom_at > left;
+    if has_zoom {
+        zoom_field(ui, bar, zoom_at, view, doc);
+    }
+    let end = if has_zoom { zoom_at } else { at };
+    let bar = Rect::from_min_max(bar.min, Pos2::new(end.max(left), bar.max.y));
+    // Behind a picture that lets nothing through nobody sees one.
+    if doc.has_holes() {
+        divider(ui, bar, &mut left);
+        let now = Ground::ALL.iter().position(|it| *it == doc.ground);
+        let tip = "Background\nAround it and behind its transparent parts";
+        let labels = &Ground::LABELS;
+        let clicked = choice(ui, bar, &mut left, "ground", labels, now, true, tip);
+        if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
+            doc.ground = *chosen;
+        }
+    }
     let zoom = format!("{:.0}%", doc.zoom_in(view) * 100.0);
     let color = ui.style().palette.text_secondary;
-    if left + ZOOM_W < bar.max.x {
-        line_text(ui, left, bar, ZOOM_W, &zoom, color);
-    }
-    left += ZOOM_W;
-    divider(ui, bar, &mut left);
-    // It has its place always: the bar is the same for every picture.
-    let has_holes = doc.has_holes();
-    let now = Ground::ALL.iter().position(|it| *it == doc.ground);
-    let tip = match has_holes {
-        true => "Background\nAround it and behind its transparent parts",
-        false => "The picture has no transparent parts",
-    };
-    let labels = &Ground::LABELS;
-    let clicked = choice(ui, bar, &mut left, "ground", labels, now, has_holes, tip);
-    if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
-        doc.ground = *chosen;
-    }
 
     let pointer = ui.ctx().input.pointer_pos;
     let pointer = pointer.filter(|_| ui.contains_pointer(view));
@@ -239,6 +246,25 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
     let rect = Rect::from_min_max(Pos2::new(left, bar.min.y), Pos2::new(end, bar.max.y));
     if size.x > room && ui.contains_pointer(rect) {
         show_tooltip_for(ui, rect, &meaning);
+    }
+}
+
+/// How large it is now, to type another size. What is in the middle stays there.
+fn zoom_field(ui: &mut Ui, bar: Rect, left: f32, view: Rect, doc: &mut TextureDoc) {
+    let height = ui.style().metrics.control_height;
+    let at = Pos2::new(left, bar.center().y - height * 0.5);
+    let place = Rect::from_min_size(at, Vec2::new(ZOOM_W, height));
+    let before = doc.zoom_in(view) * 100.0;
+    let mut percent = before;
+    let is_set = in_place(ui, Id::new(("zoom of", &doc.path)), place, |ui| {
+        ui.name_next("percent");
+        let field = DragValue::new(&mut percent).unit("%").decimals(0);
+        let field = field.range(LEAST_ZOOM * 100.0..=MOST_ZOOM * 100.0);
+        let field = field.range_line(false).speed(f64::from(before) * 0.01);
+        field.width(ZOOM_W).show_full(ui).changed
+    });
+    if is_set {
+        doc.zoom_at(view, view.center(), percent / before);
     }
 }
 
@@ -318,12 +344,20 @@ fn readout(
         let at = start - pinned_w;
         line_text(ui, at, bar, pinned_w, PINNED, palette.text);
     }
-    let [r, g, b, _] = texel;
+    let [r, g, b, a] = texel;
     let swatch =
         Rect::from_center_size(Pos2::new(start + SWATCH * 0.5, middle), Vec2::splat(SWATCH));
     let mut painter = ui.painter();
-    let color = Color::from_srgb_u8(r, g, b, 255);
-    painter.rect_filled(swatch, style.rounding.small, color);
+    if a < 255 {
+        // Something is behind it, as in the picture.
+        let half = Vec2::splat(SWATCH * 0.5);
+        painter.rect_filled(swatch, style.rounding.small, palette.hover);
+        for at in [swatch.min, swatch.center()] {
+            painter.rect_filled(Rect::from_min_size(at, half), 0.0, palette.text_secondary);
+        }
+    }
+    let color = Color::from_srgb_u8(r, g, b, a);
+    painter.rect_filled_translucent(swatch, style.rounding.small, color);
     painter.rect_stroke(swatch, style.rounding.small, 1.0, palette.stroke_strong);
     let top = middle - digit.y * 0.5;
     let at = Pos2::new(swatch.max.x + GAP, top);
@@ -430,8 +464,7 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
         top_note(ui, Note::new(why).warning());
     }
     // There is nothing to set, so this is what one comes for.
-    let text = "Compressed on import. The material decides whether it is color or data.";
-    facts::about(ui, &doc.facts, Some(text));
+    facts::about(ui, &doc.facts);
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);
 }

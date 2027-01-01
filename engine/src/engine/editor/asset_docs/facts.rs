@@ -14,7 +14,7 @@ use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, AssetUses};
 use crate::engine::editor::asset_field_crusty::asset_name;
-use crate::engine::editor::document_frame::{section, section_that_is};
+use crate::engine::editor::document_frame::{section, section_of_users};
 use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::{line_text, name_text};
 use crate::engine::editor::row_layout::{label_width, END_W};
@@ -24,16 +24,14 @@ const ROW_H: f32 = 24.0;
 /// Of each line of one, where the panel has less than `NARROW` for it.
 const LINE_H: f32 = 20.0;
 const NARROW: f32 = 250.0;
+/// Of the sign at the end of one.
+const FIND: f32 = 16.0;
 /// The files that are listed. A texture can be in hundreds of materials.
 const MOST: usize = 12;
 
-/// The last section: what there is to know about the file, which nobody can change. `more` is what
-/// it is, in words.
-pub(super) fn about(ui: &mut Ui, facts: &[(&str, String)], more: Option<&str>) {
+/// What there is to know about the file, which nobody can change.
+pub(super) fn about(ui: &mut Ui, facts: &[(&str, String)]) {
     section(ui, "About this file", |ui| {
-        if let Some(more) = more {
-            note(ui, Note::new(more));
-        }
         for (label, text) in facts {
             fact(ui, label, text);
         }
@@ -64,7 +62,7 @@ fn is_number(text: &str) -> bool {
 /// Who has the file in it, to go there. `nothing`: what to do so that somebody has.
 pub(super) fn used_by(ui: &mut Ui, path: &str, nothing: &str, panel: &mut Panel) {
     let count = panel.used_by.map(<[_]>::len);
-    section_that_is(ui, "Used by", None, count, |ui| {
+    section_of_users(ui, count, |ui| {
         users(ui, path, nothing, panel.used_by, panel.icons, panel.assets);
     });
 }
@@ -125,8 +123,12 @@ fn user(ui: &mut Ui, path: &str, file: &str, icons: &Icons, assets: &mut AssetBr
     let name_w = (ui.painter()).measure_text(asset_name(file), style.fonts.body, None);
     let kind = AssetType::name_of(file);
     let kind_w = ui.painter().measure_text(kind, style.fonts.body, None).x;
+    // The sign of what opens is at its end.
+    let find = icons.get("locate").copied();
+    let find_w = find.map_or(0.0, |_| FIND + 8.0);
     // In a narrow panel the kind is below the name, which tells one from the other.
-    let is_two_lines = 24.0 + 8.0 + name_w.x + 8.0 + kind_w + 8.0 > width && width < NARROW;
+    let is_two_lines =
+        24.0 + 8.0 + name_w.x + 8.0 + kind_w + 8.0 + find_w > width && width < NARROW;
     let height = if is_two_lines { 2.0 * LINE_H } else { ROW_H };
     let row = ui.allocate(Vec2::new(width, height));
     let id = Id::new(("used by", path, file));
@@ -153,7 +155,15 @@ fn user(ui: &mut Ui, path: &str, file: &str, icons: &Icons, assets: &mut AssetBr
     let color = style.palette.text_secondary;
     let left = left + 24.0;
     let mut first = row;
-    let mut end = row.max.x - 8.0;
+    let mut end = row.max.x - 8.0 - find_w;
+    if let Some(icon) = find {
+        let at = Pos2::new(row.max.x - 8.0 - FIND * 0.5, row.center().y);
+        let tint = match response.hovered {
+            true => style.palette.text,
+            false => style.palette.text_secondary,
+        };
+        paint_icon(ui, icon, at, FIND, tint);
+    }
     if is_two_lines {
         let middle = row.center().y;
         first.max.y = middle + 1.0;
@@ -166,6 +176,15 @@ fn user(ui: &mut Ui, path: &str, file: &str, icons: &Icons, assets: &mut AssetBr
     }
     let room = (end - left).max(1.0);
     name_text(ui, left, first, room, asset_name(file), style.palette.text);
+    if response.hovered {
+        // A link, as everywhere.
+        let under = first.center().y + style.fonts.body * 0.5 + 2.0;
+        let (from, to) = (
+            Pos2::new(left, under),
+            Pos2::new(left + name_w.x.min(room), under),
+        );
+        ui.painter().line_segment(from, to, 1.0, style.palette.text);
+    }
     if response.hovered {
         Tooltip::new(format!("Open the {}", kind.to_lowercase()))
             .path(file)

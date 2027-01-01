@@ -5,13 +5,13 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{format_number, Button, ColorField, DragValue, FormRow, Note, Popup};
+use crusty_gui::widgets::{format_number, Button, ColorField, DragValue, FormRow, Note, ReadSlot};
 use glam::{Quat, Vec3};
 use schema::Value;
 
 use super::facts;
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
-use super::{note, read_again, split_bar, Panel};
+use super::{field_note, note, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, BrowserKind};
@@ -19,13 +19,13 @@ use crate::engine::editor::asset_field_crusty::AssetField;
 use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::inspector_crusty::ground;
-use crate::engine::editor::instance_look::changes;
+use crate::engine::editor::instance_look::overrides;
 use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::{frame_button, stage, view_menu, VIEW_W};
 use crate::engine::editor::property_panel::{self, beside_bars, Bar};
-use crate::engine::editor::row_layout::{label_width, End, END_W, FIELD_H};
+use crate::engine::editor::row_layout::{label_width, End, END_W, FIELD_H, GAP};
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 use crate::engine::math::axes::right_of;
 
@@ -176,6 +176,9 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         for slot in TextureSlot::ALL.into_iter().skip(1) {
             texture_row(ui, doc, panel, slot);
         }
+        if doc.is_instance() {
+            note(ui, Note::new("Maps come from the parent"));
+        }
     });
     let section = Bar {
         title: "Glow",
@@ -220,55 +223,49 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let why = why.flatten();
     let why = why.or(doc.parent_problem().map(String::from));
     let count = doc.count_own();
-    let own = match count {
-        0 => "No changes".to_string(),
-        count => changes(count),
-    };
+    let own = overrides(count);
     let width = ui.available_size().x;
     let row = ui.allocate(Vec2::new(width, FIELD_H));
-    let color = ui.style().palette.text_secondary;
-    line_text(ui, row.min.x, row, width, &own, color);
-    ui.name_next("changes");
-    let changes_id = Id::new(("material changes", &doc.path));
-    ui.record(changes_id, WidgetKind::Label, &own, row);
     // No button here has the keys after a click: Ctrl+Z must still undo.
     let revert = Button::new("Revert All").takes_focus(false).tab_stop();
     let revert = revert.tooltip("Revert All\nMakes this as its parent is again");
-    let end = row.max.x - END_W;
-    let revert_w = revert.desired_size(ui).x.ceil();
-    let revert_at = Pos2::new(end - revert_w, row.min.y);
-    let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
-    let more_at = Rect::from_min_max(Pos2::new(end + 2.0, row.min.y), row.max);
-    let more_at = Rect::from_min_size(more_at.min, Vec2::new(END_W - 4.0, FIELD_H));
-    let popup = Id::new(("material more", &doc.path));
-    let more = Button::new("").icon(panel.icon("more")).ghost();
-    let more = more.takes_focus(false).tooltip("More").at(more_at);
+    let open = Button::new("Open Parent").takes_focus(false).tab_stop();
+    let open = match id {
+        Some(_) => open,
+        None => open.enabled(false).tooltip("The parent is missing"),
+    };
+    // From the right, and the count has what is left.
+    let mut end = row.max.x - END_W;
+    let mut place = |ui: &mut Ui, button: &Button| {
+        let size = Vec2::new(button.desired_size(ui).x.ceil(), FIELD_H);
+        let at = Pos2::new(end - size.x, row.min.y);
+        end = at.x - GAP;
+        Rect::from_min_size(at, size)
+    };
+    let revert_at = (count > 0).then(|| place(ui, &revert));
+    let open_at = place(ui, &open);
+    let color = ui.style().palette.text_secondary;
+    line_text(ui, row.min.x, row, end - row.min.x, &own, color);
+    ui.name_next("changes");
+    let changes_id = Id::new(("material changes", &doc.path));
+    ui.record(changes_id, WidgetKind::Label, &own, row);
     let across = Direction::LeftToRight;
     let no_room = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,
     };
-    let (reverts, _) = ui.run_at(row, across, changes_id.with("buttons"), no_room, |ui| {
-        ui.name_next("more");
-        if more.show(ui).clicked {
-            Popup::toggle(ui, popup);
-        }
-        if count == 0 {
-            return false;
-        }
-        ui.name_next("revert all");
-        revert.at(revert_at).show(ui).clicked
+    let ((opens, reverts), _) = ui.run_at(row, across, changes_id.with("buttons"), no_room, |ui| {
+        ui.name_next("open parent");
+        let opens = open.at(open_at).show(ui).clicked;
+        let reverts = revert_at.is_some_and(|at| {
+            ui.name_next("revert all");
+            revert.at(at).show(ui).clicked
+        });
+        (opens, reverts)
     });
     if reverts {
         doc.revert_all();
     }
-    let mut opens = false;
-    ui.named("more", |ui| {
-        Popup::new(popup, more_at, 0.0).show(ui, |ui| {
-            let why = id.is_none().then_some("The parent is missing");
-            opens = ui.menu_item_blocked("Open Parent", None, why);
-        });
-    });
     if let Some(id) = id.filter(|_| opens) {
         let opened = AssetBrowserEvent::AssetOpened { id };
         panel.assets.events.push(opened);
@@ -401,17 +398,22 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let is_black = color == [0.0; 3];
     let row = row.enabled(!is_black);
     let changed = row.show(ui, |ui| {
+        if is_black {
+            ReadSlot::number(&format_number(strength, 1, 2), "")
+                .color(ui.style().palette.text_disabled)
+                .show(ui);
+            return false;
+        }
         DragValue::new(&mut strength)
             .range(0.0..=MOST_GLOW)
             .speed(0.05)
             .min_decimals(1)
             .width(ui.available_size().x)
-            .enabled(!is_black)
             .show_full(ui)
             .changed
     });
     if is_black {
-        note(ui, Note::new("Black does not glow"));
+        field_note(ui, Note::new("Black does not glow"));
     } else if changed.reset {
         doc.reset_glow(true);
     } else if changed.inner {
@@ -427,9 +429,13 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
     let id = Id::new(("material texture", &doc.path, slot.label()));
     if doc.is_instance() {
         // It is that of the parent, and no field of this file.
+        if path.is_empty() {
+            return;
+        }
         let parent = doc.parent_path().unwrap_or_default().to_string();
         let field = AssetField {
             help: "It comes from the parent. Open that to change it",
+            is_compact: true,
             is_read_only: true,
             parent: Some(&parent),
             warning: problem.as_deref(),
@@ -446,6 +452,7 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
                 TextureSlot::MetalRough => "Green is the roughness, blue is the metal",
                 TextureSlot::Occlusion => "Red is how much of the light around gets there",
             },
+            is_compact: true,
             end: is_own.then_some(End::Reset(&default)),
             is_changed: is_own,
             warning: problem.as_deref(),

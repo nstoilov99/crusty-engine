@@ -12,7 +12,6 @@ use crusty_gui::widgets::{Popup, MENU_WIDTH};
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
 use super::row_layout::icon_button;
-use crate::engine::assets::import::is_source;
 use crate::engine::assets::AssetId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +20,6 @@ pub enum FileAction {
     OpenFolder,
     CopyPath,
     OpenInApp,
-    Reimport,
 }
 
 pub struct FileMenu {
@@ -116,23 +114,12 @@ impl FileMenu {
             ("Open Folder", OpenFolder),
             ("Copy Path", CopyPath),
             ("Open in Default App", OpenInApp),
-            ("Reimport", Reimport),
         ] {
             let missing = missing.filter(|_| action != CopyPath);
-            let is_there = action != Reimport || is_source(&self.path);
-            if is_there && ui.menu_item_blocked(label, None, missing) {
+            if ui.menu_item_blocked(label, None, missing) {
                 self.chosen.set(Some(action));
             }
         }
-    }
-
-    /// Whether `action` was chosen in this frame, for the one that does it itself.
-    pub fn take_if(&self, action: FileAction) -> bool {
-        let is_it = self.chosen.get() == Some(action);
-        if is_it {
-            self.chosen.set(None);
-        }
-        is_it
     }
 
     /// Does what was chosen in this frame.
@@ -149,7 +136,6 @@ impl FileMenu {
             Some(FileAction::CopyPath) => return crusty_gui::clipboard::set_text(&self.path),
             Some(FileAction::OpenFolder) => AssetBrowserEvent::RevealInExplorer { path: path() },
             Some(FileAction::OpenInApp) => AssetBrowserEvent::OpenInSystem { path: path() },
-            Some(FileAction::Reimport) => AssetBrowserEvent::Reimport { path: path() },
         };
         assets.events.push(event);
     }

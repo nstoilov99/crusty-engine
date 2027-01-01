@@ -82,8 +82,8 @@ pub struct Shown {
 const MOST_TEXELS: u32 = 4096;
 /// Free at each side of a picture that fits, so that its edges are seen.
 const AROUND: f32 = 16.0;
-const LEAST_ZOOM: f32 = 1.0 / 64.0;
-const MOST_ZOOM: f32 = 64.0;
+pub(super) const LEAST_ZOOM: f32 = 1.0 / 64.0;
+pub(super) const MOST_ZOOM: f32 = 64.0;
 
 /// How large the picture is on the screen, and where.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -296,6 +296,7 @@ fn read(files: &AssetFiles, path: &str) -> Result<Read, String> {
     let mut facts = vec![
         ("Size", size),
         ("Format", format_of(path, &bytes)),
+        ("Memory", size_in_words(memory_of(picture.dimensions()))),
         ("File size", size_in_words(bytes.len() as u64)),
         ("Channels", channels),
         ("Mip levels", (side.ilog2() + 1).to_string()),
@@ -305,6 +306,14 @@ fn read(files: &AssetFiles, path: &str) -> Result<Read, String> {
         facts.push(("Alpha", if opaque { "Opaque" } else { "In use" }.into()));
     }
     Ok((picture, facts, has_alpha))
+}
+
+/// What it takes on the graphics card: 16 bytes for each block of 4×4, with its mip levels.
+fn memory_of((width, height): (u32, u32)) -> u64 {
+    let levels = 0..=width.max(height).max(1).ilog2();
+    let blocks = |side: u32, level: u32| u64::from((side >> level).max(1).div_ceil(4));
+    let sizes = levels.map(|level| blocks(width, level) * blocks(height, level) * 16);
+    sizes.sum()
 }
 
 fn channels_of(picture: &DynamicImage) -> String {
@@ -356,7 +365,9 @@ mod tests {
         assert!(doc.has_alpha);
         assert_eq!(doc.facts[0].1, "8×4 px");
         assert_eq!(doc.facts[1].1, "PNG");
-        assert_eq!(doc.facts[3].1, "RGBA 8-bit");
+        assert_eq!(doc.facts[4].1, "RGBA 8-bit");
+        // 8×4, 4×2, 2×1 and 1×1: five blocks.
+        assert_eq!(memory_of((8, 4)), 5 * 16);
     }
 
     #[test]
