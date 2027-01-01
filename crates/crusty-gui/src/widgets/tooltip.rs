@@ -23,6 +23,9 @@ const REACH: f32 = 480.0;
 /// Something in a panel that is higher than this is no row but a tile, with others around it.
 const ROW_H: f32 = 48.0;
 
+/// Between the name of a thing and its key.
+const KEY_GAP: f32 = 10.0;
+
 /// Hover delay before a tooltip appears.
 const DELAY: f64 = 0.4;
 /// Between an item and the tooltip [under](Tooltip::under) it.
@@ -139,7 +142,13 @@ impl Tooltip {
             Some((first, rest)) => (first, Some(rest)),
             None => (&*self.title, None),
         };
+        let (first, key) = name_and_key(first);
         let (plain, mono) = (FontFamily::Ui, FontFamily::Mono);
+        let key_w = key.map_or(0.0, |key| {
+            let size = ui.painter().measure_text_family(key, body, None, mono);
+            KEY_GAP + size.x.ceil()
+        });
+        let name_w = (ui.painter().measure_text(first, body, None).x.ceil()).min(most - key_w);
         // A path has no spaces to break it at, and its end says the most.
         let path = self.path.as_ref().map(|path| {
             let mut painter = ui.painter();
@@ -152,7 +161,7 @@ impl Tooltip {
             (path.as_deref()).map(|path| (path, small, mono, palette.text_mono)),
         ];
         let mut parts: Vec<_> = parts.into_iter().flatten().map(|it| (it, 0.0)).collect();
-        let mut content = Vec2::new(0.0, -LINE_GAP);
+        let mut content = Vec2::new(name_w + key_w, -LINE_GAP);
         for ((text, font, family, _), height) in &mut parts {
             let mut painter = ui.painter();
             let size = painter.measure_text_family(text, *font, Some(most), *family);
@@ -169,6 +178,10 @@ impl Tooltip {
         ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(shape));
         let mut cursor = tip.min + PAD;
         let mut painter = ui.overlay_painter();
+        if let Some(key) = key {
+            let at = cursor + Vec2::new(name_w + KEY_GAP, 0.0);
+            painter.text_family(at, key, body, palette.text_secondary, None, mono);
+        }
         for ((text, font, family, color), height) in parts {
             painter.text_family(cursor, text, font, color, Some(most), family);
             cursor.y += height + LINE_GAP;
@@ -231,6 +244,44 @@ impl Tooltip {
     }
 }
 
+/// The name of a thing and the key that is written behind it: `Save (Ctrl+S)`. What else can be
+/// in brackets, as a count, stays in the name.
+fn name_and_key(line: &str) -> (&str, Option<&str>) {
+    const NAMED: [&str; 16] = [
+        "Space",
+        "Enter",
+        "Esc",
+        "Tab",
+        "Del",
+        "Delete",
+        "Backspace",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "Insert",
+        "Up",
+        "Down",
+        "Left",
+        "Right",
+    ];
+    let split = line.strip_suffix(')').and_then(|it| it.rsplit_once(" ("));
+    let Some((name, key)) = split else {
+        return (line, None);
+    };
+    let last = key.rsplit('+').next().unwrap_or(key);
+    let is_f_key = (last.strip_prefix('F')).is_some_and(|nr| nr.parse::<u8>().is_ok());
+    let has_modifier = ["Ctrl+", "Shift+", "Alt+"]
+        .iter()
+        .any(|it| key.starts_with(it));
+    let is_letter = last.chars().count() == 1 && !last.starts_with(|it: char| it.is_lowercase());
+    let is_digit = !has_modifier && last.starts_with(|it: char| it.is_ascii_digit());
+    match NAMED.contains(&last) || is_f_key || has_modifier || (is_letter && !is_digit) {
+        true => (name, Some(key)),
+        false => (line, None),
+    }
+}
+
 /// Where a tooltip that is `size` large does not cover the rows after `about`: beside the
 /// `panel`, or if that is too far away beside a tile, and above a row.
 fn beside_row(screen: Rect, panel: Rect, about: Rect, size: Vec2, pointer: Pos2) -> Pos2 {
@@ -279,6 +330,17 @@ fn anchor_hash(rect: Rect) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_key_is_told_from_other_brackets() {
+        assert_eq!(name_and_key("Save (Ctrl+S)"), ("Save", Some("Ctrl+S")));
+        assert_eq!(name_and_key("Play (F5)"), ("Play", Some("F5")));
+        assert_eq!(name_and_key("Pause (Space)"), ("Pause", Some("Space")));
+        assert_eq!(name_and_key("Move (W)"), ("Move", Some("W")));
+        for name in ["Errors (3)", "Multiply (Float)", "Size (m)", "Save"] {
+            assert_eq!(name_and_key(name), (name, None));
+        }
+    }
 
     #[test]
     fn a_row_and_the_rows_after_it_stay_in_sight() {
