@@ -45,7 +45,7 @@ impl BuildTarget {
     pub fn label(self) -> &'static str {
         match self {
             BuildTarget::Standalone => "Single Player",
-            BuildTarget::MpClient => "Online game",
+            BuildTarget::MpClient => "Online Game",
             BuildTarget::MpServer => "Server",
         }
     }

@@ -51,10 +51,16 @@ pub fn build_window(
         return;
     }
     let mut open = true;
+    let is_running = build.running().is_some();
+    let close_tip = if is_running {
+        "Run in Background    Esc"
+    } else {
+        "Close    Esc"
+    };
     dialog_window("Build Game", WIDTH)
+        .close_tooltip(close_tip)
         .open(&mut open)
         .show(ui, |ui| {
-            let is_running = build.running().is_some();
             let before = built_with(build);
             what_and_where(ui, build, is_running);
             if build.settings.target != BuildTarget::MpServer {
@@ -122,7 +128,7 @@ fn footer(ui: &mut Ui, build: &mut BuildDialog, error: Option<&str>) {
                 "Stop Build"
             };
             let stop = Button::new(name).danger_outline().blocked(ends);
-            let hide = Button::new("Close")
+            let hide = Button::new("Run in Background")
                 .name("Hide")
                 .tooltip("The build goes on. The status bar shows it");
             (vec![(stop, Does::Stop)], vec![(hide, Does::Close)])
@@ -209,6 +215,7 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
             let named = BuildTarget::ALL.map(|target| {
                 let name = match target {
                     BuildTarget::Standalone => "Single-player game",
+                    BuildTarget::MpClient => "Online game",
                     _ => target.label(),
                 };
                 (name, target.label())
@@ -233,15 +240,9 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
             }
         }
     });
-    // The one line of the window: what one gets, or why nothing here can be changed now.
-    // It is there in both, so the rows below do not move when a build starts.
-    says(
-        ui,
-        match is_running {
-            true => "These settings are fixed until the build ends.",
-            false => settings.target.about(),
-        },
-    );
+    if !is_running {
+        says(ui, settings.target.about());
+    }
 
     let target = settings.target;
     if target != BuildTarget::Standalone {
@@ -264,11 +265,15 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
             settings.server_uri = complete;
         }
         let default = format!("Use {LOCAL_MODULE}");
-        let module = row("Module", "What the game is called on that server")
-            .blocking(true)
-            .warning(module_problem(&settings.module))
-            .fix(Some(&default))
-            .show(ui, |ui| text(ui, &mut settings.module));
+        let module = row(
+            "Server module",
+            "The name of the game module to publish or join on this server",
+        )
+        .name("Module")
+        .blocking(true)
+        .warning(module_problem(&settings.module))
+        .fix(Some(&default))
+        .show(ui, |ui| text(ui, &mut settings.module));
         if module.fix {
             settings.module = LOCAL_MODULE.to_string();
         }
@@ -526,7 +531,7 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
     ui.add_space(GAP);
     let count = ((room - 8.0 - height - 2.0 * GAP - style.spacing.item) / LINE)
         .floor()
-        .max(3.0);
+        .max(5.0);
     let log_h = count * LINE;
     let slot = Rect::from_min_size(ui.cursor(), Vec2::new(width, log_h));
     ui.painter()
@@ -554,11 +559,7 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
             let columns = ((width - 20.0) / glyph.x).floor().max(1.0) as usize;
             for (at, line) in lines.iter().enumerate() {
                 let error = is_error_line(line) || build.recent_lines().is_empty();
-                let color = if error {
-                    style.palette.danger_text
-                } else {
-                    style.palette.text_secondary
-                };
+                let color = style.palette.text;
                 let mut rest = line.as_str();
                 let mut first = true;
                 loop {
@@ -569,10 +570,7 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
                     let (text, tail) = rest.split_at(end);
                     let row = ui.allocate(Vec2::new(width, LINE));
                     if error && first {
-                        if let Some(icon) = ui.ctx().icons.error {
-                            let center = Pos2::new(row.min.x + 7.0, row.center().y);
-                            paint_icon(ui, icon, center, 14.0, Color::WHITE);
-                        }
+                        super::field_errors::error_icon(ui, row.min.x, row.center().y);
                     }
                     let pos = Pos2::new(row.min.x + 20.0, row.center().y - glyph.y * 0.5);
                     ui.painter()
