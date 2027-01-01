@@ -38,7 +38,6 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, show_tooltip_for, Button, Canvas, CanvasScope, Checkbox,
     ColorPicker, ComboBox, DragValue, FormRow, Label, Note, ReadSlot, SelectableValue, TextEdit,
-    Tooltip,
 };
 use curve_asset::{Interp, Track};
 
@@ -58,20 +57,14 @@ const AXIS_STRIP_H: f32 = 22.0;
 const VALUES_W: f32 = 38.0;
 /// Where a fit puts the first time: so far right of the values that the time of the
 /// playhead, which stands over its line, covers none of them.
-const FIRST_TIME: f32 = VALUES_W + 28.0;
+const FIRST_TIME: f32 = VALUES_W + 52.0;
 /// Keys that are this much nearer to the pointer than others come first. Of those that are
 /// as near, that of the selected track does.
 const PILE_PX: f32 = 9.0;
 /// Marks of keys that are no farther apart than this are told as keys on one place.
 const PILE_GAP: f32 = 2.0;
-/// The number of a pile: how far its middle is from the key, to the right and up, the size
-/// of its letters and of its ground, and the size of what the pointer hits.
-const PILE_OFF: f32 = 18.0;
-const PILE_FONT: f32 = 12.0;
-const PILE_BADGE: f32 = 16.0;
-const PILE_HIT: f32 = 24.0;
-/// From a pile to the tooltip that says what is in it.
-const PILE_TIP_OFF: f32 = 14.0;
+/// Keys at one place are drawn this far apart, side by side: each is seen.
+const PILE_STEP: f32 = 3.0;
 /// Key glyph radius in screen pixels: constant against the *view* (a keyframe
 /// is a handle, not content, so it must not shrink as you zoom out) but not
 /// against UI scale.
@@ -83,9 +76,9 @@ const KEY_HIT: f32 = 12.0;
 /// *angle* is the data, and giving it a length would imply weighted tangents,
 /// which the design explicitly punted.
 const ARM_LEN: f32 = 54.0;
-/// From the end of the curves to the names of the tracks, which is past the number of keys
-/// that lie on one another there, and the room around a name.
-const NAME_LEAD: f32 = PILE_OFF + PILE_BADGE * 0.5 + 6.0;
+/// From the end of the curves to the names of the tracks, which is past the keys there,
+/// and the room around a name.
+const NAME_LEAD: f32 = KEY_R + 10.0;
 const NAME_GAP: f32 = 8.0;
 /// What a fit leaves behind the end of the curves: the names of the tracks are there.
 const NAMES_ROOM: f32 = 96.0;
@@ -102,6 +95,12 @@ const SAMPLE_PX: f32 = 2.0;
 /// strokes *and* fills, so a dimmed track dims as one thing (the GS-2 lesson:
 /// a half-dimmed row reads as a rendering bug).
 const DIM: f32 = 0.6;
+/// A locked track: how much of its colour its line has. Its keys are hollow.
+const LOCKED: f32 = 0.55;
+/// The lock behind the name of a locked track in the plot, and the gap before it.
+const NAME_LOCK: f32 = 12.0;
+/// The tick of the time of the selected key in the ruler.
+const KEY_TICK: f32 = 8.0;
 /// Movement before a press becomes a box select rather than a click.
 const MARQUEE_ARM_PX: f32 = 4.0;
 /// Marquee fill alpha — the graph canvas' value, so the two sweeps match.
@@ -289,11 +288,20 @@ pub fn curve_editor_panel(
                          so that the curve steps"
                     ),
                 };
+                // It says what a click does here: at a time that has a key that is selected,
+                // and Shift adds the second one of a step. As wide as the longest of them.
+                let button = |ui: &Ui, is_taken: bool, second: bool| match (is_taken, second) {
+                    (false, _) => Button::add(ui, "Add Key"),
+                    (true, false) => Button::new("Select Key"),
+                    (true, true) => Button::add(ui, "Add Step"),
+                };
+                let widths = [(false, false), (true, false), (true, true)]
+                    .map(|(is_taken, second)| button(ui, is_taken, second).desired_size(ui).x);
+                let width = widths.into_iter().fold(0.0, f32::max);
                 ui.name_next("Add key");
-                let add = Button::add(ui, "Add Key")
+                let add = button(ui, is_taken, second)
                     .tooltip(tip)
                     .blocked(why_not.as_deref());
-                let width = add.desired_size(ui).x;
                 let place = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, h));
                 if add.at(place).show(ui).clicked {
                     state.add_key_at_playhead(target, second);
@@ -303,12 +311,14 @@ pub fn curve_editor_panel(
             if tools.max.x - 8.0 - fit_w - left >= SNAP_W {
                 snap_group(ui, Pos2::new(left, top), state, icons);
             }
-            let menu_at = plot(ui, plot_rect, s, selection_outline, state);
+            let menu_at = plot(ui, plot_rect, s, selection_outline, state, icons);
             done_note(ui, plot_rect, &mut state.toast);
             key_menu(ui, state, menu_at);
         },
         |ui, state| {
-            section(ui, "Tracks", |ui| tracks(ui, state, icons));
+            section(ui, "Tracks", |ui| {
+                tracks(ui, state, icons, selection_outline)
+            });
 
             if !state.doc.tracks.is_empty() {
                 let label = &state.doc.tracks[state.selected_track].label;
@@ -362,9 +372,6 @@ fn locked_names(state: &CurveEditorState) -> String {
         None => String::new(),
     }
 }
-
-/// What a tooltip keeps between itself and the item that it is under.
-const TIP_GAP: f32 = 6.0;
 
 /// Room for "Add Key", the snap group and "Fit" beside the transport.
 const BAR_TOOLS_W: f32 = 440.0;
@@ -442,7 +449,7 @@ fn track_cells(row: Rect, key: f32) -> (Rect, Rect) {
     (name, value)
 }
 
-fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
+fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons, selection: Color) {
     let st = ui.style();
     let h = st.metrics.control_height;
     let w = ui.available_size().x - END_W;
@@ -522,10 +529,24 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         } else {
             format!("{n} keys")
         };
+        // Its key that is with the selected one, of another track: a click takes it.
+        let twin = state.twin_key(i).filter(|_| !selected);
+        let click = match twin.and_then(|index| t.keys.get(index)) {
+            Some(key) => format!("Click for its key at {:.3} s. ", key.t),
+            None => String::new(),
+        };
         let tip = format!(
-            "{label}  ·  {count}  ·  {:.3} s\nDouble-click to rename",
+            "{label}  ·  {count}  ·  {:.3} s\n{click}Double-click to rename",
             t.duration()
         );
+        // As in the plot: the ring around the key that is selected, hollow where it is locked.
+        let mark = Mark {
+            track: i,
+            color: Color::TRANSPARENT,
+            edge: st.palette.window,
+            ring: (selected && state.has_selection()).then(|| key_ring(state, i, selection, &st)),
+            is_hollow: state.is_locked(i),
+        };
         let live = format!("{:.3}", t.sample(state.playhead));
         let response = ui.named("tracks", |ui| {
             ui.name_next(&slug);
@@ -544,8 +565,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             ui.tooltip_for(name, &tip);
         }
         if response.clicked {
-            state.selected_track = i;
-            state.clear_selection();
+            state.choose_track(i);
         }
         if response.double_clicked(ui) {
             rename = Some(i);
@@ -574,15 +594,11 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                             if hovered || open {
                                 ui.painter().hovered_row(rect, st.rounding.small, &st);
                             }
-                            track_mark(
-                                &mut ui.painter(),
-                                i,
-                                rect.center(),
-                                5.0,
-                                tint,
-                                st.palette.window,
-                                None,
-                            );
+                            let mark = Mark {
+                                color: tint,
+                                ..mark
+                            };
+                            mark.paint(&mut ui.painter(), rect.center(), 5.0);
                         });
                 })
             },
@@ -749,100 +765,6 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
             .wrap(true)
             .show(ui);
     } else {
-        if state.overlapping.len() > 1
-            && state
-                .selected_key()
-                .is_some_and(|k| state.overlapping.contains(&k))
-        {
-            let mut picked = None;
-            let keys: Vec<(usize, usize, f32, f32)> = state
-                .overlapping
-                .iter()
-                .filter_map(|&(ti, index)| {
-                    let key = state.doc.tracks.get(ti)?.keys.get(index)?;
-                    Some((ti, index, key.t, key.value))
-                })
-                .collect();
-            // The time once, where all have the same.
-            let one_time = keys.iter().all(|key| key.2 == keys[0].2);
-            let head = match one_time {
-                true => format!("{} keys at {:.3} s", keys.len(), keys[0].2),
-                false => format!("{} keys here", keys.len()),
-            };
-            Label::new(head).color(st.palette.text_secondary).show(ui);
-            ui.named("overlap", |ui| {
-                for &(ti, index, t, value) in &keys {
-                    let tr = &state.doc.tracks[ti];
-                    ui.name_next(&format!("{} {}", tr.slug, index + 1));
-                    let mut selected = state.selected_key();
-                    let size = Vec2::new(ui.available_size().x - END_W, st.metrics.control_height);
-                    let row = ui.allocate(size);
-                    let id = ui.alloc_id(("overlap", ti, index));
-                    let label = tr.label.clone();
-                    let choice = ui
-                        .run_at(
-                            row,
-                            Direction::TopDown,
-                            id,
-                            UiOptions {
-                                padding: Vec2::ZERO,
-                                spacing: 0.0,
-                            },
-                            |ui| {
-                                SelectableValue::new(&mut selected, Some((ti, index)), label)
-                                    .leading(20.0)
-                                    .show(ui)
-                            },
-                        )
-                        .0;
-                    let center = Pos2::new(choice.rect.min.x + 15.0, choice.rect.center().y);
-                    let mut p = ui.painter();
-                    track_mark(
-                        &mut p,
-                        ti,
-                        center,
-                        5.0,
-                        track_tint(state, ti),
-                        st.palette.window,
-                        None,
-                    );
-                    // The numbers in columns at the right, as in a table.
-                    let font = st.fonts.body;
-                    let mut right = row.max.x - 8.0;
-                    let time = format!("{t:.3} s");
-                    for (text, shown) in [(format!("{value:.3}"), true), (time, !one_time)] {
-                        if !shown {
-                            continue;
-                        }
-                        let size = p.measure_text_family(&text, font, None, FontFamily::Mono);
-                        let at = Pos2::new(right - size.x, row.center().y - size.y * 0.5);
-                        p.text_family(
-                            at,
-                            &text,
-                            font,
-                            st.palette.text_mono,
-                            None,
-                            FontFamily::Mono,
-                        );
-                        right -= 72.0;
-                    }
-                    if choice.hovered {
-                        ui.tooltip_for(
-                            choice.rect,
-                            "Pick this key\nTab in the plot goes through them",
-                        );
-                    }
-                    if choice.clicked {
-                        picked = selected;
-                    }
-                }
-            });
-            if let Some((ti, index)) = picked {
-                state.selected_track = ti;
-                state.select_only(index);
-                return;
-            }
-        }
         if is_locked {
             // The values stay in sight, as what is read.
             let why = format!("{label} is locked");
@@ -1044,6 +966,7 @@ fn plot(
     s: f32,
     selection: Color,
     state: &mut CurveEditorState,
+    icons: &Icons,
 ) -> Option<Pos2> {
     let st = ui.style();
     ui.painter().rect_filled(rect, 0.0, st.palette.window);
@@ -1103,19 +1026,30 @@ fn plot(
                     let length = state.doc.duration();
                     let end =
                         (length > 0.0).then(|| to_screen(scope, state.value_px, length, 0.0).x);
+                    let of_tag = tag.as_ref().map(|it| it.0);
+                    let key_time = key_time(ui, scope, s, state, of_tag);
                     let taken = Taken {
-                        tag: tag.as_ref().map(|it| it.0),
+                        tag: of_tag,
+                        key: key_time.as_ref().and_then(|it| it.number),
                         end,
                     };
                     draw_axes(ui, scope, state.value_px, s, &st, taken);
                     ui.ctx_mut().paint.push(PaintCmd::PushClip(plot));
+                    if let Some(time) = key_time {
+                        time.paint(
+                            ui,
+                            scope,
+                            s,
+                            key_ring(state, state.selected_track, selection, &st),
+                        );
+                    }
                     draw_loop_extent(ui, scope, s, state, &st);
                     draw_snap_guides(ui, scope, s, state, &st);
                     draw_playhead(ui, scope, s, state, &st, tag);
                     ui.ctx_mut().paint.push(PaintCmd::PopClip);
                     ui.ctx_mut().paint.push(PaintCmd::PushClip(graph));
                     draw_tracks(ui, scope, s, selection, state, &st);
-                    draw_track_names(ui, scope, s, state, &st);
+                    draw_track_names(ui, scope, s, state, &st, icons.get("lock").copied());
                     draw_marquee(ui, scope, state, &st);
                     ui.ctx_mut().paint.push(PaintCmd::PopClip);
                     menu
@@ -1228,6 +1162,8 @@ fn nice_step(min: f32) -> f32 {
 struct Taken {
     /// The time of the playhead.
     tag: Option<Rect>,
+    /// The time of the selected key.
+    key: Option<Rect>,
     /// The bar at the end of the curves, across.
     end: Option<f32>,
 }
@@ -1297,8 +1233,10 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, tak
             continue;
         };
         let to = from + size.x;
-        let is_under =
-            tag.is_some_and(|tag| to + 4.0 * s > tag.min.x && from - 4.0 * s < tag.max.x);
+        let is_under = [tag, taken.key]
+            .iter()
+            .flatten()
+            .any(|tag| to + 4.0 * s > tag.min.x && from - 4.0 * s < tag.max.x);
         // The last one stays inside.
         if to <= r.max.x && !is_under {
             let at = Pos2::new(from, ruler.center().y - size.y * 0.5);
@@ -1359,6 +1297,93 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, tak
             None,
             FontFamily::Mono,
         );
+    }
+}
+
+/// The times of the selected keys in the ruler, and the number of the one time that they
+/// have. The key is where it is while the playhead is somewhere else: this says where.
+struct KeyTime {
+    /// Across, one for each time.
+    ticks: Vec<f32>,
+    number: Option<Rect>,
+    text: String,
+}
+
+/// None where no key is selected, or none in sight. No number under `tag`, the time of
+/// the playhead: that says the same there, or is in front.
+fn key_time(
+    ui: &mut Ui,
+    scope: &CanvasScope,
+    s: f32,
+    state: &CurveEditorState,
+    tag: Option<Rect>,
+) -> Option<KeyTime> {
+    let track = state.doc.tracks.get(state.selected_track)?;
+    let keys = state.selection.iter().filter_map(|i| track.keys.get(*i));
+    let mut times: Vec<f32> = keys.map(|key| key.t).collect();
+    times.sort_by(f32::total_cmp);
+    times.dedup();
+    let r = scope.rect();
+    let left = r.min.x + (VALUES_W * s).min(r.width() * 0.1);
+    let across = times
+        .iter()
+        .map(|t| to_screen(scope, state.value_px, *t, 0.0).x);
+    let ticks: Vec<f32> = across.filter(|x| *x >= left && *x <= r.max.x).collect();
+    let text = format!("{:.3} s", times.first()?);
+    let small = ui.style().fonts.small;
+    let size = ui
+        .painter()
+        .measure_text_family(&text, small, None, FontFamily::Mono);
+    let number = match (times.as_slice(), ticks.as_slice()) {
+        ([_], [x]) => {
+            // After its tick, or before it at the right edge.
+            let after = x + 5.0 * s;
+            let from = match after + size.x <= r.max.x {
+                true => after,
+                false => x - 5.0 * s - size.x,
+            };
+            let top = r.min.y + (AXIS_STRIP_H * s - size.y) * 0.5;
+            Some(Rect::from_min_size(Pos2::new(from, top), size))
+        }
+        _ => None,
+    };
+    let is_free = |number: &Rect| {
+        !tag.is_some_and(|tag| {
+            number.max.x + 4.0 * s > tag.min.x && number.min.x - 4.0 * s < tag.max.x
+        })
+    };
+    (!ticks.is_empty()).then_some(KeyTime {
+        ticks,
+        number: number.filter(is_free),
+        text,
+    })
+}
+
+impl KeyTime {
+    fn paint(&self, ui: &mut Ui, scope: &CanvasScope, s: f32, color: Color) {
+        let st = ui.style();
+        let foot = scope.rect().min.y + AXIS_STRIP_H * s;
+        let mut p = ui.painter();
+        for x in &self.ticks {
+            let tick = Rect::from_min_max(
+                Pos2::new(x - st.metrics.border, foot - KEY_TICK * s),
+                Pos2::new(x + st.metrics.border, foot),
+            );
+            p.rect_filled(tick, 0.0, color);
+        }
+        if let Some(number) = self.number {
+            let (small, mono) = (st.fonts.small, FontFamily::Mono);
+            p.text_family(number.min, &self.text, small, color, None, mono);
+        }
+    }
+}
+
+/// The colour of what says that a key is selected: gray where its track is locked, the key
+/// is chosen and stays where it is.
+fn key_ring(state: &CurveEditorState, track: usize, selection: Color, st: &Style) -> Color {
+    match state.is_locked(track) {
+        true => st.palette.text_secondary,
+        false => selection,
     }
 }
 
@@ -1556,29 +1581,39 @@ fn track_tint(state: &CurveEditorState, i: usize) -> Color {
         .unwrap_or_else(|| track_color(i))
 }
 
-fn track_mark(
-    p: &mut Painter,
-    i: usize,
-    center: Pos2,
-    r: f32,
+/// The mark of a key of a track: a form for each, see [`mark_half`].
+#[derive(Clone, Copy)]
+struct Mark {
+    track: usize,
     color: Color,
+    /// The dark line around it, which is the ground where it is hollow.
     edge: Color,
-    selected: Option<Color>,
-) {
-    let draw = |p: &mut Painter, r, color| match i % 3 {
-        0 => p.circle_filled(center, r, color),
-        1 => p.rect_filled(
-            Rect::from_center_size(center, Vec2::splat(r * 1.85)),
-            0.0,
-            color,
-        ),
-        _ => p.convex_polygon_filled(diamond(center, r * 1.25), color),
-    };
-    if let Some(highlight) = selected {
-        draw(p, r + 3.0, highlight);
+    /// Around the one that is selected.
+    ring: Option<Color>,
+    /// Of a locked track: it cannot be moved.
+    is_hollow: bool,
+}
+
+impl Mark {
+    fn paint(&self, p: &mut Painter, center: Pos2, r: f32) {
+        let draw = |p: &mut Painter, r, color| match self.track % 3 {
+            0 => p.circle_filled(center, r, color),
+            1 => p.rect_filled(
+                Rect::from_center_size(center, Vec2::splat(r * 1.85)),
+                0.0,
+                color,
+            ),
+            _ => p.convex_polygon_filled(diamond(center, r * 1.25), color),
+        };
+        if let Some(ring) = self.ring {
+            draw(p, r + 3.0, ring);
+        }
+        draw(p, r + 1.0, self.edge);
+        draw(p, r, self.color);
+        if self.is_hollow {
+            draw(p, r * 0.55, self.edge);
+        }
     }
-    draw(p, r + 1.0, edge);
-    draw(p, r, color);
 }
 
 #[derive(Clone, Copy)]
@@ -1609,7 +1644,7 @@ fn plot_keys(scope: &CanvasScope, state: &CurveEditorState, s: f32) -> Vec<PlotK
 }
 
 /// From the middle of the mark of a key to its edge, with the dark line around it. The
-/// tracks have three forms, see [`track_mark`].
+/// tracks have three forms, see [`Mark`].
 fn mark_half(track: usize, s: f32) -> f32 {
     let r = KEY_R * s;
     1.0 + match track % 3 {
@@ -1638,12 +1673,29 @@ fn piles(keys: &[PlotKey], s: f32) -> Vec<(Pos2, Vec<(usize, usize)>)> {
     piles.into_iter().map(|(at, _, pile)| (at, pile)).collect()
 }
 
-/// Where the number of a pile is: at the upper right of its mark, clear of the room in
-/// which the key is dragged. `size` is [`PILE_BADGE`] for what is drawn, [`PILE_HIT`] for
-/// the pointer.
-fn pile_badge(at: Pos2, size: f32, s: f32) -> Rect {
-    let center = at + Vec2::new(PILE_OFF, -PILE_OFF) * s;
-    Rect::from_center_size(center, Vec2::splat(size * s))
+/// The keys where they are drawn: those at one place side by side, [`PILE_STEP`] apart and
+/// around that place, so that each is seen. The pointer takes them where they are.
+fn spread(keys: &[PlotKey], s: f32) -> Vec<PlotKey> {
+    let step = PILE_STEP * s;
+    let mut drawn = keys.to_vec();
+    let mut is_placed = vec![false; keys.len()];
+    for first in 0..keys.len() {
+        if is_placed[first] {
+            continue;
+        }
+        let at = keys[first].at;
+        let is_there = |i: &usize| {
+            let other = keys[*i].at;
+            !is_placed[*i] && (other.x - at.x).abs() < step && (other.y - at.y).abs() < step
+        };
+        let there: Vec<usize> = (first..keys.len()).filter(is_there).collect();
+        let middle = there.len().saturating_sub(1) as f32 * 0.5;
+        for (n, i) in there.into_iter().enumerate() {
+            is_placed[i] = true;
+            drawn[i].at.x = at.x + (n as f32 - middle) * step;
+        }
+    }
+    drawn
 }
 
 fn draw_tracks(
@@ -1655,7 +1707,7 @@ fn draw_tracks(
     st: &Style,
 ) {
     let vpu = state.value_px;
-    let keys = plot_keys(scope, state, s);
+    let keys = spread(&plot_keys(scope, state, s), s);
     let key_r = KEY_R * s;
     let r = scope.rect();
     let (t0, _) = to_curve(scope, vpu, r.min);
@@ -1679,7 +1731,11 @@ fn draw_tracks(
         let base = track_tint(state, i);
         // Fills *and* strokes dim together: a dimmed curve with full-strength
         // keys reads as a bug, not as depth.
-        let color = if sel { base } else { base.with_alpha(DIM) };
+        let color = match (locked, sel) {
+            (true, _) => base.with_alpha(LOCKED),
+            (false, true) => base,
+            (false, false) => base.with_alpha(DIM),
+        };
         let pts = sample_polyline(track, scope, vpu, t0, t1);
         if pts.len() >= 2 {
             let mut p = ui.painter();
@@ -1749,44 +1805,15 @@ fn draw_tracks(
         {
             let (ti, index) = key.addr;
             let selected = on_top && state.is_selected(index);
-            // Gray where the track is locked: the key is chosen, and stays where it is.
-            let ring = match state.is_locked(ti) {
-                true => st.palette.text_secondary,
-                false => selection,
+            let mark = Mark {
+                track: ti,
+                color: track_tint(state, ti),
+                edge: st.palette.window,
+                ring: selected.then(|| key_ring(state, ti, selection, st)),
+                is_hollow: state.is_locked(ti),
             };
-            track_mark(
-                &mut p,
-                ti,
-                key.at,
-                key_r,
-                track_tint(state, ti),
-                st.palette.window,
-                selected.then_some(ring),
-            );
+            mark.paint(&mut p, key.at, key_r);
         }
-    }
-    // How many keys there are where only one can be seen.
-    let font = PILE_FONT * s;
-    for (at, pile) in piles(&keys, s) {
-        let badge = pile_badge(at, PILE_BADGE, s);
-        let text = pile.len().to_string();
-        let size = p.measure_text_family(&text, font, None, FontFamily::Mono);
-        p.rect_filled(badge, st.rounding.small, st.palette.elevated);
-        p.rect_stroke(
-            badge,
-            st.rounding.small,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-        let text_at = badge.center() - size * 0.5;
-        p.text_family(
-            text_at,
-            &text,
-            font,
-            st.palette.text,
-            None,
-            FontFamily::Mono,
-        );
     }
 }
 
@@ -1857,6 +1884,7 @@ fn draw_track_names(
     s: f32,
     state: &CurveEditorState,
     st: &Style,
+    lock: Option<TextureId>,
 ) {
     let vpu = state.value_px;
     let r = scope.rect();
@@ -1883,7 +1911,11 @@ fn draw_track_names(
         .collect();
     for &i in &shown {
         let track = &state.doc.tracks[i];
-        let size = p.measure_text_family(&track.label, font, None, medium);
+        let words = p.measure_text_family(&track.label, font, None, medium);
+        // The lock of a locked one is behind its name: it says why its keys are hollow.
+        let lock = lock.filter(|_| state.is_locked(i));
+        let lock_w = lock.map_or(0.0, |_| (4.0 + NAME_LOCK) * s);
+        let size = Vec2::new(words.x + lock_w, words.y);
         let own = |x: f32| height(i, x);
         let rest = shown.iter().filter(|other| **other != i);
         let rest: Vec<_> = rest.map(|other| move |x: f32| height(*other, x)).collect();
@@ -1901,6 +1933,11 @@ fn draw_track_names(
         p.rect_filled(area, 0.0, ground);
         let color = track_tint(state, i);
         p.text_family(place.min, &track.label, font, color, None, medium);
+        if let Some(lock) = lock {
+            let middle = Pos2::new(place.max.x - NAME_LOCK * s * 0.5, place.center().y);
+            let at = Rect::from_center_size(middle, Vec2::splat(NAME_LOCK * s));
+            p.image(at, lock, color);
+        }
         taken.push(place);
     }
 }
@@ -2204,50 +2241,14 @@ fn interact(
     }
     let mut hovered_key = None;
     let mut press = None;
-    // The number beside keys that lie on one another: a press takes the first of them,
-    // and the list of all is in Details then.
-    for (n, (at, pile)) in piles.iter().enumerate() {
-        let badge = pile_badge(*at, PILE_HIT, s);
-        // Not numbered among the keys: how many piles there are changes as keys move.
+    // Where keys lie on one another, by number: a replay points at them so.
+    for (n, (at, _)) in piles.iter().enumerate() {
         let id = Id::new(("curve_pile", state.path.as_str(), n));
-        let response = ui.named("piles", |ui| {
+        let place = Rect::from_center_size(*at, Vec2::splat(2.0 * KEY_R * s));
+        ui.named("piles", |ui| {
             ui.name_next(&(n + 1).to_string());
-            ui.interact(id, badge)
+            ui.record(id, WidgetKind::Region, "", place);
         });
-        if response.hovered {
-            let mut names: Vec<&str> = Vec::new();
-            for (track, _) in pile {
-                let label = state.doc.tracks[*track].label.as_str();
-                if !names.contains(&label) {
-                    names.push(label);
-                }
-            }
-            let times = pile
-                .iter()
-                .map(|(track, key)| state.doc.tracks[*track].keys[*key].t);
-            let times: Vec<f32> = times.collect();
-            let place = match times.iter().all(|t| *t == times[0]) {
-                true => format!("at {:.3} s", times[0]),
-                false => "here".to_string(),
-            };
-            let text = format!(
-                "{} keys {place}\n{}\nClick or Tab for the next one. Details has the list",
-                pile.len(),
-                names.join(", ")
-            );
-            // Clear of the keys that it is about, and of their number.
-            let mark = Rect::from_center_size(*at, Vec2::splat(2.0 * KEY_R * s));
-            let all = mark.union(pile_badge(*at, PILE_BADGE, s));
-            let off = PILE_TIP_OFF * s - TIP_GAP;
-            Tooltip::new(text)
-                .under(all.expand(off))
-                .show_for(ui, badge);
-        }
-        // A press goes to the next of them, as Tab does.
-        if response.pressed {
-            state.cycle_pile(pile.clone(), shift);
-            return None;
-        }
     }
     for point in &points {
         let (ti, k) = point.addr;
@@ -2281,18 +2282,35 @@ fn interact(
         let pile = piles.iter().find(|(_, pile)| pile.contains(&point.addr));
         let mut group = pile.map_or(vec![point.addr], |(_, pile)| pile.clone());
         group.sort_unstable();
-        let more = if group.len() > 1 {
-            " · Tab for the next one"
-        } else {
-            ""
+        let text = match group.len() {
+            1 => format!(
+                "{} · {:.3} s · {:.3} · {}",
+                tr.label,
+                key.t,
+                key.value,
+                shape.label()
+            ),
+            // How many there are is said here, and not beside the keys.
+            count => {
+                let keys = group.iter().map(|(track, index)| {
+                    let track = &state.doc.tracks[*track];
+                    (track.label.as_str(), track.keys[*index])
+                });
+                let keys: Vec<_> = keys.collect();
+                let place = match keys.iter().all(|(_, other)| other.t == key.t) {
+                    true => format!("at {:.3} s", key.t),
+                    false => "here".to_string(),
+                };
+                let values = keys
+                    .iter()
+                    .map(|(label, key)| format!("{label} {:.3}", key.value));
+                let values: Vec<String> = values.collect();
+                format!(
+                    "{count} keys {place}\n{}\nTab for the next one, or click its track in Tracks",
+                    values.join(" · ")
+                )
+            }
         };
-        let text = format!(
-            "{} · {:.3} s · {:.3} · {}{more}",
-            tr.label,
-            key.t,
-            key.value,
-            shape.label()
-        );
         show_tooltip_for(
             ui,
             Rect::from_center_size(point.at, Vec2::splat(hit_r * 2.0)),
@@ -2303,9 +2321,6 @@ fn interact(
             state.cycle_pile(group, shift);
             ui.ctx_mut().memory.focused_widget = None;
             return None;
-        }
-        if press.is_some() || scope.right_clicked().is_some() {
-            state.overlapping = group;
         }
     }
     if let Some(point) = press {
@@ -2594,8 +2609,31 @@ mod tests {
             .collect();
         let piles = piles(&keys, 1.0);
         assert_eq!(piles.len(), 1, "a key alone is no pile");
-        assert_eq!(piles[0].0, Pos2::ZERO, "the number is at the first key");
+        assert_eq!(piles[0].0, Pos2::ZERO, "it is where its first key is");
         assert_eq!(piles[0].1, vec![(0, 0), (1, 0), (3, 0)]);
+    }
+
+    #[test]
+    fn keys_at_one_place_are_drawn_side_by_side() {
+        let key = |track: usize, x: f32, y: f32| PlotKey {
+            addr: (track, 0),
+            at: Pos2::new(x, y),
+        };
+        // Two at one place, one that is near enough to be told apart, one far away.
+        let keys = [
+            key(0, 10.0, 5.0),
+            key(1, 10.5, 5.0),
+            key(2, 14.0, 5.0),
+            key(3, 80.0, 5.0),
+        ];
+        let drawn = spread(&keys, 1.0);
+        let across: Vec<f32> = drawn.iter().map(|key| key.at.x).collect();
+        assert_eq!(across, [8.5, 11.5, 14.0, 80.0]);
+        assert!(drawn.iter().all(|key| key.at.y == 5.0), "each at its value");
+        // Three are around their place, and as far apart at every scale of the UI.
+        let three = [key(0, 0.0, 0.0), key(1, 0.0, 1.0), key(2, 0.0, 0.0)];
+        let across: Vec<f32> = spread(&three, 2.0).iter().map(|key| key.at.x).collect();
+        assert_eq!(across, [-6.0, 0.0, 6.0]);
     }
 
     #[test]

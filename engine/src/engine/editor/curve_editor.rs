@@ -634,7 +634,6 @@ pub struct CurveEditorState {
     pub time_step: f32,
     pub value_step: f32,
     pub saved: CurveDoc,
-    pub overlapping: Vec<KeyRef>,
     /// The keys that lie on the selected one in the plot, with it, as the plot last drew
     /// them: Tab goes through these. Empty where it lies alone.
     pub pile: Vec<KeyRef>,
@@ -702,7 +701,6 @@ impl CurveEditorState {
             snap: SnapSettings::default(),
             time_step: SNAP_TIME,
             value_step: SNAP_VALUE,
-            overlapping: Vec::new(),
             pile: Vec::new(),
             colors: Default::default(),
             scrubbing: false,
@@ -904,7 +902,36 @@ impl CurveEditorState {
         let (track, index) = pile[next];
         self.selected_track = track;
         self.select_only(index);
-        self.overlapping = pile;
+    }
+
+    /// The key of `track` that goes with the selected one: on it in the plot, or at its
+    /// time. Its own where the selected key is of `track`. None while several are selected.
+    pub fn twin_key(&self, track: usize) -> Option<usize> {
+        let &[index] = self.selection.as_slice() else {
+            return None;
+        };
+        if track == self.selected_track {
+            return Some(index);
+        }
+        let time = self.doc.tracks.get(self.selected_track)?.keys.get(index)?.t;
+        let on_it = self.pile.iter().find(|(of, _)| *of == track);
+        let keys = &self.doc.tracks.get(track)?.keys;
+        let at_its_time = || {
+            keys.iter()
+                .position(|key| (key.t - time).abs() < MIN_KEY_GAP)
+        };
+        on_it.map(|(_, index)| *index).or_else(at_its_time)
+    }
+
+    /// A click on a track in the list: the keys go to it from now on. Where it has a key
+    /// with the selected one, that key is selected: so two at one place are told apart.
+    pub fn choose_track(&mut self, track: usize) {
+        let twin = self.twin_key(track);
+        self.selected_track = track;
+        match twin {
+            Some(index) => self.select_only(index),
+            None => self.clear_selection(),
+        }
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -1838,6 +1865,37 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_track_takes_its_key_that_is_with_the_selected_one() {
+        let mut d = doc();
+        let mut lean = Track::new("lean", "Lean");
+        lean.keys = d.tracks[0].keys[1..].to_vec();
+        d.tracks.push(lean);
+        let mut s = CurveEditorState::from_doc(d, "curves/test.curve");
+        // Both have a key at 1 s: the second of Height, the first of Lean.
+        s.select_only(1);
+        assert_eq!(s.twin_key(1), Some(0));
+        s.choose_track(1);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        // The track that has the key keeps it.
+        s.choose_track(1);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        s.choose_track(0);
+        assert_eq!(s.selected_key(), Some((0, 1)));
+        // Lean has no key at 0 s: the track is chosen, and no key.
+        s.select_only(0);
+        s.choose_track(1);
+        assert_eq!((s.selected_track, s.selected_key()), (1, None));
+        // One that lies on the selected key in the plot is its twin at any time.
+        s.select_only(0);
+        s.pile = vec![(1, 0), (0, 2)];
+        assert_eq!(s.twin_key(0), Some(2));
+        // Several keys are of one track: another one has none of them.
+        s.selection = vec![0, 1];
+        s.choose_track(0);
+        assert_eq!((s.selected_track, s.selected_key()), (0, None));
+    }
+
+    #[test]
     fn tab_goes_around_the_keys_that_lie_on_one_another() {
         let mut d = doc();
         let mut lean = Track::new("lean", "Lean");
@@ -1850,7 +1908,6 @@ mod tests {
         s.select_only(2);
         s.cycle_pile(pile.clone(), false);
         assert_eq!(s.selected_key(), Some((1, 0)));
-        assert_eq!(s.overlapping, [(0, 0), (1, 0)]);
         s.cycle_pile(pile.clone(), false);
         assert_eq!(s.selected_key(), Some((0, 0)));
         s.cycle_pile(pile.clone(), false);
