@@ -153,7 +153,7 @@ impl StartScreen {
             .filter(|sample| exists(sample.scene) && sample.graph.is_none_or(&exists));
         Self {
             recent: shown,
-            open: is_file.then(|| open.0.to_string()).unwrap_or_default(),
+            open: if is_file { open.0 } else { "" }.to_string(),
             samples: samples.collect(),
             focused: None,
             opens: true,
