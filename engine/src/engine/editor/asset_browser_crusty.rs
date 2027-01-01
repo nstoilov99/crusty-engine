@@ -20,8 +20,8 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    group_digits, paint_chevron, show_tooltip_for, tab_stop_interact, ChevronDirection, EmptyState,
-    Label, Note, SectionTitle, Tooltip,
+    group_digits, list_stop_interact, paint_chevron, show_tooltip_for, ChevronDirection,
+    EmptyState, Label, Note, SectionTitle, Tooltip,
 };
 use crusty_gui::widgets::{Button, ScrollArea, Splitter, TextEdit};
 
@@ -365,11 +365,11 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                         },
                         |ui| {
                             let panel = &mut cell.borrow_mut();
-                            render_content(ui, panel, icons, &rows, visible, folder);
+                            render_content(ui, panel, icons, &rows, visible, folder, has_keys);
                         },
                     );
             } else {
-                render_content(ui, panel, icons, &rows, visible, folder);
+                render_content(ui, panel, icons, &rows, visible, folder, has_keys);
             }
 
             render_delete_confirmation(ui, panel, icons);
@@ -1384,15 +1384,23 @@ impl AssetRow {
     }
 }
 
-fn asset_tooltip(ui: &mut Ui, row: &AssetRow, rect: Rect) {
+/// Under the pointer, and while the keyboard is on a name that `is_cut`: what it says would
+/// cover the tiles that the arrow keys go to.
+fn asset_tooltip(ui: &mut Ui, row: &AssetRow, rect: Rect, is_cut: bool) {
+    let has_keys = keyboard_focus(ui, row);
+    if has_keys && !is_cut && !ui.contains_pointer(rect) {
+        return;
+    }
     let meta = match row.folder_count {
         Some(count) => format!("Folder · {}", files(count)),
         None => format!("{} · {} · {}", row.kind(), row.size_str, row.modified_str),
     };
-    let tip = Tooltip::new(&row.label)
-        .meta(meta)
-        .path(with_slashes(&row.path));
-    if keyboard_focus(ui, row) {
+    let path = with_slashes(&row.path);
+    let mut tip = Tooltip::new(&row.label).meta(meta);
+    if path != row.label {
+        tip = tip.path(path);
+    }
+    if has_keys && is_cut {
         tip.show_focused(ui, rect);
     } else {
         tip.show_for(ui, rect);
@@ -1414,13 +1422,14 @@ fn folder_tile(
     panel: &mut AssetBrowserPanel,
     row: &AssetRow,
     response: &crusty_gui::response::Response,
+    is_cut: bool,
 ) {
     let path = &row.path;
     if response.clicked {
         open_folder(panel, path.clone());
     }
     if response.hovered || keyboard_focus(ui, row) {
-        asset_tooltip(ui, row, response.rect);
+        asset_tooltip(ui, row, response.rect, is_cut);
     }
     if let Some(drag) = ui.dnd_drop_target::<DragAsset>(response.rect) {
         panel.events.push(AssetBrowserEvent::AssetMoved {
@@ -1453,6 +1462,7 @@ fn render_content(
     rows: &[AssetRow],
     visible: Visible<'_>,
     folder: Option<&FolderNode>,
+    has_keys: bool,
 ) {
     // Below the toolbar, which is in the same `Ui` while there are no folders.
     let mut content_rect = ui.available();
@@ -1483,7 +1493,7 @@ fn render_content(
         panel.scrolls_to = panel.scrolls_to.or(panel.selection.primary());
     }
     let over_row = ui.named("items", |ui| {
-        stop_for_tab(ui, panel, visible, content_rect);
+        stop_for_tab(ui, panel, visible, content_rect, has_keys);
         match panel.view_mode {
             ViewMode::Grid => render_grid(ui, panel, icons, rows, visible),
             ViewMode::List => render_list(ui, panel, icons, rows, visible),
@@ -1494,9 +1504,15 @@ fn render_content(
 }
 
 /// Tab stops at all tiles or rows once, `area`, and the arrow keys go on from there.
-fn stop_for_tab(ui: &mut Ui, panel: &AssetBrowserPanel, visible: Visible<'_>, area: Rect) {
+fn stop_for_tab(
+    ui: &mut Ui,
+    panel: &AssetBrowserPanel,
+    visible: Visible<'_>,
+    area: Rect,
+    has_keys: bool,
+) {
     let id = items_id();
-    let (focused, _) = tab_stop_interact(ui, id);
+    let focused = list_stop_interact(ui, id, has_keys);
     ui.name_next("all");
     ui.record(id, WidgetKind::Canvas, "Assets", area);
     let has_ring = ui.ctx().memory.data_get::<Option<AssetId>>(ring_id());
@@ -1921,6 +1937,7 @@ fn render_grid_card(
         Pos2::new(card.min.x + 6.0, edge.max.y)
     };
     let label_rect = Rect::from_min_max(start, Pos2::new(card.max.x - 5.0, card.max.y));
+    let mut is_cut = false;
     if is_renaming {
         match rename_edit(
             ui,
@@ -1951,6 +1968,7 @@ fn render_grid_card(
             Some(_) => first.to_owned(),
             None => cut_name(ui, first, max, beside),
         };
+        is_cut = first.contains('…') || second.as_ref().is_some_and(|it| it.contains('…'));
         // Under a picture all names start on one line. Beside one the words stand in its middle.
         let lines = 1.0 + if second.is_some() { 1.0 } else { 0.0 };
         let y = if compact {
@@ -1986,7 +2004,7 @@ fn render_grid_card(
 
     // Interactions.
     if row.folder_count.is_some() {
-        folder_tile(ui, icons, panel, row, &resp);
+        folder_tile(ui, icons, panel, row, &resp, is_cut);
     } else if !is_renaming {
         let was_selected = panel.selection.is_selected(row.id);
         if resp.clicked {
@@ -2005,7 +2023,7 @@ fn render_grid_card(
             path: row.path.clone(),
         });
         if (resp.hovered || keyboard_focus(ui, row)) && !ui.ctx().dnd.is_dragging() {
-            asset_tooltip(ui, row, card);
+            asset_tooltip(ui, row, card, is_cut);
         }
         asset_context_menu(ui, panel, row, card);
     }
@@ -2268,6 +2286,7 @@ fn render_list_row(
 
     // Name (or rename editor).
     let name_x = left + 28.0;
+    let mut is_cut = false;
     if is_renaming {
         let edit_rect = Rect::from_min_max(
             Pos2::new(name_x, row_rect.min.y + 2.0),
@@ -2296,6 +2315,7 @@ fn render_list_row(
             all - note_w - 6.0
         };
         let name = cut_name(ui, &row.name, room, beside);
+        is_cut = name != row.name;
         let name_w = ui.painter().measure_text(&name, body, None).x;
         line_text(
             ui,
@@ -2363,7 +2383,7 @@ fn render_list_row(
 
     // Interactions.
     if row.folder_count.is_some() {
-        folder_tile(ui, icons, panel, row, &resp);
+        folder_tile(ui, icons, panel, row, &resp, is_cut);
     } else if !is_renaming {
         let was_selected = panel.selection.is_selected(row.id);
         if resp.clicked {
@@ -2382,7 +2402,7 @@ fn render_list_row(
             path: row.path.clone(),
         });
         if (resp.hovered || keyboard_focus(ui, row)) && !ui.ctx().dnd.is_dragging() {
-            asset_tooltip(ui, row, row_rect);
+            asset_tooltip(ui, row, row_rect, is_cut);
         }
         asset_context_menu(ui, panel, row, row_rect);
     }

@@ -170,6 +170,18 @@ pub fn tab_stop_interact(ui: &mut Ui, id: crate::id::Id) -> (bool, bool) {
     (focused, activated)
 }
 
+/// [`tab_stop_interact`] for a list that the arrow keys go through: it is one stop, and the host's
+/// shortcuts go on for what is chosen in it, as after a click on a row. Only if they are
+/// `for_this`: those of another panel would act on what is chosen there. Returns whether it has
+/// the keyboard.
+pub fn list_stop_interact(ui: &mut Ui, id: crate::id::Id, for_this: bool) -> bool {
+    let (focused, _) = tab_stop_interact(ui, id);
+    if focused && for_this {
+        ui.ctx_mut().memory.list_focus = Some(id);
+    }
+    focused
+}
+
 /// The ground of a field drawn as a slot ([`Style::slot_fields`]
 /// (crate::style::Style::slot_fields)): dark, lighter with a thin edge under
 /// the pointer, an accent edge while it is `busy` (typed in, or open).
