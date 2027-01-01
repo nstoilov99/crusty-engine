@@ -6702,7 +6702,7 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 - **At night metal is brighter than the sky it mirrors,** as all surfaces get extra light at night. It goes with the nights themselves, if the owner wants other ones.
 
 ### M20.5 Probes: where they are, and what they see
-**Status:** ✅ **Complete** (@DATE), in [#@PR](https://github.com/nstoilov99/crusty-engine/pull/@PR). CRU-268.
+**Status:** ✅ **Complete** (2027-01-01), in [#230](https://github.com/nstoilov99/crusty-engine/pull/230). CRU-268.
 
 **Goal:** a cell gives its probes, and each one what it sees.
 
