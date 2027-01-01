@@ -27,7 +27,7 @@ use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::hints::leave_field_hints;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::pick_list::line_text;
-use crate::engine::editor::preview_stage::{frame_button, stage, view_menu, VIEW_W};
+use crate::engine::editor::preview_stage::{floor_button, frame_button, stage};
 use crate::engine::editor::row_layout::{label_width, END_W};
 use crate::engine::editor::theme;
 use crate::engine::editor::theme::tokens::asset_color;
@@ -138,13 +138,9 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
     let size = Vec2::new(add.desired_size(ui).x, height);
     let place = Rect::from_min_size(min, size);
     // In a narrow tab the key and the timeline menu are still available.
-    let view = frame.rect.min.x - pad - VIEW_W;
-    if left <= view {
-        let at = Pos2::new(view, min.y);
-        let id = Id::new(("clip view menu", &doc.path));
-        view_menu(ui, id, at, "What the preview shows", |_| ());
-    }
-    let has_room = place.max.x + pad <= view;
+    let end = frame.rect.min.x - pad;
+    let floor = floor_button(ui, bar, left, end);
+    let has_room = place.max.x + pad <= floor.map_or(end, |it| it.min.x);
     if has_room {
         ui.name_next("Add Marker");
     }
