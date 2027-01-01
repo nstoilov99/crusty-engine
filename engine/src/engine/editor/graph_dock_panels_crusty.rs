@@ -28,8 +28,8 @@ use crusty_gui::widgets::{
 use super::anim_preview::AnimPreview;
 use super::graph_bone_figure::{moved_bones, paint_figure};
 use super::graph_editor::{
-    alias_name, name_matches, variable_matches, CanvasScope, DetailsRename, GraphDomain,
-    GraphEditorState, Renamed,
+    alias_name, name_matches, pin_type_label, variable_matches, CanvasScope, DetailsRename,
+    GraphDomain, GraphEditorState, Renamed, StateSource,
 };
 use super::graph_editor_crusty::{
     anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
@@ -39,7 +39,7 @@ use super::graph_editor_crusty::{
 use super::graph_node_look::node_icon;
 use super::graph_pickers::Pick;
 use super::graph_problems::{problems, quoted, Problem};
-use super::graph_variable_crusty::variable_body;
+use super::graph_variable_crusty::{in_field, variable_body};
 use super::icons::paint_icon;
 use super::pick_list::found_text;
 use super::property_panel::{field_edges, Bar, BAR_H};
@@ -179,10 +179,10 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
     let found = found.count();
     if !groups.is_empty() || !query.is_empty() {
         let style = ui.style();
-        // While it searches, as high as what it found: the rest follows right below.
-        let rows = match query.is_empty() {
-            true => found.max(3) as f32,
-            false => found as f32,
+        // As high as its rows, or as what is said without any: the rest follows right below.
+        let rows = match (query.is_empty(), found) {
+            (true, 0) => 3.0,
+            _ => found as f32,
         };
         let bar = ui.ctx().memory.get(variables_bar(root));
         let is_folded = bar.is_some_and(|bar| !bar.bool_state);
@@ -494,7 +494,11 @@ fn summary_body(
     );
     let found = ctx.problems(state);
     if found.is_empty() {
-        paragraph(ui, "Ready to run", st.palette.text, st);
+        let now = match &state.running_on {
+            Some(name) => format!("Running on {name}"),
+            None => "Ready to run".to_string(),
+        };
+        paragraph(ui, &now, st.palette.text, st);
     } else {
         section(ui, "Problems", st);
     }
@@ -566,7 +570,9 @@ fn add_variable_button(
 ) {
     ui.add_space(4.0);
     ui.name_next(&format!("add {slug}"));
-    let button = Button::new(format!("Add {}", quoted(&label_of_slug(slug))));
+    let name = quoted(&label_of_slug(slug));
+    let ty = pin_type_label(&state.missing_variable_type(slug, registry));
+    let button = Button::new(format!("Add {name} ({ty})"));
     let button = button.tooltip("Adds the variable, with the type that its wires need.");
     if button.show(ui).clicked {
         state.add_missing_variable(slug, registry);
@@ -650,7 +656,16 @@ fn node_body(
         if title == BODY_GROUP {
             bone_figure(ui, state, n, &tone, st);
         }
+        let source = match title == "Animation" && plays_a_file(state, n) {
+            true => Some(plays_row(ui, state, ctx, n, st)),
+            false => None,
+        };
         for (key, label, row) in rows {
+            // Only the field of what it plays: the others do nothing.
+            let of = StateSource::of_key(&key);
+            if source.is_some() && of.is_some() && of != source {
+                continue;
+            }
             let pick = pick_of(n, &key);
             value_row(ui, state, ctx, n, &key, &label, &row, pick, st);
             if pick == Some(Pick::Limb) {
@@ -667,6 +682,40 @@ fn node_body(
             link.show(ui, id, label, Some(arrow), st, locate);
         }
     }
+}
+
+/// A state without a tree of its own plays one file.
+fn plays_a_file(state: &GraphEditorState, n: &NodeInst) -> bool {
+    let tree = state.doc.regions.get(&n.id);
+    n.type_id == ANIM_STATE_TYPE_ID && tree.is_none_or(|it| it.nodes.is_empty())
+}
+
+/// The kind of file that a state plays, as a list. Returns the kind whose field is to be shown.
+fn plays_row(
+    ui: &mut Ui,
+    state: &mut GraphEditorState,
+    ctx: &BodyCtx,
+    n: &NodeInst,
+    st: &Style,
+) -> StateSource {
+    let now = state.state_source(n);
+    let mut picked = now;
+    let cell = labelled_row(ui, "Plays", st);
+    in_field(ui, cell, ctx.root.with(("plays", n.id)), |ui| {
+        ui.name_next("Plays");
+        ComboBox::new("graph_state_plays")
+            .selected_text(now.label())
+            .width(cell.width())
+            .show_ui(ui, |ui| {
+                for it in StateSource::ALL {
+                    SelectableValue::new(&mut picked, it, it.label()).show(ui);
+                }
+            });
+    });
+    if picked != now {
+        state.choose_state_source(n.id, picked, ctx.registry);
+    }
+    picked
 }
 
 /// The skeleton with the bones this node moves in the color of its kind.
@@ -1369,6 +1418,7 @@ impl NodeLink {
             let round = st.rounding.small;
             let mut p = ui.painter();
             p.rect_filled(cell, round, st.palette.hover);
+            ui.tooltip_for(cell, "Show this node");
         }
         if hit.clicked {
             *locate = Some(self.node);

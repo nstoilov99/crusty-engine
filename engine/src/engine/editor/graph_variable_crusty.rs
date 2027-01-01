@@ -335,7 +335,7 @@ fn middle_of(ui: &Ui, cell: Rect) -> Rect {
 }
 
 /// Draw a field in `cell` as the values of a node are drawn.
-fn in_field(ui: &mut Ui, cell: Rect, id: Id, field: impl FnOnce(&mut Ui)) {
+pub(super) fn in_field(ui: &mut Ui, cell: Rect, id: Id, field: impl FnOnce(&mut Ui)) {
     let saved = ui.ctx().style;
     let style = &mut ui.ctx_mut().style;
     style.fonts.body *= NODE_TEXT;

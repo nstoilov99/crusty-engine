@@ -1606,6 +1606,8 @@ pub struct GraphEditorState {
     pub vars: VarPanel,
     /// The Details panel's Name entry, while one is being typed.
     pub details_rename: Option<DetailsRename>,
+    /// The state for which Details asks for another source than it has, until one is given.
+    pub plays: Option<(u64, StateSource)>,
     /// A locate raised by the Variables dock panel (per-document layouts
     /// ticket 02), which has no canvas of its own: the tab takes it on its
     /// next draw and frames the node. Session-only and one-shot.
@@ -1614,8 +1616,8 @@ pub struct GraphEditorState {
     /// chip (`Entity::to_bits`). `None` = follow the selection, which is the
     /// baseline rule. Session-only: entity handles do not survive a reload.
     pub exec_bind: Option<u64>,
-    /// The chip's dropdown is open.
-    pub exec_picker: bool,
+    /// The object whose run the canvas shows, while the game runs: Details says it too.
+    pub running_on: Option<String>,
     /// Pinned watches (GS-3). Editor annotations, not run state — they live
     /// in the per-user sidecar and survive play/stop.
     pub watches: Vec<Watch>,
@@ -1647,8 +1649,6 @@ pub struct GraphEditorState {
     /// the LIVE chip's binding ladder, reused (Task 41 ticket 06).
     /// Session-only: entity handles do not survive a reload.
     pub anim_bind: Option<u64>,
-    /// The PREVIEW chip's entity picker is open.
-    pub anim_picker: bool,
     /// Parameter edits the preview strip recorded this frame, drained by the
     /// host onto the bound runtime's blackboard after the UI. Runtime-only
     /// writes: never document state, never undo entries.
@@ -3421,16 +3421,16 @@ impl GraphEditorState {
                 ..Default::default()
             },
             details_rename: None,
+            plays: None,
             locate_request: None,
             exec_bind: None,
-            exec_picker: false,
+            running_on: None,
             watches: Vec::new(),
             debug_request: None,
             asks_input_settings: None,
             payload: PayloadPanel::default(),
             rule_scope: None,
             anim_bind: None,
-            anim_picker: false,
             anim_edits: Vec::new(),
             revision: 0,
             peek_panel: None,
@@ -3814,6 +3814,40 @@ impl GraphEditorState {
         slug
     }
 
+    /// What the state plays as Details shows it: what was chosen there last, or else what it has.
+    pub fn state_source(&self, n: &NodeInst) -> StateSource {
+        let has = StateSource::of(n);
+        match self.plays {
+            Some((node, asked)) if node == n.id && asked > has => asked,
+            _ => has,
+        }
+    }
+
+    /// Make a state play a file of this kind. One that would win over it goes, as one undo; one
+    /// that would not stays until there is a file of the new kind.
+    pub fn choose_state_source(&mut self, node: u64, source: StateSource, registry: &NodeRegistry) {
+        let Some(n) = self.doc.node(node) else {
+            return;
+        };
+        let stronger = StateSource::ALL.into_iter().filter(|it| *it > source);
+        let edits: Vec<GraphEdit> = stronger
+            .filter_map(|it| {
+                let key = it.key();
+                Some(GraphEdit::SetProperty {
+                    node,
+                    key: key.to_string(),
+                    old: Some(n.properties.get(key)?.clone()),
+                    new: None,
+                })
+            })
+            .collect();
+        self.plays = Some((node, source));
+        if !edits.is_empty() {
+            let label = format!("Play {}", source.label());
+            self.commit(GraphEdit::Composite { label, edits }, registry);
+        }
+    }
+
     /// Declares the variable `slug` that nodes of this graph name and that is not there, with
     /// the type that their wires need.
     pub fn add_missing_variable(&mut self, slug: &str, registry: &NodeRegistry) {
@@ -3825,7 +3859,7 @@ impl GraphEditorState {
     }
 
     /// The type at the other end of the first wire of a node with the variable `slug`.
-    fn missing_variable_type(&self, slug: &str, registry: &NodeRegistry) -> PinType {
+    pub(super) fn missing_variable_type(&self, slug: &str, registry: &NodeRegistry) -> PinType {
         let docd = DocDescriptors::new(&self.doc, registry);
         let names_it = |id: u64| docd.variable_slug(id) == Some(slug);
         let far = |edge: &Edge| {
@@ -6437,6 +6471,51 @@ pub fn build_curve_docs<'a>(
     curves
 }
 
+/// The kinds of file that a state of an animation graph can play. A later one wins over an
+/// earlier one where a state has both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StateSource {
+    Clip,
+    BlendSpace,
+    Graph,
+}
+
+impl StateSource {
+    pub const ALL: [Self; 3] = [Self::Clip, Self::BlendSpace, Self::Graph];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Clip => "Clip",
+            Self::BlendSpace => "Blend Space",
+            Self::Graph => "Graph",
+        }
+    }
+
+    /// The property with its file.
+    pub fn key(self) -> &'static str {
+        use crate::engine::animation::graph::plan::{CLIP_PROP, GRAPH_PROP, SPACE_PROP};
+        match self {
+            Self::Clip => CLIP_PROP,
+            Self::BlendSpace => SPACE_PROP,
+            Self::Graph => GRAPH_PROP,
+        }
+    }
+
+    /// Of the two others, which have a row of their own.
+    pub fn of_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.key() == key)
+    }
+
+    fn of(n: &NodeInst) -> Self {
+        let has = |it: &Self| {
+            let value = n.properties.get(it.key());
+            value.is_some_and(|value| !prop_display(value).trim().is_empty())
+        };
+        let all = Self::ALL.into_iter().rev();
+        all.clone().find(has).unwrap_or(Self::Clip)
+    }
+}
+
 /// Fit a [`CanvasView`] so the world-space box `[bbox_min, bbox_max]` fills the
 /// viewport with a small margin, centered. Framing never magnifies past 1.0×
 /// (a single node frames at 100%, not the max zoom), then clamps into the pref
@@ -6572,40 +6651,37 @@ pub fn shown_view(
     view
 }
 
-/// Which side of the canvas the node is at that a graph opens on.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum OpensAt {
-    /// Where a script begins: what it runs is at its right.
-    Left,
-    /// Where an animation graph ends: what makes the pose is at its left.
-    Right,
-}
-
 /// The view a graph without a saved one opens on: all of it, with room around
 /// it, at 100% at most. A graph that would be smaller than [`OPENING_LEAST_ZOOM`]
 /// opens at that zoom, where all of a node is still drawn, on `start`, the node that it begins
-/// or ends with: that is at the side `at`, and the nodes beside it are in the middle of
+/// with: nothing is cut at the left, and the nodes beside it are in the middle of
 /// the height. `nodes` are the boxes of all of them. ([`frame_view`] answers
 /// `Home`: always all.)
 pub fn opening_view(
     content: (Vec2, Vec2),
-    (start, at): ((Vec2, Vec2), OpensAt),
+    start: (Vec2, Vec2),
     nodes: &[(Vec2, Vec2)],
     viewport: Vec2,
 ) -> CanvasView {
-    /// Free space around the content, screen pixels.
+    /// Free space around the content, screen pixels, and the least of it: rather that than a
+    /// node that is cut.
     const MARGIN: f32 = 40.0;
+    const LEAST_MARGIN: f32 = 4.0;
     let size = content.1 - content.0;
-    let room = viewport - Vec2::splat(2.0 * MARGIN);
-    let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
-    if fit >= OPENING_LEAST_ZOOM {
-        return centered_view(content.0, content.1, viewport, fit.min(1.0));
+    let fit = |margin: f32| {
+        let room = viewport - Vec2::splat(2.0 * margin);
+        (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0))
+    };
+    if fit(LEAST_MARGIN) >= OPENING_LEAST_ZOOM {
+        let zoom = fit(MARGIN).clamp(OPENING_LEAST_ZOOM, 1.0);
+        return centered_view(content.0, content.1, viewport, zoom);
     }
     let zoom = OPENING_LEAST_ZOOM;
     let (margin, seen) = (MARGIN / zoom, viewport / zoom);
-    let left = match at {
-        OpensAt::Left => start.0.x - margin,
-        OpensAt::Right => start.1.x + margin - seen.x,
+    // What is left of the start is in view with it, if there is room for both.
+    let left = match start.1.x - content.0.x + 2.0 * margin <= seen.x {
+        true => content.0.x - margin,
+        false => start.0.x - margin,
     };
     let beside = |node: &&(Vec2, Vec2)| node.1.x > left && node.0.x < left + seen.x;
     let rows = nodes.iter().filter(beside);
@@ -6621,7 +6697,7 @@ pub fn opening_view(
 }
 
 /// The smallest zoom at which a graph opens: its text is easy to read.
-pub const OPENING_LEAST_ZOOM: f32 = 0.87;
+pub const OPENING_LEAST_ZOOM: f32 = 0.85;
 /// The smallest zoom at which the text of a node can be read: smaller, nodes are blocks with
 /// a name ([`super::graph_editor_crusty::ZoomLod`]).
 pub const READABLE_ZOOM: f32 = 0.8;
@@ -9140,7 +9216,7 @@ mod tests {
         let vp = Vec2::new(800.0, 600.0);
         for (width, height) in [(800.0, 400.0), (600.0, 590.0), (300.0, 590.0)] {
             let content = (Vec2::ZERO, Vec2::new(width, height));
-            let view = opening_view(content, (content, OpensAt::Left), &[content], vp);
+            let view = opening_view(content, content, &[content], vp);
             let on_screen = |x: f32, pan: f32| (x - pan) * view.zoom;
             let (left, right) = (on_screen(0.0, view.pan.x), on_screen(width, view.pan.x));
             let (top, bottom) = (on_screen(0.0, view.pan.y), on_screen(height, view.pan.y));
@@ -9156,7 +9232,7 @@ mod tests {
         }
         // A small one is not blown up.
         let small = (Vec2::ZERO, Vec2::new(200.0, 100.0));
-        let view = opening_view(small, (small, OpensAt::Left), &[small], vp);
+        let view = opening_view(small, small, &[small], vp);
         assert_eq!(view.zoom, 1.0);
     }
 
@@ -9174,7 +9250,7 @@ mod tests {
             node(6000.0, 5000.0),
         ];
         let content = (Vec2::new(500.0, 800.0), Vec2::new(6200.0, 5100.0));
-        let view = opening_view(content, (start, OpensAt::Left), &nodes, vp);
+        let view = opening_view(content, start, &nodes, vp);
         assert_eq!(view.zoom, OPENING_LEAST_ZOOM);
         let on_screen = |at: Vec2| (at - view.pan) * view.zoom;
         assert!((on_screen(start.0).x - 40.0).abs() < 1e-3);
@@ -9187,7 +9263,7 @@ mod tests {
 
         // Rows that are higher than the canvas do not push the start out of it.
         let nodes = [start, node(900.0, 1000.0), node(900.0, 4000.0)];
-        let view = opening_view(content, (start, OpensAt::Left), &nodes, vp);
+        let view = opening_view(content, start, &nodes, vp);
         let bottom = (start.1.y - view.pan.y) * view.zoom;
         assert!(bottom <= vp.y - 39.9, "{bottom}");
     }
@@ -9198,22 +9274,63 @@ mod tests {
         let vp = Vec2::new(800.0, 600.0);
         let content = (Vec2::ZERO, Vec2::new(800.0, 300.0));
         let start = (Vec2::ZERO, Vec2::new(200.0, 100.0));
-        let view = opening_view(content, (start, OpensAt::Left), &[content], vp);
+        let view = opening_view(content, start, &[content], vp);
         assert!((view.zoom - 0.9).abs() < 1e-3, "{}", view.zoom);
     }
 
-    /// An animation graph that is too wide opens on the node that gives the pose, at the right:
-    /// what makes the pose is at its left, and in view.
+    /// What leads into the start is not cut: it is in view too where there is room for it.
     #[test]
-    fn an_animation_graph_opens_on_its_end() {
+    fn nothing_is_cut_at_the_left() {
         let vp = Vec2::new(800.0, 600.0);
         let node = |x: f32| (Vec2::new(x, 0.0), Vec2::new(x + 200.0, 100.0));
-        let nodes = [node(0.0), node(400.0), node(800.0), node(1200.0)];
-        let content = (Vec2::new(-400.0, 0.0), Vec2::new(1400.0, 100.0));
-        let view = opening_view(content, (nodes[3], OpensAt::Right), &nodes, vp);
+        let nodes = [node(-150.0), node(200.0), node(2000.0)];
+        let content = (nodes[0].0, nodes[2].1);
+        let view = opening_view(content, nodes[1], &nodes, vp);
         assert_eq!(view.zoom, OPENING_LEAST_ZOOM);
-        let right = (nodes[3].1.x - view.pan.x) * view.zoom;
-        assert!((right - (vp.x - 40.0)).abs() < 1e-3, "{right}");
+        let left = (content.0.x - view.pan.x) * view.zoom;
+        assert!((left - 40.0).abs() < 1e-3, "{left}");
+
+        // One that only fits with less room around it: all of it, not a part.
+        let content = (Vec2::ZERO, Vec2::new(925.0, 100.0));
+        let view = opening_view(content, node(0.0), &[content], vp);
+        let on_screen = |x: f32| (x - view.pan.x) * view.zoom;
+        assert!(on_screen(0.0) >= 0.0 && on_screen(925.0) <= vp.x);
+    }
+
+    /// A state plays one thing: a stronger one goes when another is chosen, a weaker one stays
+    /// until the new one is there.
+    #[test]
+    fn a_state_plays_one_kind_of_file() {
+        use crate::engine::animation::graph::plan::{ANIM_STATE_TYPE_ID, CLIP_PROP, GRAPH_PROP};
+        let asset = |path: &str| PropValue::Asset(path.into());
+        let mut n = node(1, [0.0, 0.0]);
+        n.type_id = ANIM_STATE_TYPE_ID.into();
+        n.properties.insert(CLIP_PROP.into(), asset("a.anim"));
+        let doc = GraphDoc {
+            nodes: vec![n],
+            ..Default::default()
+        };
+        let reg = NodeRegistry::new();
+        let mut state =
+            GraphEditorState::from_doc("a.animgraph".into(), doc, GraphDomain::Animation, &reg);
+        let shown = |state: &GraphEditorState| state.state_source(state.doc.node(1).unwrap());
+        assert_eq!(shown(&state), StateSource::Clip);
+
+        state.choose_state_source(1, StateSource::Graph, &reg);
+        assert_eq!(shown(&state), StateSource::Graph);
+        let has = |state: &GraphEditorState, key: &str| {
+            state.doc.node(1).unwrap().properties.contains_key(key)
+        };
+        assert!(has(&state, CLIP_PROP), "there is no graph yet");
+
+        state.begin_prop_edit(1, GRAPH_PROP, &reg);
+        set_prop(&mut state.doc, 1, GRAPH_PROP, &Some(asset("b.animgraph")));
+        state.flush_prop_edit(&reg);
+        state.choose_state_source(1, StateSource::Clip, &reg);
+        assert_eq!(shown(&state), StateSource::Clip);
+        assert!(!has(&state, GRAPH_PROP) && has(&state, CLIP_PROP));
+        state.undo(&reg);
+        assert_eq!(shown(&state), StateSource::Graph);
     }
 
     /// The panel's count and the delete dialog see every use, not only Get and

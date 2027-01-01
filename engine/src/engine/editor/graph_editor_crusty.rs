@@ -28,13 +28,13 @@ use crusty_gui::style::Style;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    format_number, marked_text, quantity, Button, Canvas, CanvasScope, CanvasView, Checkbox,
-    ComboBox, DragValue, FormRow, HintStrip, Popup, ScrollArea, SearchField, SelectableValue,
-    TextEdit, Tooltip,
+    format_number, marked_text, paint_chevron, quantity, Button, Canvas, CanvasScope, CanvasView,
+    Checkbox, ChevronDirection, ComboBox, DragValue, FormRow, HintStrip, Popup, ScrollArea,
+    SearchField, SelectableValue, TextEdit, Tooltip,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
-use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
+use super::anim_preview::{AnimParamEdit, AnimPreview};
 use super::dialogs_crusty::{confirm_dialog, question_dialog};
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, below_tools,
@@ -44,8 +44,8 @@ use super::graph_editor::{
     variable_slug, variable_use_nodes, variables_view, watch_chip_text, AlignMode, Annotation,
     AnnotationDrag, AnnotationEdit, AnnotationResize, ConnectDrag, DomainError, FindState,
     GraphDomain, GraphEdit, GraphEditorState, GraphFragment, GraphOpenRequest, MarqueeMode,
-    NewVarDraft, NodeDrag, OpensAt, PaletteDragSource, PaletteState, PayloadConfirm, PayloadDraft,
-    PeekDrag, PeekDragKind, ResizeHandle, VarConfirm, VarDrop, VarListRow, Watch, ANNOTATION_MIN_H,
+    NewVarDraft, NodeDrag, PaletteDragSource, PaletteState, PayloadConfirm, PayloadDraft, PeekDrag,
+    PeekDragKind, ResizeHandle, VarConfirm, VarDrop, VarListRow, Watch, ANNOTATION_MIN_H,
     ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE, READABLE_ZOOM, TOAST_MS,
     WATCH_STALE_SECS,
 };
@@ -62,7 +62,7 @@ use super::hints::leave_hints;
 use super::icons::paint_icon;
 use super::input_names::{InputName, InputNameField, InputPick};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
-use super::pick_list::paint_list_footer;
+use super::pick_list::{self, paint_list_footer};
 use super::property_panel::{Bar, BAR_H};
 use super::theme::{
     category_tag_color, grid_dot, node_tone, pin_color, ramp, wire_color, NodeTone, Palette,
@@ -370,6 +370,16 @@ impl IndexedError {
         }
     }
 
+    /// The variable that it names and that is not there.
+    fn missing(&self) -> Option<&str> {
+        match self {
+            IndexedError::Graph(GraphError::UnknownVariable { slug, .. }) => Some(slug)
+                .filter(|slug| !slug.is_empty())
+                .map(String::as_str),
+            _ => None,
+        }
+    }
+
     fn cycle_chain(&self) -> Option<&[String]> {
         match self {
             IndexedError::Graph(e) => e.cycle_chain(),
@@ -451,8 +461,19 @@ impl ErrorIndex {
         ix
     }
 
+    /// How many causes there are: a variable that is not there is one, however many name it.
     fn total(&self) -> usize {
-        self.ordered.len()
+        let missing = self.ordered.iter().filter_map(IndexedError::missing);
+        let named = missing.clone().count();
+        let causes: BTreeSet<&str> = missing.collect();
+        self.ordered.len() - named + causes.len()
+    }
+
+    fn nodes_touched(&self) -> usize {
+        let nodes: BTreeSet<u64> = (self.ordered.iter())
+            .filter_map(|e| anchor_node(&e.anchor()))
+            .collect();
+        nodes.len()
     }
 
     fn is_empty(&self) -> bool {
@@ -3011,7 +3032,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         ))
         .size(Vec2::new(room.x.max(1.0), (room.y - preview_h).max(1.0)));
     let tools = graph_tools(ui, state, keymap, exec, exec_instances);
-    let live_chip_rect = tools.instance.as_ref().map(|it| (it.list, it.opened));
+    let live_chip_rect = tools.instance.as_ref().map(|it| it.list);
     if tools.instance.as_ref().is_some_and(|it| it.clear_trace) {
         *exec_clear = Some(state.path.clone());
     }
@@ -3134,7 +3155,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     canvas_hints(ui, out.rect, state, keymap);
     // The preview strip (ticket 06) paints its band under the canvas, then
     // its entity picker floats with the other transient surfaces.
-    let mut anim_chip_rect: Option<(Rect, bool)> = None;
+    let mut anim_chip_rect: Option<Rect> = None;
     if preview_h > 0.0 {
         let band = Rect::from_min_max(
             Pos2::new(strip.min.x, strip.max.y),
@@ -3142,24 +3163,18 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         );
         anim_chip_rect = Some(anim_preview_strip(ui, band, state, anim, anim_instances));
     }
-    if let Some((chip, just_opened)) = anim_chip_rect.filter(|_| state.anim_picker) {
-        let st = ui.style();
-        let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-        if let Some(pick) = anim_preview_picker(ui, chip, anim_instances, anim, &st, s, just_opened)
-        {
+    if let Some(chip) = anim_chip_rect {
+        // At the bottom of the canvas: it opens upward.
+        let list = Popup::new(preview_list_id(state), chip, VARS_W).upward(true);
+        if let Some(pick) = instance_list(ui, list, anim_instances, anim.map(|a| a.instance_id)) {
             state.anim_bind = pick;
-            state.anim_picker = false;
         }
     }
     var_drop_popup(ui, state, registry);
-    // The instance picker floats over the canvas like every other transient
-    // surface, and therefore draws with them.
-    if let Some((chip, just_opened)) = live_chip_rect.filter(|_| state.exec_picker) {
-        let st = ui.style();
-        let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-        if let Some(pick) = instance_picker(ui, chip, exec_instances, exec, &st, s, just_opened) {
+    if let Some(button) = live_chip_rect {
+        let list = Popup::new(run_list_id(state), button, VARS_W);
+        if let Some(pick) = instance_list(ui, list, exec_instances, exec.map(|v| v.instance_id)) {
             state.exec_bind = pick;
-            state.exec_picker = false;
         }
     }
     var_confirm_dialog(ui, state, registry);
@@ -3571,7 +3586,7 @@ fn draw_and_interact(
         let last = memory.data_get_or_insert_with(id, || Vec2::ZERO);
         state.frame_all_on_open = *last != size;
         *last = size;
-        let start = start_node(state, &geoms);
+        let start = start_node(&geoms);
         if let (Some(content), Some(start)) = (content_bbox(state, &geoms), start) {
             let boxes = geoms.iter().filter(|g| !g.reroute);
             let boxes: Vec<_> = boxes
@@ -3584,7 +3599,7 @@ fn draw_and_interact(
                 Pos2::new(size.x, tools),
             );
             let view = below_tools(tools, size, open);
-            *frame_request = Some(clear_of(view, corner, size, start.0, &boxes));
+            *frame_request = Some(clear_of(view, corner, size, start, &boxes));
         }
     }
     let node_rects: Vec<Rect> = geoms.iter().map(|g| g.body_rect(lod, &m)).collect();
@@ -7404,6 +7419,8 @@ fn tint_menu_row(ui: &mut Ui, current: Option<u8>) -> Option<Option<u8>> {
 /// Palette popover metrics, base units.
 const PALETTE_W: f32 = 300.0;
 const PALETTE_ROWS: usize = 12;
+/// The bar of the node list, as wide as that of a scroll area.
+const THUMB_W: f32 = 6.0;
 /// With room for fewer rows than this the palette drops its footer.
 const PALETTE_ROWS_MIN: usize = 3;
 /// What a row says beside its name, and what its node does.
@@ -7480,7 +7497,7 @@ fn palette_body(
     }
     let st = ui.style();
     let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-    let row_h = st.metrics.row_height;
+    let row_h = pick_list::ROW_H;
     let pad = st.spacing.padding;
     let w = (PALETTE_W * s)
         .min(canvas.width() - pad * 2.0)
@@ -7666,6 +7683,11 @@ fn palette_body(
         }
     }
     let mut picked: Option<usize> = None;
+    // As in every list that scrolls: the rows end before the bar.
+    let rows_w = match shown < lines.len() {
+        true => w - pad - ScrollArea::GUTTER,
+        false => w - pad * 2.0,
+    };
     let mut y = rect.min.y + head_h + pad;
     let rows_top = y;
     let under = ui.ctx().input.pointer_pos.filter(|_| over);
@@ -7674,10 +7696,7 @@ fn palette_body(
     {
         for (at, line) in lines.iter().enumerate().skip(first).take(shown) {
             let mut pt = ui.painter();
-            let row = Rect::from_min_size(
-                Pos2::new(rect.min.x + pad, y),
-                Vec2::new(w - pad * 2.0, row_h),
-            );
+            let row = Rect::from_min_size(Pos2::new(rect.min.x + pad, y), Vec2::new(rows_w, row_h));
             let i = match line {
                 PaletteLine::Row { item, .. } => *item,
                 PaletteLine::Heading(name) => {
@@ -7756,13 +7775,13 @@ fn palette_body(
             // Where the window is in the whole list.
             let list = rect.min.y + head_h + pad;
             let part = |i: usize| list + list_h * i as f32 / lines.len() as f32;
-            let x = rect.max.x - pad * 0.5;
+            let x = rect.max.x - ScrollArea::GUTTER * 0.5;
             ui.painter().rect_filled(
                 Rect::from_min_max(
-                    Pos2::new(x - st.metrics.edge_accent, part(first)),
-                    Pos2::new(x, part(first + shown)),
+                    Pos2::new(x - THUMB_W * 0.5, part(first)),
+                    Pos2::new(x + THUMB_W * 0.5, part(first + shown)),
                 ),
-                st.rounding.small,
+                THUMB_W * 0.5,
                 st.palette.stroke_strong,
             );
         }
@@ -7807,10 +7826,7 @@ fn palette_body(
     let mut yy = rect.min.y + head_h + pad;
     let mut place = row_of(first);
     for (at, line) in lines.iter().enumerate().skip(first).take(shown) {
-        let row = Rect::from_min_size(
-            Pos2::new(rect.min.x + pad, yy),
-            Vec2::new(w - pad * 2.0, row_h),
-        );
+        let row = Rect::from_min_size(Pos2::new(rect.min.x + pad, yy), Vec2::new(rows_w, row_h));
         yy += row_h;
         let PaletteLine::Row { item: i, is_recent } = *line else {
             continue;
@@ -8086,10 +8102,10 @@ fn toolbar_zoom(ui: &mut Ui, rect: Rect, text: &str, tip: &str) -> bool {
             .rect_filled(rect, st.rounding.small, st.palette.hover);
         Tooltip::new(tip).show_for(ui, rect);
     }
-    let (px, family) = (st.fonts.small, FontFamily::Mono);
-    let size = ui.painter().measure_text_family(text, px, None, family);
+    let px = st.fonts.body;
+    let size = ui.painter().measure_text(text, px, None);
     let at = Pos2::new(rect.center().x - size.x * 0.5, rect.center().y - px * 0.62);
-    ui.painter().text_family(at, text, px, color, None, family);
+    ui.painter().text(at, text, px, color, None);
     resp.clicked
 }
 
@@ -8153,11 +8169,7 @@ fn graph_tools(
         .ghost()
         .tooltip(format!("{title}\nShows the whole graph."));
     let fit_w = fit.desired_size(ui).x;
-    let zoom_w = ui
-        .painter()
-        .measure_text_family("100%", st.fonts.small, None, FontFamily::Mono)
-        .x
-        + 12.0;
+    let zoom_w = ui.painter().measure_text("100%", st.fonts.body, None).x + 12.0;
     let size = Vec2::new(zoom_w + fit_w, h) + Vec2::splat(GROUP_PAD * 2.0);
     let tools = Rect::from_min_size(Pos2::new(right - size.x, corner.y), size);
     let mut covered = ui.contains_pointer(tools);
@@ -8201,9 +8213,8 @@ fn graph_tools(
 /// The list of what a graph runs on, with the button that clears what it recorded.
 struct InstanceTools {
     bounds: Rect,
-    /// The button of the list, and whether it opened it in this frame.
+    /// The button of the list.
     list: Rect,
-    opened: bool,
     clear_trace: bool,
 }
 
@@ -8236,7 +8247,8 @@ fn instance_tools(
     let one = one.map(|name| if name.is_empty() { "(unnamed)" } else { name });
     let (before, who, dot) = match chip_state(exec.is_some(), killed, instances.len()) {
         ChipState::Absent => {
-            state.exec_picker = false;
+            state.running_on = None;
+            Popup::close(ui, run_list_id(state));
             return None;
         }
         ChipState::Killed => ("Stopped on: ", one.unwrap_or_default().into(), status.error),
@@ -8250,6 +8262,7 @@ fn instance_tools(
             None => ("Running on ", format!("{n} entities"), status.success),
         },
     };
+    state.running_on = (!killed).then(|| who.clone());
     let tip = match killed {
         true => "An error stopped this graph here.\nClick to look at another entity.",
         false => "The entity whose run you see here.\nClick to look at another one.",
@@ -8269,7 +8282,8 @@ fn instance_tools(
     let shown = ui
         .painter()
         .elide(&who, st.fonts.body, for_name.max(0.0), Elide::End);
-    let list = list(format!("{before}{shown}")).open(state.exec_picker);
+    let list_id = run_list_id(state);
+    let list = list(format!("{before}{shown}")).open(Popup::is_open(ui, list_id));
     let list_w = list.desired_size(ui).x;
     let size = Vec2::new(dot_w + list_w + clear_w, h) + Vec2::splat(GROUP_PAD * 2.0);
     let bounds = Rect::from_min_size(room.min, size);
@@ -8279,9 +8293,8 @@ fn instance_tools(
     let list_at = Rect::from_min_size(at + Vec2::new(dot_w, 0.0), Vec2::new(list_w, h));
     ui.name_next("instance");
     let button = list.at(list_at).show(ui);
-    let opened = button.clicked && !state.exec_picker;
     if button.clicked {
-        state.exec_picker = !state.exec_picker;
+        Popup::toggle(ui, list_id);
     }
     let clear_trace = exec.is_some() && {
         let at = Pos2::new(list_at.max.x, at.y);
@@ -8292,7 +8305,6 @@ fn instance_tools(
     Some(InstanceTools {
         bounds,
         list: list_at,
-        opened,
         clear_trace,
     })
 }
@@ -8500,185 +8512,72 @@ fn chip_state(bound: bool, killed: bool, instances: usize) -> ChipState {
     }
 }
 
-/// The LIVE chip's dropdown: every instance running this graph, nearest first.
+/// The list of what a graph runs on.
+fn run_list_id(state: &GraphEditorState) -> Id {
+    Id::new("graph_run_list").with(&state.path)
+}
+
+/// The list of what an animation graph is previewed on.
+fn preview_list_id(state: &GraphEditorState) -> Id {
+    Id::new("graph_preview_list").with(&state.path)
+}
+
+/// Everything that runs this graph, nearest first, with the one that is `shown` marked.
 ///
-/// Returns `Some(binding)` when a row was chosen - `Some(None)` for "follow
-/// the selection", which is the baseline rule and therefore the way back out
-/// of an explicit pick.
-fn instance_picker(
+/// Returns `Some(binding)` when a row was chosen: `Some(None)` is to follow the selection, which
+/// is what the canvas does before one is chosen here.
+fn instance_list(
     ui: &mut Ui,
-    anchor: Rect,
+    list: Popup,
     instances: &[ExecInstance],
-    exec: Option<&GraphExecViz>,
-    st: &Style,
-    s: f32,
-    // The press that opened the picker lands *outside* it — without this the
-    // modal stack would read its own opening click as a dismissal and the
-    // dropdown would close on the frame it appeared.
-    just_opened: bool,
+    shown: Option<u64>,
 ) -> Option<Option<u64>> {
-    let pad = BASE_PAD_X * s;
-    let px = st.fonts.body;
-    let row_h = st.metrics.control_height;
-    let w = (VARS_W * s).max(anchor.width());
-    let h = row_h * (instances.len() as f32 + 1.0) + row_h * 0.9;
-    let panel = Rect::from_min_size(
-        Pos2::new(anchor.min.x, anchor.max.y + pad * 0.25),
-        Vec2::new(w, h),
-    );
-    // Rule 1: a transient surface registers, so the press that dismisses it is
-    // consumed instead of also landing on the canvas.
-    ui.ctx_mut().modal_push(instance_picker_modal_id(), panel);
-    {
-        let mut p = ui.painter();
-        p.rect_filled(panel, st.rounding.widget, st.palette.elevated);
-        p.rect_stroke(
-            panel,
-            st.rounding.widget,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-    }
-    let mut picked: Option<Option<u64>> = None;
-    let bound = exec.map(|v| v.instance_id);
-    let mut y = panel.min.y;
-    for inst in instances {
-        let row = Rect::from_min_size(Pos2::new(panel.min.x, y), Vec2::new(w, row_h));
-        y += row_h;
-        let id = ui.alloc_id(("graph_instance_row", inst.id));
-        ui.name_next(&format!("instance {}", inst.id));
-        let resp = ui.interact(id, row);
-        let is_bound = bound == Some(inst.id);
-        let mut p = ui.painter();
-        if is_bound {
-            p.selected_row(row, Rounding::ZERO, st);
-        } else if resp.hovered {
-            p.hovered_row(row, Rounding::ZERO, st);
-        }
-        let dot_r = px * 0.28;
-        p.circle_filled(
-            Pos2::new(row.min.x + pad + dot_r, row.center().y),
-            dot_r,
-            if inst.killed {
-                Palette::invariant_status().error
-            } else {
-                Palette::invariant_status().success
-            },
-        );
-        // Distance and recency, mono: two "Duck"s are told apart by where they
-        // are and when they last did something, not by their name.
-        let meta = if is_bound {
-            "selected".to_string()
-        } else {
-            let recency = match inst.last_active {
-                Some(a) if a < 60.0 => format!("{a:.0} s ago"),
-                _ => "idle".to_string(),
+    let mut picked = None;
+    list.show(ui, |ui| {
+        for it in instances {
+            let name = match it.name.as_str() {
+                "" => "(unnamed)",
+                name => name,
             };
-            format!("{:.0} m \u{b7} {recency}", inst.distance)
-        };
-        let mw = p.measure_text_family(&meta, px, None, FontFamily::Mono).x;
-        p.text_family(
-            Pos2::new(row.max.x - pad - mw, row.center().y - px * 0.62),
-            &meta,
-            px,
-            st.palette.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
-        let name = if inst.name.is_empty() {
-            "(unnamed)"
-        } else {
-            inst.name.as_str()
-        };
-        let avail = row.max.x - pad * 2.0 - mw - (row.min.x + pad * 2.0 + dot_r * 2.0);
-        let name = clip_text(&mut p, name, st.fonts.body, avail);
-        p.text(
-            Pos2::new(
-                row.min.x + pad * 2.0 + dot_r * 2.0,
-                row.center().y - st.fonts.body * 0.62,
-            ),
-            &name,
-            st.fonts.body,
-            if is_bound {
-                st.palette.selection_text
-            } else {
-                st.palette.text
-            },
-            None,
-        );
-        if resp.clicked {
-            picked = Some(Some(inst.id));
+            ui.name_next(&format!("instance {}", it.id));
+            let is_shown = shown == Some(it.id);
+            if ui.menu_choice_with_key(name, is_shown, Some(&instance_note(it))) {
+                picked = Some(Some(it.id));
+            }
         }
-    }
-    // The way back to following the selection, then the count as the footer's
-    // last line — the mockup's order, and the one that reads as a summary
-    // rather than as another option.
-    let follow = Rect::from_min_size(Pos2::new(panel.min.x, y), Vec2::new(w, row_h));
-    let fid = ui.alloc_id("graph_instance_follow");
-    ui.name_next("follow selection");
-    let fresp = ui.interact(fid, follow);
-    {
-        let mut p = ui.painter();
-        if fresp.hovered {
-            p.rect_filled(follow, Rounding::ZERO, st.palette.hover);
+        if !instances.is_empty() {
+            ui.separator();
         }
-        p.text(
-            Pos2::new(follow.min.x + pad, follow.center().y - px * 0.62),
-            "Follow selection",
-            px,
-            st.palette.text_secondary,
-            None,
+        ui.name_next("follow selection");
+        if ui.menu_item("Follow Selection") {
+            picked = Some(None);
+        }
+        ui.separator();
+        let st = ui.style();
+        let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
+        let at = Pos2::new(
+            row.min.x + st.spacing.padding,
+            row.center().y - st.fonts.body * 0.62,
         );
-    }
-    if fresp.clicked {
-        picked = Some(None);
-    }
-    let footer = Rect::from_min_size(
-        Pos2::new(panel.min.x, follow.max.y),
-        Vec2::new(w, row_h * 0.9),
-    );
-    {
-        let mut p = ui.painter();
-        p.line_segment(
-            Pos2::new(footer.min.x, footer.min.y),
-            Pos2::new(footer.max.x, footer.min.y),
-            st.metrics.border,
-            st.palette.stroke,
-        );
-        p.text(
-            Pos2::new(footer.min.x + pad, footer.center().y - px * 0.62),
-            &match instances.len() {
-                1 => "1 entity runs this graph".to_string(),
-                n => format!("{n} entities run this graph"),
-            },
-            px,
-            st.palette.text_secondary,
-            None,
-        );
-    }
-    // Light dismiss, decided here rather than read off the modal stack: the
-    // press that *opens* this panel necessarily lands outside it, and asking
-    // the stack "was there a press outside" cannot tell that press from the
-    // one that should close it. Escape, or a press anywhere else, ends it.
-    let pressed_outside = ui.ctx().input.pointer_pressed
-        && ui
-            .ctx()
-            .input
-            .pointer_pos
-            .is_some_and(|p| !panel.contains(p) && !anchor.contains(p));
-    if !just_opened && (ui.ctx().input.key_pressed(Key::Escape) || pressed_outside) {
-        ui.ctx_mut().modal_dismiss(instance_picker_modal_id());
-        // Keep the binding, close the surface: "put it away" is not "unbind".
-        return Some(exec.map(|v| v.instance_id));
-    }
-    if picked.is_some() {
-        ui.ctx_mut().modal_dismiss(instance_picker_modal_id());
-    }
+        let count = match instances.len() {
+            1 => "1 entity runs this graph".to_string(),
+            n => format!("{n} entities run this graph"),
+        };
+        let color = st.palette.text_secondary;
+        ui.painter().text(at, &count, st.fonts.body, color, None);
+    });
     picked
 }
 
-fn instance_picker_modal_id() -> crusty_gui::id::Id {
-    crusty_gui::id::Id::ROOT.with("graph_instance_picker")
+/// How far away it is, and when it last did something: two with one name are told apart by
+/// that.
+fn instance_note(it: &ExecInstance) -> String {
+    let does = match it.last_active {
+        _ if it.killed => "stopped".to_string(),
+        Some(ago) if ago < 60.0 => format!("{ago:.0} s ago"),
+        _ => "idle".to_string(),
+    };
+    format!("{:.0} m \u{b7} {does}", it.distance)
 }
 
 // ---------------------------------------------------------------------------
@@ -8742,7 +8641,7 @@ fn anim_preview_strip(
     state: &mut GraphEditorState,
     anim: Option<&AnimPreview>,
     instances: &[ExecInstance],
-) -> (Rect, bool) {
+) -> Rect {
     let st = ui.style();
     let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
     let pad = BASE_PAD_X * s;
@@ -8843,19 +8742,18 @@ fn anim_preview_strip(
         let at = Pos2::new(text_x + state_w, text_y);
         p.text(at, &format!("{sep}{who}"), px, who_col, None);
     }
-    let mut just_opened = false;
+    let list = preview_list_id(state);
     if chip_state == PreviewChipState::Empty {
-        // Nothing to pick; a dead chip must not hold a picker open either.
-        state.anim_picker = false;
+        // Nothing to pick; a dead chip must not hold a list open either.
+        Popup::close(ui, list);
     } else {
         let chip_id = ui.alloc_id("anim_preview_chip");
         ui.name_next("preview");
         let resp = ui.interact(chip_id, chip);
-        just_opened = resp.clicked && !state.anim_picker;
         if resp.clicked {
-            state.anim_picker = !state.anim_picker;
+            Popup::toggle(ui, list);
         }
-        if resp.hovered && !state.anim_picker {
+        if resp.hovered && !Popup::is_open(ui, list) {
             let tip = match (chip_state, anim.and_then(|a| a.disabled.as_deref())) {
                 (PreviewChipState::Refused, Some(why)) => why.to_string(),
                 _ => "Which entity this graph previews on.\n\
@@ -8871,7 +8769,7 @@ fn anim_preview_strip(
     if let Some(a) = anim.filter(|a| a.disabled.is_none()) {
         anim_param_controls(ui, band, chip.max.x + pad * 2.0, state, a);
     }
-    (chip, just_opened)
+    chip
 }
 
 /// One control per declared parameter, flowing left to right from `x0`;
@@ -9136,187 +9034,6 @@ fn more_params(
     });
 }
 
-fn anim_picker_modal_id() -> crusty_gui::id::Id {
-    crusty_gui::id::Id::ROOT.with("anim_preview_picker")
-}
-
-/// The PREVIEW chip's dropdown: every entity this graph could preview on,
-/// nearest first, opening **upward** — the chip lives in the footer band.
-/// Returns `Some(binding)` when a row was chosen; `Some(None)` is "follow
-/// the selection", the baseline rule and the way back out of an explicit
-/// pick.
-fn anim_preview_picker(
-    ui: &mut Ui,
-    anchor: Rect,
-    instances: &[ExecInstance],
-    anim: Option<&AnimPreview>,
-    st: &Style,
-    s: f32,
-    // The press that opened the picker lands *outside* it — without this the
-    // opening click would read as a dismissal.
-    just_opened: bool,
-) -> Option<Option<u64>> {
-    let pad = BASE_PAD_X * s;
-    let px = st.fonts.small;
-    let row_h = st.metrics.control_height;
-    let w = (VARS_W * s).max(anchor.width());
-    let h = row_h * (instances.len() as f32 + 1.0) + row_h * 0.9;
-    let panel = Rect::from_min_size(
-        Pos2::new(anchor.min.x, anchor.min.y - pad * 0.25 - h),
-        Vec2::new(w, h),
-    );
-    ui.ctx_mut().modal_push(anim_picker_modal_id(), panel);
-    {
-        let mut p = ui.painter();
-        p.rect_filled(panel, st.rounding.widget, st.palette.elevated);
-        p.rect_stroke(
-            panel,
-            st.rounding.widget,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-    }
-    let mut picked: Option<Option<u64>> = None;
-    let bound = anim.map(|a| a.instance_id);
-    let mut y = panel.min.y;
-    for inst in instances {
-        let row = Rect::from_min_size(Pos2::new(panel.min.x, y), Vec2::new(w, row_h));
-        y += row_h;
-        let id = ui.alloc_id(("anim_preview_row", inst.id));
-        ui.name_next(&format!("instance {}", inst.id));
-        let resp = ui.interact(id, row);
-        let is_bound = bound == Some(inst.id);
-        let mut p = ui.painter();
-        if is_bound {
-            p.selected_row(row, Rounding::ZERO, st);
-        } else if resp.hovered {
-            p.hovered_row(row, Rounding::ZERO, st);
-        }
-        let dot_r = px * 0.28;
-        p.circle_filled(
-            Pos2::new(row.min.x + pad + dot_r, row.center().y),
-            dot_r,
-            if inst.killed {
-                Palette::invariant_status().error
-            } else if is_bound {
-                st.palette.accent_active
-            } else {
-                Palette::invariant_status().success
-            },
-        );
-        // Distance only — machines tick every frame, so recency says
-        // nothing here; "refused" is the one state worth words.
-        let meta = if is_bound {
-            "selected".to_string()
-        } else if inst.killed {
-            format!("{:.0} m \u{b7} refused", inst.distance)
-        } else {
-            format!("{:.0} m", inst.distance)
-        };
-        let mw = p.measure_text_family(&meta, px, None, FontFamily::Mono).x;
-        p.text_family(
-            Pos2::new(row.max.x - pad - mw, row.center().y - px * 0.62),
-            &meta,
-            px,
-            if is_bound {
-                st.palette.text_mono
-            } else {
-                st.palette.text_disabled
-            },
-            None,
-            FontFamily::Mono,
-        );
-        let name = if inst.name.is_empty() {
-            "(unnamed)"
-        } else {
-            inst.name.as_str()
-        };
-        let avail = row.max.x - pad * 2.0 - mw - (row.min.x + pad * 2.0 + dot_r * 2.0);
-        let name = clip_text(&mut p, name, st.fonts.body, avail);
-        p.text(
-            Pos2::new(
-                row.min.x + pad * 2.0 + dot_r * 2.0,
-                row.center().y - st.fonts.body * 0.62,
-            ),
-            &name,
-            st.fonts.body,
-            if is_bound {
-                st.palette.selection_text
-            } else {
-                st.palette.text
-            },
-            None,
-        );
-        if resp.clicked {
-            picked = Some(Some(inst.id));
-        }
-    }
-    let follow = Rect::from_min_size(Pos2::new(panel.min.x, y), Vec2::new(w, row_h));
-    let fid = ui.alloc_id("anim_preview_follow");
-    ui.name_next("follow selection");
-    let fresp = ui.interact(fid, follow);
-    {
-        let mut p = ui.painter();
-        if fresp.hovered {
-            p.rect_filled(follow, Rounding::ZERO, st.palette.hover);
-        }
-        p.text(
-            Pos2::new(follow.min.x + pad, follow.center().y - px * 0.62),
-            "Follow selection",
-            px,
-            st.palette.text_secondary,
-            None,
-        );
-    }
-    if fresp.clicked {
-        picked = Some(None);
-    }
-    let footer = Rect::from_min_size(
-        Pos2::new(panel.min.x, follow.max.y),
-        Vec2::new(w, row_h * 0.9),
-    );
-    {
-        let mut p = ui.painter();
-        p.line_segment(
-            Pos2::new(footer.min.x, footer.min.y),
-            Pos2::new(footer.max.x, footer.min.y),
-            st.metrics.border,
-            st.palette.stroke,
-        );
-        p.text(
-            Pos2::new(footer.min.x + pad, footer.center().y - px * 0.62),
-            &format!(
-                "{} entit{} running this graph",
-                instances.len(),
-                if instances.len() == 1 { "y" } else { "ies" }
-            ),
-            px,
-            st.palette.text_disabled,
-            None,
-        );
-    }
-    let pressed_outside = ui.ctx().input.pointer_pressed
-        && ui
-            .ctx()
-            .input
-            .pointer_pos
-            .is_some_and(|p| !panel.contains(p) && !anchor.contains(p));
-    if !just_opened && (ui.ctx().input.key_pressed(Key::Escape) || pressed_outside) {
-        ui.ctx_mut().modal_dismiss(anim_picker_modal_id());
-        // Keep the binding, close the surface: "put it away" is not "unbind".
-        // The Preview panel's own machine is not a pick, though — it is the
-        // fallback — so dismissing over it keeps "follow the selection".
-        return Some(
-            anim.map(|a| a.instance_id)
-                .filter(|id| *id != PANEL_INSTANCE_ID),
-        );
-    }
-    if picked.is_some() {
-        ui.ctx_mut().modal_dismiss(anim_picker_modal_id());
-    }
-    picked
-}
-
 /// The live preview highlight (ticket 06): while a preview is bound, the
 /// active state carries an accent outline, the outgoing side of an in-flight
 /// crossfade fades out with the fade itself, and the transition that fired
@@ -9382,7 +9099,8 @@ fn anim_live_highlight(
         let mut p = ui.painter();
         // A transition is a round badge: its ring is round too.
         if g.chip.is_some() {
-            let (c, rad) = (r.center(), r.width().min(r.height()) * 0.5);
+            let lod = ZoomLod::from_zoom(v.zoom);
+            let (c, rad) = (r.center(), badge_radius(r, lod, &m));
             p.circle_stroke(c, rad + 2.0 * s, m.edge, color.with_alpha(alpha));
             continue;
         }
@@ -10957,16 +10675,10 @@ fn draw_annotations(
                 ramp()[(t % 12) as usize].deep,
             );
         }
-        let bar_px = annotation_px(st.fonts.small * fs);
+        let bar_px = annotation_px(st.fonts.body * fs);
         let tx = collapse_caret(&mut p, bar, c.collapsed, st, zoom, m);
-        p.text_family(
-            Pos2::new(tx, sr.min.y + (bar_h - bar_px) * 0.5),
-            "NOTE",
-            bar_px,
-            label_col,
-            None,
-            FontFamily::Mono,
-        );
+        let at = Pos2::new(tx, sr.min.y + bar_h * 0.5 - bar_px * 0.62);
+        p.text(at, "Note", bar_px, label_col, None);
         // An anchored note says so: it is not free-floating, and that is the
         // difference between a live annotation and a stale one.
         if c.anchor.is_some() {
@@ -11002,24 +10714,12 @@ fn collapse_caret(
 ) -> f32 {
     let s = (m.pin_r * 0.8 * zoom).max(2.0);
     let c = Pos2::new(bar.min.x + m.pad_x * zoom, bar.center().y);
-    let col = st.palette.text_secondary;
-    if collapsed {
-        // ▸
-        p.triangle(
-            Pos2::new(c.x - s * 0.5, c.y - s),
-            Pos2::new(c.x - s * 0.5, c.y + s),
-            Pos2::new(c.x + s * 0.7, c.y),
-            col,
-        );
-    } else {
-        // ▾
-        p.triangle(
-            Pos2::new(c.x - s, c.y - s * 0.5),
-            Pos2::new(c.x + s, c.y - s * 0.5),
-            Pos2::new(c.x, c.y + s * 0.7),
-            col,
-        );
-    }
+    let toward = match collapsed {
+        true => ChevronDirection::Right,
+        false => ChevronDirection::Down,
+    };
+    let line = (1.5 * zoom).max(1.0);
+    paint_chevron(p.paint_mut(), c, s, line, toward, st.palette.text_secondary);
     bar.min.x + m.pad_x * zoom + s * 2.0
 }
 
@@ -11601,10 +11301,13 @@ fn draw_wires(
             status.error
         } else if w.selected {
             selection_outline
-        } else if is_hovered {
-            st.palette.focus_ring
         } else {
-            wire_color(registry, &w.ty)
+            // Its colour says its type, also under the pointer.
+            let own = wire_color(registry, &w.ty);
+            match is_hovered {
+                true => own.lerp(st.palette.text, HOVERED_WIRE),
+                false => own,
+            }
         };
         // Execution pulse (45-A P7): a *layer* over whatever the wire already
         // is, never a replacement — a mistyped wire that happens to be running
@@ -11687,13 +11390,21 @@ fn draw_wires(
     }
 }
 
+/// Of the badge of a transition on the screen. It is what one clicks to see the transition, so
+/// it does not get smaller while its arrow is drawn.
+fn badge_radius(on_screen: Rect, lod: ZoomLod, m: &GraphMetrics) -> f32 {
+    let r = on_screen.width().min(on_screen.height()) * 0.5;
+    match lod.reads() {
+        true => r.max(m.row_h * 0.5),
+        false => r,
+    }
+}
+
 /// The transition badge's arrow: a vector reading of
 /// `engine/icons/left-arrow-circle.svg` (disc radius 10 — shaft from x=14 to
 /// the tip at x=6 on the centreline, head strokes from the tip to (9, 7) and
 /// (9, 13), stroke 2, round caps), scaled to badge radius `r` and rotated so
-/// it points along `dir`. Drawn in the canvas colour it reads as cut out of
-/// the disc, which is what keeps it crisp and rotatable where the raster
-/// icon could be neither.
+/// it points along `dir`.
 fn draw_badge_arrow(p: &mut Painter, c: Pos2, r: f32, dir: Vec2, w: f32, color: Color) {
     let f = Vec2::new(dir.x * r, dir.y * r);
     let n = Vec2::new(-f.y, f.x);
@@ -11771,6 +11482,8 @@ fn draw_bubbles(p: &mut Painter, w: &WireGeom, phase: f32, color: Color) {
     }
 }
 
+/// How much lighter a wire is under the pointer.
+const HOVERED_WIRE: f32 = 0.4;
 /// How far a full-strength pulse pulls a wire's color toward green.
 /// Short of 1.0 on purpose: at full replacement every running wire is the same
 /// color and the type language the palette spent twelve hues on disappears.
@@ -12281,15 +11994,14 @@ fn draw_nodes(
         }
 
         // Task 41 (transitions ticket 02): the at-rest transition badge — a
-        // disc with the arrow cut out of it, Unreal's transition icon,
-        // rotated to point along the flow. The rule text is not on the
+        // disc with an arrow, Unreal's transition icon, rotated to point along the flow. The rule text is not on the
         // canvas (tooltip + unfolded card). Selection swaps to the standard
         // card via geometry, so this branch only ever draws the rest state.
         if let Some(chip) = &g.chip {
             let bg = canvas_color(st);
             let c = srect.center();
-            let r = srect.width().min(srect.height()) * 0.5;
-            p.circle_filled(c, r, fade(st.palette.text_disabled, dim, bg));
+            let r = badge_radius(srect, lod, m);
+            p.circle_filled(c, r, fade(st.palette.active, dim, bg));
             p.circle_stroke(
                 c,
                 r,
@@ -12297,12 +12009,13 @@ fn draw_nodes(
                 if errored {
                     status.error
                 } else {
-                    fade(st.palette.stroke, dim, bg)
+                    fade(st.palette.stroke_strong, dim, bg)
                 },
             );
             // Below the glyph threshold the badge is the plain disc.
             if lod.reads() {
-                draw_badge_arrow(&mut p, c, r, chip.dir, (m.ring_w * zoom).max(1.0), bg);
+                let arrow = fade(st.palette.text, dim, bg);
+                draw_badge_arrow(&mut p, c, r, chip.dir, (m.ring_w * zoom).max(1.5), arrow);
             }
             continue;
         }
@@ -12581,7 +12294,7 @@ fn draw_nodes(
         }
 
         // Waiting (GS-3): one indicator per node, never per activation. A 3px
-        // accent bar under the title carries elapsed, mono carries remaining,
+        // bar under the title carries elapsed, mono carries remaining, in the green of what runs,
         // and a ×n chip names concurrent activations — two bars would imply
         // two nodes. Drawn while the rows are, so the LOD ladder takes it away
         // with them.
@@ -12600,11 +12313,11 @@ fn draw_nodes(
                     Pos2::new(bar.min.x + bar.width() * wait.fraction, bar.max.y),
                 ),
                 Rounding::ZERO,
-                st.palette.accent_active,
+                status.success,
             );
             if lod.reads() {
                 let px = st.fonts.small * zoom;
-                let text = format!("{:.1}s", wait.remaining);
+                let text = format!("{:.1} s", wait.remaining);
                 let tw = p.measure_text_family(&text, px, None, FontFamily::Mono).x;
                 // Right of the title, left of the category tag: the countdown
                 // belongs to the node's identity line, not to its body.
@@ -12618,7 +12331,7 @@ fn draw_nodes(
                     ),
                     &text,
                     px,
-                    st.palette.focus_ring,
+                    status.success,
                     None,
                     FontFamily::Mono,
                 );
@@ -14322,21 +14035,9 @@ fn neighbours(doc: &GraphDoc, id: u64) -> BTreeSet<u64> {
     near.filter(|it| *it != id).collect()
 }
 
-/// The box of the node a graph opens on, and the side of the canvas it is at
-/// then: the ENTRY of a state machine, the leftmost event that runs something,
-/// else the leftmost node. An animation graph ends in its Output Pose, which
-/// everything else leads to: that one, at the right.
-fn start_node(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<((Vec2, Vec2), OpensAt)> {
-    use crate::engine::animation::graph::ANIM_PIPE_OUTPUT_TYPE_ID;
-    let output = state
-        .doc
-        .nodes
-        .iter()
-        .find(|n| n.type_id == ANIM_PIPE_OUTPUT_TYPE_ID);
-    let output = output.and_then(|n| geoms.iter().find(|g| g.id == n.id));
-    if let Some(end) = geoms_bbox(output.into_iter()) {
-        return Some((end, OpensAt::Right));
-    }
+/// The box of the node a graph opens on: the ENTRY of a state machine, the leftmost event
+/// that runs something, else the leftmost node.
+fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
     let is_start = |g: &NodeGeom| {
         let runs = |p: &PinGeom| p.ty == PinType::Exec && p.output && p.connected;
         g.is_event() && g.pins.iter().any(runs)
@@ -14350,7 +14051,7 @@ fn start_node(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<((Vec2, Ve
         .find(is_entry)
         .or_else(|| nodes().filter(|g| is_start(g)).min_by(left))
         .or_else(|| nodes().min_by(left));
-    Some((geoms_bbox(start.into_iter())?, OpensAt::Left))
+    geoms_bbox(start.into_iter())
 }
 
 /// Size of the names of nodes that are too small to be read, base units: it
@@ -14777,6 +14478,11 @@ fn error_chip(
         1 => format!("1 {one}"),
         n => format!("{n} {one}s"),
     };
+    // One variable that is not there is one problem, on each node that names it.
+    let text = match errors.nodes_touched() {
+        nodes if nodes > errors.total() => format!("{text} \u{b7} {nodes} nodes"),
+        _ => text,
+    };
     // Tooltips that describe a bound action name its chord, so the
     // keyboard route is learnable from the mouse route.
     let tip = match keymap.chord_label(Action::NEXT_ERROR) {
@@ -14786,6 +14492,7 @@ fn error_chip(
     let button = Button::new(text)
         .ghost()
         .text_color(tone)
+        .caret()
         .open(state.error_popover)
         .tooltip(tip);
     let size = Vec2::new(button.desired_size(ui).x, h);
