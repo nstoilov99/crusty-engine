@@ -134,10 +134,40 @@ fn what_was_chosen_last_comes_first() {
     assert_eq!(recent, ["id:Cube", "Copy"]);
 }
 
+/// Without words the list begins with what was used last, and goes on as the menu bar does.
+#[test]
+fn without_words_the_commands_are_by_their_menus() {
+    let mut palette = CommandPalette::default();
+    let all = commands(&Keymap::default(), "Save Scene", |_| None);
+    let recent: Vec<String> = all.iter().rev().take(7).map(|it| it.id.clone()).collect();
+    palette.open(&ALL_WORDS, all, &recent);
+    let headings = |palette: &CommandPalette| -> Vec<String> {
+        let rows = 0..palette.rows().len();
+        let all = rows.filter_map(|row| palette.heading(row).map(|it| it.to_string()));
+        all.collect()
+    };
+    let groups = headings(&palette);
+    let menus = ["Last used", "File", "Edit", "View"];
+    assert_eq!(groups[..4], menus, "{groups:?}");
+    let mut once = groups.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(
+        once.len(),
+        groups.len(),
+        "no menu is there twice: {groups:?}"
+    );
+    let second = (1..palette.rows().len()).find(|row| palette.heading(*row).is_some());
+    assert_eq!(second, Some(5), "five were used last");
+    // With words it is one list, the best first.
+    search(&mut palette, "save");
+    assert!(headings(&palette).is_empty());
+}
+
 #[test]
 fn what_cannot_be_done_now_says_so_and_stays() {
     let why_not = |action: &EditorAction| match action {
-        EditorAction::Paste => Some("nothing was copied"),
+        EditorAction::Paste => Some("nothing was copied".into()),
         _ => None,
     };
     let mut palette = CommandPalette::default();
@@ -152,7 +182,7 @@ fn what_cannot_be_done_now_says_so_and_stays() {
     palette.search();
     let row = palette.rows().next().expect("found");
     assert_eq!(
-        (row.name.as_str(), row.refused),
+        (row.name.as_str(), row.refused.as_deref()),
         ("Paste", Some("nothing was copied"))
     );
     assert!(palette.choose(0).is_none());
@@ -169,6 +199,7 @@ fn a_command_has_its_keys_and_an_id_of_its_own() {
     assert_eq!(keys("Undo"), Some("Ctrl+Z"));
     assert_eq!(keys("New Basic Scene"), Some("Ctrl+N"));
     assert_eq!(keys("Save Scene"), Some("Ctrl+S"));
+    assert_eq!(keys("Save All"), Some("Ctrl+Alt+S"));
     assert_eq!(keys("Save Scene As\u{2026}"), Some("Ctrl+Shift+S"));
     let saves = all.iter().filter(|entry| entry.name.starts_with("Save"));
     let saves: Vec<&str> = saves.map(|entry| entry.name.as_str()).collect();

@@ -359,6 +359,7 @@ actions! {
     NEW_SCENE => "file.new_scene", "New Basic Scene", "File", Global, Live;
     OPEN_SCENE => "file.open_scene", "Open Scene…", "File", Global, Live;
     SAVE_SCENE_AS => "file.save_scene_as", "Save Scene As…", "File", Global, Live;
+    SAVE_ALL => "file.save_all", "Save All", "File", Global, Live;
     PREFERENCES => "file.preferences", "Editor Preferences…", "File", Global, Live;
 
     // ── Selection: of the scene, or of the document in front
@@ -1034,6 +1035,7 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         (Action::NEW_SCENE, c("Ctrl+N")),
         (Action::OPEN_SCENE, c("Ctrl+O")),
         (Action::SAVE_SCENE_AS, c("Ctrl+Shift+S")),
+        (Action::SAVE_ALL, c("Ctrl+Alt+S")),
         (Action::PREFERENCES, c("Ctrl+,")),
         (Action::SELECT_ALL, c("Ctrl+A")),
         (Action::DELETE, c("Del")),

@@ -2475,7 +2475,7 @@ fn add_component(
         id,
         anchor: rect,
         nothing: None,
-        hint: "Search components",
+        hint: "Search components to add",
         empty: "No component found",
         mixed: false,
         // As many as there is room for below it.

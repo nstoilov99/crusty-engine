@@ -50,6 +50,8 @@ pub enum MenuAction {
     AddEntity(NewEntity),
     /// Open the command palette
     OpenCommandPalette,
+    /// Open the command palette with these words in its search
+    SearchCommands(String),
     /// Cook the current scene's static collision
     CookCollision,
     /// Exit the application
@@ -105,6 +107,4 @@ pub enum MenuAction {
     ToggleEject,
     /// Rebuild all registered shader pipelines from source.
     RebuildShaders,
-    /// Toggle the collision chunk-grid overlay.
-    ToggleCollisionGridDraw,
 }
