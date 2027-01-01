@@ -10285,8 +10285,7 @@ impl App {
             let gui = self.crusty_gui.context();
             let history = matches!(edit, EditorAction::Undo | EditorAction::Redo)
                 && !letter
-                && !gui.text_was_focused()
-                && !gui.text_focused()
+                && !gui.text_has_keys()
                 && self.edit_target_document().is_some();
             let is_step = matches!(edit, EditorAction::Undo | EditorAction::Redo);
             let can_edit = self.play_mode() == PlayMode::Edit || is_step;

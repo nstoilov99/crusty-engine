@@ -960,7 +960,7 @@ pub fn help_key_free(ctx: &GuiContext, host: &HostKeyState, keymap: &Keymap) -> 
 fn is_typing(ctx: &GuiContext) -> bool {
     let is_chord = |mods: Modifiers| mods.intersects(Modifiers::CTRL | Modifiers::ALT);
     // This runs before the fields of this frame are drawn.
-    ctx.text_was_focused() && !is_chord(ctx.input.modifiers)
+    ctx.text_has_keys() && !is_chord(ctx.input.modifiers)
 }
 
 impl HostKeyState {

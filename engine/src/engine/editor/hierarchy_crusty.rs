@@ -303,7 +303,7 @@ fn walk_with_keys(
     let focused = list_stop_interact(ui, id, keys.has_keys);
     ui.name_next("tree");
     ui.record(id, WidgetKind::Canvas, "Hierarchy", keys.rect);
-    let is_free = ui.ctx().memory.focused_widget.is_none() && !ui.ctx().text_was_focused();
+    let is_free = ui.ctx().memory.focused_widget.is_none() && !ui.ctx().text_has_keys();
     let is_busy = panel.renaming.is_some() || panel.picking || ui.ctx().dnd.is_dragging();
     if is_busy || !(focused || keys.has_keys && panel.was_clicked && is_free) {
         return focused;

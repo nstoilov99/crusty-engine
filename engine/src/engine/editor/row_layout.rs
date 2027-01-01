@@ -287,7 +287,7 @@ pub(super) fn draw_label(ui: &mut Ui, line: Rect, all: Rect, label: LabelOf<'_>,
         painter.text_family(at, label.unit, small, color, None, mono);
     }
     // What somebody types is not to be covered.
-    if ui.ctx().text_focused() {
+    if ui.ctx().text_has_keys() {
         return;
     }
     let is_cut = shown != label.text;
