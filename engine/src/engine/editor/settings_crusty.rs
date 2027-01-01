@@ -417,13 +417,13 @@ struct Shell {
     footer: Rect,
 }
 
-fn shell(ui: &mut Ui) -> Shell {
+fn shell(ui: &mut Ui, pages_width: f32) -> Shell {
     let style = ui.style();
     let (palette, pad) = (style.palette, style.spacing.padding);
     let inner = ui.available();
     let all = Rect::from_min_max(inner.min - Vec2::splat(pad), inner.max + Vec2::splat(pad));
     let bottom = all.max.y - FOOTER_H;
-    let side = all.min.x + PAGES_W;
+    let side = all.min.x + pages_width;
     let pages = Rect::from_min_max(all.min, Pos2::new(side, bottom));
     let footer = Rect::from_min_max(Pos2::new(all.min.x, bottom), all.max);
     let line = style.metrics.border;
@@ -443,7 +443,7 @@ fn shell(ui: &mut Ui) -> Shell {
     }
 }
 
-fn search_field(ui: &mut Ui, pages: Rect, search: &mut String) {
+fn search_field(ui: &mut Ui, pages: Rect, search: &mut String, hint: &str) {
     let at = pages.min + Vec2::splat(PAD);
     let size = Vec2::new(pages.width() - PAD * 2.0, 24.0);
     let place = Rect::from_min_size(at, size);
@@ -457,7 +457,7 @@ fn search_field(ui: &mut Ui, pages: Rect, search: &mut String) {
         Id::new("search"),
         options,
         |ui| {
-            SearchField::new(search, "Search settings").show(ui);
+            SearchField::new(search, hint).show(ui);
         },
     );
 }
@@ -519,10 +519,6 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, project: bool) -> Option<usiz
             let width = ui.painter().measure_text(&found, line, None).x;
             text(ui, row.max.x - 8.0 - width, &found, color);
         } else if let Some(why) = rows.problem_of(at) {
-            if rows.changed[at] > 0 {
-                let dot = Pos2::new(row.max.x - 32.0, row.center().y);
-                ui.painter().circle_filled(dot, 3.0, dot_color);
-            }
             let center = Pos2::new(row.max.x - 14.0, row.center().y);
 
             let icons = ui.ctx().icons;
@@ -733,12 +729,7 @@ fn is_changing(ui: &Ui) -> bool {
 }
 
 /// Of both windows with settings.
-fn window<'a>(
-    window: Window<'a>,
-    open: &'a mut bool,
-    ui: &mut Ui,
-    body: impl FnOnce(&mut Ui) -> bool,
-) {
+fn window<'a>(window: Window<'a>, open: &'a mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     window
         .modal(true)
         .resizable(false)
@@ -746,7 +737,7 @@ fn window<'a>(
         .anchor_center(true)
         .default_size(window_size(ui.ctx().screen_rect().size()))
         .open(open)
-        .show_with_changes(ui, |ui| ((), body(ui)));
+        .show(ui, body);
 }
 
 // ── Editor Preferences ───────────────────────────────────────────────────
@@ -778,8 +769,14 @@ pub fn editor_prefs_window(
     let mut opens_project = false;
     let shown = Window::new("Editor Preferences").scope("This computer");
     window(shown, &mut open, ui, |ui| {
-        let shell = shell(ui);
-        search_field(ui, shell.pages, &mut state.prefs_search);
+        // Leave room for “Search shortcuts and keys” on every page.
+        let shell = shell(ui, 200.0);
+        let hint = if state.prefs_page == SHORTCUTS_PAGE {
+            "Search shortcuts and keys"
+        } else {
+            "Search settings"
+        };
+        search_field(ui, shell.pages, &mut state.prefs_search, hint);
         let search = state.prefs_search.clone();
         let selected = state.prefs_page;
         let mut rows = Rows::new(&search, &prefs_pages::PAGES, selected, "the default")
@@ -789,9 +786,12 @@ pub fn editor_prefs_window(
         if state.from_networking {
             let back = Button::new("Back to Networking").icon(icons.get("arrow-left").copied());
             let size = back.desired_size(ui);
-            let at = content.min + Vec2::new(16.0, PAD);
+            let at = Pos2::new(content.max.x - 16.0 - size.x, content.min.y + PAD);
             opens_project = back.at(Rect::from_min_size(at, size)).show(ui).clicked;
-            let title = Rect::from_min_max(at + Vec2::new(size.x + 12.0, 0.0), content.max);
+            let title = Rect::from_min_max(
+                content.min + Vec2::new(16.0, PAD),
+                Pos2::new(at.x - PAD, content.max.y),
+            );
             if !rows.is_searching() {
                 ui.run_at(
                     title,
@@ -845,7 +845,6 @@ pub fn editor_prefs_window(
             icons,
             rows.invalid_entry,
         ));
-        false
     });
     state.prefs_open = open && !opens_project;
     if !state.prefs_open {
@@ -853,7 +852,7 @@ pub fn editor_prefs_window(
     }
     if opens_project {
         state.open_project(ProjectPage::Networking);
-        state.goes_to = Some("Play as");
+        state.goes_to = Some("Play in editor");
     }
 
     let now = (state.prefs.clone(), keymap.clone(), state.vsync);
@@ -975,10 +974,15 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    let shown = Window::new("Project Settings");
+    let shown = Window::new("Project Settings").scope("This project");
     window(shown, &mut open, ui, |ui| {
-        let shell = shell(ui);
-        search_field(ui, shell.pages, &mut state.project_search);
+        let shell = shell(ui, PAGES_W);
+        search_field(
+            ui,
+            shell.pages,
+            &mut state.project_search,
+            "Search settings",
+        );
         let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
         let pages = project_pages::PAGES.iter().copied();
         let pages: Vec<&str> = pages.chain(titles.iter().map(String::as_str)).collect();
@@ -1011,7 +1015,6 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
             state.project_search.clear();
         }
         opens_prefs = rows.opens_other;
-        state.project_dirty()
     });
     if state
         .input
@@ -1061,7 +1064,6 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 fn state_parts(state: &mut SettingsState) -> project_pages::Parts<'_> {
     project_pages::Parts {
         project: &mut state.project,
-        play_as: state.prefs.play.mode.label(),
         saved: &state.project_saved,
         input: &mut state.input,
         plugins: &mut state.plugins,
@@ -1093,7 +1095,14 @@ fn project_footer(
     };
     let keys = ctx.keymap.chord_label(Action::SAVE);
     let keys = keys.map_or(String::new(), |keys| format!(" ({keys})"));
-    let save = Button::new(if many { "Save All" } else { "Save" }).primary();
+    let save = Button::new(if many {
+        "Save All"
+    } else if state.input.dirty() {
+        "Save Input"
+    } else {
+        "Save"
+    })
+    .primary();
     let save = save
         .tab_stop()
         .tooltip(format!("Save {pages}{keys}"))
@@ -1111,6 +1120,24 @@ fn project_footer(
     }
 
     if !errors.is_empty() {
+        if errors.len() == 1 && errors[0].page != state.project_page {
+            let page = project_pages::PAGES[errors[0].page];
+            let jump = Button::new(format!("Save blocked by {page}")).tooltip(&errors[0].why);
+            if buttons.show(ui, jump, "fix", 0.0) {
+                state.open_at(ui, 0);
+            }
+            if state.input.renaming() {
+                let palette = ui.style().palette;
+                footer_text(
+                    ui,
+                    footer,
+                    [buttons.left, buttons.right],
+                    "Finish renaming or cancel",
+                    palette.text_secondary,
+                );
+            }
+            return step;
+        }
         let room = Rect::from_min_max(
             Pos2::new(buttons.left, footer.min.y),
             Pos2::new(buttons.right, footer.max.y),
@@ -1122,17 +1149,23 @@ fn project_footer(
         }
         return step;
     }
-    let status = super::theme::Palette::invariant_status();
     let files: Vec<_> = state.unsaved_files().collect();
     let palette = ui.style().palette;
-    let (text, color, dot) = match &state.save_error {
-        Some(error) => (format!("Not saved: {error}"), status.error, None),
-        None if !files.is_empty() => (
-            format!("{} unsaved", files.len()),
-            palette.text,
-            Some(palette.accent_active),
-        ),
-        None => ("Saved".to_string(), palette.text_secondary, None),
+    let (text, color) = match &state.save_error {
+        Some(error) => {
+            buttons.left += super::field_errors::error_icon(ui, buttons.left, footer.center().y);
+            (format!("Not saved: {error}"), palette.text)
+        }
+        None if state.input.dirty() => {
+            let message = if state.is_project_file_dirty() {
+                "Project and Input unsaved"
+            } else {
+                "Input unsaved"
+            };
+            (message.to_owned(), palette.text)
+        }
+        None if !files.is_empty() => (String::new(), palette.text),
+        None => ("Saved".to_string(), palette.text_secondary),
     };
     let files = match (files.is_empty(), state.project_page) {
         (false, _) => files.join(", "),
@@ -1142,12 +1175,6 @@ fn project_footer(
     // Why a save did not work has all the room.
     if state.save_error.is_none() {
         buttons.left = footer_file(ui, footer, buttons.left, &files);
-    }
-    if let Some(color) = dot {
-        // The same as at the name of a document in its tab, and in the status bar.
-        let at = Pos2::new(buttons.left + 3.0, footer.center().y);
-        ui.painter().circle_filled(at, 3.0, color);
-        buttons.left += 12.0;
     }
     let room = [buttons.left, buttons.right];
     footer_text(ui, footer, room, &text, color);

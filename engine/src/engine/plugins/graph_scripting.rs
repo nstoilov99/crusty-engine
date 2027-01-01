@@ -84,7 +84,7 @@ impl EnginePlugin for GraphScriptingPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest::new(GRAPH_SCRIPTING_ID, "Graph Scripting")
             .with_description(
-                "Runs the graphs of your objects. Without it you can still open and edit graphs, \
+                "Runs the graphs of your entities. Without it you can still open and edit graphs, \
                  but they do nothing in the game.",
             )
             .with_stops("The graphs of your objects do nothing any more.")

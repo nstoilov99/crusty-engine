@@ -57,7 +57,7 @@ pub(super) const LABEL_W: f32 = 190.0;
 /// Room for the field, its range or a repair.
 pub(super) const FIELD_W: f32 = 460.0;
 /// Of a number, however long its range: the unit is at its end, and near.
-pub(super) const NUMBER_W: f32 = LIST_W;
+pub(super) const NUMBER_W: f32 = 160.0;
 /// Of a list, a path or a short text.
 pub(super) const LIST_W: f32 = 240.0;
 pub(super) const CHOICE_W: f32 = 360.0;
@@ -380,7 +380,9 @@ impl<'a> Rows<'a> {
         let mut leads = false;
         highlight_target(ui, label, goes_here);
         let script = match label {
-            "Connect when the game starts" => "Connect at the start",
+            "Connect on launch" => "Connect at the start",
+            "Play in editor" => "Play as",
+            "Loading time per frame" => "Streaming budget",
             _ => label,
         };
         let row = FormRow::new(label)
@@ -458,7 +460,7 @@ impl<'a> Rows<'a> {
         let say = || default.into();
         self.value.clone_from(value);
         let back = self.row(ui, words, value != default, say, |ui| {
-            let width = ui.available_size().x.min(LIST_W);
+            let width = ui.available_size().x.min(CHOICE_W);
             let field = TextEdit::new(value).width(width).show(ui);
             // The edge of a warning goes around the field, which is shorter than its room.
             ui.is_the_field(field.rect);
@@ -474,7 +476,7 @@ impl<'a> Rows<'a> {
         self.value = span.words(*value);
         let is_changed = *value != default;
         let back = self.row(ui, words, is_changed, say, |ui| {
-            number(ui, value, &span, is_changed, 0.0);
+            number(ui, value, &span, is_changed, default, None);
             *value != default
         });
         if back {
@@ -502,13 +504,20 @@ impl<'a> Rows<'a> {
             // A file can have one that is out of the range.
             let mut now = (*value).try_into().unwrap_or(*range.end());
             let steps = f64::from(range.end() - range.start()) / f64::from(width);
+            let suffix = if unit == "cells" {
+                let meters = now as f32 * game_shared::world_grid::CHUNK_SIZE;
+                let cells = if now == 1 { "cell" } else { "cells" };
+                format!("{cells} = {meters} m")
+            } else {
+                unit.to_owned()
+            };
             let field = DragValue::int(&mut now, range)
                 .speed(steps.clamp(0.05, 10.0))
-                .unit(unit)
+                .unit(&suffix)
                 .range_line(false)
                 .width(width)
                 .show_full(ui);
-            limits_beside(ui, &field, &limits, unit, is_changed);
+            limits_beside(ui, &field, &limits, unit, is_changed, &say());
             if let (true, Ok(now)) = (field.changed, now.try_into()) {
                 *value = now;
             }
@@ -644,14 +653,26 @@ fn highlight_target(ui: &mut Ui, label: &str, goes_here: bool) {
 
 /// The field of a number: a line at its bottom shows where it is in its range, and follows a
 /// drag. A row that `is_changed` has the way back after it.
-pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span, is_changed: bool, lead: f32) {
-    let width = ui.available_size().x.min(NUMBER_W - lead);
+pub(super) fn number(
+    ui: &mut Ui,
+    value: &mut f32,
+    span: &Span,
+    is_changed: bool,
+    default: f32,
+    step: Option<&mut bool>,
+) {
+    let width = ui.available_size().x.min(NUMBER_W);
     let (from, to) = (*span.range.start(), *span.range.end());
-    let field = DragValue::new(value);
+    let quiet = step.as_deref() == Some(&false);
+    let field = DragValue::new(value).quiet(quiet);
     let field = match decimals_of(span.unit) {
         Some(_) => field,
         None => {
-            let least = span.decimals.min(1);
+            let least = if span.unit == "%" {
+                0
+            } else {
+                span.decimals.min(1)
+            };
             field.decimals(span.decimals).min_decimals(least)
         }
     };
@@ -665,7 +686,17 @@ pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span, is_changed: bool
         .show_full(ui);
     let digits = decimals_of(span.unit).map_or(span.decimals, |(_, most)| most);
     let limits = [from, to].map(|it| format_number(it, 0, digits));
-    limits_beside(ui, &field, &limits, span.unit, is_changed);
+    if let Some(on) = step {
+        Checkbox::new(on, "").show(ui);
+    }
+    limits_beside(
+        ui,
+        &field,
+        &limits,
+        span.unit,
+        is_changed,
+        &span.words(default),
+    );
 }
 
 /// How far a number goes: in the tooltip, and beside the field while somebody types in it,
@@ -676,6 +707,7 @@ fn limits_beside(
     [from, to]: &[String; 2],
     unit: &str,
     is_changed: bool,
+    default: &str,
 ) {
     let from = with_unit_of(from, unit);
     let to = with_unit_of(to, unit);
@@ -683,7 +715,7 @@ fn limits_beside(
         let why = format!("Has to be from {from} to {to}.");
         ui.is_typed_wrong(why, format!("Use {becomes}"));
     }
-    let limits = &format!("From {from} to {to}");
+    let limits = &format!("{from} to {to} · Reset to {default}");
     let is_wrong = field.becomes.is_some();
     let field = &field.response;
     ui.is_the_field(field.rect);
@@ -702,7 +734,7 @@ fn limits_beside(
     if is_wrong || ui.available_size().x < size.x + gap {
         return;
     }
-    let at = Pos2::new(field.rect.max.x + gap, field.rect.center().y - size.y * 0.5);
+    let at = Pos2::new(ui.cursor().x + gap, field.rect.center().y - size.y * 0.5);
     let dim = style.palette.text_secondary;
     ui.painter().text(at, limits, font, dim, None);
 }

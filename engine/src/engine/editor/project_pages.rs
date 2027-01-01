@@ -32,7 +32,6 @@ pub(super) const PAGES: [&str; 5] = ["Project", "World", "Networking", "Input", 
 /// What the pages change.
 pub(super) struct Parts<'a> {
     pub project: &'a mut ProjectConfig,
-    pub play_as: &'static str,
     pub saved: &'a ProjectConfig,
     pub input: &'a mut InputPage,
     pub plugins: &'a mut PluginManagerState,
@@ -93,7 +92,7 @@ fn all_rows(ui: &mut Ui, rows: &mut Rows, parts: &mut Parts, ctx: &mut ProjectCt
     rows.page(ProjectPage::World as usize);
     world(ui, rows, c, saved);
     rows.page(ProjectPage::Networking as usize);
-    networking(ui, rows, c, saved, parts.play_as);
+    networking(ui, rows, c, saved);
 
     rows.page(ProjectPage::Input as usize);
     rows.section("Input");
@@ -252,7 +251,7 @@ fn project(
         |ui| {
             PathField::new("project output", now, Browse::Folder)
                 .relative_to(Path::new("."))
-                .width(super::settings_rows::LIST_W)
+                .width(super::settings_rows::CHOICE_W)
                 .whole_path()
                 .show(ui);
             now != saved
@@ -298,7 +297,7 @@ fn scene_row(
             )
         };
         let place = ui.allocate(Vec2::new(
-            super::settings_rows::LIST_W.min(ui.available_size().x),
+            super::settings_rows::CHOICE_W.min(ui.available_size().x),
             ui.style().metrics.control_height,
         ));
         let options = UiOptions {
@@ -378,14 +377,11 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     let radius = &mut c.stream_r_unload;
     let range = least..=UNLOAD_MOST;
     rows.count(ui, words, radius, saved.stream_r_unload, range, "cells");
-    if c.stream_r_unload >= least {
-        rows.note(ui, "Unload has to be at least 1 larger than load.");
-    }
     if rows.is_fixed() {
         c.stream_r_unload = least;
     }
     let words = [
-        "Streaming budget",
+        "Loading time per frame",
         "Time per frame for loading. Higher loads faster but may stutter",
     ];
     let span = Span {
@@ -404,13 +400,7 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     rows.note(ui, "Loading more cells at once uses more memory.");
 }
 
-fn networking(
-    ui: &mut Ui,
-    rows: &mut Rows,
-    c: &mut ProjectConfig,
-    saved: &ProjectConfig,
-    play_as: &str,
-) {
+fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectConfig) {
     rows.section("Server");
     let words = [ADDRESS, "Where the game that players get finds the server"];
     let with_https = with_https(&c.net_host);
@@ -428,11 +418,26 @@ fn networking(
     ];
     rows.text(ui, words, &mut c.net_module, &saved.net_module);
     let words = [
-        "Connect when the game starts",
-        "The game joins the server by itself, without a question",
+        "Connect on launch",
+        "Auto-connect when starting the exported online game",
     ];
     let connects = &mut c.net_auto_connect;
-    rows.check(ui, words, connects, saved.net_auto_connect);
+    let default = saved.net_auto_connect;
+    let reset = rows.row(
+        ui,
+        words,
+        *connects != default,
+        || if default { "on".into() } else { "off".into() },
+        |ui| {
+            // The checkbox is still the field itself in replays.
+            ui.name_next("");
+            crusty_gui::widgets::Checkbox::new(connects, "Online game builds").show(ui);
+            *connects != default
+        },
+    );
+    if reset {
+        *connects = default;
+    }
     let words = [
         "Server world",
         "The scene that the server runs. It is a part of the server's program",
@@ -447,19 +452,21 @@ fn networking(
             .show(ui);
         false
     });
-    rows.section("Play");
+    if rows.is_searching() {
+        rows.section("Networking");
+    }
     let mut opens = false;
     rows.row(
         ui,
-        ["Play as", "How the game runs in this editor"],
+        [
+            "Play in editor",
+            "Choose how the Play button starts the game on this computer",
+        ],
         false,
         String::new,
         |ui| {
-            ReadSlot::new(play_as)
-                .width(super::settings_rows::LIST_W)
-                .show(ui);
             ui.name_next("Play Settings…");
-            opens = Button::new("Change in Preferences…").show(ui).clicked;
+            opens = Button::new("Open Play Preferences…").show(ui).clicked;
             false
         },
     );

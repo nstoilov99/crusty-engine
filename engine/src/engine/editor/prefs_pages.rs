@@ -3,7 +3,7 @@
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::{format_number, Checkbox};
+use crusty_gui::widgets::format_number;
 use game_shared::net::local::{local_port, LOCAL_HOST};
 
 use super::editor_prefs::{EditorPrefs, ThemePreset, UI_SCALE_MAX, UI_SCALE_MIN};
@@ -105,11 +105,16 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         "The size of all panels, on top of the display scaling of the monitor",
     ];
     let span = Span {
-        range: UI_SCALE_MIN..=UI_SCALE_MAX,
-        unit: "\u{d7}",
-        decimals: 2,
+        range: (UI_SCALE_MIN * 100.0)..=(UI_SCALE_MAX * 100.0),
+        unit: "%",
+        decimals: 1,
     };
-    rows.number(ui, words, &mut p.ui_scale, d.ui_scale, span);
+    let before = p.ui_scale * 100.0;
+    let mut percent = before;
+    rows.number(ui, words, &mut percent, d.ui_scale * 100.0, span);
+    if percent != before {
+        p.ui_scale = percent / 100.0;
+    }
     let words = [
         "Translucent menus",
         "What is behind a menu or a list shines through it",
@@ -291,11 +296,8 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
         };
         // The step can be set before it is used: the box only turns it on.
         let back = rows.row(ui, words, is_changed, say, |ui| {
-            let start = ui.cursor().x;
-            Checkbox::new(on, "").show(ui);
-            let lead = ui.cursor().x - start;
             ui.name_next("value");
-            number(ui, step, &span, is_changed, lead);
+            number(ui, step, &span, is_changed, step_default, Some(on));
             *on != on_default || *step != step_default
         });
         if back {
@@ -305,7 +307,7 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
 }
 
 fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
-    rows.section("Play");
+    rows.section("Play in editor");
     let words = [
         "Play as",
         "What the Play button starts on this computer: the game alone, a player who joins a \
