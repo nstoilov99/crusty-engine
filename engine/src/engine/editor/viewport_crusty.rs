@@ -1156,7 +1156,10 @@ impl ChangesSay {
             count => format!("Keep {count} changed values?"),
         };
         Self {
-            text: format!("The scene is as before Play. {keep}"),
+            text: match count {
+                1 => "You changed 1 value while playing. Keep it?".into(),
+                n => format!("You changed {n} values while playing. Keep them?"),
+            },
             more: "The next Play discards them",
             short: keep,
             buttons: vec![
