@@ -77,7 +77,7 @@ const SAMPLE_SCENES: &str = "Samples";
 const NO_PICTURE: &str = "No picture yet";
 const OPEN: &str = "Open Scene\u{2026}";
 /// At the end of the name of the scene that is open.
-const IS_OPEN: &str = "Open";
+const IS_OPEN: &str = "Open now";
 
 /// Something that comes with the engine to look at.
 #[derive(Debug, PartialEq)]
@@ -136,15 +136,20 @@ impl StartScreen {
     }
 
     /// Lists only what `exists` says is there, and drops the rest from
-    /// `recent`, where it would take the place of another scene. `open`: the path of the
-    /// scene that is open, which its card says.
+    /// `recent`, where it would take the place of another scene. A scene that is a sample is
+    /// only among the samples. `open`: the path of the scene that is open, which its card
+    /// says.
     pub fn new(recent: &mut Vec<RecentScene>, open: &str, exists: impl Fn(&str) -> bool) -> Self {
         recent.retain(|scene| exists(&scene.path));
         let samples = SAMPLES
             .iter()
             .filter(|sample| exists(sample.scene) && sample.graph.is_none_or(&exists));
+        let is_sample = |scene: &&RecentScene| {
+            let mut scenes = SAMPLES.iter().filter(|sample| sample.graph.is_none());
+            scenes.any(|sample| content_key(sample.scene) == content_key(&scene.path))
+        };
         Self {
-            recent: recent.clone(),
+            recent: recent.iter().filter(|s| !is_sample(s)).cloned().collect(),
             open: open.to_string(),
             samples: samples.collect(),
             focused: None,
@@ -508,7 +513,7 @@ fn scene_row(
     let dim = pal.text_secondary;
     let medium = FontFamily::Medium;
     let (used, font, family, color) = match card.is_open {
-        true => (IS_OPEN, WORD, medium, pal.text),
+        true => (IS_OPEN, WORD, medium, dim),
         false => (card.about.as_str(), ABOUT, FontFamily::Ui, dim),
     };
     let size = ui.painter().measure_text_family(used, font, None, family);
@@ -609,7 +614,7 @@ fn scene_card(
     if card.is_open {
         let size = painter.measure_text_family(IS_OPEN, WORD, None, medium);
         let at = Pos2::new(rect.max.x - 10.0 - size.x, y + (NAME - WORD) * 0.625);
-        painter.text_family(at, IS_OPEN, WORD, pal.text, None, medium);
+        painter.text_family(at, IS_OPEN, WORD, pal.text_secondary, None, medium);
         name_room -= size.x + 8.0;
     }
     let name = painter.elide(card.name, NAME, name_room, Elide::End);
@@ -712,9 +717,8 @@ fn action_row(ui: &mut Ui, label: &str, ring: bool) -> Response {
     if focused && ring {
         painter.focus_ring(rect, style.rounding.small, &style);
     }
-    let body = style.fonts.body;
-    let at = Pos2::new(rect.min.x + RAIL_INSET, rect.center().y - body * 0.625);
-    painter.text(at, label, body, style.palette.text, None);
+    let at = Pos2::new(rect.min.x + RAIL_INSET, rect.center().y - ABOUT * 0.625);
+    painter.text(at, label, ABOUT, style.palette.text, None);
     row
 }
 
@@ -887,6 +891,13 @@ mod tests {
         let shown = StartScreen::new(&mut recent, "scenes/main.scene", exists);
         assert_eq!(shown.recent, recent);
         assert!(shown.is_open(r"scenes\main.scene") && !shown.is_open("scenes/demo.scene"));
+        // A sample is a card of its own; the scene of a graph sample is not that sample.
+        remember_scene(&mut recent, "scenes/greybox.scene", "Greybox World");
+        remember_scene(&mut recent, "scenes/main.scene", "Main");
+        let shown = StartScreen::new(&mut recent, "", exists);
+        let listed: Vec<&str> = shown.recent.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!((listed, recent.len()), (vec!["Main", "Demo"], 3));
+        recent.retain(|scene| scene.name == "Demo");
         // Without a scene in a file none of them is open, also not the first.
         assert!(!screen.is_open("scenes/demo.scene") && !screen.is_open(""));
         assert_eq!(recent.len(), 1);
