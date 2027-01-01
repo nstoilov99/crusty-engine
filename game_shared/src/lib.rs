@@ -1,3 +1,4 @@
+pub mod border;
 pub mod brush;
 pub mod collision;
 pub mod combat;

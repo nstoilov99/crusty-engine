@@ -133,8 +133,9 @@ Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, b
 - **Start zone**: zone 0. New players start there, and only it makes real characters. Its database
   is named like the world.
 - **Cell**: a square of 64 m, the unit of collision, streaming and subscriptions. A zone is a set of them.
-- **Border**: the line between two zones. The table `border` has what a zone knows about each
-  neighbour. Not "seam", which only the tasks and the gate of M17 are named after.
+- **Border**: the line between two zones. It is **open** or **closed**, by the table `border`: a
+  closed one is a wall 3 m outside the zone. Not "seam", which only the tasks and the gate of M17
+  are named after.
 - **Margin**: the cells that touch a zone from outside, corners included. The zone has their
   collision, but does not own them.
 - **Area** of a zone: its own cells and its margin.

@@ -11,7 +11,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{env, login_file, own_home, Player};
+use common::{env, login_file, own_home, Player, Raw};
+use game_client_net::module_bindings::seed_offline_players;
 use game_client_net::SpacetimeNetClient;
 use game_shared::combat::STRIKE;
 use game_shared::net::protocol::{ActorId, EntityState};
@@ -29,13 +30,26 @@ fn databases() -> [String; 4] {
 fn client(name: &str) -> SpacetimeNetClient {
     let mut client = SpacetimeNetClient::new();
     client.set_world(env("CHECK_DATABASE"));
-    client.set_test_player(name);
+    client.set_net_id(name.to_string());
     client
 }
 
-/// In that zone and at that place, on the ground.
+/// Logs in, goes to that zone, and is at that place, on the ground. The place may be a little
+/// outside the zone.
 fn enter(zone: usize, name: &str, at: [f32; 2]) -> Player {
-    let mut player = Player::connect(client(name), &databases()[zone]).entered();
+    let mut player = Player::connect(client(name), &databases()[0]).entered();
+    let inside = |place: f32, positive| match positive {
+        true => place.max(3.0),
+        false => place.min(-3.0),
+    };
+    let (x, y) = (
+        inside(at[0], matches!(zone, 0 | 2)),
+        inside(at[1], zone < 2),
+    );
+    player.client.dev_go([x, y, 30.0]);
+    player.wait(&format!("in zone {zone}"), |p| {
+        p.client.zone_id() == Some(zone as u32)
+    });
     go(&mut player, at);
     player
 }
@@ -159,11 +173,20 @@ fn the_same_number_in_two_zones() {
     let number = |p: &Player| own(p).row.entity_id;
     let mut here = enter(0, "same-0-0", [3.0, 170.0]);
     let mut there = enter(1, "same-1-0", [-3.0, 170.0]);
+    let owner = Raw::connect(&databases()[1], Some(env("CHECK_LOGIN")));
     for n in 1.. {
         assert!(n < 60, "never the same number");
-        match number(&here).cmp(&number(&there)) {
+        let (a, b) = (number(&here), number(&there));
+        match a.cmp(&b) {
             std::cmp::Ordering::Less => here = enter(0, &format!("same-0-{n}"), [3.0, 170.0]),
-            std::cmp::Ordering::Greater => there = enter(1, &format!("same-1-{n}"), [-3.0, 170.0]),
+            std::cmp::Ordering::Greater => {
+                // Everybody in zone 1 has taken a number in zone 0, too, so it never catches up
+                // by itself.
+                let skipped = (a - b - 1) as u32;
+                let seeded = call!(owner, seed_offline_players_then, skipped, 60.0);
+                assert_eq!(seeded, Ok(()));
+                there = enter(1, &format!("same-1-{n}"), [-3.0, 170.0]);
+            }
             std::cmp::Ordering::Equal => break,
         }
     }
@@ -448,4 +471,34 @@ fn leaving_while_a_neighbour_opens() {
         proxy.ended(&zones[1]) == before + 2
     });
     until("all of zone 0 closed", &|| proxy.ended(&zones[0]) == 3);
+}
+
+/// Nobody is handed over to a zone that their client cannot get to. The border to it is a
+/// wall for them, and for nobody else.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn a_neighbour_that_cannot_be_reached() {
+    own_home();
+    let zones = databases();
+    let proxy = Proxy::default();
+    let host = proxy.start();
+    let again = || Player::connect_to(client("walled"), host.clone(), &zones[0]).entered();
+    go(&mut again(), [1.0, 190.0]);
+    proxy.set(&zones[1], Answer::Gone);
+    let mut player = again();
+    player.walk([-1.0, 0.0], 30);
+    player.wait("all are used", Player::all_used);
+    assert_eq!(player.client.zone_id(), Some(0));
+    let x = player.pos.expect("a position")[0];
+    assert!((x + 3.0).abs() < 0.01, "{x}");
+
+    let mut other = enter(0, "not-walled", [-1.0, 190.0]);
+    other.wait("open", |p| p.client.crosses_to(1));
+    other.walk([-1.0, 0.0], 30);
+    other.wait("in zone 1", |p| p.client.zone_id() == Some(1));
+
+    proxy.set(&zones[1], Answer::Pass);
+    player.wait("open", |p| p.client.crosses_to(1));
+    player.walk([-1.0, 0.0], 15);
+    player.wait("in zone 1", |p| p.client.zone_id() == Some(1));
 }
