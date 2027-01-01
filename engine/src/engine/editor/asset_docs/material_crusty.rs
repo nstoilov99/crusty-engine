@@ -6,7 +6,7 @@ use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    format_number, show_tooltip_for, Button, ColorField, DragValue, FormRow, Note,
+    format_number, show_tooltip_for, Button, ColorField, DragValue, FormRow, Note, ReadSlot,
 };
 use glam::{Quat, Vec3};
 use schema::Value;
@@ -17,7 +17,7 @@ use super::{note, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, BrowserKind};
-use crate::engine::editor::asset_field_crusty::AssetField;
+use crate::engine::editor::asset_field_crusty::{asset_name, AssetField, KEY_W};
 use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::inspector_crusty::ground;
@@ -40,8 +40,6 @@ const HINTS: &[(&str, &str)] = &[
 ];
 /// Brighter than any screen, and still not so much that the drag gets coarse.
 const MOST_GLOW: f32 = 100.0;
-/// Of the color of the parent, beside that of an instance.
-const SWATCH: f32 = 16.0;
 
 pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Panel) {
     let input = &ui.ctx().input;
@@ -189,11 +187,11 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let mut slots = TextureSlot::ALL.into_iter();
     if !doc.is_instance() || slots.any(|slot| !doc.texture(slot).is_empty()) {
         property_panel::section(ui, bar("Maps"), |ui| {
-            if doc.is_instance() {
-                note(ui, Note::new("They come from the parent"));
-            }
             for slot in TextureSlot::ALL {
                 texture_row(ui, doc, panel, slot);
+            }
+            if doc.is_instance() {
+                edit_in_parent(ui, doc, panel);
             }
         });
     }
@@ -244,22 +242,25 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         Some(_) => open,
         None => open.enabled(false).tooltip("The parent is missing"),
     };
-    // From the right, and the count has what is left.
-    let mut end = row.max.x - END_W;
-    let mut place = |ui: &mut Ui, button: &Button| {
-        let size = Vec2::new(button.desired_size(ui).x.ceil(), FIELD_H);
-        let at = Pos2::new(end - size.x, row.min.y);
-        end = at.x - GAP;
-        Rect::from_min_size(at, size)
+    // Where the fields begin, and further left only if they have no room there.
+    let revert_w = match count {
+        0 => 0.0,
+        _ => revert.desired_size(ui).x.ceil() + GAP,
     };
-    let revert_at = (count > 0).then(|| place(ui, &revert));
-    let open_at = place(ui, &open);
+    let open_w = open.desired_size(ui).x.ceil();
+    let end = row.max.x - END_W - open_w - revert_w;
+    let end = end.min(row.min.x + label_width(width));
+    let open_at = Rect::from_min_size(Pos2::new(end, row.min.y), Vec2::new(open_w, FIELD_H));
+    let revert_at = (count > 0).then(|| {
+        let at = Pos2::new(open_at.max.x + GAP, row.min.y);
+        Rect::from_min_size(at, Vec2::new(revert_w - GAP, FIELD_H))
+    });
     let palette = ui.style().palette;
     let color = match count {
         0 => palette.text_secondary,
         _ => palette.text,
     };
-    line_text(ui, row.min.x, row, end - row.min.x, &own, color);
+    line_text(ui, row.min.x, row, end - GAP - row.min.x, &own, color);
     ui.name_next("changes");
     let changes_id = Id::new(("material changes", &doc.path));
     ui.record(changes_id, WidgetKind::Label, &own, row);
@@ -287,6 +288,44 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     if let Some(why) = why {
         note(ui, Note::new(&why).warning());
     }
+}
+
+/// A map of an instance is that of its parent, where it can be changed.
+fn edit_in_parent(ui: &mut Ui, doc: &MaterialDoc, panel: &mut Panel) {
+    let path = doc.parent_path().unwrap_or_default();
+    let Some(id) = panel
+        .assets
+        .registry
+        .get_by_path(path.as_ref())
+        .map(|it| it.id)
+    else {
+        return;
+    };
+    ui.add_space(2.0);
+    let button = Button::new(format!("Edit in {}", asset_name(path))).name("edit in parent");
+    let width = ui.available_size().x;
+    let row = ui.allocate(Vec2::new(width, FIELD_H));
+    let needed = button.desired_size(ui).x.ceil();
+    let room = width - END_W;
+    let start = match label_width(width) + needed <= room {
+        true => label_width(width),
+        false => 0.0,
+    };
+    let at = Rect::from_min_size(
+        row.min + Vec2::new(start, 0.0),
+        Vec2::new(needed.min(room), FIELD_H),
+    );
+    let button = button.tooltip("Opens the parent. Every instance of it has these maps");
+    if button.takes_focus(false).tab_stop().at(at).show(ui).clicked {
+        let opened = AssetBrowserEvent::AssetOpened { id };
+        panel.assets.events.push(opened);
+    }
+}
+
+/// How wide the field of a row is: that of a map has a key behind it, and all of them end at the
+/// same place.
+fn field_width(ui: &Ui) -> f32 {
+    (ui.available_size().x - KEY_W).max(1.0)
 }
 
 /// A row that goes back to the parent, or to the default.
@@ -334,19 +373,13 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
         }),
         false => doc.default_glow().map(|it| it.0),
     };
-    let of_parent = default.filter(|_| doc.is_instance());
     let row = row(ui, doc, label, is_own, || default.map(hex)).help(help);
     let mut color = Color::rgb(before[0], before[1], before[2]);
     let icon = panel.icon("eyedropper");
     let inspector = &mut *panel.inspector;
-    let of_parent = of_parent.filter(|_| is_own);
     let out = row.show(ui, |ui| {
         let all = ui.available();
-        let end = of_parent.map_or(0.0, |_| SWATCH + GAP);
-        let room = Rect::from_min_size(
-            ui.cursor(),
-            Vec2::new((all.width() - end).max(1.0), FIELD_H),
-        );
+        let room = Rect::from_min_size(ui.cursor(), Vec2::new(field_width(ui), FIELD_H));
         let options = UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
@@ -360,9 +393,6 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
                 .eyedropper(&mut inspector.crusty_eyedropper, icon);
             field.show(ui).edited.contains(&true)
         });
-        if let Some(of_parent) = of_parent {
-            parent_swatch(ui, Pos2::new(room.max.x + GAP, room.center().y), of_parent);
-        }
         ui.allocate(Vec2::new(all.width(), FIELD_H));
         is_edited
     });
@@ -380,21 +410,6 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
             false => doc.set_glow(new, strength),
         }
     }
-}
-
-/// Small, before the arrow that goes back to it: what the parent has, to compare. Its middle at
-/// the left is `at`.
-fn parent_swatch(ui: &mut Ui, at: Pos2, color: [f32; 3]) {
-    let corner = Pos2::new(at.x, at.y - SWATCH * 0.5);
-    let place = Rect::from_min_size(corner, Vec2::splat(SWATCH));
-    let style = ui.style();
-    let [r, g, b] = color;
-    let rounding = style.rounding.small;
-    ui.painter()
-        .rect_filled(place, rounding, Color::rgb(r, g, b));
-    let edge = style.palette.stroke_strong;
-    ui.painter().rect_stroke(place, rounding, 1.0, edge);
-    show_tooltip_for(ui, place, &format!("Parent {}", hex(color)));
 }
 
 fn hex(color: [f32; 3]) -> String {
@@ -422,7 +437,7 @@ fn share_row(ui: &mut Ui, doc: &mut MaterialDoc, label: &str, help: &str, what: 
                 .range_line(true)
                 .speed(0.005)
                 .min_decimals(2)
-                .width(ui.available_size().x)
+                .width(field_width(ui))
                 .show_full(ui)
                 .changed
         });
@@ -445,17 +460,24 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let row = row(ui, doc, "Glow strength", is_own, default)
         .enabled(!is_black)
         .help("How many times brighter than its color. Bloom shows from about 1 on");
-    let changed = row.show(ui, |ui| {
-        let field = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, FIELD_H));
-        if is_black {
+    if is_black {
+        row.show(ui, |ui| {
+            let size = Vec2::new(field_width(ui), FIELD_H);
+            let field = Rect::from_min_size(ui.cursor(), size);
+            ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+            let color = ui.style().palette.text_secondary;
+            let slot = ReadSlot::new("Black gives no light").color(color);
+            slot.show_in(ui, field);
             show_tooltip_for(ui, field, "Choose a glow color first");
-        }
+        });
+        return;
+    }
+    let changed = row.show(ui, |ui| {
         DragValue::new(&mut strength)
-            .enabled(!is_black)
             .range(0.0..=MOST_GLOW)
             .speed(0.05)
             .min_decimals(1)
-            .width(ui.available_size().x)
+            .width(field_width(ui))
             .show_full(ui)
             .changed
     });
@@ -472,7 +494,7 @@ fn label_of(ui: &mut Ui, slot: TextureSlot) -> &'static str {
         return slot.label();
     };
     let width = ui.available_size().x;
-    let room = match AssetField::is_above(true, width) {
+    let room = match AssetField::is_map_above(width) {
         true => width - END_W,
         false => label_width(width) - GAP,
     };
@@ -498,7 +520,7 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
         let parent = doc.parent_path().unwrap_or_default().to_string();
         let field = AssetField {
             help: "It comes from the parent. Open that to change it",
-            is_compact: true,
+            is_map: true,
             in_file: true,
             is_read_only: true,
             parent: Some(&parent),
@@ -517,7 +539,7 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
                 TextureSlot::MetalRough => "Green is the roughness, blue is the metal",
                 TextureSlot::Occlusion => "Red is how much of the light around gets there",
             },
-            is_compact: true,
+            is_map: true,
             in_file: true,
             end: is_own.then_some(End::Reset(&default)),
             is_changed: is_own,
