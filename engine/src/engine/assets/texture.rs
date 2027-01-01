@@ -17,8 +17,18 @@ pub use pack::replace_textures;
 #[cfg(feature = "asset-disk")]
 pub(super) use rule::{cooked, kept};
 
-#[cfg(feature = "asset-disk")]
+use super::asset_source::AssetFiles;
 use std::error::Error;
+
+/// The cooked texture of the picture at this path below the content folder. In the project's
+/// folder it is cooked for this, if the cache does not have it.
+pub fn read(files: &AssetFiles, path: &str, holds: Holds) -> Result<Texels, Box<dyn Error>> {
+    #[cfg(feature = "asset-disk")]
+    if let Some(folder) = files.folder() {
+        return Texels::from_file(cooked(&folder, path, holds)?.file);
+    }
+    Texels::from_file(files.read_bytes(&cooked_name(path, holds))?)
+}
 
 /// Decodes a picture. Its extension says what it is, like `image::open`: not every format
 /// can be told by its bytes. If that is wrong, the bytes do.

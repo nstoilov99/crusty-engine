@@ -1,0 +1,118 @@
+(
+    version: "1.0",
+    name: "A room with a window",
+    entities: [
+        (
+            name: "Sun",
+            guid: Some("5eb62b71-3288-531c-8e4e-52d1d7a5107e"),
+            components: [
+                (type: "DirectionalLight", direction: (0.5, 0.0, -0.8), color: (1.0, 1.0, 1.0), intensity: 4.0, shadow_enabled: true, shadow_normal_offset: 4.0),
+            ],
+        ),
+        (
+            name: "Sky",
+            guid: Some("1cb1f2ad-f19f-5d93-9b8e-66890dc176cf"),
+            components: [
+                (type: "Sky", hour: 12.0, day_minutes: 0.0, tilt: 35.0, air: 1.0, haze: 1.0, fog: 0.0, fog_base: 0.0, fog_falloff: 15.0),
+            ],
+        ),
+        (
+            name: "Main Camera",
+            guid: Some("da80800d-b613-575a-9902-f815fe58be2a"),
+            components: [
+                (type: "Transform", position: (2.0, -1.8, 1.6), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+                (type: "Camera", fov: 75.0, near: 0.05, far: 1000.0, active: true, projection: "Perspective", clear_color: (0.0, 0.0, 0.0), priority: 0),
+            ],
+        ),
+        (
+            name: "Ground",
+            guid: Some("08f15e50-e708-533d-b27b-ea687332a6e1"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, -0.7), rotation: (0.0, 0.0, 0.0, 1.0), scale: (400.0, 400.0, 1.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/grass.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Floor",
+            guid: Some("98ac29e9-0951-5455-8fdb-0d9fb696b12e"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, -0.5), rotation: (0.0, 0.0, 0.0, 1.0), scale: (5.4, 5.4, 1.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Front",
+            guid: Some("34f19d65-77fd-577b-aed0-5e04576a916f"),
+            components: [
+                (type: "Transform", position: (2.6, 0.0, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 5.4, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Left",
+            guid: Some("f50d5313-0afb-5652-9f7e-1a658e0cd1b0"),
+            components: [
+                (type: "Transform", position: (0.0, -2.6, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (5.4, 0.2, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Red wall",
+            guid: Some("0c976fab-2ad8-59d7-a925-b887da7438e7"),
+            components: [
+                (type: "Transform", position: (0.0, 2.595, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (5.38, 0.19, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/red.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Roof",
+            guid: Some("c722963a-aa0c-5055-931d-45d147c70279"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, 3.1), rotation: (0.0, 0.0, 0.0, 1.0), scale: (5.4, 5.4, 0.2)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Below the window",
+            guid: Some("0657ae06-0344-56ff-a8bd-0af8b969576e"),
+            components: [
+                (type: "Transform", position: (-2.6, 0.0, -0.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 5.4, 1.9)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Above the window",
+            guid: Some("fe9afe8d-cfcc-56e0-8579-0bb7252478f2"),
+            components: [
+                (type: "Transform", position: (-2.6, 0.0, 2.6), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 5.4, 1.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Left of the window",
+            guid: Some("8d32b9e5-59e8-5b2e-af0d-e498ee0d9fa7"),
+            components: [
+                (type: "Transform", position: (-2.6, -1.725, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 1.95, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Right of the window",
+            guid: Some("6a64e6cb-d204-5c4c-87d4-300de908c3f4"),
+            components: [
+                (type: "Transform", position: (-2.6, 1.725, 1.05), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.2, 1.95, 4.1)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+    ],
+)

@@ -19,6 +19,7 @@ members = [
     "crates/crusty-gui",
     "crates/glslc",
     "crates/golden_image",
+    "crates/light_trace",
     "crates/vulkan_loader",
     "crates/claw",
     "crates/cook",

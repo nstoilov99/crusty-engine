@@ -253,6 +253,7 @@ mod tests {
         let wrong = Texels {
             form: Form::Bc7Srgb,
             size: [8, 8],
+            mean: [0.0; 3],
             bytes: vec![0; 16],
         };
         let error = gpu.textures.add(&wrong).expect_err("too few bytes");

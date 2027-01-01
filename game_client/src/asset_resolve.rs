@@ -11,11 +11,10 @@ use rust_engine::assets::AssetManager;
 use rust_engine::engine::assets::asset_source::content_key;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::import::ImportFile;
-use rust_engine::engine::assets::mesh_import::MaterialDefinition;
 use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
 use rust_engine::engine::rendering::rendering_3d::material::{MaterialState, MISSING_COLOR};
-use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
+use rust_engine::engine::rendering::rendering_3d::{read_material, Material, MaterialStore};
 use rust_engine::engine::world::StreamedGround;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -211,22 +210,7 @@ fn load_material(
             "Legacy '.ron'-suffixed material path: {path} — rename via tools/migrate_asset_extensions"
         );
     }
-    files.push(path.clone());
-    // An instance has the textures of its base, and factors of its own.
-    let instance = if path.ends_with(".matinst") || path.ends_with(".matinst.ron") {
-        Some(MaterialInstanceDef::read(&AssetFiles::game(), &path)?)
-    } else {
-        None
-    };
-    let base = match &instance {
-        Some(instance) => {
-            let base = instance.base_material.replace('\\', "/");
-            files.push(base.clone());
-            base
-        }
-        None => path,
-    };
-    let def = MaterialDefinition::read(&AssetFiles::game(), &base)?;
+    let (def, base) = read_material(&AssetFiles::game(), &path, files)?;
 
     let mut load = |texture: Option<(String, Holds)>, fallback: &Arc<ImageView>| {
         let Some((file, holds)) = texture else {
@@ -243,7 +227,7 @@ fn load_material(
     };
     let of = def.textures(&base);
     let (albedo, albedo_failed) = load(of.albedo, &fallback.albedo);
-    let material = Material {
+    let mut material = Material {
         albedo,
         normal: load(of.normal, &fallback.normal).0,
         metallic_roughness: load(of.metallic_roughness, &fallback.metallic_roughness).0,
@@ -252,16 +236,6 @@ fn load_material(
         metallic_factor: def.metallic_factor,
         roughness_factor: def.roughness_factor,
         emissive_factor: def.emissive_factor,
-    };
-    let mut material = match instance {
-        Some(instance) => Material {
-            base_color_factor: instance.base_color_factor,
-            metallic_factor: instance.metallic_factor,
-            roughness_factor: instance.roughness_factor,
-            emissive_factor: instance.emissive_factor,
-            ..material
-        },
-        None => material,
     };
     if albedo_failed {
         material.base_color_factor = MISSING_COLOR;

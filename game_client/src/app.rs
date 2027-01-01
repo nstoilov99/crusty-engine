@@ -387,7 +387,7 @@ enum Written {
 fn paint_list_of(world: &LoadedWorld) -> Result<Option<PaintList>, String> {
     match &world.paint {
         Some(paint) => Ok(Some(paint.list().clone())),
-        None => read_list(&world.name, &world.manifest),
+        None => read_list(&AssetFiles::game(), &world.name, &world.manifest),
     }
 }
 
@@ -9029,7 +9029,7 @@ impl App {
         let mut save = None;
         if paint.is_unsaved() {
             let name = scene_name(scene_relative).ok_or("the scene has no name")?;
-            let list = read_list(&name, &manifest)?;
+            let list = read_list(&AssetFiles::game(), &name, &manifest)?;
             // The first list is drawn in place of the materials that all sectors have now.
             let ground = match list {
                 Some(_) => heights,

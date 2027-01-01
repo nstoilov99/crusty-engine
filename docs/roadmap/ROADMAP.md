@@ -90,7 +90,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 to M17.3 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2), [#212](https://github.com/nstoilov99/crusty-engine/pull/212), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (M17.3) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | ✅ | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#194](https://github.com/nstoilov99/crusty-engine/pull/194), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (M18.10), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12), [#200](https://github.com/nstoilov99/crusty-engine/pull/200) (M18.13) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
-| M20 | Global illumination | Render/World | M16 | in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan) |
+| M20 | Global illumination | Render/World | M16 | 🚧 M20.1 done, the rest in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan), [#222](https://github.com/nstoilov99/crusty-engine/pull/222) (M20.1) |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 | M22 | Traced light: what moves, glows and mirrors, for cards with ray tracing | Render/World | M20 | in Linear | |
 
@@ -836,6 +836,8 @@ an NPC follows a path, save, quit, load.
 
 **Goal:** indirect light that follows time of day in a streamed world, on every card. What moves, glows or mirrors comes on top with M22.
 
+**Its name is Hearth** (the owner, 2027-01-01): in the editor, the settings and the docs for users. What M22 adds goes by the same name.
+
 **What it replaces:** the two colours that are all indirect light today, `ambient_above` and `ambient_below`. They are the same in a closed room and
 on a field, and metal reflects nothing but the sun and the lamps. Kept as they are: the sun, the sky, the lamps and their
 clusters, the shadow maps, and ambient occlusion for what is small.
@@ -920,31 +922,6 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 **The owner's PC** decides M20.2, M20.7, M20.8 and M20.12. The times of the other tasks are measured together with those.
 
 **Out of scope of the milestone:** M22, which has light that moving things block or bounce and the light of glowing materials (until then a room behind a door has the sky's light that it has with the door open); shadows of lamps; what the sun's own shadow lets through a thin wall; closer probes for houses that are props; mirrors; light shafts; clouds, moon and stars; a map of how much sky far ground sees, unless the streaming line needs it; a component to set the density of probes by hand.
-
-### M20.1 The reference, and what is measured
-
-**Goal:** the right light is known before anything tries to match it.
-
-**Scope:**
-- `crates/light_trace`, without the engine: a tree over triangles with colours, rays, and a path tracer for a sky, a sun and lamps.
-- What stands still and is drawn, as triangles with colours, for a scene: the ground with its paint, the props, and visible meshes that are not skinned on entities with `StaticCollision` or a static body. A colour is the mean of the texture, taken when it
-  is imported or cooked.
-- The fixtures as scenes: the closed room, a room with one window and a red wall, and an outdoor one with a hill, three houses and coloured walls. The rocks of the big world stand in the
-  outdoor one too. The village, by `cargo xtask big-world --village`.
-- The lists of points, the test shader that reads the lighting pass's own function there, and `bench` scenes for the closed room and the village.
-
-**Out of scope:** probes; any change of the picture.
-
-**Depends on:** nothing.
-
-**Acceptance:**
-- The tracer gives the known answer within 0.5% for a plane under an even sky, and for a closed room with an albedo of 0.8 and light from everywhere: five times the first light.
-- Its tree finds what going through every triangle finds, for 100,000 seeded rays, hits and misses, on Linux and Windows.
-- The test shader gives today's two colours for today's light. In the reference no light gets into the closed room, and through a hole some does.
-- What the sun's shadow lets into the closed room today is written down, at the five hours and for the camera at each place.
-- A prop without collision is in the triangles, and a collider without a mesh is not.
-
-**Verify:** tests of the crate and on a device.
 
 ### M20.2 Spike: where a probe's light comes from
 
