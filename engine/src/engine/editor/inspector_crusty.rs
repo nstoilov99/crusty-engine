@@ -4147,7 +4147,7 @@ mod tests {
         for mode in [PlayMode::Playing, PlayMode::Paused] {
             assert_eq!(kinds(&mut screen, mode), [true; 3], "{mode:?}");
         }
-        assert!(!screen.has("playing"));
+        assert_eq!(screen.says("playing"), "Changes last until Stop");
 
         screen.is_online = true;
         assert_eq!(kinds(&mut screen, PlayMode::Playing), [false; 3]);
@@ -4256,7 +4256,7 @@ mod tests {
         let entity = screen.entity;
         screen.world.insert(entity, parts.build()).expect("there");
         screen.mode = PlayMode::Playing;
-        assert!(!screen.has("playing"));
+        assert_eq!(screen.says("playing"), "Changes last until Stop");
         let set = |screen: &mut Screen, field: &str, value: Value| {
             let change = Change {
                 id: screen.id(),
@@ -4524,6 +4524,14 @@ mod tests {
         ] {
             assert_eq!(screen.says(field), says, "{field}");
         }
+
+        // They stay there until somebody folds them.
+        for _ in 0..200 {
+            screen.frame(vec![]);
+        }
+        assert!(screen.has("Live/Character Movement/Climbing to"));
+        screen.click("Live/more");
+        assert!(!screen.has("Live/Character Movement/Climbing to"));
 
         // The button that ends it is in the toolbar and the viewport: one is enough.
         assert!(!screen.has("stop"));

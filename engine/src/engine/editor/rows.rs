@@ -747,9 +747,10 @@ fn say_was(ui: &mut Ui, id: Id, was: &WasHere, label: &str, field: Rect, numbers
         }
         ui.named(label, |ui| {
             let axis = AXES.get(*place).filter(|_| !is_whole);
-            ui.name_next(axis.map_or("was".to_string(), |axis| {
-                format!("was {}", axis.to_lowercase())
-            }));
+            ui.name_next(&match axis {
+                Some(axis) => format!("was {}", axis.to_lowercase()),
+                None => "was".to_string(),
+            });
             ui.record(id.with(("was", place)), WidgetKind::Label, &text, all);
         });
     }
@@ -760,11 +761,9 @@ fn help_below(ui: &mut Ui, help: &str) {
     let help = help.trim_end_matches('.');
     let last = help.rsplit_once(". ").map_or(help, |(_, last)| last);
     let style = ui.style();
-    // Under the value of the field, and not under its edge.
-    const INSET: f32 = 6.0;
     let (font, color) = (style.fonts.body, style.palette.text_secondary);
     let width = ui.available_size().x;
-    let left = label_width(width) + INSET;
+    let left = label_width(width);
     let room = (width - left - END_W).max(1.0);
     let size = ui.painter().measure_text(last, font, Some(room));
     let line = ui.allocate(Vec2::new(width, size.y));
