@@ -398,8 +398,9 @@ impl NetSession {
                 now_us,
             })
         });
-        // Who was never let in plays on offline, and is told only for a while.
-        let offline = self.last_ack.is_none();
+        // Without a server's world the game goes on in the offline scene, and this only for a
+        // while.
+        let offline = self.world_scene.is_none();
         let ended = self.ended.as_ref();
         let ended = ended.filter(|(_, at)| !offline || at.elapsed() < END_NOTICE);
         let border = self.client.held_back().map(|(_, why)| border_notice(why));
@@ -461,7 +462,7 @@ impl NetSession {
     }
 }
 
-/// So long it says why nobody got into the world, in which the game goes on offline.
+/// So long it says why the game goes on offline.
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
 const END_NOTICE: Duration = Duration::from_secs(10);
 
@@ -501,7 +502,7 @@ fn end_notice(why: &DisconnectReason, offline: bool) -> String {
     };
     let now = match offline {
         true => "You are playing offline.",
-        false => "Restart the game to join again.",
+        false => "Restart the game to try again.",
     };
     format!("{why} {now}")
 }
