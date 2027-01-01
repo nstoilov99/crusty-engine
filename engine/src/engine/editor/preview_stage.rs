@@ -79,7 +79,6 @@ pub(super) fn floor_button(ui: &mut Ui, bar: Rect, start: f32, end: f32) -> Opti
         return None;
     }
     let rect = Rect::from_min_size(at, size);
-    ui.name_next("floor");
     if button.at(rect).show(ui).clicked {
         HAS_FLOOR.store(!is_on, Ordering::Relaxed);
     }

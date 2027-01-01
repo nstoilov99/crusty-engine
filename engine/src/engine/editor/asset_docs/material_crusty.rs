@@ -86,7 +86,6 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
         let size = reset.desired_size(ui);
         let at = Pos2::new(free - size.x, left.y);
         if is_turned && at.x - pad >= left.x + segmented_width(ui, labels) {
-            ui.name_next("reset light");
             resets = reset.at(Rect::from_min_size(at, size)).show(ui).clicked;
         }
     }
