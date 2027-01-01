@@ -80,6 +80,32 @@ pub(crate) fn scope_total_ms(frame: &ProfileFrame, names: &[&str]) -> Option<f64
     total
 }
 
+/// How long any of the categories ran. Time in which several did, on two threads or one inside
+/// the other, counts once.
+pub(crate) fn measured_ms(frame: &ProfileFrame) -> f64 {
+    fn visit(scopes: &[super::data::ProfileScope], spans: &mut Vec<(i64, i64)>) {
+        for scope in scopes {
+            let mut all = FRAME_BUDGET.categories.iter();
+            // What is inside of one that counts is a part of it.
+            match all.any(|it| it.scopes.contains(&scope.name.as_ref())) {
+                true => spans.push((scope.start_ns, scope.start_ns + scope.duration_ns)),
+                false => visit(&scope.children, spans),
+            }
+        }
+    }
+    let mut spans = Vec::new();
+    for thread in &frame.threads {
+        visit(&thread.scopes, &mut spans);
+    }
+    spans.sort_unstable();
+    let (mut total, mut end) = (0, i64::MIN);
+    for (from, to) in spans {
+        total += (to - from.max(end)).max(0);
+        end = end.max(to);
+    }
+    total as f64 / 1_000_000.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{ProfileScope, ProfileThread};
