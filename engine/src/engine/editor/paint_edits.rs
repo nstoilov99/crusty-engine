@@ -12,7 +12,7 @@ use game_shared::painting::{PaintStroke, Painting};
 use game_shared::terrain::Terrain;
 use game_shared::world_manifest::SectorEntry;
 use glam::{DVec2, IVec2};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -709,21 +709,28 @@ impl PaintEdits {
         let around = around.into_iter().map(|(y, x)| IVec2::new(x, y));
         let unread = around.filter(|at| self.now.weights.is_unread(*at));
         self.read(unread.collect())?;
-        // The copy has each sector that had some of a material with another number now. One that
+        // The copy has each place that had some of a material with another number now. One that
         // it does not have was painted since, and means what the files mean.
+        let is_other = |it: &&CopiedSector| self.file_hash(it.at) != it.saved;
         let moved = moved_layers(&self.saved.materials, &materials.now);
         if let Some(first) = moved.iter().position(|it| *it) {
-            let known: BTreeSet<_> = copy.sectors.iter().map(|it| (it.at.y, it.at.x)).collect();
+            let same = copy.sectors.iter().filter(|it| !is_other(it));
+            let same: HashSet<IVec2> = same.map(|it| it.at).collect();
+            let places = copy.sectors.iter().flat_map(|it| &it.texels);
+            let places: HashSet<IVec2> = places.map(|(at, _)| *at).collect();
             let files = self.files.iter().filter(|(_, file)| file.layers > first);
-            for (_, file) in files.filter(|(at, _)| !known.contains(&(at.y, at.x))) {
+            for (at, file) in files.filter(|(at, _)| !same.contains(at)) {
                 let weights = self.read_file(&file.entry, &self.saved.materials)?;
-                if is_any(weights.layers(), moved) {
+                let mut theirs = weights.texels().iter().enumerate();
+                if theirs.any(|(i, texel)| {
+                    let is_kept = || places.contains(&(*at * SECTOR_METRES + place_of(i)));
+                    is_any(texel.map(|it| it > 0), moved) && !is_kept()
+                }) {
                     return Err(MOVED.into());
                 }
             }
         }
-        let is_other = |it: &CopiedSector| self.file_hash(it.at) != it.saved;
-        let was_changed = copy.sectors.iter().any(is_other);
+        let was_changed = copy.sectors.iter().any(|it| is_other(&it));
         let mut weights = self.now.weights.clone();
         for sector in copy.sectors {
             weights.set(&sector.texels);
@@ -858,6 +865,11 @@ fn runs(now: &[Texel], saved: &[Texel]) -> Vec<u8> {
     bytes
 }
 
+/// Where a texel is in its sector, in metres.
+fn place_of(texel: usize) -> IVec2 {
+    IVec2::new((texel % SIDE) as i32, (texel / SIDE) as i32)
+}
+
 /// The places of [`runs`] in the world.
 fn read_runs(sector: IVec2, mut bytes: &[u8]) -> Result<Vec<(IVec2, Texel)>, String> {
     const CUT: &str = "a sector is cut off";
@@ -877,8 +889,7 @@ fn read_runs(sector: IVec2, mut bytes: &[u8]) -> Result<Vec<(IVec2, Texel)>, Str
             if texel.iter().map(|it| u32::from(*it)).sum::<u32>() != 255 {
                 return Err(format!("the weights {texel:?} are not 255"));
             }
-            let place = IVec2::new((i % SIDE) as i32, (i / SIDE) as i32);
-            texels.push((sector * SECTOR_METRES + place, *texel));
+            texels.push((sector * SECTOR_METRES + place_of(i), *texel));
         }
         bytes = &rest[count * 4..];
     }
@@ -1915,6 +1926,22 @@ mod tests {
             let mut restored = opened();
             assert_eq!(restored.restore(copy), Err(MOVED.into()), "{layer}");
             assert!(!restored.is_unsaved() && restored.materials().len() == 3);
+        }
+
+        // Or a place that it does not have, in a sector that it has.
+        for (layer, at, wanted) in [
+            (1, INSIDE + 40.0, Err(MOVED.into())),
+            (2, INSIDE + 40.0, Err(MOVED.into())),
+            (1, INSIDE, Ok(Some(CHANGED))),
+            (2, INSIDE, Ok(Some(CHANGED))),
+        ] {
+            three_in_one_sector();
+            let (mut paint, mut other) = (opened(), opened());
+            remove(&mut paint, 1);
+            let copy = copy_of(&mut paint);
+            stroke_of(&mut other, layer, at).expect("something");
+            save(&mut other);
+            assert_eq!(opened().restore(copy), wanted, "{layer} at {at}");
         }
     }
 

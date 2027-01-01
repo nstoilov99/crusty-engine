@@ -29,7 +29,8 @@ pub fn read_clips(
 }
 
 /// Saves the events of what [`read_clips`] gave: in the `.anim`, or in the
-/// `.import` file of the source, which then holds the names of its clips too.
+/// `.import` file of the source, which then holds the names of its clips too. Writes nothing
+/// if the source has lost a clip with events by now: they would have no place.
 pub fn save_events(
     files: &AssetFiles,
     asset: &str,
@@ -43,12 +44,21 @@ pub fn save_events(
             .map_err(|e| format!("'{asset}': {e}").into());
     }
     record_clips(files, asset)?;
-    ImportFile::edit(files, asset, |import| {
+    ImportFile::try_edit(files, asset, |import| {
         for clip in clips {
-            if let Some(named) = import.clips.iter_mut().find(|c| c.name == clip.name) {
-                named.events = clip.events.clone();
+            match import.clips.iter_mut().find(|c| c.name == clip.name) {
+                Some(named) => named.events = clip.events.clone(),
+                None if clip.events.is_empty() => {}
+                None => {
+                    return Err(format!(
+                        "'{asset}' has no clip '{}' any more, so its markers have no place. \
+                         Import that clip again, or delete its markers",
+                        clip.name
+                    ));
+                }
             }
         }
+        Ok(())
     })
 }
 

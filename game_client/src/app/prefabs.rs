@@ -71,6 +71,14 @@ impl App {
     /// is saved.
     pub(super) fn uses_of(&self, path: &str) -> AssetUses {
         let scene = &self.editor.scene;
+        let mut users = self.open_uses_of(path);
+        users.saved(path, &scene.files, &scene.asset_browser.registry);
+        users
+    }
+
+    /// Of that what is open. It reads no file.
+    pub(super) fn open_uses_of(&self, path: &str) -> AssetUses {
+        let scene = &self.editor.scene;
         let mut users = AssetUses::default();
         users.scene(
             path,
@@ -97,7 +105,6 @@ impl App {
                 Err(_) => users.unreadable += 1,
             }
         }
-        users.saved(path, &scene.files, &scene.asset_browser.registry);
         users
     }
 

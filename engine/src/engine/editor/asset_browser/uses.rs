@@ -2,7 +2,7 @@
 //! entities first so the warning can name the object that needs repair.
 
 use super::AssetRegistry;
-use crate::engine::assets::asset_source::{clean, with_slashes, AssetFiles};
+use crate::engine::assets::asset_source::{clean, AssetFiles};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::{ComponentRegistry, Name, Parent, SceneView, World};
 use crate::engine::editor::hierarchy_panel::HierarchyPanel;
@@ -64,6 +64,14 @@ fn any_text(text: &str, path: &str, is_it: impl Fn(&str) -> bool + Copy) -> bool
         // A partially edited document can still contain a valid link.
         Err(_) => text.split('"').skip(1).step_by(2).any(is_it),
     }
+}
+
+/// The files that can have another one in them.
+pub fn files_with_links(registry: &AssetRegistry) -> Vec<String> {
+    use AssetType::*;
+    let kinds = [Scene, Prefab, Material, Graph, AnimGraph, Table, BlendSpace];
+    let files = kinds.into_iter().flat_map(|kind| registry.paths(kind));
+    files.collect()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -129,25 +137,31 @@ impl AssetUses {
     }
 
     pub fn saved(&mut self, path: &str, files: &AssetFiles, registry: &AssetRegistry) {
-        for asset in registry.all() {
-            use AssetType::*;
-            if !matches!(
-                asset.asset_type,
-                Scene | Prefab | Material | Graph | AnimGraph | Table | BlendSpace
-            ) {
+        Self::saved_of_all([(path, self)], files, &files_with_links(registry));
+    }
+
+    /// As [`saved`](Self::saved), of several assets, each with what is known of it: every one
+    /// of the files `all` is read once.
+    pub fn saved_of_all<'a>(
+        assets: impl IntoIterator<Item = (&'a str, &'a mut Self)>,
+        files: &AssetFiles,
+        all: &[String],
+    ) {
+        let mut assets: Vec<_> = assets.into_iter().collect();
+        for file in all {
+            let ask =
+                |it: &&mut (&str, &mut Self)| !is_at(file, it.0) && !it.1.scenes.contains_key(file);
+            let mut asking = assets.iter_mut().filter(ask).peekable();
+            if asking.peek().is_none() {
                 continue;
             }
-            let file = with_slashes(&asset.path);
-            if is_at(&file, path) || self.scenes.contains_key(&file) {
-                continue;
-            }
-            match files
-                .read_bytes(&file)
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-            {
-                Some(text) => self.document(path, &file, &text),
-                None => self.unreadable += 1,
+            let text = files.read_bytes(file).ok();
+            let text = text.and_then(|bytes| String::from_utf8(bytes).ok());
+            for (path, uses) in asking {
+                match &text {
+                    Some(text) => uses.document(path, file, text),
+                    None => uses.unreadable += 1,
+                }
             }
         }
     }
@@ -296,6 +310,23 @@ mod tests {
             uses.files(),
             ["c.material", "mat/a.material", "textures/b.material"]
         );
+    }
+
+    #[test]
+    fn several_assets_are_looked_for_at_once() {
+        let folder = std::env::temp_dir().join(format!("crusty_uses_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let write = |name: &str, text: &str| std::fs::write(folder.join(name), text);
+        write("a.scene", r#"(mesh:"a.fbx",other:"b.fbx")"#).expect("written");
+        write("b.scene", r#"(mesh:"b.fbx")"#).expect("written");
+        let all = ["a.scene", "b.scene", "gone.scene"].map(String::from);
+        let mut uses = [(); 2].map(|()| AssetUses::default());
+        let assets = ["a.fbx", "b.fbx"].into_iter().zip(&mut uses);
+        AssetUses::saved_of_all(assets, &AssetFiles::in_folder(&folder), &all);
+        std::fs::remove_dir_all(&folder).expect("removed");
+        assert_eq!(uses.each_ref().map(|it| it.unreadable), [1, 1]);
+        let files = uses.map(AssetUses::files);
+        assert_eq!(files, [vec!["a.scene"], vec!["a.scene", "b.scene"]]);
     }
 
     #[test]
