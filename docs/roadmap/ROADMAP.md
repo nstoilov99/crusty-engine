@@ -779,7 +779,7 @@ and made a build refuse a scene newer than itself, and M18.4 the places of child
 ([close-out](COMPLETED.md#m1812-finding-and-explaining)); M18.13 The whole gate
 ([close-out](COMPLETED.md#m1813-the-whole-gate)), with the test for each line of the gate.
 
-**Left for the owner's PC:** the speed of the brush, of painted ground and of the palette on the RTX 5080.
+**Measured on the owner's PC** (2027-01-01): the speed of the brush, of painted ground and of the palette on the RTX 5080, in the tables of M18.9, M18.10 and M18.12 in `COMPLETED.md`.
 
 **Order:** Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
