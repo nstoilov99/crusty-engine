@@ -209,7 +209,7 @@ mod editor {
             format!("(frame: {frame}, do: Click(widget: \"dock/viewport:0/view menu\")),")
         };
         // Beside the menu.
-        let picture = "At(750.0, 300.0)";
+        let picture = "At(600.0, 300.0)";
         let run = |name: &str, steps: &str| {
             let text = format!("(steps: [{steps} (frame: 40, do: MoveTo(At(500.0, 400.0))),])");
             let replay = write(&dir, &format!("{name}.replay.ron"), &text);
@@ -715,6 +715,7 @@ mod editor {
             (frame: 37, do: AssertWidget(widget: \"dock/graph_details/Weight\", value: \"Aim\")),
             // Into the state machine: states and transitions.
             (frame: 38, do: DoubleClick(widget: \"{TAB}/nodes/State Machine\")),
+            (frame: 44, do: Click(widget: \"{TAB}/Fit all\")),
             (frame: 49, do: AssertNamed),
             (frame: 49, do: AssertWidget(widget: \"{TAB}/nodes/Entry\")),
             (frame: 49, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\", exists: false)),
