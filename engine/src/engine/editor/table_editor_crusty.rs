@@ -618,10 +618,14 @@ fn column_list(ui: &mut Ui, id: Id, button: Rect, grid_w: f32, state: &mut Table
     Popup::new(id, button, 200.0).show(ui, |ui| {
         let mut has_key = key.is_none_or(|fits| state.shows_key(fits));
         if let Some(fits) = key {
-            // Why it is not there though nobody took it out.
-            let why = (!has_key && !fits && state.key_follows_room()).then_some("No room");
+            // Why it is not there though nobody took it out. In words beside the name: the
+            // place at the right is for keys of the keyboard.
+            let label = match !has_key && !fits && state.key_follows_room() {
+                true => "Key \u{b7} no room",
+                false => "Key",
+            };
             ui.name_next("row key");
-            if ui.menu_check("Key", why, &mut has_key) {
+            if ui.menu_check(label, None, &mut has_key) {
                 state.show_key(has_key);
             }
         }
