@@ -84,6 +84,7 @@ fn a_row_says_why_it_was_found() {
     for (query, name, why) in [
         ("sky", "New Basic Scene", vec!["sky"]),
         ("new", "New Basic Scene", vec![]),
+        ("create", "New Basic Scene", vec![]),
         // Its group is beside it.
         ("file exit", "Exit", vec![]),
         ("outl", "Toggle Hierarchy", vec!["outliner"]),

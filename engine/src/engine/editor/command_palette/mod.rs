@@ -122,9 +122,10 @@ impl Entry {
             let mut all = self.rest_key.split_whitespace();
             all.find(|it| contains(word, it))
         };
-        // A path that was pasted needs no reason.
+        // A path that was pasted needs no reason, and "Add" says "new" by itself.
+        let is_plain = |word: &&str| word.contains('/') || ["new", "create"].contains(word);
         let mut said: Vec<&str> = words.iter().filter_map(hidden).collect();
-        said.retain(|word| !word.contains('/'));
+        said.retain(|word| !is_plain(word));
         said.dedup();
         said
     }

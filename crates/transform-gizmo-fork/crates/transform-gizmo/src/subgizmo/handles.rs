@@ -338,7 +338,7 @@ impl<'a> Handles<'a> {
         let (area, around) = sides(&points).fold((0.0, 0.0), |(area, around), (a, b)| {
             (area + cross(a.to_vec2(), b.to_vec2()), around + a.distance(b))
         });
-        if area.abs() < around {
+        if area.abs() < 1.5 * around {
             return GizmoDrawData::default();
         }
         self.builder().filled(points, color).into()
