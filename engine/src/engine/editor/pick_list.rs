@@ -180,6 +180,10 @@ struct Pointed(Option<usize>, String);
 pub(super) fn toggle(ui: &mut Ui, id: Id) {
     let opens = !Popup::is_open(ui, id);
     Popup::toggle(ui, id);
+    if opens {
+        // Enter or Space opened the list. Its search starts with the next key.
+        ui.ctx_mut().input.consume_keys_and_presses();
+    }
     let memory = &mut ui.ctx_mut().memory;
     memory.data_insert(id.with("search"), String::new());
     memory.data_insert(id.with("focus"), opens);

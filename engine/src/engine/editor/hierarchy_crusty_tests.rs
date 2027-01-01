@@ -672,3 +672,37 @@ fn no_two_names_read_the_same_in_a_narrow_panel() {
         }
     }
 }
+
+#[test]
+fn keyboard_add_waits_for_a_choice() {
+    for key in [Key::Enter, Key::Space] {
+        let Some(mut screen) = Screen::new(World::new(), vec![]) else {
+            return;
+        };
+        screen.frame(vec![]);
+        screen.click("search");
+        screen.press(Key::Tab);
+        assert!(screen.ctx.ui_tree().unwrap().find("add").unwrap().focused);
+        let mut events = vec![Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::empty(),
+        }];
+        if key == Key::Space {
+            events.push(Event::Text(" ".into()));
+        }
+        screen.frame(events);
+        screen.frame(vec![]);
+        assert!(screen.panel.take_requests().is_empty());
+        assert!(screen.ctx.widget_point("add/Cube").is_ok());
+        let tree = screen.ctx.ui_tree().unwrap();
+        let search = tree.widgets.iter().find(|it| it.focused).unwrap();
+        assert_eq!(search.value.as_deref(), Some(""));
+        screen.press(Key::Enter);
+        assert_eq!(
+            screen.panel.take_requests(),
+            [HierarchyRequest::Add(NewEntity::Empty)]
+        );
+    }
+}

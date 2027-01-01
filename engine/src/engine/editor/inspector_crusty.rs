@@ -4666,4 +4666,50 @@ mod tests {
         screen.step(true);
         assert_eq!(screen.text(), before);
     }
+
+    #[test]
+    fn keyboard_opens_an_empty_search() {
+        for key in [Key::Enter, Key::Space] {
+            for field in ["add component", "Player Input/Move action/name"] {
+                let Some(mut screen) = Screen::new() else {
+                    return;
+                };
+                screen.show_text("PlayerInput", r#"(move_action: "walk")"#);
+                let before = screen.text();
+                screen.frame(vec![]);
+                for _ in 0..40 {
+                    screen.key(Key::Tab);
+                    if screen.ctx.ui_tree().unwrap().find(field).unwrap().focused {
+                        break;
+                    }
+                }
+                assert!(
+                    screen.ctx.ui_tree().unwrap().find(field).unwrap().focused,
+                    "{field}"
+                );
+                let mut events = vec![Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::empty(),
+                }];
+                if key == Key::Space {
+                    events.push(Event::Text(" ".into()));
+                }
+                screen.frame(events);
+                screen.frame(vec![]);
+                assert_eq!(screen.text(), before);
+                let tree = screen.ctx.ui_tree().unwrap();
+                let search = tree
+                    .widgets
+                    .iter()
+                    .find(|it| it.focused && it.kind == WidgetKind::TextEdit);
+                assert_eq!(
+                    search.and_then(|it| it.value.as_deref()),
+                    Some(""),
+                    "{field} {key:?}"
+                );
+            }
+        }
+    }
 }
