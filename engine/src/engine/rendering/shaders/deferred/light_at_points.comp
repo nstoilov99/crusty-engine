@@ -27,6 +27,8 @@ layout(set = 0, binding = 1) writeonly buffer Shades {
 #include "frame_uniforms.glsl"
 #include "sun_shadow.glsl"
 #include "indirect_light.glsl"
+#define HEARTH_SET 3
+#include "hearth.glsl"
 
 layout(push_constant) uniform Light {
     vec3 to_sun;
@@ -57,6 +59,9 @@ void main() {
     vec3 relative_pos = point.position.xyz - frame.camera_position;
     vec3 normal = point.normal.xyz;
     vec3 indirect = indirect_light(normal, light.ambient_above.rgb, light.ambient_below.rgb);
+    if (hearth.on != 0) {
+        indirect = hearth_at(point.position.xyz, normal, -1).rgb;
+    }
     float sun = sun_shadow(relative_pos, normal, light.to_sun, light.shadow_normal_offset);
     vec4 looks = vec4(
         look(relative_pos, 0.0, normal * 0.05),

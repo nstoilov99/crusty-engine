@@ -32,6 +32,9 @@ layout(push_constant) uniform LightData {
 #include "local_lights.glsl"
 #include "sky.glsl"
 #include "indirect_light.glsl"
+#define HEARTH_SET 4
+#include "hearth.glsl"
+layout(constant_id = 0) const bool HEARTH = false;
 
 #define SHADOW_SET 1
 #include "sun_shadow.glsl"
@@ -181,8 +184,12 @@ void main() {
         : 1.0;
 
     float ssao = texture(ssao_map, frag_uv).r;
-    vec3 ambient =
-        indirect_light(N, lights.ambient_above, lights.ambient_below) * albedo * ao * ssao;
+    vec3 indirect = indirect_light(N, lights.ambient_above, lights.ambient_below);
+    if (HEARTH) {
+        vec4 found = hearth_at(relative_pos + frame.camera_position, N, -1);
+        indirect = mix(indirect, found.rgb, found.a);
+    }
+    vec3 ambient = indirect * albedo * ao * ssao;
 
     // Emissive is added after shadow — it's a light source, not a shadow receiver.
     vec3 emissive = texture(g_emissive, frag_uv).rgb;

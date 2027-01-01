@@ -87,7 +87,12 @@ impl LightingPass {
             lighting_vs::load(device.clone())?
                 .entry_point("main")
                 .unwrap(),
-            lighting_fs::load(device)?.entry_point("main").unwrap(),
+            lighting_fs::load(device)?
+                .specialize(
+                    [(0, std::env::var("HEARTH").is_ok().into())].into_iter().collect(),
+                )?
+                .entry_point("main")
+                .unwrap(),
         )
         .build()?;
 

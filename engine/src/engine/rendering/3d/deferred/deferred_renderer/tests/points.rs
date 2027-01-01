@@ -101,6 +101,9 @@ impl Probe {
                 vec![WriteDescriptorSet::image_view_sampler(0, map, sampler)],
             ),
             set(2, vec![WriteDescriptorSet::buffer(0, uniforms)]),
+            (stage.renderer.hearth)
+                .set_for(&gpu.descriptor_set_allocator, &layouts[3])
+                .expect("a set"),
         ];
         let to_sun = -Vec3::from(stage.light.directional_light_dir).normalize();
         let four = |[r, g, b]: [f32; 3]| [r, g, b, 0.0];

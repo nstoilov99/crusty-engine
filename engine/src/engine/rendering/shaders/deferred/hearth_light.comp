@@ -1,0 +1,97 @@
+#version 460
+
+// Spike of M20.2: gives one probe in each group its light.
+
+layout(local_size_x = 64) in;
+
+#define HEARTH_SET 0
+#define HEARTH_LIGHT
+#include "hearth.glsl"
+
+layout(push_constant) uniform Round {
+    vec3 to_sun;
+    uint first;
+    vec3 sun;
+    uint every;
+} round_;
+
+const float PI = 3.14159265359;
+const float SHIFT = 0.5;
+
+shared vec4 arrives[64];  // and the distance
+shared vec3 normals[64];
+shared vec3 numbers[9];
+shared float less[6];
+
+void main() {
+    uint probe = gl_WorkGroupID.x * round_.every + round_.first;
+    uint i = gl_LocalInvocationID.x;
+    bool is_one = probe < hearth.count;
+    if (is_one) {
+        uvec2 hit = hearth_hits[probe * HEARTH_DIRECTIONS + i];
+        vec3 along = hearth.directions[i].xyz;
+        if ((hit.x & 0xffffu) == HEARTH_SKY) {
+            arrives[i] = vec4(hearth.sky[i].rgb, -1.0);
+        } else {
+            uint packed = hearth_places[probe];
+            ivec3 at = ivec3(packed & 2047u, packed >> 11 & 2047u, packed >> 22) + hearth.origin * 4;
+            float distance = hearth_distance(hit);
+            vec3 normal = hearth_normal(hit);
+            vec3 position = vec3(at) + along * distance;
+            float share = float(hearth_sun[probe * 8 + i / 8] >> (i % 8 * 4) & 15u) / 15.0;
+            vec3 light = round_.sun * (share * max(dot(normal, round_.to_sun), 0.0) / PI);
+            light += hearth_at(position, normal, int(hit.y >> 24)).rgb;
+            arrives[i] = vec4(light * unpackUnorm4x8(hit.y).rgb, distance);
+            normals[i] = normal;
+        }
+    }
+    barrier();
+    if (is_one && i < 9) {
+        vec3 sum = vec3(0.0);
+        for (uint j = 0; j < 64; ++j) {
+            float all[9];
+            hearth_harmonics(hearth.directions[j].xyz, all);
+            sum += arrives[j].rgb * all[i];
+        }
+        float band = i == 0 ? 1.0 : i < 4 ? 2.0 / 3.0 : 0.25;
+        numbers[i] = sum * (band * 4.0 * PI / 64.0);
+    } else if (is_one && i < 15) {
+        // Two for each axis, up and down.
+        uint which = i - 9;
+        vec3 axis = vec3(0.0);
+        axis[which / 2] = which % 2 == 0 ? 1.0 : -1.0;
+        float before = 0.0;
+        float after = 0.0;
+        for (uint j = 0; j < 64; ++j) {
+            vec3 along = hearth.directions[j].xyz;
+            float light = dot(arrives[j].rgb, vec3(0.2126, 0.7152, 0.0722));
+            float facing = max(dot(along, axis), 0.0);
+            before += light * facing;
+            float distance = arrives[j].w;
+            if (distance < 0.0) {
+                after += light * facing;
+                continue;
+            }
+            vec3 way = along * distance + axis * SHIFT;
+            float far = max(length(way), 1e-3);
+            float turned = max(-dot(way, normals[j]) / far, 0.0);
+            float was = max(-dot(along, normals[j]), 0.1);
+            float wide = distance * distance / (far * far) * turned / was;
+            after += light * max(dot(way, axis), 0.0) / far * min(wide, 4.0);
+        }
+        less[which] = before > 1e-9 ? clamp(after / before, 0.0, 1.0) : 1.0;
+    }
+    barrier();
+    if (is_one && i < 14) {
+        uint a = i * 2;
+        float low = numbers[a / 3][a % 3];
+        float high = a + 1 < 27 ? numbers[(a + 1) / 3][(a + 1) % 3] : 0.0;
+        hearth_light[probe * 16 + i] = packHalf2x16(vec2(low, high));
+    } else if (is_one && i == 14) {
+        uint all = 0;
+        for (uint j = 0; j < 6; ++j) {
+            all |= uint(clamp(round(less[j] * 32.0 - 1.0), 0.0, 31.0)) << (j * 5);
+        }
+        hearth_light[probe * 16 + 14] = all;
+    }
+}

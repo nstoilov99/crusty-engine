@@ -14,6 +14,7 @@ use super::pass::{DeferredPass, PassInputs, PassResizeContext};
 use super::plankton::PlanktonSystem;
 use super::resolve_pass::Resolve;
 use super::shadow_pass::{shadow_vs, ShadowPass};
+use super::hearth_pass::{sky_of, Gpu, HearthPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use super::still_depth_pass::{StillDepth, StillDepthPass};
@@ -75,6 +76,9 @@ pub struct DeferredRenderer {
     light_cluster_pass: LightClusterPass,
     sky_pass: SkyPass,
     lighting_pass: LightingPass,
+    hearth: HearthPass,
+    /// The file of its probes, until the first frame with a sky.
+    hearth_file: Option<std::path::PathBuf>,
     pipeline_registry: Arc<PipelineRegistry>,
     shadow_pass: ShadowPass,
     ssao_pass: SsaoPass,
@@ -724,6 +728,18 @@ impl DeferredRenderer {
             );
         }
 
+        let hearth = HearthPass::new(
+            &Gpu {
+                device: device.clone(),
+                queue: queue.clone(),
+                allocator: allocator.clone(),
+                commands: command_buffer_allocator.clone(),
+                sets: &descriptor_set_allocator,
+            },
+            &lighting_pass.layout().set_layouts()[4],
+            None,
+            |_| Vec3::ZERO,
+        )?;
         let mesh_sets = MeshSetCache::new(&allocator)?;
         let cull = GpuCull::new(
             device.clone(),
@@ -765,6 +781,8 @@ impl DeferredRenderer {
             light_cluster_pass,
             sky_pass,
             lighting_pass,
+            hearth,
+            hearth_file: std::env::var("HEARTH").ok().filter(|it| !it.is_empty()).map(Into::into),
             pipeline_registry: Arc::new(pipeline_registry),
             shadow_pass,
             ssao_pass,
@@ -1133,6 +1151,22 @@ impl DeferredRenderer {
 
     /// The GPU got the commands of the last [`render`](Self::render), and nothing about the
     /// frame failed. The next one goes on from it only then.
+    pub fn set_hearth(&mut self, pool: &crate::engine::world::pool::Pool, sky: &DrawnSky) {
+        self.hearth = HearthPass::new(
+            &Gpu {
+                device: self.device.clone(),
+                queue: self.queue.clone(),
+                allocator: self.allocator.clone(),
+                commands: self.command_buffer_allocator.clone(),
+                sets: &self.descriptor_set_allocator,
+            },
+            &self.lighting_pass.layout().set_layouts()[4],
+            Some(pool),
+            sky_of(&sky.air, &sky.light),
+        )
+        .expect("probes");
+    }
+
     pub fn frame_submitted(&mut self) {
         self.last_frame.submit();
     }
@@ -1172,6 +1206,11 @@ impl DeferredRenderer {
         crate::profile_function!();
 
         self.render_counters.reset();
+        if let Some(sky) = sky {
+            if let Some(file) = self.hearth_file.take() {
+                self.set_hearth(&crate::engine::world::pool::Pool::read(&file), sky);
+            }
+        }
 
         let Drawing { jitter, sample } = drawing;
         // A debug view shows values, of which there is no mean, and lines have no velocity.
@@ -1371,6 +1410,7 @@ impl DeferredRenderer {
 
             let light_clusters_res = graph.declare_virtual("light_clusters");
             let sky_res = graph.declare_virtual("sky");
+            let hearth_res = graph.declare_virtual("hearth");
             let shadow_map_res = graph.import_image("shadow_map", self.shadow_pass.shadow_map());
             let hdr_res = graph.import_image("hdr_target", self.hdr_target.clone());
             // The resolved one.
@@ -1517,9 +1557,28 @@ impl DeferredRenderer {
                 );
             }
 
+            if this.hearth.is_on() {
+                graph.add_pass_with(
+                    "hearth",
+                    |b| {
+                        b.write(hearth_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_write(hearth_res);
+                        let to_sun = -Vec3::from(light.directional_light_dir).normalize();
+                        let sun = Vec3::from(light.directional_light_color)
+                            * light.directional_light_intensity;
+                        this.hearth.record(ctx.builder, to_sun, sun)
+                    },
+                );
+            }
+
             graph.add_pass_with(
                 "lighting",
                 |b| {
+                    if this.hearth.is_on() {
+                        b.read(hearth_res);
+                    }
                     for id in gbuffer_color {
                         b.read(id);
                     }
@@ -1542,6 +1601,9 @@ impl DeferredRenderer {
                     b.write(hdr_res);
                 },
                 move |ctx| {
+                    if this.hearth.is_on() {
+                        ctx.mark_read(hearth_res);
+                    }
                     for id in gbuffer_color {
                         ctx.mark_read(id);
                     }
@@ -2087,6 +2149,12 @@ impl DeferredRenderer {
                 self.lighting_pass.layout(),
                 3,
                 self.lighting_frame_sets[slot].clone(),
+            )?
+            .bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                self.lighting_pass.layout(),
+                4,
+                self.hearth.read_set.clone(),
             )?
             .push_constants(self.lighting_pass.layout(), 0, *light)?;
         unsafe {

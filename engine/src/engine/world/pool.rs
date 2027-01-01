@@ -203,6 +203,10 @@ pub fn make(tree: &Tree, built: &Tree, region: [Vec2; 2], near: [Vec2; 2], middl
                         continue;
                     }
                     let at = from + *along * far + normal * 0.01;
+                    // The plane goes on behind the next wall.
+                    if tree.is_hit(from.as_dvec3(), at - from, 1.0) {
+                        continue;
+                    }
                     of += 1;
                     lit += u32::from(!tree.is_hit(at.as_dvec3(), to_sun, f64::INFINITY));
                 }

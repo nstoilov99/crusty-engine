@@ -1391,3 +1391,53 @@ fn tell(name: &str, found: &[f32], right: &[f32]) {
         off[off.len() - 1] * 100.0
     );
 }
+
+/// The pool as the GPU has it, lit there, against the gate's own lines.
+#[test]
+#[ignore]
+fn gpu() {
+    use crate::engine::world::pool;
+    use glam::Vec2;
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let probe = Probe::new(&stage);
+    for case in [rooms(), window(), houses()] {
+        let scene = &case.scene;
+        let meshes = scene.meshes(&stage);
+        for hour in HOURS {
+            let (_, light) = scene.sky_at(hour);
+            let to_sun = light.path.to_sun;
+            let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+            for it in &case.points {
+                (min, max) = (min.min(it.position), max.max(it.position));
+            }
+            let region = [min.truncate() - 40.0, max.truncate() + 40.0].map(|it| (it / 4.0).floor() * 4.0);
+            let small = light_trace::Tree::new(
+                scene.tree.triangles().iter().filter(|it| {
+                    let [a, b, c] = it.corners;
+                    (a.max(b).max(c) - a.min(b).min(c)).max_element() < 64.0
+                }).copied().collect(),
+            );
+            let made = pool::make(&scene.tree, &small, region, [Vec2::splat(-1e5), Vec2::splat(1e5)], [Vec2::ZERO; 2], to_sun);
+            scene.draw(&mut stage, &meshes, hour, Vec3::new(0.0, 0.0, 1.6));
+            let sky = stage.sky.clone().expect("a sky");
+            stage.renderer.set_hearth(&made, &sky);
+            stage.renderer.hearth.every = 1;
+            for _ in 0..30 {
+                scene.draw(&mut stage, &meshes, hour, Vec3::new(0.0, 0.0, 1.6));
+            }
+            let found: Vec<f32> = probe.shades(&stage, &case.points).iter().map(|it| luminance(it.indirect)).collect();
+            if case.name == "closed" {
+                let outside = luminance(light.above);
+                let most = found.iter().copied().fold(0.0, f32::max);
+                let mean = found.iter().sum::<f32>() / found.len() as f32;
+                println!("gpu closed {hour}: {} probes, {:.3}% mean, {:.2}% worst", made.places.len(), mean / outside * 100.0, most / outside * 100.0);
+                continue;
+            }
+            let right = reference(case.name, scene, &case.points, hour, 1 << 15);
+            let right: Vec<f32> = right.iter().map(|it| luminance(*it)).collect();
+            tell(&format!("gpu {} {hour}, {} probes", case.name, made.places.len()), &found, &right);
+        }
+    }
+}
