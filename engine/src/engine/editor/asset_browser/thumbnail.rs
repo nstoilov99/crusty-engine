@@ -578,7 +578,7 @@ fn posed_model(
     let files = AssetFiles::in_folder(root);
     let mut doc = ClipDoc::open(files.clone(), path).ok()?;
     doc.scrub(doc.length() * 0.25);
-    doc.tick(meshes);
+    doc.tick((0, || meshes));
     let preview = doc.preview;
     let mut model = read_model(&files, preview.mesh.as_deref()?).ok()?;
     apply_pose(&mut model, &preview.skeleton?.palette);

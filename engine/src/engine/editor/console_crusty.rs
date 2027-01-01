@@ -458,7 +458,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         } else if ui.ctx().input.key_pressed(Key::Tab) {
             view.keyboard = true;
         }
-        let keys = view.has_keys || (ui.contains_pointer(tab_rect) && !ui.ctx().text_focused());
+        let keys = view.has_keys || (ui.contains_pointer(tab_rect) && !ui.ctx().text_has_keys());
         let find = keys
             && ui
                 .ctx_mut()
@@ -481,7 +481,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             view.anchor = None;
         }
         let latest = std::mem::take(&mut view.jumps);
-        let is_typing = ui.ctx().text_focused() || ui.ctx().text_was_focused();
+        let is_typing = ui.ctx().text_has_keys();
         let copies = Shortcut::ctrl(Key::Char('c'));
         if copy || keys && !is_typing && ui.ctx_mut().input.consume_shortcut(copies) {
             view.copy(ctx.messages, copy);

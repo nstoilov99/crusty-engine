@@ -136,7 +136,7 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                     });
                 if renames
                     || (!renaming
-                        && !ui.ctx().text_focused()
+                        && !ui.ctx().text_has_keys()
                         && page.listening.is_none()
                         && ui.ctx().input.key_pressed(Key::F(2)))
                 {
@@ -154,7 +154,7 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                     inline_name(ui, page, &row);
                     if !renaming {
                         for usage in &page.remaining {
-                            if usage.to != row || page.contains(&usage.from) {
+                            if page.dirty() || usage.to != row || page.contains(&usage.from) {
                                 continue;
                             }
                             let (Selected::Action(old) | Selected::Context(old)) = &usage.from;
@@ -374,22 +374,26 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage, row: &Selected) {
             }
         }
         if let Some(users) = &mut page.users {
-            if !users.open.is_empty() {
+            if !users.open.is_empty()
+                || users
+                    .other
+                    .iter()
+                    .any(|path| !crate::engine::scene::is_prefab(path))
+            {
                 if users.playing {
-                    Note::new("Stop the game to rename in open scenes.").show(ui);
+                    Note::new("Stop the game to rename in scenes.").show(ui);
                 } else {
-                    let names = users.scenes.join(", ");
-                    let text = format!("Also rename it in {names} (open)");
+                    let text = "Rename in scenes when saving settings";
                     let font = ui.style().fonts.body;
                     let width = ui.available_size().x - 28.0;
-                    let shown = ui.painter().elide(&text, font, width, Elide::Middle);
+                    let shown = ui.painter().elide(text, font, width, Elide::Middle);
                     ui.name_next("Rename there too");
                     let check = Checkbox::new(&mut users.rename, shown).show(ui);
                     if check.hovered {
                         show_tooltip_for(
                             ui,
                             check.rect,
-                            &format!("{text}\n{}", users.open.join("\n")),
+                            &format!("Save updates closed scene files and adds an undo step to open scenes.\n{}", users.open.join("\n")),
                         );
                     }
                 }
@@ -598,7 +602,8 @@ fn left_side(
             .floor()
             .min(actions.len().max(1) as f32)
             * ROW_H;
-        input_list(ui, page, &actions, shown, rows_h, icons, empty);
+        let errors = row_errors(page.edited());
+        input_list(ui, page, &actions, shown, rows_h, icons, empty, &errors);
         ui.add_space(GAP);
         list_heading(ui, page, "Contexts", Named::NewContext);
         input_list(
@@ -609,6 +614,7 @@ fn left_side(
             context_h,
             icons,
             "No contexts yet",
+            &errors,
         );
     });
 }
@@ -644,6 +650,15 @@ fn list_heading(ui: &mut Ui, page: &mut InputPage, title: &str, what: Named) {
     }
 }
 
+fn row_errors(set: &InputActionSet) -> HashMap<Selected, String> {
+    let mut by_row = HashMap::new();
+    for error in errors(set) {
+        by_row.entry(error.owner()).or_insert(error.why);
+    }
+    by_row
+}
+
+#[allow(clippy::too_many_arguments)]
 fn input_list(
     ui: &mut Ui,
     page: &mut InputPage,
@@ -652,6 +667,7 @@ fn input_list(
     height: f32,
     icons: &Icons,
     empty: &str,
+    errors: &HashMap<Selected, String>,
 ) {
     let mut scroll = ScrollArea::new(height)
         .rows(ROW_H)
@@ -670,7 +686,15 @@ fn input_list(
                 .show(ui);
         }
         for (index, row) in rows.iter().enumerate() {
-            if list_row(ui, page, row, shown == Some(row), icons, index + 1) {
+            if list_row(
+                ui,
+                page,
+                row,
+                shown == Some(row),
+                icons,
+                index + 1,
+                errors.get(row),
+            ) {
                 page.naming = None;
                 page.selected = Some(row.clone());
                 ui.scroll_to(Rect::from_min_size(
@@ -799,6 +823,7 @@ fn list_row(
     is_chosen: bool,
     icons: &Icons,
     rank: usize,
+    wrong: Option<&String>,
 ) -> bool {
     let style = ui.style();
     let palette = style.palette;
@@ -827,15 +852,6 @@ fn list_row(
         false => (palette.text, palette.text_secondary),
     };
     let middle = rect.center().y;
-    let wrong = errors(page.edited()).into_iter();
-    let wrong = wrong
-        .filter(|it| it.owner() == *row)
-        .map(|it| it.why)
-        .next();
-    let clash = match row {
-        Selected::Action(name) => clash_of(page, name),
-        Selected::Context(_) => None,
-    };
     let mut right = rect.max.x - 6.0;
     if let (Some(_), Some(icon)) = (&wrong, icons.get("error")) {
         let center = Pos2::new(right - ICON * 0.5, middle);
@@ -924,7 +940,7 @@ fn list_row(
                     false => keys_by_device(&sources),
                 };
                 // A key that does two things is allowed: here alone it is said.
-                let warning = wrong.or(clash);
+                let warning = wrong.cloned().or_else(|| clash_of(page, name));
                 let warning = warning.map_or(String::new(), |why| format!("\n{why}"));
                 show_tooltip_for(ui, rect, &format!("{}\n{keys}{warning}", pretty_name(name)));
             }
@@ -1387,6 +1403,17 @@ fn context_bindings(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn list_errors() {
+        use crate::engine::input::enhanced_action::InputActionDefinition;
+        let mut set = InputActionSet::new();
+        set.add_action("", InputActionDefinition::new(InputValueType::Digital));
+        let errors = row_errors(&set);
+        assert!(errors.contains_key(&Selected::Action(String::new())));
+        assert!(!errors.contains_key(&Selected::Context(String::new())));
+    }
+
     use super::*;
     #[test]
     fn context_order_and_advanced_summaries() {

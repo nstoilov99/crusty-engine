@@ -304,7 +304,7 @@ struct AssetFields<'a> {
 fn used_by(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFields) {
     let nothing = "Nothing plays it yet. An animation graph does, with a Blend Space node";
     let (icons, assets) = (fields.icons, &mut *fields.assets);
-    let files = state.used_by.of(ui, &state.path, assets);
+    let files = state.used_by.of(&state.path, assets);
     users(ui, &state.path, nothing, Some(files), icons, assets);
 }
 
@@ -791,7 +791,7 @@ fn sample_rows(
     // In the order of the heading that was clicked. A row keeps the number of its sample,
     // and its place while somebody drags a number or types one.
     let input = &ui.ctx().input;
-    let holds = input.pointer_down || input.pointer_released || ui.ctx().text_was_focused();
+    let holds = input.pointer_down || input.pointer_released || ui.ctx().text_has_keys();
     // A sample that is chosen on the map has its row in sight.
     let chosen_id = ui.alloc_id("chosen before");
     let before = ui.ctx().memory.data_get::<Option<usize>>(chosen_id);
@@ -1427,7 +1427,7 @@ fn top_bar(
     let time = pv.time();
     let keys = focused
         && !ui.ctx().input_blocked_by_modal()
-        && !ui.ctx().text_was_focused()
+        && !ui.ctx().text_has_keys()
         && ui.ctx().input.modifiers.is_empty();
     // Without a sample there is nothing that plays, and no value to look at.
     let has_samples = !state.doc.samples.is_empty();
@@ -1823,7 +1823,7 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
     let right_pressed = input.right_pressed;
     let escape = input.key_pressed(UiKey::Escape);
     let modal = ui.ctx().modal_any_open();
-    let text_focused = ui.ctx().text_focused();
+    let text_focused = ui.ctx().text_has_keys();
     state.hovered = None;
     let hit_r = SAMPLE_HIT * s;
     let to_doc = |doc: &BlendSpaceDoc, p: Pos2| screen_to_doc(doc, plot, p);
@@ -2641,7 +2641,7 @@ fn handle_panel_keys(
     out: &mut BlendSpaceEditorOutput,
 ) {
     let input = &ui.ctx().input;
-    if ui.ctx().text_focused() || ui.ctx().modal_any_open() {
+    if ui.ctx().text_has_keys() || ui.ctx().modal_any_open() {
         return;
     }
     if !handle_shortcuts {
@@ -2667,6 +2667,38 @@ fn handle_panel_keys(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn escape_keeps_preview() {
+        use super::super::panel_input_tests::Screen;
+        let mut state = BlendSpaceEditorState::from_doc(doc_2d(), "test.blendspace");
+        state.preview_point = Some([0.0, 0.0]);
+        let Some(mut screen) = Screen::new(state, |ui, rect, state, assets| {
+            blend_space_editor_panel(
+                ui,
+                rect,
+                BlendSpaceEditorPanelCtx {
+                    state,
+                    graphs: &HashMap::new(),
+                    icons: &HashMap::new(),
+                    assets,
+                    float_thumbs: None,
+                    mesh_assets: &[],
+                    texture: None,
+                    selection_outline: ui.style().palette.text,
+                    focused: true,
+                    handle_shortcuts: true,
+                },
+            );
+        }) else {
+            return;
+        };
+        screen.write("Axes/x axis/Label/label", "New name");
+        assert!(screen.state.preview_point.is_some());
+        screen.key(UiKey::Escape, Modifiers::empty());
+        assert_eq!(screen.state.preview_point, Some([0.0, 0.0]));
+    }
+
     use super::*;
     use node_graph_types::{PropValue, VarDecl};
 

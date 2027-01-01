@@ -1211,6 +1211,13 @@ impl CurveEditorState {
         self.commit_batch(format!("Set shape to {}", shape.label()), edits);
     }
 
+    /// Only an edit recorded by this drag may be extended by its next movement.
+    pub(super) fn scrub(&mut self, held: bool, edit: impl FnOnce(&mut Self)) {
+        let before = self.stack.undo_len();
+        edit(self);
+        self.scrubbing = held && (self.scrubbing || self.stack.undo_len() > before);
+    }
+
     /// Retime every track together. Explicit slopes are in units per second.
     pub fn retime(&mut self, length: f32) {
         let original = self.doc.duration();

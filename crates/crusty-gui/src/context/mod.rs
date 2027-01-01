@@ -644,6 +644,14 @@ impl Context {
         self.memory.text_focus
     }
 
+    /// Does a text field have the keys, or did one have them last frame?
+    /// Use for shortcuts before all fields have been drawn. The field that
+    /// releases focus this frame still owns the key that ended the edit.
+    #[inline]
+    pub fn text_has_keys(&self) -> bool {
+        self.text_focused() || self.text_was_focused()
+    }
+
     /// Take the keyboard from a widget that was not drawn this frame. Call it
     /// at the end of a frame in which a key hid something; a click takes the
     /// keyboard away by itself. Not done on every frame: a list does not draw
@@ -689,9 +697,8 @@ impl Context {
         !self.waiting.is_empty()
     }
 
-    /// Did a text field hold the keyboard last frame? For a question asked
-    /// before this frame's widgets are drawn, when
-    /// [`text_focused`](Self::text_focused) is not known yet.
+    /// Did a text field hold the keyboard last frame? For shortcut handling
+    /// before drawing the widgets, use [`text_has_keys`](Self::text_has_keys).
     #[inline]
     pub fn text_was_focused(&self) -> bool {
         self.memory.text_focus_before

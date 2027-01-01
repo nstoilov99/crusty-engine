@@ -208,6 +208,10 @@ impl EditorPrefs {
     /// Repair values a stored file may hold that the current build no longer
     /// offers. Never fails — a pref file is not worth a crash.
     fn normalize(&mut self) {
+        let wires = &mut self.graph.wires;
+        if std::mem::take(&mut wires.disable_pin_offset) {
+            wires.horizontal_offset = 0.0;
+        }
         if !self.profiler.valid() {
             self.profiler = Default::default();
         }
@@ -275,6 +279,17 @@ impl EditorPrefs {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn legacy_offset() {
+        let mut p: EditorPrefs =
+            ron::from_str("(graph: (wires: (disable_pin_offset: true)))").unwrap();
+        p.normalize();
+        assert_eq!(p.graph.wires.horizontal_offset, 0.0);
+        p.graph.wires.horizontal_offset = 12.0;
+        assert_eq!(p.graph.wires.offset(), 12.0);
+    }
+
     use super::*;
 
     #[test]

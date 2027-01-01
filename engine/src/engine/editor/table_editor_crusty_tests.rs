@@ -770,6 +770,8 @@ fn a_low_window_has_room_for_the_buttons_of_an_import() {
 fn ten_thousand_rows_are_no_work_to_draw() {
     let table = table_samples::beasts(10_000);
     let mut s = screen!("ui_many", &table);
+    s.state.set_published();
+    assert_eq!(s.state.unpublished(), Some(0));
     s.wait();
     let mut time = |what: &str, work: &mut dyn FnMut(&mut Screen)| {
         let start = std::time::Instant::now();
@@ -788,6 +790,7 @@ fn ten_thousand_rows_are_no_work_to_draw() {
         frame(s);
     });
     time("save", &mut |s| s.state.save(&s.file.clone()).unwrap());
+    assert_eq!(s.state.unpublished(), Some(1));
     assert_eq!(s.state.shown().len(), 100);
     assert!(s.has("rows/beast_9900/weight") && !s.has("rows/beast_0099/weight"));
 }

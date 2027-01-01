@@ -1,6 +1,6 @@
 //! The state of Project Settings ▸ Input, which `input_editors_crusty` draws.
 
-mod scene;
+pub(super) mod scene;
 use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext, MappingContextEntry,
@@ -30,7 +30,13 @@ pub struct InputPage {
     pub(super) search: String,
     pub(super) unbound_only: bool,
     pub(super) users: Option<scene::InputUsers>,
+    /// Repairs of saved settings are immediate. Other changes wait for a successful save.
     pub(super) rename: Option<InputRename>,
+    pub(super) renames: Vec<scene::Rename>,
+    saved_renames: Vec<scene::Rename>,
+    saved_remaining: Vec<RemainingUse>,
+    targets: scene::Targets,
+    ready: std::collections::VecDeque<InputRename>,
     pub(super) repaired: Option<(String, super::commands::State, String)>,
     pub(super) remaining: Vec<RemainingUse>,
     pub(super) open_file: Option<String>,
@@ -51,6 +57,7 @@ pub struct InputPage {
 }
 
 /// A scene or prefab that still refers to the previous name.
+#[derive(Clone, PartialEq)]
 pub(super) struct RemainingUse {
     pub from: Selected,
     pub to: Selected,
@@ -98,7 +105,7 @@ pub(super) enum Named {
 pub struct InputLink(pub(super) Option<Selected>);
 
 /// An action or a context, by its name.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Selected {
     Action(String),
     Context(String),
@@ -143,6 +150,11 @@ impl InputPage {
             unbound_only: false,
             users: None,
             rename: None,
+            renames: Vec::new(),
+            saved_renames: Vec::new(),
+            saved_remaining: Vec::new(),
+            targets: Default::default(),
+            ready: Default::default(),
             repaired: None,
             remaining: Vec::new(),
             open_file: None,
@@ -250,8 +262,33 @@ impl InputPage {
         }
     }
 
+    /// Follow the selected action or context through undo, redo and revert.
+    pub(super) fn restore(
+        &mut self,
+        input: InputActionSet,
+        renames: Vec<scene::Rename>,
+        remaining: Vec<RemainingUse>,
+    ) {
+        let same = scene::common(&self.renames, &renames);
+        let back = self.renames[same..].iter().rev().map(|r| (&r.to, &r.from));
+        let next = renames[same..].iter().map(|r| (&r.from, &r.to));
+        for (from, to) in back.chain(next) {
+            if self.selected.as_ref() == Some(from) {
+                self.selected = Some(to.clone());
+                self.reveal = true;
+            }
+        }
+        self.edited = input;
+        self.renames = renames;
+        self.remaining = remaining;
+    }
+
     pub(crate) fn revert(&mut self) {
-        self.edited = self.saved.clone();
+        self.restore(
+            self.saved.clone(),
+            self.saved_renames.clone(),
+            self.saved_remaining.clone(),
+        );
         self.changed_outside = false;
         self.stop_asking();
     }
@@ -259,7 +296,13 @@ impl InputPage {
     pub(crate) fn save(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.may_replace(input_file::load_or_new())?;
         if self.dirty() {
-            input_file::save(&self.edited)?;
+            if self.renames == self.saved_renames {
+                input_file::save(&self.edited)?;
+            } else {
+                self.write_input(&crate::engine::assets::asset_source::AssetFiles::game())?;
+                self.saved_renames.clone_from(&self.renames);
+            }
+            self.saved_remaining.clone_from(&self.remaining);
             self.saved = self.edited.clone();
         }
         Ok(())
@@ -366,18 +409,33 @@ impl InputPage {
                     }
                 }
                 for path in &users.other {
+                    if users.rename && !crate::engine::scene::is_prefab(path) {
+                        continue;
+                    }
                     self.remaining.push(RemainingUse {
                         from: from.clone(),
                         to: target.clone(),
                         path: path.clone(),
                     });
                 }
-                if users.rename && !users.open.is_empty() {
-                    self.rename = Some(InputRename {
-                        from,
-                        to,
-                        scene: None,
-                    });
+                if users.rename {
+                    // A second rename can have no direct uses yet.
+                    let follows = self.renames.iter().rev().find(|r| r.to == from);
+                    let paths: Vec<_> = users
+                        .paths
+                        .iter()
+                        .chain(&users.other)
+                        .filter(|path| !crate::engine::scene::is_prefab(path))
+                        .chain(follows.into_iter().flat_map(|r| &r.paths))
+                        .cloned()
+                        .collect();
+                    if !paths.is_empty() || !users.open.is_empty() || follows.is_some() {
+                        self.renames.push(scene::Rename {
+                            from,
+                            to: target,
+                            paths,
+                        });
+                    }
                 }
             }
         }
@@ -603,6 +661,78 @@ mod tests {
         assert!(!rename.unchanged());
         let context = naming(Named::Context("On-Foot".into()), "On Foot");
         assert_eq!(context.saved_as(), "On-Foot");
+    }
+
+    #[test]
+    fn rename_on_save() {
+        use crate::engine::assets::asset_source::AssetFiles;
+        use crate::engine::ecs::ComponentRegistry;
+        use crate::engine::scene::{EntityData, SceneFile};
+        use game_shared::components::PlayerInput;
+        use std::sync::Arc;
+        let root = std::env::temp_dir().join(format!("rename_input_{}", std::process::id()));
+        let files = AssetFiles::in_folder(root.join("content"));
+        let content = files.folder().unwrap();
+        std::fs::create_dir_all(content.join("scenes")).unwrap();
+        let registry = Arc::new(ComponentRegistry::engine());
+        let closed = "scenes/closed.scene";
+        let opened = "scenes/open.scene";
+        let scene = SceneFile {
+            name: "Test".into(),
+            entities: vec![EntityData::new("A").with(&PlayerInput::default())],
+            editor: Default::default(),
+        };
+        let original = scene.to_text(&registry);
+        for path in [closed, opened] {
+            std::fs::write(content.join(path), &original).unwrap();
+        }
+        let mut page = page();
+        page.targets.registry = Some(registry.clone());
+        page.targets.open.push(opened.into());
+        let rename = |page: &mut InputPage| {
+            page.users = Some(scene::InputUsers {
+                open: vec!["A".into()],
+                rename: true,
+                other: vec![closed.into()],
+                paths: vec![opened.into()],
+                ..Default::default()
+            });
+            page.rename_input(
+                Selected::Action("jump".into()),
+                naming(Named::Action("jump".into()), "Hop"),
+            );
+        };
+        rename(&mut page);
+        assert!(page.rename.is_none() && page.ready.is_empty());
+        page.revert();
+        assert_eq!(files.read_bytes(closed).unwrap(), original.as_bytes());
+        assert!(page.ready.is_empty() && page.renames.is_empty());
+        rename(&mut page);
+        page.users = Some(scene::InputUsers {
+            rename: true,
+            ..Default::default()
+        });
+        page.rename_input(
+            Selected::Action("hop".into()),
+            naming(Named::Action("hop".into()), "Spring"),
+        );
+        assert!(page.ready.is_empty());
+        std::fs::write(content.join(closed), "broken").unwrap();
+        assert!(page.write_input(&files).is_err());
+        assert!(page.ready.is_empty() && !files.exists(input_file::INPUT_FILE));
+        std::fs::write(content.join(closed), &original).unwrap();
+        page.write_input(&files).unwrap();
+        assert_eq!(files.read_bytes(opened).unwrap(), original.as_bytes());
+        let saved =
+            SceneFile::parse(&registry, files.read_bytes(closed).unwrap(), &mut vec![]).unwrap();
+        assert_eq!(
+            saved.entities[0].get::<PlayerInput>().unwrap().jump_action,
+            "spring"
+        );
+        let set: InputActionSet = files.read_content(input_file::INPUT_FILE).unwrap();
+        assert!(set.actions.contains_key("spring"));
+        assert_eq!(page.ready.len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

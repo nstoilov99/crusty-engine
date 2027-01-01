@@ -1546,16 +1546,6 @@ impl App {
                 .messages
                 .set_max_messages(new.console_max_lines);
         }
-        if force || new.console_show_info != old.console_show_info {
-            self.editor.console.log_filter.show_info = new.console_show_info;
-        }
-        if force || new.console_show_warning != old.console_show_warning {
-            self.editor.console.log_filter.show_warning = new.console_show_warning;
-        }
-        if force || new.console_show_error != old.console_show_error {
-            self.editor.console.log_filter.show_error = new.console_show_error;
-        }
-
         let s = &mut self.editor.ui.settings;
         if !force && new != old {
             s.mark_prefs_dirty();
@@ -2747,6 +2737,14 @@ impl App {
         }
         if changed_files.contains(INPUT_FILE) {
             self.input_file_changed();
+        }
+        #[cfg(feature = "editor")]
+        if !changed_files.is_empty() {
+            self.editor
+                .scene
+                .asset_browser
+                .registry
+                .references_changed();
         }
         #[cfg(feature = "editor")]
         self.table_files_changed(&changed_files);
@@ -8141,6 +8139,7 @@ impl App {
             // The footer of the dialog shows an error.
             SaveTarget::ProjectSettings => {
                 let _ = self.editor.ui.settings.save_project();
+                self.rename_in_open_scenes();
             }
         }
     }
@@ -8224,6 +8223,14 @@ impl App {
                 )));
                 return false;
             }
+        }
+        self.rename_in_open_scenes();
+        if !self.dirty_scenes().is_empty() {
+            self.push_action_unavailable(
+                "Relaunch",
+                "save the renamed inputs in open scenes first",
+            );
+            return false;
         }
         self.prepare_exit();
 
@@ -10287,8 +10294,7 @@ impl App {
             let gui = self.crusty_gui.context();
             let history = matches!(edit, EditorAction::Undo | EditorAction::Redo)
                 && !letter
-                && !gui.text_was_focused()
-                && !gui.text_focused()
+                && !gui.text_has_keys()
                 && self.edit_target_document().is_some();
             let is_step = matches!(edit, EditorAction::Undo | EditorAction::Redo);
             let can_edit = self.play_mode() == PlayMode::Edit || is_step;

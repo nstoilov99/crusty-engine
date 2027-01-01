@@ -136,6 +136,10 @@ pub struct AssetRegistry {
     #[serde(skip)]
     revision: u64,
 
+    /// References can change on disk without any change to the list of assets.
+    #[serde(skip)]
+    pub(crate) references_revision: u64,
+
     /// Made when it is first asked for: the panel draws it in every frame, and the folders are
     /// read from the disk.
     #[serde(skip)]
@@ -154,6 +158,7 @@ impl AssetRegistry {
             imports: BTreeMap::new(),
             dirty: false,
             revision: 0,
+            references_revision: 0,
             folder_tree: OnceLock::new(),
         }
     }
@@ -163,7 +168,13 @@ impl AssetRegistry {
         self.revision
     }
 
+    /// Invalidate cached "Used by" lists after a file notification.
+    pub fn references_changed(&mut self) {
+        self.references_revision += 1;
+    }
+
     fn touch(&mut self) {
+        self.references_changed();
         self.dirty = true;
         self.revision += 1;
         self.folder_tree.take();

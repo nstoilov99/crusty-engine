@@ -183,7 +183,7 @@ pub struct AssetDocCtx<'a> {
 }
 
 pub fn asset_doc_panel(ui: &mut Ui, rect: Rect, ctx: AssetDocCtx) {
-    let is_typing = ui.ctx().text_was_focused();
+    let is_typing = ui.ctx().text_has_keys();
     let has_keys = ctx.focused && !is_typing && !ui.ctx().input_blocked_by_modal();
     if let Some(keymap) = ctx.keymap.filter(|_| has_keys) {
         edit_by_key(&ui.ctx().input, ctx.doc, keymap);
@@ -221,8 +221,12 @@ impl Panel<'_> {
 
     /// Whether the key was pressed for this tab.
     fn has_key(&self, ui: &Ui, key: Key) -> bool {
-        self.has_keys && ui.ctx().input.key_pressed(key)
+        self.has_keys && plain_key(ui, key)
     }
+}
+
+fn plain_key(ui: &Ui, key: Key) -> bool {
+    ui.ctx().input.modifiers.is_empty() && ui.ctx().input.key_pressed(key)
 }
 
 /// What a key does is what the user chose. The host saves by the same keys: one press never

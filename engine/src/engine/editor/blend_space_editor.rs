@@ -872,6 +872,7 @@ impl BlendSpaceEditorState {
 
     /// Append a sample at the axis midpoint (both axes, so a later 2D flip
     /// finds it centred). Returns its index.
+    #[cfg(test)]
     pub fn add_sample(&mut self) -> usize {
         let mid = |a: &BlendAxis| (a.min + a.max) * 0.5;
         self.add_sample_at([mid(&self.doc.axes[0]), mid(&self.doc.axes[1])], false)

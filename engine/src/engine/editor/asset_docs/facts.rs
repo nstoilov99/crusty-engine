@@ -67,25 +67,31 @@ pub(super) fn used_by(ui: &mut Ui, path: &str, nothing: &str, panel: &mut Panel)
     });
 }
 
-/// Who has a file in it, as its tab found it, and the last frame that drew that.
+/// Files that refer to this document, until a registry change invalidates the list.
 #[derive(Debug, Default)]
-pub struct Users(Option<(u64, Vec<String>)>);
+pub struct Users(Option<(String, u64, Vec<String>)>);
 
 impl Users {
-    /// Looked for again when the tab comes back: meanwhile another file may have been saved.
-    pub(crate) fn of(&mut self, ui: &Ui, path: &str, assets: &AssetBrowserPanel) -> &[String] {
-        let frame = ui.ctx().frame_index();
-        let is_known = |(drawn, _): &(u64, Vec<String>)| frame.wrapping_sub(*drawn) <= 1;
-        if !self.0.as_ref().is_some_and(is_known) {
-            self.0 = None;
-        }
-        let (drawn, files) = self.0.get_or_insert_with(|| {
+    pub(crate) fn of(&mut self, path: &str, assets: &AssetBrowserPanel) -> &[String] {
+        self.at(path, assets.registry.references_revision, || {
             let mut uses = AssetUses::default();
             uses.saved(path, &AssetFiles::game(), &assets.registry);
-            (frame, uses.files())
-        });
-        *drawn = frame.max(*drawn);
-        files
+            uses.files()
+        })
+    }
+
+    fn at(&mut self, path: &str, revision: u64, read: impl FnOnce() -> Vec<String>) -> &[String] {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|(file, at, _)| file != path || *at != revision)
+        {
+            self.0 = None;
+        }
+        &self
+            .0
+            .get_or_insert_with(|| (path.into(), revision, read()))
+            .2
     }
 }
 
@@ -200,6 +206,24 @@ fn user(ui: &mut Ui, path: &str, file: &str, icons: &Icons, assets: &mut AssetBr
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn users_revision() {
+        let mut users = Users::default();
+        let mut registry = crate::engine::editor::asset_browser::AssetRegistry::default();
+        let revision = registry.references_revision;
+        assert_eq!(users.at("a", revision, || vec!["x".into()]), ["x"]);
+        assert_eq!(users.at("a", revision, || panic!("already read")), ["x"]);
+        registry.references_changed();
+        assert_eq!(
+            users.at("a", registry.references_revision, || vec!["y".into()]),
+            ["y"]
+        );
+        assert!(users
+            .at("b", registry.references_revision, Vec::new)
+            .is_empty());
+    }
+
     use super::*;
 
     #[test]

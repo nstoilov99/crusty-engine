@@ -336,7 +336,10 @@ impl App {
                         return;
                     }
                 }
-                if let Err(error) = self.save_project_settings(skipped) {
+                let result = self.save_project_settings(skipped);
+                // The input file can be saved even if project.ron failed.
+                self.rename_in_open_scenes();
+                if let Err(error) = result {
                     self.report_save_failure("Project settings", &error.to_string());
                     return;
                 }

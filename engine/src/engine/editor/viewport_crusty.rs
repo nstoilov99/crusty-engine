@@ -454,7 +454,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
 
     // ── keyboard shortcuts (blocked while a camera drag is active: WASD flies)
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
-    let typing = ui.ctx().text_was_focused();
+    let typing = ui.ctx().text_has_keys();
     let dragging = camera_dragging || ctx.gizmo.is_dragging();
     // The keys that fly do not leave the Landscape mode when they are held a little longer.
     if in_panel && !dragging && !ctx.game_has_mouse && !typing && !sculpts {

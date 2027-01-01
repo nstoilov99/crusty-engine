@@ -309,6 +309,7 @@ pub struct MaterialDoc {
     glow: ([f32; 3], f32),
     /// Another program changed the file, and here are changes that are not saved.
     pub changed_on_disk: bool,
+    pub problem: Option<String>,
     pub shape: PreviewShape,
     /// The render target, and the shape that it was made for.
     pub preview: Option<(PreviewShape, MeshPreviewState)>,
@@ -345,6 +346,7 @@ impl MaterialDoc {
             parent: None,
             glow: ([0.0; 3], 1.0),
             changed_on_disk: false,
+            problem: None,
             shape: PreviewShape::default(),
             preview: None,
             is_drawn: false,
@@ -379,6 +381,7 @@ impl MaterialDoc {
         atomic_write(&path, text).map_err(|e| e.to_string())?;
         self.saved = Some(self.file.clone());
         self.stack.mark_saved();
+        self.problem = None;
         self.changed_on_disk = false;
         Ok(())
     }
@@ -619,6 +622,7 @@ impl MaterialDoc {
         let Ok(file) = MaterialFile::read(&self.files, &self.path) else {
             return has_changed;
         };
+        self.problem = None;
         if file == self.file {
             self.saved = Some(file);
             self.changed_on_disk = false;
@@ -635,7 +639,8 @@ impl MaterialDoc {
 
     /// What is in the file now, instead of what is here.
     pub fn read_again(&mut self) -> Result<(), String> {
-        let file = MaterialFile::read(&self.files, &self.path)?;
+        let file = MaterialFile::read(&self.files, &self.path)
+            .inspect_err(|why| self.problem = Some(why.clone()))?;
         self.take_file(file);
         Ok(())
     }
@@ -644,6 +649,7 @@ impl MaterialDoc {
         self.saved = Some(file.clone());
         self.file = file;
         self.stack = EditStack::new();
+        self.problem = None;
         self.changed_on_disk = false;
         self.after_step();
     }
@@ -681,6 +687,22 @@ fn path_from(folder: &Path, path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn reload_problem() {
+        let (folder, files) = content();
+        let mut doc = open(&files, "materials/floor.material");
+        doc.change(MaterialField::Metallic, |m| m.metallic = 1.0);
+        let path = folder.0.join(&doc.path);
+        std::fs::write(&path, "broken").unwrap();
+        let why = doc.read_again().unwrap_err();
+        assert_eq!(doc.problem.as_ref(), Some(&why));
+        assert_eq!(doc.factors().metallic, 1.0);
+        std::fs::write(path, FLOOR).unwrap();
+        doc.read_again().unwrap();
+        assert!(doc.problem.is_none());
+    }
+
     use super::*;
 
     const FLOOR: &str = r#"(

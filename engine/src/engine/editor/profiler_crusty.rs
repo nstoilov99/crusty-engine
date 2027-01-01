@@ -1974,7 +1974,7 @@ fn timeline(ui: &mut Ui, state: &mut ProfilerState, frame: &ProfileFrame) {
     }
 
     // Keyboard (only when nothing has text focus).
-    let stepping = shift_down && !ui.ctx().text_focused() && !ui.ctx().text_was_focused();
+    let stepping = shift_down && !ui.ctx().text_has_keys();
     if resp.hovered && (ui.ctx().memory.focused_widget.is_none() || stepping) {
         let center_ms = start_ms + width as f64 / zoom * 0.5;
         let visible = width as f64 / zoom;

@@ -20,10 +20,10 @@ pub type CellId = (String, Name);
 
 type RowList = Rc<Vec<(String, Value)>>;
 
-/// One undo step.
 /// No column is as wide as its widest value beyond this: a long text is cut in its cell.
 const WIDEST: f32 = 320.0;
 
+/// One undo step.
 pub struct TableEdit {
     change: Change,
     /// What the Edit menu calls it.
@@ -416,9 +416,17 @@ impl TableEditorState {
     pub fn unpublished(&self) -> Option<usize> {
         let published = self.published.as_ref()?;
         let rows = self.table.rows();
-        let differs = |(key, row): &&(String, Value)| published.get(key) != Some(row);
-        let gone = |key: &&String| !rows.iter().any(|(it, _)| it == *key);
-        Some(rows.iter().filter(differs).count() + published.keys().filter(gone).count())
+        // Each published key starts out missing or changed. Only matching rows
+        // cancel one, and only entirely new keys add one.
+        let mut count = published.len();
+        for (key, row) in rows {
+            match published.get(key) {
+                None => count += 1,
+                Some(saved) if saved == row => count -= 1,
+                _ => {}
+            }
+        }
+        Some(count)
     }
 
     pub fn saved(&self, key: &str) -> Option<&Value> {

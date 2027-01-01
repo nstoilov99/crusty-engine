@@ -376,7 +376,7 @@ impl Canvas {
                 }
                 // Space+primary: same, but only while Space is held and the
                 // canvas is hovered, and never while a text field has focus.
-                if primary_pressed && hovered && space_down && !ui.ctx().text_focused() {
+                if primary_pressed && hovered && space_down && !ui.ctx().text_has_keys() {
                     drag.source = PanSource::SpaceLeft;
                     drag.last = p;
                 }

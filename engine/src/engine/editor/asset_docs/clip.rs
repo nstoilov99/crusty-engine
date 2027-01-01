@@ -208,7 +208,9 @@ impl ClipDoc {
         if let Some(changed) = both.position(|(clip, before)| clip.events != *before) {
             self.show_clip(changed);
         }
-        self.selected = self.selected.filter(|at| *at < self.markers().len());
+        if before[self.shown].len() != self.markers().len() {
+            self.select(None);
+        }
     }
 
     pub fn clip(&self) -> &RawAnimationClip {
@@ -398,8 +400,8 @@ impl ClipDoc {
         self.now = to.clamp(0.0, self.length());
     }
 
-    /// Goes on, and poses a character out of `meshes`.
-    pub fn tick(&mut self, meshes: Vec<String>) {
+    /// Goes on, and poses a character from the project.
+    pub fn tick(&mut self, meshes: (u64, impl FnOnce() -> Vec<String>)) {
         let now = clock::now();
         let last = self.last_frame.replace(now);
         let passed = last.map_or(0.0, |last| now.duration_since(last).as_secs_f32());
@@ -567,6 +569,17 @@ mod tests {
         assert!(!doc.is_dirty());
         doc.redo();
         assert_eq!(doc.markers()[1], marker(0.9, "left"));
+    }
+
+    #[test]
+    fn undo_clears_marker() {
+        let (_folder, mut doc) = of("selection", &[("Walk", &[(0.2, "A"), (0.6, "B")])]);
+        doc.add_marker(0.4);
+        doc.undo();
+        assert_eq!(doc.selected(), None);
+        doc.go_to(1);
+        doc.redo();
+        assert_eq!(doc.selected(), None);
     }
 
     #[test]

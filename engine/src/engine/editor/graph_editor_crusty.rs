@@ -401,7 +401,7 @@ impl IndexedError {
 /// by both the geometry pass (ghost rows change a node's shape) and the paint
 /// pass.
 #[derive(Default)]
-struct ErrorIndex {
+pub(super) struct ErrorIndex {
     /// Nodes carrying a border + gutter badge.
     nodes: BTreeSet<u64>,
     /// Nodes carrying only a compiler *warning* (Task 41.7 D6): the same
@@ -422,13 +422,15 @@ struct ErrorIndex {
     ordered: Vec<IndexedError>,
 }
 
-/// Whether the value `key` of a node is what stops the graph, as the red edge on its card says.
-pub(super) fn is_field_wrong(state: &GraphEditorState, node: u64, key: &str) -> bool {
-    let errors = ErrorIndex::build(&state.errors, &state.ref_errors, &state.domain_errors);
-    errors.nodes.contains(&node) && errors.fields.contains(&(node, key.to_string()))
-}
-
 impl ErrorIndex {
+    pub(super) fn of(state: &GraphEditorState) -> Self {
+        Self::build(&state.errors, &state.ref_errors, &state.domain_errors)
+    }
+
+    pub(super) fn is_field_wrong(&self, node: u64, key: &str) -> bool {
+        self.nodes.contains(&node) && self.fields.contains(&(node, key.to_string()))
+    }
+
     fn build(
         doc_errors: &[GraphError],
         ref_errors: &[GraphError],
@@ -1634,8 +1636,6 @@ struct NodeGeom {
 }
 
 impl NodeGeom {
-    /// Move every piece of this geometry by `d` — the derived-position pass
-    /// (a transition riding its edge midpoint) after sizes are known.
     /// Something starts here and nothing leads to it: Begin Play, an input.
     fn is_event(&self) -> bool {
         let exec = |p: &&PinGeom| p.ty == PinType::Exec;
@@ -1644,6 +1644,7 @@ impl NodeGeom {
             && !self.pins.iter().filter(exec).any(|p| !p.output)
     }
 
+    /// Move this geometry after its size is known, e.g. to the midpoint of a transition.
     fn translate(&mut self, d: Vec2) {
         let mv = |r: &mut Rect| *r = Rect::from_min_max(r.min + d, r.max + d);
         mv(&mut self.rect);
@@ -3217,7 +3218,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // F8 / Shift+F8 walk the anchored errors. The chip's own cursor drives
     // it, so clicking and keying stay in step.
     if let Some(forward) = cycle_error_request {
-        let errors = ErrorIndex::build(&state.errors, &state.ref_errors, &state.domain_errors);
+        let errors = ErrorIndex::of(state);
         if !forward {
             // Backwards = step back two, then forward one.
             let n = errors
@@ -3316,7 +3317,7 @@ fn overlay_has_focus_excl(ui: &Ui, state: &GraphEditorState, own_modal: Option<I
         // Any crusty text field holding focus counts, wherever it lives — an
         // inspector name box, a search field in another panel. Single-key
         // shortcuts must never fire mid-typing.
-        || ui.ctx().text_focused()
+        || ui.ctx().text_has_keys()
         // An open menu/dropdown owns the keyboard too.
         || match own_modal {
             Some(id) => ui.ctx().modal_any_open_above(id),
@@ -3517,7 +3518,7 @@ fn draw_and_interact(
     let vis = scope.visible_world_rect();
     // Errors are resolved to their anchors before geometry, because ghost
     // rows change a node's shape.
-    let errors = ErrorIndex::build(&state.errors, &state.ref_errors, &state.domain_errors);
+    let errors = ErrorIndex::of(state);
     // The text on a node is small, on a busy ground: the medium weight.
     let mut geoms = ui.heavier_text(|ui| {
         let mut p = ui.painter();
@@ -5145,7 +5146,7 @@ fn draw_and_interact(
     // `?` toggles the cheat sheet. Deliberately *not* a keymap action: the
     // sheet documents the keymap, so binding it through the keymap would let a
     // user rebind away the only in-app reference for getting it back.
-    if pointer_world.is_some() && !ui.ctx().text_focused() && !ui.ctx().modal_any_open() {
+    if pointer_world.is_some() && !ui.ctx().text_has_keys() && !ui.ctx().modal_any_open() {
         let input = &ui.ctx().input;
         let q = input.key_pressed(Key::Char('?'))
             || (input.modifiers == Modifiers::SHIFT && input.key_pressed(Key::Char('/')));
@@ -8240,7 +8241,16 @@ fn graph_tools(
         instance = instance_tools(ui, left, state, exec, instances);
         covered |= (instance.as_ref()).is_some_and(|it| ui.contains_pointer(it.bounds));
     });
-    if covered {
+    // A drag started on the canvas must still see its last point on release.
+    let input = &ui.ctx().input;
+    let dragging = input.pointer_released
+        || (input.pointer_down && !input.pointer_pressed)
+        || (input.right_down && !input.right_pressed)
+        || (input.middle_down
+            && !input
+                .button_presses
+                .contains(&crusty_gui::input::MouseButton::Middle));
+    if covered && !dragging {
         ui.ctx_mut().input.pointer_pos = None;
     }
     ToolLayer {
@@ -9008,6 +9018,10 @@ fn param_label(state: &GraphEditorState, slug: &str) -> String {
     named.map_or_else(|| slug.to_string(), |v| v.label.clone())
 }
 
+fn more_params_id(state: &GraphEditorState) -> Id {
+    Id::new("anim_preview_more").with(&state.path)
+}
+
 /// The button for the parameters that the band has no room for, and its list
 /// of them: `a.params[from..]`.
 fn more_params(
@@ -9019,7 +9033,7 @@ fn more_params(
     from: usize,
 ) {
     use crate::engine::animation::graph::ParamValue;
-    let id = Id::new("anim_preview_more");
+    let id = more_params_id(state);
     let is_open = Popup::is_open(ui, id);
     ui.name_next("more params");
     let more = Button::new(label).caret().open(is_open).takes_focus(false);
@@ -9326,28 +9340,13 @@ enum VarDropTarget {
 const VARS_MISMATCH_ROW: f32 = 30.0 / 22.0;
 /// The usage/locate gutter's width, base units.
 const VARS_GUTTER: f32 = 26.0;
-/// The variables side strip: a column beside the canvas listing the document's
-/// declarations, with the whole authoring loop on it — add, rename, retype,
-/// edit the default, group, reorder, delete, locate, and drag a row onto the
-/// canvas.
-///
-/// **It contains no edit logic of its own.** Every mutation is one of the
-/// `GraphEditorState` variable operations, which is what keeps undo,
-/// validation and the no-coercion retype rule identical whether an edit came
-/// from here, from a config row, or from a test. Layout is by hand because the
-/// strip is a fixed column with a pinned footer: the list gets whatever the
-/// header, the filter and the footer inspector leave it.
-///
-/// `root` salts every widget id, because the same document can be showing
-/// this list twice at once — the tab's strip and the Variables dock panel
-/// (per-document layouts ticket 02) — and two live widgets sharing an id
-/// would each apply the other's drag. `docked` is that panel: it fills its
-/// tab, so it has no collapse caret, no rail state and no strip edge.
 /// What the bar over the variables in the Outline is called: it keeps whether it is open.
 pub(super) fn variables_bar(root: Id) -> Id {
     root.with("Variables")
 }
 
+/// List the graph's variables. The tab strip and the dock panel use separate
+/// roots so that each instance handles its own clicks and drags.
 pub(super) fn variables_panel(
     ui: &mut Ui,
     rect: Rect,
@@ -14869,6 +14868,101 @@ fn cycle_error(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wrong_fields() {
+        let mut state = test_state("test.graph");
+        state.errors.push(GraphError::UnknownVariable {
+            node: 2,
+            slug: "old".into(),
+        });
+        let errors = ErrorIndex::of(&state);
+        assert!(errors.is_field_wrong(2, VAR_PROP));
+        assert!(!errors.is_field_wrong(3, VAR_PROP));
+        assert!(!errors.is_field_wrong(2, CURVE_PROP));
+    }
+
+    use super::super::graph_editor::test_state;
+    use super::super::panel_input_tests::Screen;
+
+    #[test]
+    fn typing_keeps_node() {
+        use crusty_gui::input::{Key, Modifiers};
+        let mut state = test_state("test.graph");
+        let mut reg = NodeRegistry::new();
+        node_graph_types::register_std_nodes(&mut reg).unwrap();
+        let mut node = test_node(1, "print");
+        node.position = [150.0, 150.0];
+        node.properties
+            .insert("text".into(), PropValue::Str("hello".into()));
+        state.doc.nodes.push(node);
+        state.select_only(1);
+        let Some(mut screen) = Screen::new((state, reg), |ui, _, (state, registry), _| {
+            graph_editor_panel(
+                ui,
+                GraphEditorPanelCtx {
+                    state,
+                    registry,
+                    clipboard: &mut None,
+                    resolver: &BTreeMap::new(),
+                    curves: &BTreeMap::new(),
+                    subgraph_assets: &[],
+                    open_subgraph: &mut None,
+                    selection_outline: ui.style().palette.text,
+                    wire_prefs: Default::default(),
+                    wire_style_request: &mut None,
+                    keymap: &Keymap::default(),
+                    zoom_min: 0.1,
+                    zoom_max: 2.0,
+                    focused: true,
+                    handle_shortcuts: true,
+                    exec: None,
+                    exec_instances: &[],
+                    exec_clear: &mut None,
+                    anim: None,
+                    anim_instances: &[],
+                    vars_docked: true,
+                },
+            );
+        }) else {
+            return;
+        };
+        screen.write("nodes/Print/values/text", "update");
+        assert!(screen.state.0.selection.contains(&1));
+        screen.key(Key::Delete, Modifiers::empty());
+        assert_eq!(screen.state.0.doc.nodes.len(), 1);
+    }
+
+    #[test]
+    fn tools_keep_drag() {
+        use crusty_gui::input::Event;
+        let Some(mut screen) = Screen::new(
+            (test_state("test.graph"), None),
+            |ui, _, (state, pos), _| {
+                graph_tools(ui, state, &Keymap::default(), None, &[]);
+                *pos = ui.ctx().input.pointer_pos;
+            },
+        ) else {
+            return;
+        };
+        let p = screen.point("Fit all");
+        screen.button(Pos2::new(100., 100.), true);
+        screen.frame(vec![Event::PointerMoved(p)]);
+        assert_eq!(screen.state.1, Some(p));
+        screen.button(p, false);
+        assert_eq!(screen.state.1, Some(p));
+        screen.frame(vec![]);
+        assert_eq!(screen.state.1, None);
+    }
+
+    #[test]
+    fn separate_lists() {
+        assert_ne!(
+            more_params_id(&test_state("a.animgraph")),
+            more_params_id(&test_state("b.animgraph"))
+        );
+    }
+
     use super::*;
 
     /// A bare node instance, for the geometry/config tests.

@@ -48,7 +48,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
     } = ctx;
     let path = data.mesh_path.clone();
     let id = Id::new(("mesh_editor", &path));
-    let keys = focused && !ui.ctx().text_focused() && !ui.ctx().modal_any_open();
+    let keys = focused && !ui.ctx().text_has_keys() && !ui.ctx().modal_any_open();
     let input = &ui.ctx().input;
     let fit = keys && input.modifiers.is_empty() && input.key_pressed(Key::Char('f'));
     if keys && float_thumbs.is_some() {
@@ -290,7 +290,7 @@ fn details(
             }
         });
     }
-    let files = data.used_by.of(ui, &path, asset_browser);
+    let files = data.used_by.of(&path, asset_browser);
     section_of_users(ui, Some(files.len()), |ui| {
         let nothing = "Nothing yet. Drag the mesh into a scene.";
         users(ui, &path, nothing, Some(files), icons, asset_browser);

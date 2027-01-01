@@ -1282,10 +1282,9 @@ fn exit_saves_only_the_checked_files() {
     assert!(dir.join("project.ron").exists());
 }
 
-/// The same action in two scene tabs has two separate undo histories. A third
-/// copy on disk must not change, even on Save All.
+/// Only Save reaches the scenes. Both open tabs retain independent undo histories.
 #[test]
-fn rename_there_too_only_edits_open_scenes_with_one_undo_each() {
+fn save_renames_inputs() {
     if vulkan_support().is_none() {
         return;
     }
@@ -1298,44 +1297,73 @@ fn rename_there_too_only_edits_open_scenes_with_one_undo_each() {
     let undo = r#"Tap(key: KeyZ, with: [ControlLeft])"#;
     let redo = r#"Tap(key: KeyZ, with: [ControlLeft, ShiftLeft])"#;
     let two = r#"AssertWidget(widget: "status/unsaved", text: "2 unsaved")"#;
-    let three = r#"AssertWidget(widget: "status/unsaved", text: "3 unsaved")"#;
-    run(
-        &dir,
-        &[
-            r#"Click(widget: "dock/assets/search")"#,
-            r#"Type("locomotion_demo")"#,
-            r#"DoubleClick(widget: "dock/assets/items/scenes|locomotion_demo.scene")"#,
-            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
-            OPEN_THE_PALETTE,
-            r#"Type("Input Settings")"#,
-            r#"Tap(key: Enter)"#,
-            r#"Click(widget: "Project Settings/categories/Input")"#,
-            r#"Click(widget: "Project Settings/actions/jump")"#,
-            r#"Tap(key: F2)"#,
-            r#"AssertWidget(widget: "Project Settings/action/Rename there too", checked: true)"#,
-            r#"Tap(key: KeyA, with: [ControlLeft])"#,
-            r#"Type("spring")"#,
-            r#"Tap(key: Enter)"#,
-            r#"Click(widget: "Project Settings/close")"#,
-            three,
-            undo,
-            two,
-            redo,
-            three,
-            r#"Click(widget: "dock/tabs/viewport:0")"#,
-            undo,
-            two,
-            redo,
-            three,
-            r#"Click(widget: "status/unsaved")"#,
-            r#"Click(widget: "status/unsaved/Save All")"#,
-            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
-        ],
-    );
-    for open in [scene, "scenes/demo.scene"] {
-        assert!(content(&dir, open).contains("jump_action: \"spring\""));
+    let one = r#"AssertWidget(widget: "status/unsaved", text: "Locomotion Demo unsaved")"#;
+    let settings = r#"AssertWidget(widget: "status/unsaved", text: "Project Settings unsaved")"#;
+    let clean = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
+    let rename = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("locomotion_demo")"#,
+        r#"DoubleClick(widget: "dock/assets/items/scenes|locomotion_demo.scene")"#,
+        r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+        OPEN_THE_PALETTE,
+        r#"Type("Input Settings")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "Project Settings/categories/Input")"#,
+        r#"Click(widget: "Project Settings/actions/jump")"#,
+        r#"Tap(key: F2)"#,
+        r#"AssertWidget(widget: "Project Settings/action/Rename there too", checked: true)"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("spring")"#,
+        r#"Tap(key: Enter)"#,
+        settings,
+    ];
+    let close = r#"Click(widget: "Project Settings/close")"#;
+    let discard = [
+        close,
+        settings,
+        EXIT[0],
+        EXIT[1],
+        r#"Click(widget: "Save Changes?/Discard")"#,
+    ];
+    let input = content(&dir, INPUT_FILE);
+    assert!(exited(&run(&dir, &[&rename[..], &discard].concat())));
+    for path in [scene, "scenes/demo.scene", "scenes/closed.scene"] {
+        assert_eq!(content(&dir, path), original);
     }
-    assert_eq!(content(&dir, "scenes/closed.scene"), original);
+    assert_eq!(content(&dir, INPUT_FILE), input);
+
+    let save = [
+        r#"Click(widget: "Project Settings/Undo")"#,
+        clean,
+        r#"Click(widget: "Project Settings/Redo")"#,
+        settings,
+        r#"Click(widget: "Project Settings/Revert")"#,
+        clean,
+        r#"Click(widget: "Project Settings/Undo")"#,
+        settings,
+        r#"Click(widget: "Project Settings/Save")"#,
+        close,
+        two,
+        undo,
+        one,
+        redo,
+        two,
+        r#"Click(widget: "dock/tabs/viewport:0")"#,
+        undo,
+        one,
+        redo,
+        two,
+        r#"Click(widget: "status/unsaved")"#,
+        r#"Click(widget: "status/unsaved/Save All")"#,
+        clean,
+    ];
+    run(&dir, &[&rename[..], &save].concat());
+    for path in [scene, "scenes/demo.scene", "scenes/closed.scene"] {
+        assert!(
+            content(&dir, path).contains("jump_action: \"spring\""),
+            "{path}"
+        );
+    }
 }
 
 /// Somebody moves a body that falls: the way back, Stop and Keep are the same as for a light.

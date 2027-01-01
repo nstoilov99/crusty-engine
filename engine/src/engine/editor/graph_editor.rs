@@ -2458,6 +2458,7 @@ impl GraphEditorState {
         let Some(mut scope) = self.rule_scope.take() else {
             return;
         };
+        self.vars.asks_details |= std::mem::take(&mut scope.child.vars.asks_details);
         let edits = scope.child.stack.take_edits();
         let mut recorded = false;
         for edit in edits {
@@ -10643,6 +10644,20 @@ mod rule_scope_tests {
                 edge(2, "result", 0, RULE_RESULT_PIN),
             ],
         }
+    }
+
+    #[test]
+    fn rule_opens_details() {
+        let reg = &anim_node_registry();
+        let mut st = machine(Some(speed_rule()));
+        assert!(st.open_rule_scope(3, reg));
+        let scope = st.rule_scope.as_mut().unwrap();
+        scope.full = true;
+        scope.child.vars.asks_details = true;
+        st.drain_rule_scope(reg);
+        assert!(std::mem::take(&mut st.vars.asks_details));
+        st.drain_rule_scope(reg);
+        assert!(!st.vars.asks_details);
     }
 
     /// Beside a full-size rule the list of variables is the graph's: a change

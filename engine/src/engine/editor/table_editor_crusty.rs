@@ -155,7 +155,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
     state.hold_order(is_pressed || has_open);
     // Whether a text field has them is not known yet in this frame.
     let are_back = std::mem::take(&mut state.keys_are_back);
-    let is_typing = ui.ctx().text_was_focused() && !are_back;
+    let is_typing = ui.ctx().text_has_keys() && !are_back;
     let has_keys = focused && !ui.ctx().input_blocked_by_modal();
     let step = take_tab(ui, state, has_keys, is_typing);
     let has_keys = has_keys && !is_typing;
