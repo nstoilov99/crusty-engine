@@ -873,7 +873,7 @@ setting. Image-based lighting from the sky and reflection probes land here too.
   every crossing of the flight, and in the village for cells with houses in view, those too whose probes only get closer or wider.
 
 **Approved by the owner on 2027-01-01,** with this plan: what the sun's own shadow lets through a thin wall is written down and not held; of the three candidates only the expected one is built, and the others are worked out; the
-exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 puts traced light on top for cards with ray tracing. Within M20 rays make probes faster only if those come too late without.
+exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 puts traced light on top for cards with ray tracing. No ray is traced on the GPU within M20.
 
 **What was found in the code** and shapes the tasks (checked 2027-01-01):
 - The lighting pass has one line for indirect light: a mix of two colours by the normal's height, times albedo and ambient occlusion. Metal gets it like paint does, and there is no
@@ -957,17 +957,15 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 - **Traced anew in each frame,** worked out from the rays that a software tracer does on the GPU, as cards without ray tracing must do it. It would see doors and characters.
 - For the first: 64 directions a metre apart against 256 directions two metres apart; whether the captured distances keep light from going through a wall; one look at the shadow map for each captured place;
   rays each second on both machines; thirteen cells arriving at once, and how many rounds of light they need.
-- For [M22](#m22-traced-light), as roughly: rays against the village with ray queries, one for every four pixels, lit where they hit; the structures for the streamed cells and for 50 characters that move. So the two milestones fit together before either is built.
 - ADR 0009 with the numbers, the choice and its reasons, and the budget above worked out again.
 
-**Out of scope:** streaming, the editor, a finished look, a filter for the rays' noise.
+**Out of scope:** streaming, the editor, a finished look, rays on the GPU (M22.1).
 
 **Depends on:** M20.1.
 
 **Acceptance:**
 - One table with, for each candidate: time on the RTX 5080 with a full pool, memory, bytes in the package, time to make a cell, and the error against the reference at the five hours. What is worked out and not measured is marked.
 - The chosen one holds the gate's lines for time, memory, indoors and outdoors, with 0.35 ms and 30 MB kept free for the reflections. One that misses a line cannot be chosen.
-- The same numbers for the rays, and whether M22's time and memory are in reach. If not, the owner decides before M20.5.
 
 **Verify:** the table with the commands that made it; the owner's PC.
 
@@ -1013,7 +1011,7 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 **Goal:** a cell gives its probes, and each one what it sees.
 
 **Scope:** as ADR 0009 chose. Expected:
-- Probes every 4 m above the ground. What an entity from M20.1's list fills, and a metre around it, has them closer. Props and ground do not make a block closer, so a field of rocks stays cheap. A probe inside something solid moves out or is left out.
+- Probes every 4 m above the ground. What an entity from M20.1's list fills, and a metre around it, has them closer. Props and ground do not make a block closer, so a field of rocks stays cheap. The wider probes are every second of the closer ones, so what is there stays when a cell gets the closer ones. A probe inside something solid moves out or is left out.
 - The capture on a worker: a pure function of the cell, what stands around it, and its colours. A ray that meets nothing in 192 m sees the sky.
 - A scene without a streamed world has the same cells of 64 m over what stands in it, all of them loaded.
 - When the pool is short, the farthest cells get fewer probes, never none, by a rule that gives the same in each run.
@@ -1064,7 +1062,7 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 **Scope:**
 - Each frame lights a part of what the probes see, in turn: with the sun and one look at its shadow, the sky, the probes' light of the frame before, and the lamps near them, from a list for each cell.
 - The turn moves on when the GPU got the work, not with the number of the frame.
-- A scene that starts, and a cell that arrives, is lit round after round until one more changes less than 1%. Only then it shows. For the cells that work comes out of a share that each frame has, which the spike sets: 65,000 probes in the village
+- A scene that starts, and a cell that arrives, is lit round after round until one more changes less than 0.4%. Only then it shows. For the cells that work comes out of a share that each frame has, which the spike sets: 89,000 probes in the village
   each time one crosses a cell's corner.
 
 **Out of scope:** shadows of lamps: a lamp's bounce goes through a wall where its direct light does.
@@ -1087,6 +1085,7 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 **Goal:** probes come and go with their cells, and nobody sees it.
 
 **Scope:**
+- What leaves the pool is freed before what comes is made.
 - The streamer asks for the probes of a cell one ring early, as it does for collision, after the ground and before the small props. Near the camera they come at the closer density.
 - A cell that arrives passes from the light of outside to its own.
 - `fly`, `detail.rs` and `is_loading` know a cell without lit probes, and the counters have the probes, their memory and the time of the start.
@@ -1104,7 +1103,7 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 - 100 rounds in and out of a few cells leave the memory and the pool as after the first.
 - The big world is ready at most 1 s later than without.
 
-**If the cells come too late** on the owner's PC with the threads that there are, the capture through ray queries becomes a task of its own, behind the player setting, and the density falls on cards without them.
+**If the cells come too late** on the owner's PC with the threads that there are, the density falls. Capture through rays then comes with M22.
 
 **Verify:** `cargo xtask fly --headless`, with `--slow 1` and `--painted`; `fly` on the owner's PC.
 
@@ -1235,15 +1234,19 @@ outline; it is expanded before M21.2 starts.
 **Decided by the owner on 2027-01-01:** it needs a card with ray tracing and is a player setting. Cards without it have M20's light and rays over what is on the screen. A tracer in software, as Lumen has with distance fields, is not built. Decision 5
 of [ADR 0003](../adr/0003-2026-11-audit-settled-decisions.md) holds: ray tracing is a player setting and never required.
 
-**How it stands on M20:** a ray that hits something gets the sun and the lamps there, and everything after that bounce from M20's probes. So one bounce is traced, and the rest is there. Lumen does it alike, with a cache of light on surfaces and probes in the world.
+**How it stands on M20:** a ray that hits something gets the sun, the lamps and the glow there, and everything after that bounce from M20's probes. So one bounce is traced. For the rest the probes have to know what M22 adds: glow goes into their
+relighting, and a door that moves makes the probes that see it again, through rays (`changed`, M20.8).
 
 **Tasks known now, in order:**
-1. **Structures for what is drawn:** one for each mesh, one for each moving character, and one over the instances, kept up while cells stream.
-2. **What a ray gives:** colour, glow, sun and lamps where it hits, and M20's light.
-3. **Light for each pixel:** some rays from places on the screen, kept over several frames and filtered. Here doors, characters, glowing things and fine corners come in.
-4. **Reflections:** the same for smooth surfaces, down to a mirror.
-5. **Rays over the screen** for cards without ray tracing.
-6. **The setting,** in the game and the editor, and the whole gate.
+1. **M22.1 Spike,** right after M20.2 and beside M20's other tasks, and thrown away: one ray for every four pixels against the village, lit where it hits, and 50 characters whose structures are built again in each frame. It gives the time and the memory, and the
+   owner sets the 3.0 ms below once more.
+2. **Structures for what is drawn:** one for each mesh, one for each moving character, and one over the instances, kept up while cells stream.
+3. **What a ray gives:** colour, glow, sun and lamps where it hits, and M20's light.
+4. **Light for each pixel:** some rays from places on the screen, kept over several frames and filtered. Here doors, characters, glowing things and fine corners come in.
+5. **Shadows of lamps** by a ray, so that they no longer shine through walls.
+6. **Reflections:** the same for smooth surfaces, down to a mirror.
+7. **Rays over the screen** for cards without ray tracing.
+8. **The setting,** in the game and the editor, and the whole gate.
 
 **Demo:** the house of M20 with a door that opens, a character that walks through, a lamp shade that glows and a wet floor.
 
@@ -1252,9 +1255,10 @@ of [ADR 0003](../adr/0003-2026-11-audit-settled-decisions.md) holds: ray tracing
 - At most 512 MB on the GPU beside M20's 256, inside the 3 GB cap.
 - In the closed room a door opens: after 0.5 s the light at 95% of the points is off by at most 15% of the reference's mean. It closes: after 0.5 s M20's indoor line holds again.
 - A panel that glows, as the only light of a room, and a character between it and a wall: the same limits.
+- A lamp lights nothing in the room behind its wall, by itself or by its bounce.
 - A mirror on the floor shows a walking character where the reference has it, in every frame.
 - A still picture does not flicker: from frame to frame no pixel changes by more than 2% of the picture's mean.
-- On a card without ray tracing M20's gate holds as it did.
+- With the setting off, M20's gate holds as it did. With it on, the whole GPU frame of the village and of the flight is at most 4 ms.
 - As a diagnostic: the time of Lumen on the same PC, in a scene like the village, at High and at Epic.
 
 ## Old task numbers
