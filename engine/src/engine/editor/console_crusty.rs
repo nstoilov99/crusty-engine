@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::time::Duration;
 
 use crate::engine::ecs::SceneView;
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
@@ -21,6 +22,7 @@ use super::console_cmd::{CommandContext, ConsoleCommandSystem};
 use super::hints::{leave_field_hints, leave_hints};
 use super::icons::{own_colors, paint_icon};
 use super::widgets::bar_button;
+use crate::engine::utils::clock;
 
 type Icons = HashMap<String, TextureId>;
 const ROW: f32 = 22.0;
@@ -98,10 +100,14 @@ struct LogView {
     seen_h: f32,
 }
 
+/// How long a log that was cleared can come back. Not by the time of a window: the panel can
+/// move to another one meanwhile, and that began at another time.
+const CAN_COME_BACK: Duration = Duration::from_secs(10);
+
 impl LogView {
-    fn clear(&mut self, log: &mut ConsoleLog, time: f64) {
+    fn clear(&mut self, log: &mut ConsoleLog) {
         if log.iter().next().is_some() {
-            log.cleared = Some((time + 10.0, log.take_messages()));
+            log.cleared = Some((clock::now() + CAN_COME_BACK, log.take_messages()));
             self.selected.clear();
             self.anchor = None;
             self.wrapped.clear();
@@ -314,7 +320,6 @@ fn can_undo(log: &ConsoleLog) -> bool {
 /// to copy all that the log shows.
 fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow: bool) -> bool {
     let size = ui.style().metrics.control_height;
-    let now = ui.ctx().time();
     let is_empty = ctx.messages.iter().next().is_none();
     let can_undo = can_undo(ctx.messages);
     let nothing = view.index.runs.is_empty();
@@ -339,7 +344,7 @@ fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow
             ui.separator();
             ui.name_next("clear");
             if ui.menu_item_blocked("Clear Log", None, no_clear) {
-                view.clear(ctx.messages, now);
+                view.clear(ctx.messages);
             }
             if can_undo {
                 ui.name_next("undo clear");
@@ -371,7 +376,7 @@ fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow
     ui.name_next("clear");
     let clear = clear.tooltip("Clear log").blocked(no_clear);
     if clear.show(ui).clicked {
-        view.clear(ctx.messages, now);
+        view.clear(ctx.messages);
     }
     copy
 }
@@ -385,7 +390,7 @@ fn head(
     find: bool,
 ) -> bool {
     let width = ui.available_size().x;
-    let now = ui.ctx().time();
+    let now = clock::now();
     ctx.messages.cleared.take_if(|(until, _)| now >= *until);
     let can_undo = can_undo(ctx.messages);
     let actions_w = actions_width(ui, can_undo);
@@ -465,7 +470,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                 .input
                 .consume_shortcut(Shortcut::ctrl(Key::Char('f')));
         if std::mem::take(&mut view.clears) {
-            view.clear(ctx.messages, ui.ctx().time());
+            view.clear(ctx.messages);
         }
         let copy = head(ui, &mut ctx, &mut view, height, find);
         if view.index.update(ctx.messages, ctx.filter, &view.query) {
@@ -1545,7 +1550,7 @@ fn command(
             let mut cmd_ctx = CommandContext::new(ctx.scene, ctx.show_stat_fps);
             let output = ctx.command_system.execute(&cmd, &mut cmd_ctx);
             if output.len() == 1 && output[0].text == "__CLEAR__" {
-                view.clear(ctx.messages, ui.ctx().time());
+                view.clear(ctx.messages);
             } else {
                 ctx.messages.extend(output.into_iter().map(|mut msg| {
                     msg.origin = Origin::Answer;
@@ -1721,13 +1726,52 @@ mod tests {
     fn a_cleared_log_comes_back_after_the_tab_was_away() {
         let mut log = ConsoleLog::new();
         log.push(LogMessage::error("lost"));
-        LogView::default().clear(&mut log, 1.0);
+        LogView::default().clear(&mut log);
         log.push(LogMessage::info("since then"));
         assert!(can_undo(&log));
         LogView::default().restore(&mut log);
         let texts: Vec<_> = log.iter().map(|it| it.text.as_str()).collect();
         assert_eq!(texts, ["lost", "since then"]);
         assert!(!can_undo(&log));
+    }
+
+    /// The panel moves between windows that were opened at different times.
+    #[test]
+    fn a_cleared_log_can_come_back_as_long_in_another_window() {
+        let world = hecs::World::new();
+        let mut assets = AssetBrowserPanel::new("no such folder".into(), None);
+        let mut commands = ConsoleCommandSystem::new();
+        let mut log = ConsoleLog::new();
+        log.push(LogMessage::error("lost"));
+        LogView::default().clear(&mut log);
+        for age in [3600.0, 0.0] {
+            let Some(mut screen) = TestScreen::new(Vec2::new(700.0, 400.0)) else {
+                return;
+            };
+            screen.time = age;
+            let mut draw = |log: &mut ConsoleLog| {
+                let rect = Rect::from_min_size(Pos2::ZERO, screen.size);
+                screen.frame(vec![], |ui| {
+                    let ctx = ConsolePanelCtx {
+                        messages: log,
+                        filter: &mut LogFilter::default(),
+                        command_system: &mut commands,
+                        input: &mut String::new(),
+                        scene: SceneView::new(&world),
+                        show_stat_fps: &mut false,
+                        icons: &Icons::new(),
+                        assets: &mut assets,
+                    };
+                    console_panel(ui, rect, ctx);
+                });
+            };
+            draw(&mut log);
+            assert!(log.cleared.is_some(), "{age}");
+            let mut old = ConsoleLog::new();
+            old.cleared = Some((clock::now(), Default::default()));
+            draw(&mut old);
+            assert!(old.cleared.is_none(), "{age}");
+        }
     }
 
     /// At every width, also where a row with its time begins to have room.
