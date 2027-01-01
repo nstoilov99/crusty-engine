@@ -666,7 +666,7 @@ fn plugin_row(
     let id = Id::new("plugin_row").with(&row.id);
     let (resp, focused) = ui.named("plugins", |ui| {
         ui.name_next(&row.id);
-        let title = Rect::from_min_max(rect.min, rect.max - Vec2::new(36.0, 0.0));
+        let title = Rect::from_min_max(rect.min + Vec2::new(28.0, 0.0), rect.max);
         let (resp, focused) = ui.interact_focusable(id, title);
         if let Some(node) = ui.record(id, WidgetKind::Selectable, &row.name, title) {
             node.checked = Some(is_chosen);
@@ -687,7 +687,7 @@ fn plugin_row(
     }
     super::property_panel::chevron(
         ui,
-        Pos2::new(rect.min.x + 12.0, rect.center().y),
+        Pos2::new(rect.max.x - 12.0, rect.center().y),
         is_chosen,
         resp.hovered,
     );
@@ -696,7 +696,7 @@ fn plugin_row(
     let was_on = row.state.manifest_on() && !is_locked;
     let mut is_on = was_on;
     let size = Vec2::splat(style.metrics.control_height);
-    let at = Pos2::new(rect.max.x - 26.0, rect.center().y - size.y * 0.5);
+    let at = Pos2::new(rect.min.x + 4.0, rect.min.y + 13.0 - size.y * 0.5);
     let options = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,

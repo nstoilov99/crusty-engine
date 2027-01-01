@@ -380,15 +380,19 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     if rows.is_fixed() {
         c.stream_r_unload = least;
     }
-    let cell = game_shared::world_grid::CHUNK_SIZE;
-    rows.note(
-        ui,
-        &format!(
-            "Loads within {} m, unloads beyond {} m",
-            c.stream_r_load as f32 * cell,
-            c.stream_r_unload as f32 * cell
-        ),
-    );
+    if c.stream_r_unload <= c.stream_r_load {
+        rows.note(ui, "Unload must be farther than load");
+    } else {
+        let cell = game_shared::world_grid::CHUNK_SIZE;
+        rows.note(
+            ui,
+            &format!(
+                "Loads within {} m, unloads beyond {} m",
+                c.stream_r_load as f32 * cell,
+                c.stream_r_unload as f32 * cell
+            ),
+        );
+    }
     let words = [
         "Loading time per frame",
         "Time per frame for loading. Higher loads faster but may stutter",

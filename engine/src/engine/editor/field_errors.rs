@@ -98,7 +98,7 @@ pub(crate) fn error_link<'a>(
         let place = Pos2::new(left, room.center().y - height * 0.5);
         let place = Rect::from_min_size(place, Vec2::new(size.x, height));
 
-        let id = Id::new("link to an error").with(error.field);
+        let id = Id::new("link to an error").with((nth, error.field));
         // The first is `fix`, as when it is the only one.
         ui.name_next(if nth == 0 { "fix" } else { "fix 2" });
         let (link, focused) = ui.interact_focusable(id, place);
@@ -107,9 +107,8 @@ pub(crate) fn error_link<'a>(
         // The line says that it leads somewhere.
         let line = Pos2::new(at.x, at.y + size.y);
         let line = Rect::from_min_size(line, Vec2::new(size.x, style.metrics.border));
-        if link.hovered {
-            ui.painter().rect_filled(line, 0.0, palette.text);
-        }
+        let color = if link.hovered { palette.text } else { palette.text_secondary };
+        ui.painter().rect_filled(line, 0.0, color);
         if focused {
             ui.painter()
                 .focus_ring(place, style.rounding.widget, &style);
