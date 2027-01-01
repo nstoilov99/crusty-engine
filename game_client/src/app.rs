@@ -4734,6 +4734,7 @@ impl App {
                                     HierarchyPanelCtx {
                                         panel: hierarchy,
                                         scene: scene_view,
+                                        scene_name: &current_scene_name,
                                         roots: &*roots,
                                         selection: sel,
                                         play_mode: current_play_mode,
@@ -7678,6 +7679,7 @@ impl App {
                             HierarchyPanelCtx {
                                 panel: hierarchy,
                                 scene: scene_view,
+                                scene_name: &scene_name,
                                 roots: &editor.scene.roots,
                                 selection: sel,
                                 play_mode,
