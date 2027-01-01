@@ -299,7 +299,7 @@ impl super::pass::DeferredPass for LuminancePass {
     fn rebind(&mut self, inputs: &super::pass::PassInputs) -> Result<(), RenderError> {
         self.prepare_sets(
             inputs.descriptor_set_allocator.clone(),
-            inputs.hdr_target.clone(),
+            inputs.picture.clone(),
         )
         .map_err(Into::into)
     }

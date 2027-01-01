@@ -32,8 +32,8 @@ use super::snap::{
 use super::viewport::{
     mark_at, marks, reach_of, seen_parts, CameraControlMode, EditorCamera, GizmoHandler,
     GizmoInteractionResult, GizmoOrientation, Mark, Shading, ToolMode, ViewportSettings,
-    GRID_SNAP_RANGE, GRID_SNAP_VALUES, MARK_HIT, ROTATION_SNAP_RANGE, ROTATION_SNAP_VALUES,
-    SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
+    GRID_SNAP_RANGE, GRID_SNAP_VALUES, MARK_HIT, RENDER_SCALE_VALUES, ROTATION_SNAP_RANGE,
+    ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::{bar_button, play_color, play_dot, PLAY_DOT};
@@ -1584,7 +1584,7 @@ fn view_button(shading: Shading) -> Button {
         Shading::Wireframe => "Wireframe",
     };
     bar_button(None, "View").caret().ghost().tooltip(format!(
-        "View: {shading}. The shading, and what is drawn over the scene"
+        "View: {shading}\nShading, render scale, and what is drawn over the scene"
     ))
 }
 
@@ -1622,6 +1622,11 @@ fn view_menu(
             ui.menu_radio("Lit", &mut settings.shading, Shading::Lit);
             if has.wireframe {
                 ui.menu_radio("Wireframe", &mut settings.shading, Shading::Wireframe);
+            }
+            ui.menu_group_header("Render scale");
+            for &percent in RENDER_SCALE_VALUES {
+                let picked = &mut settings.render_scale_percent;
+                ui.menu_radio(&format!("{percent}%"), picked, percent);
             }
             ui.menu_group_header("Show");
             ui.menu_check("Grid", Some("G"), &mut settings.grid_visible);

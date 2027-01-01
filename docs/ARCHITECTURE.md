@@ -1236,8 +1236,8 @@ What anti-aliasing over several frames needs.
 
 `Resolve` (`deferred/resolve_pass.rs`, `resolve.frag`) runs after the particles and before
 bloom, exposure and tone mapping. Each frame is drawn at another of 8 places in the pixel and
-joins the mean of the last ones, which then takes the place of the picture in `hdr_target`:
-the passes after it know nothing of it.
+joins the mean of the last ones, which is then the picture that the passes after it read:
+they know nothing of it.
 
 - **It keeps two images from one frame to the next**, each twice, read and written in turn:
   the mean, and how far the scene was with the number of frames in the mean. They are there
@@ -1255,10 +1255,23 @@ the passes after it know nothing of it.
 - **Particles** have no velocity. They add how bright they are to the picture's alpha, and
   the mean counts less by the share that they have, in this frame or the last one.
 - **What is drawn over the picture** (grid, debug lines, outline) has no jitter and is not
-  resolved. What the scene hides of it is asked of a depth without the jitter, which
-  `still_depth_pass.rs` draws only for a resolved frame that has one of these. A debug view
-  shows values, and the lines of the wireframe have no velocity, so a frame with one of these
-  is not resolved either.
+  resolved. What the scene hides of it is asked of a depth without the jitter, of the output
+  size, which `still_depth_pass.rs` draws only for a resolved frame that has one of these. A
+  debug view shows values, and the lines of the wireframe have no velocity, so a frame with
+  one of these is not resolved either.
+- **The scene may have fewer pixels than the picture** (upsampling, M16.15).
+  `render_scale_percent`, 50 to 100, is each side of the scene in percent of the picture's.
+  All up to the resolve has the *render size*: the G-buffer, ambient occlusion, the light and
+  the particles. The resolve, and all after it, has the *output size*, and so do the choice of
+  levels of detail and the streaming. `FrameUniforms` has both. `hdr_target` is the scene and
+  `picture` what is resolved, one image while the sizes are the same.
+  - A pixel takes the 3 x 3 texels around it, each by how near it is, and the frame counts for
+    as much as the nearest one is near. So the frames fill in the picture's pixels in turn, and
+    there are more places for the jitter, the smaller the scene is.
+  - Textures are as fine as for the output size (`gbuffer.frag`).
+  - Only the resolve can do it: a frame that is not resolved is drawn at 100%.
+  - `DeferredRenderer::fit` makes the images anew when either size changes, at the start of a
+    frame, and the mean begins anew.
 - The setting is `PostProcessingSettings::anti_aliasing`, in the quality presets. Headless,
   `--no-anti-aliasing` turns it off; `verify` does so for each scenario without
   `anti_aliasing: true`.

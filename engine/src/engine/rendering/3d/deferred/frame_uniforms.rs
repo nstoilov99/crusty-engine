@@ -32,6 +32,7 @@ impl FrameUniforms {
         cascades: Option<&[Cascade; CASCADES]>,
         last: Option<&CameraView>,
         render_size: Vec2,
+        output_size: Vec2,
     ) -> Self {
         let still_clip_from_relative = camera.clip_from_relative().to_cols_array_2d();
         let clip_from_relative = |view: &CameraView| {
@@ -58,6 +59,7 @@ impl FrameUniforms {
             last_camera_position: last.position.to_array().into(),
             render_size: render_size.into(),
             jitter: jitter.into(),
+            output_size: output_size.into(),
             paint_materials: [0; 4],
             paint_metres: [0.0; 4],
         }

@@ -999,6 +999,9 @@ impl StandaloneApp {
             eprintln!("render: {message}");
         }
         packet.post_processing = self.post_processing.clone();
+        if let Some(smoke) = &self.smoke {
+            packet.post_processing.render_scale_percent = smoke.render_scale_percent();
+        }
         packet.shadows = self.shadows.clone();
         packet.debug_view = self.debug_view;
         self.frame_number += 1;
