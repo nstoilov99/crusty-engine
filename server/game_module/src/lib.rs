@@ -7,6 +7,7 @@
 //! These tables ARE the save system — player rows are never deleted on
 //! disconnect.
 
+use game_shared::border::HANDOFF_AT_M;
 use game_shared::collision::format::{collision_hash, ManifestChunk};
 use game_shared::collision::{ChunkStore, CELL_MISSING};
 use game_shared::combat::{
@@ -26,11 +27,15 @@ use game_shared::net::schema::{
 use game_shared::world_grid::{cell_coord, cell_id_from_position};
 use game_shared::zones::{self, area, touch, START_ZONE};
 use glam::{IVec2, Vec3};
+use handoff::Borders;
 use spacetimedb::{
     reducer, table, ConnectionId, Identity, ReducerContext, ScheduleAt, SpacetimeType, Table,
 };
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+
+mod handoff;
+mod neighbour;
 
 /// The server's part of the Claw scripts in `content/scripts` (`build.rs`).
 #[cfg(feature = "claw")]
@@ -100,6 +105,8 @@ const SETTLE_TICKS: u32 = 20;
 /// A position is that of a capsule's middle, a spawn point is on the ground.
 /// Players drop from just above it, and NPCs walk at this height.
 const SPAWN_HEIGHT: f32 = 1.0;
+/// So many players are proven for one zone (M13).
+const PLAYER_LIMIT: u32 = 250;
 const NPC_SEED_COUNT: u32 = 4;
 /// Around the zone's spawn point. `zones::SPAWN_TO_BORDER_M` rests on it.
 const NPC_WANDER_RADIUS: f32 = 8.0;
@@ -131,6 +138,8 @@ pub struct Config {
     zone_id: Option<u32>,
     /// This database's own, for whoever writes the table `zone`.
     database: Identity,
+    /// See [`handoff::set_player_limit`].
+    player_limit: u32,
     /// The `collision_hash` of the whole world (M6 D1), 0 before the first
     /// `use_world`, also where this zone holds only a part of it (contract § 9.3).
     /// Clients compare it with that of their own at connect; mismatch = refuse,
@@ -186,17 +195,6 @@ impl Zone {
     }
 }
 
-/// What a neighbour last told this zone about itself. Nobody tells anything before
-/// M17.4, which also decides when a border is open.
-#[table(accessor = border, public)]
-pub struct Border {
-    /// The neighbour's.
-    #[primary_key]
-    zone_id: u32,
-    open: bool,
-    players: u32,
-}
-
 /// Private (not client-visible): the publisher identity, recorded at init.
 /// Gates `set_build_id` to the module owner.
 #[table(accessor = module_owner)]
@@ -233,13 +231,14 @@ pub struct CollisionSet {
 }
 
 /// Singleton ID source (contract §1.2): one monotonic namespace for all
-/// replicated kinds; a separate sequence for character ids. Never resets.
+/// replicated kinds; separate sequences for character ids and for handoffs. Never resets.
 #[table(accessor = entity_allocator)]
 pub struct EntityAllocator {
     #[primary_key]
     id: u32, // always 0
     next_entity_id: u64,
     next_character_id: u64,
+    next_transfer: u64,
 }
 
 #[table(accessor = account, public)]
@@ -277,6 +276,9 @@ pub struct Player {
     #[index(btree)]
     cell_id: u64,
     epoch: u32,
+    /// How often this player was handed over. Of the rows in two zones, the one with more
+    /// counts.
+    handoffs: u32,
 }
 
 /// Where a player is, for everybody near: a [`PackedPose`]. Written in every
@@ -341,6 +343,8 @@ pub struct PendingInput {
     yaw: f32,
     sprint: bool,
     jump: bool,
+    /// By a `take_over`, which the limit of the queue does not count (contract § 5).
+    brought: bool,
 }
 
 /// Last consumed move intent per player (M6 D3 grace). Private. It has a row
@@ -466,6 +470,8 @@ pub struct EntityCoarse {
     generation: u32,
     /// 0 is an NPC.
     character_id: u64,
+    /// As in `player`.
+    handoffs: u32,
     #[index(btree)]
     cell_id: u64,
     x: f32,
@@ -721,6 +727,7 @@ pub fn init(ctx: &ReducerContext) {
         protocol_version: PROTOCOL_VERSION,
         zone_id: None,
         database: ctx.database_identity(),
+        player_limit: PLAYER_LIMIT,
         collision_manifest_hash: 0,
         abilities_hash: NO_ABILITIES,
         build_id: BUILD_ID.to_string(),
@@ -734,6 +741,7 @@ pub fn init(ctx: &ReducerContext) {
         id: 0,
         next_entity_id: 1,
         next_character_id: 1,
+        next_transfer: 1,
     });
     ctx.db.clock().insert(Clock {
         id: 0,
@@ -977,27 +985,6 @@ fn require_neighbour(ctx: &ReducerContext) -> Result<u32, String> {
         .ok_or_else(|| format!("only a neighbour may do this, not {}", ctx.sender()))
 }
 
-/// What a neighbour tells about itself (ADR 0006, decision 3): how many players it has.
-/// Only for its database.
-#[reducer]
-pub fn report_to_neighbour(ctx: &ReducerContext, players: u32) -> Result<(), String> {
-    let zone_id = require_neighbour(ctx)?;
-    match ctx.db.border().zone_id().find(zone_id) {
-        Some(border) => {
-            let border = Border { players, ..border };
-            ctx.db.border().zone_id().update(border);
-        }
-        None => {
-            ctx.db.border().insert(Border {
-                zone_id,
-                open: false,
-                players,
-            });
-        }
-    }
-    Ok(())
-}
-
 /// Contract §4.3: clears the session ONLY if the disconnecting connection
 /// is the active one — a revoked stale connection's late disconnect must
 /// not knock the live session offline. The player row persists.
@@ -1005,6 +992,7 @@ pub fn report_to_neighbour(ctx: &ReducerContext, players: u32) -> Result<(), Str
 pub fn client_disconnected(ctx: &ReducerContext) {
     // Whoever only looks in leaves nothing behind (§ 8).
     ctx.db.ping_result().identity().delete(ctx.sender());
+    handoff::connection_ended(ctx);
     if let Some(mut p) = ctx.db.player().owner_identity().find(ctx.sender()) {
         if p.session.is_some() && p.session == ctx.connection_id() {
             p.session = None;
@@ -1013,6 +1001,7 @@ pub fn client_disconnected(ctx: &ReducerContext) {
             go_offline(ctx, entity_id);
             // M7 D3: disconnect teardown deletes any in-progress cast.
             ctx.db.active_cast().entity_id().delete(entity_id);
+            handoff::logged_out(ctx, ctx.sender(), entity_id);
         }
     }
 }
@@ -1030,13 +1019,16 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
     let conn = ctx
         .connection_id()
         .ok_or("enter_world requires a client connection")?;
-    // The client shows this text.
-    let zone = this_zone(ctx)
-        .filter(|_| collision_store(ctx).is_some())
-        .ok_or("this server has no collision yet, its publisher has to finish")?;
-    let config = ctx.db.config().id().find(0);
-    if config.is_none_or(|config| config.abilities_hash == NO_ABILITIES) {
-        return Err("this server has no abilities yet, its publisher has to finish".into());
+    let zone = open_zone(ctx)?;
+    if let Some(why) = handoff::elsewhere(ctx) {
+        return Err(why);
+    }
+    let player = ctx.db.player().owner_identity().find(ctx.sender());
+    if player.as_ref().is_some_and(|p| p.session == Some(conn)) {
+        return Ok(());
+    }
+    if !handoff::has_room_for(ctx, player.as_ref().map(|p| p.entity_id)) {
+        return Err(format!("zone {} is full", zone.zone_id));
     }
     let account = match ctx.db.account().identity().find(ctx.sender()) {
         Some(account) => account,
@@ -1051,11 +1043,8 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
         }
     };
 
-    match ctx.db.player().owner_identity().find(ctx.sender()) {
+    let entity_id = match player {
         Some(mut p) => {
-            if p.session == Some(conn) {
-                return Ok(());
-            }
             p.session = Some(conn);
             p.epoch += 1;
             let entity_id = p.entity_id;
@@ -1066,36 +1055,33 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
             let yaw = own.yaw;
             ctx.db.own_player().entity_id().update(own);
             go_online(ctx, entity_id, yaw);
+            entity_id
         }
         None => {
             let entity_id = alloc_entity_id(ctx);
             let (character_id, spawn) = (account.character_id, zone.spawn());
-            write_coarse(ctx, entity_id, 1, character_id, spawn, now_micros(ctx));
             let (mut p, own) = new_player(entity_id, ctx.sender(), character_id, spawn);
             p.session = Some(conn);
+            write_coarse(ctx, Who::player(&p), spawn, now_micros(ctx));
             insert_player(ctx, p, own);
             go_online(ctx, entity_id, 0.0);
+            entity_id
         }
-    }
+    };
+    handoff::logged_in(ctx, ctx.sender(), entity_id);
     Ok(())
 }
 
-/// Dev/test reducer, until players are handed over (M17.4): gives the caller an
-/// account in a zone where nobody starts. The number of its character is one of the
-/// zone's own (contract §1.3). Nothing changes for whoever has one.
-#[reducer]
-pub fn dev_new_character(ctx: &ReducerContext) -> Result<(), String> {
-    let zone = this_zone(ctx).ok_or("this database is no zone yet")?;
-    if zone.zone_id == START_ZONE {
-        return Err("here enter_world makes the character".into());
+/// This zone, if somebody can play in it. A client shows the text if not.
+fn open_zone(ctx: &ReducerContext) -> Result<Zone, String> {
+    let zone = this_zone(ctx)
+        .filter(|_| collision_store(ctx).is_some())
+        .ok_or("this server has no collision yet, its publisher has to finish")?;
+    let config = ctx.db.config().id().find(0);
+    if config.is_none_or(|config| config.abilities_hash == NO_ABILITIES) {
+        return Err("this server has no abilities yet, its publisher has to finish".into());
     }
-    if ctx.db.account().identity().find(ctx.sender()).is_none() {
-        new_account(
-            ctx,
-            test_character_id(zone.zone_id, alloc_character_id(ctx)),
-        );
-    }
-    Ok(())
+    Ok(zone)
 }
 
 /// An offline player, as `enter_world` creates it.
@@ -1118,6 +1104,7 @@ fn new_player(
         respawn_at_micros: 0,
         cell_id: cell_id_from_position(x, y),
         epoch: 1,
+        handoffs: 0,
     };
     let own = OwnPlayer {
         entity_id,
@@ -1166,7 +1153,7 @@ pub fn seed_offline_players(ctx: &ReducerContext, count: u32, extent: f32) -> Re
         let owner = Identity::from_byte_array(owner);
         let at = Vec3::new(x, y, zone.spawn().z);
         let (p, own) = new_player(entity_id, owner, character_id, at);
-        write_coarse(ctx, entity_id, 1, character_id, at, now_micros(ctx));
+        write_coarse(ctx, Who::player(&p), at, now_micros(ctx));
         insert_player(ctx, p, own);
     }
     Ok(())
@@ -1204,11 +1191,24 @@ pub fn submit_inputs(ctx: &ReducerContext, epoch: u32, inputs: Vec<InputSample>)
     if !p.alive {
         return;
     }
+    queue_inputs(ctx, p.entity_id, p.epoch, epoch, inputs, false);
+}
+
+/// Queues what is new of `inputs`, which are of the epoch `sent`. Of the others than those
+/// `brought` by a `take_over` only the newest [`MAX_QUEUE_DEPTH`] stay.
+fn queue_inputs(
+    ctx: &ReducerContext,
+    entity_id: u64,
+    epoch: u32,
+    sent: u32,
+    inputs: Vec<InputSample>,
+    brought: bool,
+) {
     let mut queued: Vec<PendingInput> = ctx
         .db
         .pending_input()
         .entity_id()
-        .filter(p.entity_id)
+        .filter(entity_id)
         .collect();
     queued.sort_by_key(|i| i.seq);
     let mut last_seen = match queued.last() {
@@ -1217,20 +1217,24 @@ pub fn submit_inputs(ctx: &ReducerContext, epoch: u32, inputs: Vec<InputSample>)
             .db
             .own_player()
             .entity_id()
-            .find(p.entity_id)
+            .find(entity_id)
             .map_or(0, |own| own.last_applied_seq),
     };
     let mut accepted = inputs;
     accepted.retain(|i| {
         let finite = [i.move_x, i.move_y, i.yaw].iter().all(|v| v.is_finite());
-        let accept = finite && accept_input(p.epoch, last_seen, epoch, i.seq);
+        let accept = finite && accept_input(epoch, last_seen, sent, i.seq);
         if accept {
             last_seen = i.seq;
         }
         accept
     });
     // Depth cap: drop oldest — reconciliation snaps the client past the gap.
-    let excess = (queued.len() + accepted.len()).saturating_sub(MAX_QUEUE_DEPTH);
+    queued.retain(|i| !i.brought);
+    let excess = match brought {
+        true => 0,
+        false => (queued.len() + accepted.len()).saturating_sub(MAX_QUEUE_DEPTH),
+    };
     for stale in queued.iter().take(excess) {
         ctx.db.pending_input().id().delete(stale.id);
     }
@@ -1240,20 +1244,23 @@ pub fn submit_inputs(ctx: &ReducerContext, epoch: u32, inputs: Vec<InputSample>)
     {
         ctx.db.pending_input().insert(PendingInput {
             id: 0, // auto_inc
-            entity_id: p.entity_id,
+            entity_id,
             seq: i.seq,
             move_x: i.move_x,
             move_y: i.move_y,
             yaw: i.yaw,
             sprint: i.sprint,
             jump: i.jump,
+            brought,
         });
     }
 }
 
 /// Dev/test reducer (unauthenticated like `despawn_npc`): teleports the
 /// caller's player. Lets acceptance tests cross cell borders
-/// deterministically without simulating walks.
+/// deterministically without simulating walks. Into a neighbour it is a handoff, for which the
+/// border has to be open to the caller as for somebody who walks. Farther away it goes by way
+/// of the zones between, one call for each.
 #[reducer]
 pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), String> {
     let p = ctx
@@ -1262,7 +1269,10 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
         .owner_identity()
         .find(ctx.sender())
         .ok_or("no player for caller")?;
-    let (entity_id, generation, character_id) = (p.entity_id, p.generation, p.character_id);
+    if handoff::in_transit(ctx, ctx.sender()) {
+        return Err("you are on your way to another zone".into());
+    }
+    let (entity_id, who) = (p.entity_id, Who::player(&p));
     let own = ctx.db.own_player().entity_id().find(entity_id);
     let mut own = own.ok_or("own row missing")?;
     if ![x, y, z].iter().all(|v| v.is_finite()) {
@@ -1275,15 +1285,24 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
     // (the session did not restart), so the numbers dropped here count as new.
     own.grounded = false;
     let (now, yaw) = (now_micros(ctx), own.yaw);
+    let to = Vec3::new(x, y, z);
+    // A place that is as far outside as one may stand is still here.
+    if let Some(borders) = Borders::now(ctx).filter(|b| b.place.outside(to) > HANDOFF_AT_M) {
+        let cell = cell_id_from_position(x, y);
+        let zones = ctx.db.zone();
+        let there = zones.iter().find(|zone| zone.cells.contains(&cell));
+        let zone = there.ok_or("no zone is there")?.zone_id;
+        if p.session.is_none() || !p.alive {
+            return Err("only a player who is online and alive gets to another zone".into());
+        }
+        let open = borders.open_for(ctx, entity_id, to);
+        let to = handoff::way_to(ctx, zone, entity_id, &open, now);
+        let to = to.ok_or_else(|| format!("the border to zone {zone} is closed"))?;
+        handoff::let_go(ctx, p, own, &to, now);
+        return Ok(());
+    }
     write_motion(ctx, p, own, now);
-    write_coarse(
-        ctx,
-        entity_id,
-        generation,
-        character_id,
-        Vec3::new(x, y, z),
-        now,
-    );
+    write_coarse(ctx, who, to, now);
     stop_and_settle(ctx, entity_id, yaw);
     Ok(())
 }
@@ -1326,20 +1345,45 @@ fn remove_npc(ctx: &ReducerContext, npc: &Npc) {
     ctx.db.entity_coarse().entity_id().delete(npc.entity_id);
 }
 
-/// Unconditional coarse upsert — spawn/teleport/respawn sites, where the
-/// row must reflect the new position (or generation) immediately.
-fn write_coarse(
-    ctx: &ReducerContext,
+/// Whose coarse row it is.
+#[derive(Clone, Copy)]
+struct Who {
     entity_id: u64,
     generation: u32,
+    /// [`NPC`] for one.
     character_id: u64,
-    at: Vec3,
-    now: i64,
-) {
+    handoffs: u32,
+}
+
+impl Who {
+    fn player(p: &Player) -> Self {
+        Self {
+            entity_id: p.entity_id,
+            generation: p.generation,
+            character_id: p.character_id,
+            handoffs: p.handoffs,
+        }
+    }
+
+    fn npc(entity_id: u64, generation: u32) -> Self {
+        Self {
+            entity_id,
+            generation,
+            character_id: NPC,
+            handoffs: 0,
+        }
+    }
+}
+
+/// Unconditional coarse upsert — spawn/teleport/respawn sites, where the
+/// row must reflect the new position (or generation) immediately.
+fn write_coarse(ctx: &ReducerContext, who: Who, at: Vec3, now: i64) {
+    let entity_id = who.entity_id;
     let row = EntityCoarse {
         entity_id,
-        generation,
-        character_id,
+        generation: who.generation,
+        character_id: who.character_id,
+        handoffs: who.handoffs,
         cell_id: cell_id_from_position(at.x, at.y),
         x: at.x,
         y: at.y,
@@ -1356,16 +1400,9 @@ fn write_coarse(
 /// Movement-path coarse upsert under the D3 write policy: cell change or
 /// ≥ `COARSE_MOVE_M` moved, hard-capped at one write per entity per second.
 /// Returns whether a row was written (D4 metrics).
-fn maybe_coarse(
-    ctx: &ReducerContext,
-    entity_id: u64,
-    generation: u32,
-    character_id: u64,
-    at: Vec3,
-    now: i64,
-) -> bool {
-    let Some(c) = ctx.db.entity_coarse().entity_id().find(entity_id) else {
-        write_coarse(ctx, entity_id, generation, character_id, at, now);
+fn maybe_coarse(ctx: &ReducerContext, who: Who, at: Vec3, now: i64) -> bool {
+    let Some(c) = ctx.db.entity_coarse().entity_id().find(who.entity_id) else {
+        write_coarse(ctx, who, at, now);
         return true;
     };
     if now - c.updated_micros < COARSE_MIN_INTERVAL_MICROS {
@@ -1375,7 +1412,7 @@ fn maybe_coarse(
     if c.cell_id == cell_id_from_position(at.x, at.y) && moved2 < COARSE_MOVE_M * COARSE_MOVE_M {
         return false;
     }
-    write_coarse(ctx, entity_id, generation, character_id, at, now);
+    write_coarse(ctx, who, at, now);
     true
 }
 
@@ -1430,6 +1467,10 @@ fn upsert_tombstone(ctx: &ReducerContext, entity_id: u64, generation: u32, now: 
 pub fn dev_damage(ctx: &ReducerContext, entity_id: u64, amount: f32) -> Result<(), String> {
     if !amount.is_finite() {
         return Err("non-finite amount".into());
+    }
+    let player = ctx.db.player().entity_id().find(entity_id);
+    if player.is_some_and(|p| handoff::in_transit(ctx, p.owner_identity)) {
+        return Err("they are on their way to another zone".into());
     }
     damage_entity(ctx, entity_id, amount, now_micros(ctx));
     Ok(())
@@ -1576,11 +1617,10 @@ fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
     p.generation += 1;
     p.epoch += 1;
     p.cell_id = cell_id_from_position(at.x, at.y);
-    let (entity_id, generation, yaw) = (p.entity_id, p.generation, own.yaw);
-    let character_id = p.character_id;
+    let (entity_id, who, yaw) = (p.entity_id, Who::player(&p), own.yaw);
     let p = ctx.db.player().entity_id().update(p);
     write_motion(ctx, p, own, now);
-    write_coarse(ctx, entity_id, generation, character_id, at, now);
+    write_coarse(ctx, who, at, now);
     stop_and_settle(ctx, entity_id, yaw);
 }
 
@@ -1817,6 +1857,7 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
     let elapsed_secs = ((now - clock.server_time_micros).max(0) as f32) / 1_000_000.0;
     clock.tick += 1;
     clock.server_time_micros = now;
+    let tick = clock.tick;
     ctx.db.clock().id().update(clock);
 
     // M7 D3: mana regen for live players; expired-cooldown GC.
@@ -1862,9 +1903,11 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
     }
 
     let zone = this_zone(ctx).filter(|_| collision_store(ctx).is_some());
-    let Some(spawn) = zone.map(|zone| zone.spawn()) else {
+    let Some(zone) = zone else {
         return Ok(()); // nothing moves
     };
+    handoff::tick(ctx, &zone, tick, now);
+    let spawn = zone.spawn();
     // NPC wander: deterministic bounded walk around the spawn point.
     // Seeding here (not in `init`) is idempotent across incremental
     // publishes of an already-initialized database.
@@ -1887,7 +1930,7 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
                     n.generation += 1;
                     n.last_update_micros = now;
                     let at = Vec3::new(n.x, n.y, n.z);
-                    write_coarse(ctx, n.entity_id, n.generation, NPC, at, now);
+                    write_coarse(ctx, Who::npc(n.entity_id, n.generation), at, now);
                     ctx.db.npc().entity_id().update(n);
                 }
                 continue;
@@ -1911,7 +1954,7 @@ pub fn tick(ctx: &ReducerContext, _timer: TickTimer) -> Result<(), String> {
             n.cell_id = cell_id_from_position(n.x, n.y);
             n.last_update_micros = now;
             let at = Vec3::new(n.x, n.y, n.z);
-            if maybe_coarse(ctx, n.entity_id, n.generation, NPC, at, now) {
+            if maybe_coarse(ctx, Who::npc(n.entity_id, n.generation), at, now) {
                 coarse_writes += 1;
             }
             ctx.db.npc().entity_id().update(n);
@@ -1951,6 +1994,8 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     let mut inputs: Vec<PendingInput> = ctx.db.pending_input().iter().collect();
     inputs.sort_by_key(|i| (i.entity_id, i.seq));
     let online: Vec<HeldIntent> = ctx.db.held_intent().iter().collect();
+    let borders = (!online.is_empty()).then(|| Borders::now(ctx)).flatten();
+    let waits_for_inputs = handoff::waits_for_inputs(ctx);
     let mut players_stepped = 0u64;
     let mut projectile_writes = 0u64;
     let mut coarse_writes = 0u64;
@@ -1985,7 +2030,10 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         // Standing still, by the rule of the client's prediction. The world
         // does not move either, so there is nothing to step. Whoever just came
         // online or was put here has ticks to settle first.
-        if queued.is_empty() && held.grace_ticks == 0 && own.grounded && state.vel == Vec3::ZERO {
+        let borders = borders.as_ref();
+        let crossing = |at| borders.and_then(|b| b.place.crossing(at));
+        let rests = queued.is_empty() && held.grace_ticks == 0;
+        if rests && own.grounded && state.vel == Vec3::ZERO && crossing(state.pos).is_none() {
             continue;
         }
         // M7 D3: movement interrupts casting — any consumed input with real
@@ -1997,6 +2045,11 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         {
             ctx.db.active_cast().entity_id().delete(p.entity_id);
         }
+        let open = borders.map_or(Vec::new(), |b| b.open_for(ctx, p.entity_id, state.pos));
+        let hold = |from: Vec3, to: Vec3| match borders {
+            Some(borders) => borders.place.hold(from, to, |zone| open.contains(&zone)),
+            None => to,
+        };
         for input in queued {
             let intent = MoveIntent {
                 move_dir: [input.move_x, input.move_y],
@@ -2004,7 +2057,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
                 sprint: input.sprint,
                 jump: input.jump,
             };
-            state = motion::step(&cfg, &state, &intent, store);
+            state = motion::step_within(&cfg, &state, &intent, store, hold);
             own.last_applied_seq = input.seq;
             ctx.db.pending_input().id().delete(input.id);
         }
@@ -2032,19 +2085,30 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
                 step.yaw = intent.yaw;
                 step.sprint = intent.sprint;
             }
-            state = motion::step(&cfg, &state, &step, store);
+            state = motion::step_within(&cfg, &state, &step, store, hold);
         }
         if intent != held {
             ctx.db.held_intent().entity_id().update(intent);
         }
+        if waits_for_inputs && !queued.is_empty() {
+            handoff::input_applied(ctx, p.entity_id);
+        }
 
+        let (pos, vel) = (state.pos, state.vel);
+        (own.x, own.y, own.z) = (pos.x, pos.y, pos.z);
+        (own.vx, own.vy, own.vz) = (vel.x, vel.y, vel.z);
+        own.yaw = state.yaw;
+        own.grounded = state.grounded;
+        // Also of somebody who stands there since a handoff was rolled back.
+        let to = crossing(pos);
+        let to = to.and_then(|zone| handoff::way_to(ctx, zone, p.entity_id, &open, now));
+        if let Some(to) = to {
+            handoff::let_go(ctx, p, own, &to, now);
+            players_stepped += 1;
+            continue;
+        }
         if (state, own.last_applied_seq) != before {
-            let (pos, vel) = (state.pos, state.vel);
-            (own.x, own.y, own.z) = (pos.x, pos.y, pos.z);
-            (own.vx, own.vy, own.vz) = (vel.x, vel.y, vel.z);
-            own.yaw = state.yaw;
-            own.grounded = state.grounded;
-            if maybe_coarse(ctx, p.entity_id, p.generation, p.character_id, pos, now) {
+            if maybe_coarse(ctx, Who::player(&p), pos, now) {
                 coarse_writes += 1;
             }
             write_motion(ctx, p, own, now);
@@ -2126,7 +2190,7 @@ fn seed_npcs(ctx: &ReducerContext, spawn: Vec3, now: i64) {
         let angle = (i as f32) * std::f32::consts::TAU / NPC_SEED_COUNT as f32;
         let at = spawn + Vec3::new(angle.cos(), angle.sin(), 0.0) * 4.0;
         let entity_id = alloc_entity_id(ctx);
-        write_coarse(ctx, entity_id, 1, NPC, at, now);
+        write_coarse(ctx, Who::npc(entity_id, 1), at, now);
         ctx.db.npc().insert(Npc {
             entity_id,
             generation: 1,

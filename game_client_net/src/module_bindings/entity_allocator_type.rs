@@ -10,6 +10,7 @@ pub struct EntityAllocator {
     pub id: u32,
     pub next_entity_id: u64,
     pub next_character_id: u64,
+    pub next_transfer: u64,
 }
 
 impl __sdk::InModule for EntityAllocator {
@@ -23,6 +24,7 @@ pub struct EntityAllocatorCols {
     pub id: __sdk::__query_builder::Col<EntityAllocator, u32>,
     pub next_entity_id: __sdk::__query_builder::Col<EntityAllocator, u64>,
     pub next_character_id: __sdk::__query_builder::Col<EntityAllocator, u64>,
+    pub next_transfer: __sdk::__query_builder::Col<EntityAllocator, u64>,
 }
 
 impl __sdk::__query_builder::HasCols for EntityAllocator {
@@ -32,6 +34,7 @@ impl __sdk::__query_builder::HasCols for EntityAllocator {
             id: __sdk::__query_builder::Col::new(table_name, "id"),
             next_entity_id: __sdk::__query_builder::Col::new(table_name, "next_entity_id"),
             next_character_id: __sdk::__query_builder::Col::new(table_name, "next_character_id"),
+            next_transfer: __sdk::__query_builder::Col::new(table_name, "next_transfer"),
         }
     }
 }

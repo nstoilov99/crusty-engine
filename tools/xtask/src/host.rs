@@ -126,12 +126,6 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     println!(
         "  join:  cargo run -p game_client --features asset-disk -- --connect {url} {world} --net-id player2"
     );
-    if let Some(zone) = filler.databases().get(1) {
-        println!(
-            "  in another zone:  --connect {url} {} --world {world} --net-id player2",
-            zone.name
-        );
-    }
     println!("  stop:  cargo xtask host --stop --port {}", args.port);
     println!(
         "  logs:  spacetime --config-path \"{}\" logs --server {url} {world}",

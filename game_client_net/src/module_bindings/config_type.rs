@@ -11,6 +11,7 @@ pub struct Config {
     pub protocol_version: u32,
     pub zone_id: Option<u32>,
     pub database: __sdk::Identity,
+    pub player_limit: u32,
     pub collision_manifest_hash: u64,
     pub abilities_hash: u64,
     pub build_id: String,
@@ -29,6 +30,7 @@ pub struct ConfigCols {
     pub protocol_version: __sdk::__query_builder::Col<Config, u32>,
     pub zone_id: __sdk::__query_builder::Col<Config, Option<u32>>,
     pub database: __sdk::__query_builder::Col<Config, __sdk::Identity>,
+    pub player_limit: __sdk::__query_builder::Col<Config, u32>,
     pub collision_manifest_hash: __sdk::__query_builder::Col<Config, u64>,
     pub abilities_hash: __sdk::__query_builder::Col<Config, u64>,
     pub build_id: __sdk::__query_builder::Col<Config, String>,
@@ -43,6 +45,7 @@ impl __sdk::__query_builder::HasCols for Config {
             protocol_version: __sdk::__query_builder::Col::new(table_name, "protocol_version"),
             zone_id: __sdk::__query_builder::Col::new(table_name, "zone_id"),
             database: __sdk::__query_builder::Col::new(table_name, "database"),
+            player_limit: __sdk::__query_builder::Col::new(table_name, "player_limit"),
             collision_manifest_hash: __sdk::__query_builder::Col::new(
                 table_name,
                 "collision_manifest_hash",

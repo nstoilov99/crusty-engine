@@ -18,6 +18,7 @@ pub struct Player {
     pub respawn_at_micros: i64,
     pub cell_id: u64,
     pub epoch: u32,
+    pub handoffs: u32,
 }
 
 impl __sdk::InModule for Player {
@@ -39,6 +40,7 @@ pub struct PlayerCols {
     pub respawn_at_micros: __sdk::__query_builder::Col<Player, i64>,
     pub cell_id: __sdk::__query_builder::Col<Player, u64>,
     pub epoch: __sdk::__query_builder::Col<Player, u32>,
+    pub handoffs: __sdk::__query_builder::Col<Player, u32>,
 }
 
 impl __sdk::__query_builder::HasCols for Player {
@@ -56,6 +58,7 @@ impl __sdk::__query_builder::HasCols for Player {
             respawn_at_micros: __sdk::__query_builder::Col::new(table_name, "respawn_at_micros"),
             cell_id: __sdk::__query_builder::Col::new(table_name, "cell_id"),
             epoch: __sdk::__query_builder::Col::new(table_name, "epoch"),
+            handoffs: __sdk::__query_builder::Col::new(table_name, "handoffs"),
         }
     }
 }
