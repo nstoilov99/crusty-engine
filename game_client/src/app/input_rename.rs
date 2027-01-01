@@ -56,6 +56,8 @@ impl App {
         if rename.scene.is_some() {
             if let Some(entity) = changed {
                 selection.select(entity);
+                let state = history.state();
+                self.editor.ui.settings.input_repaired(&rename, state);
             }
         }
         let scene = &mut self.editor.scene;

@@ -2122,7 +2122,7 @@ impl App {
             MenuAction::ResetAllLayouts => self.editor.services.dialogs.confirm(
                 "reset all layouts",
                 "Reset All Layouts?",
-                "Restore the default panel positions for all document types? Named layouts will be kept."
+                "Restore the default panel positions for the whole editor? Named layouts will be kept.\n\nThis cannot be undone."
                     .to_string(),
                 DialogButtons::Does("Reset All Layouts"),
                 DialogActions::confirm(EditorAction::ResetAllLayouts),
@@ -4825,6 +4825,12 @@ impl App {
                                             streaming: streaming_overlay,
                                             net_status: net_status.clone(),
                                         },
+                                    );
+                                    settings.back_to_input(
+                                        ui,
+                                        rect,
+                                        scene_settings.file,
+                                        self.editor.scene.command_history.state(),
                                     );
                                 }
                                 Some(EditorTab::Viewport(_)) => {
