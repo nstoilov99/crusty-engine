@@ -27,8 +27,6 @@ use super::rows::{field_label, numbers};
 use crate::engine::ecs::{ComponentRegistry, ComponentType};
 
 const SIZE: Vec2 = Vec2::new(720.0, 600.0);
-/// Between the value that a field has now and the rest of its line.
-const FACT_GAP: f32 = 12.0;
 /// Between the window and the edges of the panels that it opens over.
 const AROUND: f32 = 24.0;
 /// Between the window and the Inspector.
@@ -62,16 +60,11 @@ const TEXT: f32 = 13.0;
 /// A way back or forward again, before the title.
 const WAY: f32 = 24.0;
 /// What a search without a result says, right below it.
-const NOTHING_H: f32 = 100.0;
+const NOTHING_H: f32 = 136.0;
 /// Around the search, above the list.
 const SEARCH_PAD: f32 = 8.0;
 /// Below the line under the name of a component that says what it is for.
 const ABOUT_GAP: f32 = 8.0;
-/// How long the field that the page was opened for has a fill, in seconds: it only shows where
-/// to look. Its line stays.
-const MARK_TIME: f64 = 2.0;
-/// The last part of that time, in which the fill fades.
-const MARK_FADES: f64 = 0.3;
 
 /// The page that is open, or was last.
 #[derive(Default)]
@@ -84,8 +77,6 @@ pub struct ComponentHelp {
     goes_there: bool,
     /// How far the page scrolls to show that field, once it was drawn.
     place: Option<f32>,
-    /// When that field came into view.
-    seen_at: Option<f64>,
     /// What the list is searched for: a component or a field.
     search: String,
     /// The search takes the keyboard in the next frame, for typing and for
@@ -158,7 +149,6 @@ impl ComponentHelp {
         self.field = path.iter().filter(is_named).cloned().collect();
         self.goes_there = true;
         self.place = None;
-        self.seen_at = None;
     }
 
     /// Closes it, or opens it where it was. The first time: at the first component.
@@ -498,11 +488,19 @@ fn component_list(
         help.takes_keys |= keys.submitted;
         // With room for the scroll bar also while there is none: a row is as wide
         // with a search as without.
-        let heights = groups.iter().flat_map(|(_, rows)| {
-            let rows = rows.iter().map(|row| (row.height(), true));
-            [(GROUP_H, false)].into_iter().chain(rows)
-        });
-        let mut area = ScrollArea::new(whole_rows(heights, ui.available_size().y))
+        let heights = || {
+            groups.iter().flat_map(|(_, rows)| {
+                let rows = rows.iter().map(|row| (row.height(), true));
+                [(GROUP_H, false)].into_iter().chain(rows)
+            })
+        };
+        let room = whole_rows(heights(), ui.available_size().y);
+        let only = || heights().map(|(height, _)| height);
+        let total: f32 = only().sum();
+        // So that the end of the list also begins with a whole row.
+        let last = whole_from(only(), (total, total), room);
+        let list_end = (last + room - total).max(if last > 0.0 { LIST_END } else { 0.0 });
+        let mut area = ScrollArea::new(room)
             .auto_shrink(false)
             .keep_gutter()
             .inset(0.0)
@@ -517,7 +515,15 @@ fn component_list(
             });
             let above: f32 = rows().take(open).map(Entry::height).sum();
             let top = captions.count() as f32 * GROUP_H + above;
-            area = area.reveal(top - GROUP_H, top + TALL_ROW_H);
+            let from = whole_from(only(), (top, top + TALL_ROW_H), room);
+            // And what stands right before it.
+            let starts = only().scan(0.0, |end, height| {
+                let start = *end;
+                *end += height;
+                Some(start)
+            });
+            let before = starts.take_while(|start| *start < top).last();
+            area = area.reveal(before.unwrap_or(0.0), from + room);
         }
         ui.named("components", |ui| {
             area.show(ui, |ui| {
@@ -533,11 +539,34 @@ fn component_list(
                         place += 1;
                     }
                 }
-                ui.allocate(Vec2::new(1.0, LIST_END));
+                ui.allocate(Vec2::new(1.0, list_end));
             })
         });
     });
     chosen
+}
+
+/// What of `search` to mark in `label`: nothing where all of it was found, in a row that is
+/// marked itself.
+fn marked_in<'a>(label: &str, search: &'a str, is_open: bool) -> &'a str {
+    match is_open && label.eq_ignore_ascii_case(search.trim()) {
+        true => "",
+        false => search,
+    }
+}
+
+/// Where the list is scrolled to for the row from `top` to `bottom`: what comes before it is in
+/// view too, and the first thing in view is a whole row. `heights` are those of all rows and
+/// captions, and `room` that of the view.
+fn whole_from(heights: impl Iterator<Item = f32>, (top, bottom): (f32, f32), room: f32) -> f32 {
+    let mut start = 0.0;
+    for height in heights {
+        if start + room >= bottom || start + height > top {
+            break;
+        }
+        start += height;
+    }
+    start
 }
 
 /// As much of `room` as the list fills with whole rows, so that it does not open with a part of
@@ -590,6 +619,7 @@ fn entry_row(
     } else if response.hovered {
         ui.painter().hovered_row(inside, 0.0, &style);
     }
+    let search = marked_in(&entry.label, search, is_open);
     let color = match is_open {
         true => style.palette.selection_text,
         false => style.palette.text,
@@ -620,7 +650,8 @@ fn entry_row(
 
 /// In place of the list, when the search finds no component and no field. The page stays.
 fn nothing_found(ui: &mut Ui, rect: Rect, help: &mut ComponentHelp) {
-    let none = EmptyState::nothing_matches(&help.search);
+    let none = EmptyState::nothing_matches(&help.search)
+        .hint("Only components and their fields are explained here.");
     let cleared = none.show(ui, rect);
     if cleared {
         help.search.clear();
@@ -664,11 +695,6 @@ fn component_page(
                 help.goes_there = false;
             }
         }
-        let now_is = ui.ctx().time();
-        let lit = match help.seen_at {
-            Some(since) => fades(now_is - since),
-            None => 1.0,
-        };
         let mut place = None;
         let mut is_in_view = false;
         let mut parent = None;
@@ -681,7 +707,6 @@ fn component_page(
                     asked,
                     used: &help.field,
                     now,
-                    lit,
                     path: Vec::new(),
                     names: Vec::new(),
                     rows: Vec::new(),
@@ -703,7 +728,11 @@ fn component_page(
                 };
                 // The page of a link and of F1 may show it already.
                 let covered = if top < page_top { PARENT_H } else { 0.0 };
-                let view = [page_top + covered, page_top + height];
+                let end = ui.cursor().y - top;
+                goes_on = top + end > page_top + height + 1.0;
+                // What is under the fade cannot be read.
+                let faded = if goes_on { FADE_H } else { 0.0 };
+                let view = [page_top + covered, page_top + height - faded];
                 is_in_view = asked.is_some_and(|field| is_within(field, view));
                 // From the name of what it is in, if both have room. Else close to the top, and
                 // below the band that has that name then.
@@ -713,8 +742,6 @@ fn component_page(
                     None => y - LANDS - top,
                 });
                 // So long that also the last one can be at the top.
-                let end = ui.cursor().y - top;
-                goes_on = top + end > page_top + height + 1.0;
                 let rest = place.map_or(0.0, |place| height - (end - place));
                 ui.allocate(Vec2::new(1.0, rest.max(PAD)));
                 parent = page.parent_in([page_top, page_top + height]);
@@ -738,12 +765,6 @@ fn component_page(
         }
         // A field that the page does not have.
         help.goes_there &= place.is_some() && !is_in_view;
-        if is_in_view && help.seen_at.is_none() {
-            help.seen_at = Some(now_is);
-        }
-        if is_in_view && lit > 0.0 {
-            ui.ctx_mut().request_repaint();
-        }
         help.place = place;
     });
     match clicked {
@@ -755,11 +776,6 @@ fn component_page(
         }
         None => {}
     }
-}
-
-/// How much there is of the fill behind a field, `since` it came into view.
-fn fades(since: f64) -> f32 {
-    ((MARK_TIME - since) / MARK_FADES).clamp(0.0, 1.0) as f32
 }
 
 /// Whether all of a field is in view, or as much of it as there is room for.
@@ -992,16 +1008,15 @@ fn page_title(
             }
             for word in part {
                 let at = origin + word.at;
-                ui.painter()
-                    .text(at, word.text, font, palette.accent_active, None);
+                ui.painter().text(at, word.text, font, palette.text, None);
             }
             // Always, and not only under the pointer: its colour alone does not say
             // that it leads somewhere.
             let under = place.max.y - 1.5;
             let (from, to) = (Pos2::new(place.min.x, under), Pos2::new(place.max.x, under));
             let line = match link.hovered || focused {
-                true => palette.accent_active,
-                false => palette.accent_active.with_alpha(0.5),
+                true => palette.text,
+                false => palette.text.with_alpha(0.5),
             };
             ui.painter().line_segment(from, to, 1.0, line);
             if link.hovered {
@@ -1047,8 +1062,6 @@ struct Page<'a> {
     used: &'a [Step],
     /// The component of the selected entity, if it has one of this kind.
     now: Option<&'a Value>,
-    /// How much of the fill behind the marked field is left.
-    lit: f32,
     /// Of what is drawn now.
     path: Vec<Step>,
     /// The same in words, as far as it is fields and cases with a name, and where each begins.
@@ -1131,6 +1144,7 @@ impl Page<'_> {
         let style = ui.style();
         let palette = style.palette;
         let label = field_label(field);
+        let is_asked = self.path == self.asked;
         ui.add_space(12.0);
         let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
         self.begins(top);
@@ -1140,13 +1154,12 @@ impl Page<'_> {
             ui,
             name.min,
             &label,
-            self.search,
+            marked_in(&label, self.search, is_asked),
             TEXT,
             palette.text,
             medium,
         );
         let id = ui.alloc_id(&label);
-        let is_asked = self.path == self.asked;
         let now = self.now.and_then(|now| now.at(&self.path));
         let facts = facts_of(field, now);
         if let Some(node) = ui.record(id, WidgetKind::Label, &label, name) {
@@ -1168,8 +1181,7 @@ impl Page<'_> {
                 Pos2::new(self.right, ui.cursor().y + 5.0),
             );
             let text = ui.ctx_mut().paint.split_off(below);
-            // A place on the page and no choice: the line, and at first a quiet fill.
-            let fill = palette.hover.with_alpha(0.65 * self.lit);
+            let fill = palette.hover.with_alpha(0.65);
             ui.painter().rect_filled_translucent(mark, 0.0, fill);
             let mut line = mark;
             line.max.x = line.min.x + style.metrics.edge_accent;
@@ -1200,9 +1212,9 @@ impl Page<'_> {
             return;
         };
         // What it has now is what one looks for. The rest goes below it where the room is small.
-        let rest = line[now.len()..].trim_start_matches(" \u{b7} ");
+        let rest = &line[now.len()..];
         let mut painter = ui.painter();
-        let from = painter.measure_text_family(now, font, None, medium).x + FACT_GAP;
+        let from = painter.measure_text_family(now, font, None, medium).x;
         let wide = from + painter.measure_text(rest, font, None).x;
         let at = self.text(ui, now, font, palette.text, medium);
         if rest.is_empty() {
@@ -1210,6 +1222,7 @@ impl Page<'_> {
             let at = Pos2::new(at.min.x + from, at.min.y);
             ui.painter().text(at, rest, font, dim, None);
         } else {
+            let rest = rest.trim_start_matches(" \u{b7} ");
             self.text(ui, rest, font, dim, FontFamily::Ui);
         }
     }
@@ -1350,7 +1363,7 @@ fn keep_sums(text: &str) -> String {
 /// these.
 #[derive(Debug, Default, PartialEq)]
 struct Facts {
-    /// What it has now and what a new one has, or both in one if they are the same.
+    /// What it has now and what a new one has, always in this order.
     values: Vec<String>,
     /// The first of these is what it has now.
     has_now: bool,
@@ -1372,9 +1385,7 @@ fn facts_of(field: &Field, now: Option<&Value>) -> Facts {
         _ => limit,
     };
     let limits = match (field.range.min.map(shown), field.range.max.map(shown)) {
-        // Two dashes side by side would be read as one sign.
-        (Some(min), Some(max)) if min < 0.0 => Some(format!("Range {min} to {max}")),
-        (Some(min), Some(max)) => Some(format!("Range {min}\u{2013}{max}")),
+        (Some(min), Some(max)) => Some(format!("{min} to {max}")),
         (Some(min), None) => Some(format!("{min} or more")),
         (None, Some(max)) => Some(format!("Up to {max}")),
         (None, None) => None,
@@ -1382,18 +1393,10 @@ fn facts_of(field: &Field, now: Option<&Value>) -> Facts {
     let now = now.and_then(|now| words_of(field, now));
     let default = words_of_default(field);
     let has_now = now.is_some();
-    let values = match (now, default) {
-        (Some(now), Some(default)) if now == default => {
-            vec![format!("Now {now} (the default)")]
-        }
-        (now, default) => {
-            let now = now.map(|now| format!("Now {now}"));
-            let default = default.map(|default| format!("Default {default}"));
-            now.into_iter().chain(default).collect()
-        }
-    };
+    let now = now.map(|now| format!("Now {now}"));
+    let default = default.map(|default| format!("Default {default}"));
     Facts {
-        values,
+        values: now.into_iter().chain(default).collect(),
         has_now,
         range: limits.map(|text| with_unit_of(&text, unit)),
     }
@@ -1474,7 +1477,7 @@ mod tests {
     use crate::engine::ecs::components::{Camera, SpawnShape};
     use schema::{Range, Schema};
 
-    /// What is told of a field, in a line: `Default 2.5 m · Range 0–10 m`.
+    /// What is told of a field, in a line: `Default 2.5 m · 0 to 10 m`.
     fn about_field(field: &Field) -> String {
         facts_of(field, None).line()
     }
@@ -1499,6 +1502,14 @@ mod tests {
         let height = |room| whole_rows(rows.into_iter(), room);
         assert_eq!(height(100.0), 100.0, "all of it fits");
         assert_eq!(height(70.0), 44.0, "no caption without a row");
+        // Scrolled to the third one, which has to be in view to 68.
+        let heights = || rows.iter().map(|(height, _)| *height);
+        assert_eq!(whole_from(heights(), (44.0, 68.0), 50.0), 20.0);
+        assert_eq!(
+            whole_from(heights(), (20.0, 44.0), 50.0),
+            0.0,
+            "it is in view"
+        );
     }
 
     #[test]
@@ -1521,25 +1532,16 @@ mod tests {
     }
 
     #[test]
-    fn what_is_as_a_new_one_has_it_is_told_once() {
+    fn a_field_tells_what_it_has_then_the_default() {
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
         let told = |now: f32| facts_of(fov, Some(&Value::F32(now))).values;
-        assert_eq!(told(60.0), ["Now 60.0° (the default)"]);
+        assert_eq!(told(60.0), ["Now 60.0°", "Default 60.0°"]);
         assert_eq!(told(75.0), ["Now 75.0°", "Default 60.0°"]);
         let transform = crate::engine::ecs::components::Transform::describe();
         let scale = transform.fields().iter().find(|it| it.key == "scale");
         let about = about_field(scale.unwrap());
         assert!(about.starts_with("Default X 1.0, Y 1.0, Z 1.0"), "{about}");
-    }
-
-    #[test]
-    fn the_fill_of_the_field_one_came_for_goes_after_two_seconds() {
-        assert_eq!(fades(0.0), 1.0);
-        assert_eq!(fades(1.6), 1.0);
-        assert!((0.01..0.99).contains(&fades(1.85)));
-        assert_eq!(fades(MARK_TIME), 0.0);
-        assert_eq!(fades(60.0), 0.0);
     }
 
     #[test]
@@ -1566,11 +1568,11 @@ mod tests {
             min: Some(0.0),
             max: Some(std::f64::consts::FRAC_PI_2),
         };
-        assert_eq!(about_field(&angle), "Default 28.648° · Range 0–90°");
+        assert_eq!(about_field(&angle), "Default 28.648° · 0 to 90°");
 
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
-        assert_eq!(about_field(fov), "Default 60.0° · Range 30–120°");
+        assert_eq!(about_field(fov), "Default 60.0° · 30 to 120°");
     }
 
     #[test]
