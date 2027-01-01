@@ -8129,6 +8129,7 @@ impl App {
             // The footer of the dialog shows an error.
             SaveTarget::ProjectSettings => {
                 let _ = self.editor.ui.settings.save_project();
+                self.rename_in_open_scenes();
             }
         }
     }
@@ -8212,6 +8213,14 @@ impl App {
                 )));
                 return false;
             }
+        }
+        self.rename_in_open_scenes();
+        if !self.dirty_scenes().is_empty() {
+            self.push_action_unavailable(
+                "Relaunch",
+                "save the renamed inputs in open scenes first",
+            );
+            return false;
         }
         self.prepare_exit();
 
