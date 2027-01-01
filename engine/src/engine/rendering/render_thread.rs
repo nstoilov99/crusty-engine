@@ -57,6 +57,10 @@ pub struct OffscreenConfig {
     /// Draw those frames as the reference for anti-aliasing: the mean of
     /// many drawings (`rendering_3d::deferred::supersample`). Of a game frame.
     pub supersample: bool,
+    /// Draw no frame with anti-aliasing, whatever its settings say.
+    pub no_anti_aliasing: bool,
+    /// `PostProcessingSettings::render_scale_percent`, whatever the preset says.
+    pub render_scale_percent: Option<u32>,
     /// Time every frame's passes and send them with `FrameFinished`. Only a
     /// game frame can be timed; an editor frame then fails.
     pub timings: bool,
@@ -244,6 +248,8 @@ impl RenderThread {
                     image,
                     capture_frames: off.capture_frames,
                     supersample: off.supersample,
+                    no_anti_aliasing: off.no_anti_aliasing,
+                    render_scale_percent: off.render_scale_percent,
                 },
                 Err(e) => {
                     fault!(
@@ -376,7 +382,7 @@ impl RenderThread {
             };
             // Do NOT scope the blocking recv() — the idle wait would show up as work time
             // in the profiler (e.g. a scope stretching from 0ms through the whole frame).
-            let packet = match receiver.recv() {
+            let mut packet = match receiver.recv() {
                 Ok(p) => p,
                 Err(_) => {
                     log::info!("render_thread: channel disconnected, shutting down");
@@ -626,6 +632,20 @@ impl RenderThread {
                 Target::Offscreen { supersample: true, capture_frames, .. }
                     if capture_frames.contains(&packet.frame_number)
             );
+            if let Target::Offscreen {
+                no_anti_aliasing: true,
+                ..
+            } = output
+            {
+                packet.post_processing.anti_aliasing = false;
+            }
+            if let Target::Offscreen {
+                render_scale_percent: Some(percent),
+                ..
+            } = output
+            {
+                packet.post_processing.render_scale_percent = percent;
+            }
             // A timer has marks for one drawing, and there is no mean of the others.
             if supersample && (is_editor || timer.is_some() || packet.debug_view != DebugView::None)
             {
@@ -1110,6 +1130,8 @@ enum Target {
         image: Arc<Image>,
         capture_frames: Vec<u64>,
         supersample: bool,
+        no_anti_aliasing: bool,
+        render_scale_percent: Option<u32>,
     },
 }
 
@@ -1464,6 +1486,8 @@ mod tests {
                 size: [64, 48],
                 capture_frames,
                 supersample: false,
+                no_anti_aliasing: false,
+                render_scale_percent: None,
                 timings: false,
             }),
             palette_sync: Arc::new(PaletteRingSync::new()),
@@ -2014,7 +2038,14 @@ mod tests {
             // An empty scene has no light, so no shadow pass runs.
             assert_eq!(
                 names,
-                ["cull", "geometry", "lighting", "bloom", "composite"]
+                [
+                    "cull",
+                    "geometry",
+                    "lighting",
+                    "resolve",
+                    "bloom",
+                    "composite"
+                ]
             );
             assert!(timings.passes.iter().map(|(_, ms)| ms).sum::<f64>() > 0.0);
         }

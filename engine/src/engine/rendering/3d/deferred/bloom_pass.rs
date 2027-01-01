@@ -448,13 +448,14 @@ impl super::pass::DeferredPass for BloomPass {
     }
 
     fn resize(&mut self, ctx: &super::pass::PassResizeContext) -> Result<(), RenderError> {
-        BloomPass::resize(self, ctx.allocator.clone(), ctx.width, ctx.height).map_err(Into::into)
+        let [width, height] = ctx.output;
+        BloomPass::resize(self, ctx.allocator.clone(), width, height).map_err(Into::into)
     }
 
     fn rebind(&mut self, inputs: &super::pass::PassInputs) -> Result<(), RenderError> {
         self.prepare_sets(
             inputs.descriptor_set_allocator.clone(),
-            inputs.hdr_target.clone(),
+            inputs.picture.clone(),
         )
         .map_err(Into::into)
     }

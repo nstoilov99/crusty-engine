@@ -44,14 +44,15 @@ pub fn vulkan_support() -> Option<bool> {
 }
 
 /// The client, headless, started in the repository root with lavapipe's
-/// vector width pinned as `verify` pins it.
+/// vector width pinned as `verify` pins it, and like there without anti-aliasing: with it a
+/// picture depends on the frames before it.
 pub fn client() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
     command
         // The content directory is found from the working directory.
         .current_dir(repo_root())
         .env("LP_NATIVE_VECTOR_WIDTH", "256")
-        .arg("--headless");
+        .args(["--headless", "--no-anti-aliasing"]);
     command
 }
 

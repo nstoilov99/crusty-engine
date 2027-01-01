@@ -249,12 +249,6 @@ impl OutlinePass {
         self.mask.as_ref()
     }
 
-    /// For a frame that was recorded and not submitted: Vulkano takes the first
-    /// recording that uses an image for the one that gave it its layout.
-    pub fn forget_mask(&mut self) {
-        self.mask = None;
-    }
-
     /// What the mask draws for `outline`, which has something: the levels that `camera` does,
     /// for the scene's depth tells it what is in front. `slot` is free: no frame on the GPU
     /// uses it.
