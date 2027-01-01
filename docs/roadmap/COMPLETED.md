@@ -5755,7 +5755,9 @@ collision and at times the ground. That is not the gate's number, which counts o
 **Deferred ledger**
 
 - **While the camera turns, the picture is off by 1.8 times as much as at 100%:** what comes into view has been seen by few frames.
-- **A dark wire about a pixel wide is too strong,** 2.1 to 2.6 times at 67 and 50%, and 1.6 to 1.8 times at 100%.
+- **A wire about a pixel wide fades before something that slides 0.3 m behind it,** to 36 to 59% at 67%
+  and 28 to 43% at 50% (#215). Elsewhere it keeps 83 to 109%. That it was up to 2.6 times too strong,
+  as this list said, was the rounding of the wall behind it.
 - **At 50% a still picture flickers more,** by up to 8% of the brightest light at its edges, against 5% at 100%.
 
 ### M16.16 The whole gate
