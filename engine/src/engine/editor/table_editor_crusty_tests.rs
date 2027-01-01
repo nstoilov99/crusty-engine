@@ -248,7 +248,6 @@ fn a_click_marks_and_a_second_one_opens() {
     assert_eq!(s.state.open_cell().unwrap().text, "0.0");
     s.write("2.5");
     // A click elsewhere takes the text.
-    s.state.show_key(true);
     s.click("rows/crab/row key");
     assert_eq!(s.value("eel", "weight"), "2.5");
     assert_eq!(s.marked(), ("crab", "weight"));

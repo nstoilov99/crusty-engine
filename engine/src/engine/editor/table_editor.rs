@@ -192,8 +192,9 @@ pub struct TableEditorState {
     saved: HashMap<String, Value>,
     /// The columns that the user took out of the grid, in the list "Columns".
     hidden: Vec<Name>,
-    /// Whether the grid has a column for the keys. `None`: while it has room for it.
-    key_shown: Option<bool>,
+    /// Whether the grid has a column for the keys beside the names: until somebody takes it
+    /// out in "Columns".
+    key_shown: bool,
     stack: EditStack<TableEdit>,
     pub view: View,
     /// The details of the marked row are put away: the grid has the whole tab.
@@ -260,7 +261,7 @@ impl TableEditorState {
             marked: marked.map(|((key, _), field)| (key.clone(), field.key.clone())),
             saved: table.rows().iter().cloned().collect(),
             hidden: Vec::new(),
-            key_shown: None,
+            key_shown: true,
             table,
             stack: EditStack::new(),
             view: View::default(),
@@ -310,20 +311,14 @@ impl TableEditorState {
         columns
     }
 
-    /// Whether the keys have a column of their own beside the names. `has_room`: all columns
-    /// fit with it. Until the user chooses in "Columns", that decides: the key is in the
-    /// details too.
-    pub fn shows_key(&self, has_room: bool) -> bool {
-        self.key_shown.unwrap_or(has_room)
-    }
-
-    /// Nobody chose in "Columns" whether the keys have a column: the room decides.
-    pub fn key_follows_room(&self) -> bool {
-        self.key_shown.is_none()
+    /// Whether the keys have a column of their own beside the names. The grid never takes it
+    /// out for want of room: it scrolls.
+    pub fn shows_key(&self) -> bool {
+        self.key_shown
     }
 
     pub fn show_key(&mut self, shows: bool) {
-        self.key_shown = Some(shows);
+        self.key_shown = shows;
     }
 
     pub fn is_hidden(&self, field: &Name) -> bool {

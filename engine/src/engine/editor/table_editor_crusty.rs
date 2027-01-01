@@ -27,9 +27,10 @@ use super::dialogs_crusty::{
 };
 use super::document_frame::{section, section_named, DocumentFrame, Part, PartMenu};
 use super::file_menu::{FileMenu, Own};
+use super::hints::leave_field_hints;
 use super::path_field::Browse;
 use super::pick_list::line_text;
-use super::property_panel::beside_bars;
+use super::property_panel::{beside_bars, Tile};
 use super::row_layout::{center_checkbox, sentence, FIELD_H, MARGIN};
 use super::rows::{field_label, Colors, Object, Objects, Request, Rows};
 use super::search_field::{search_field, SEARCH_H};
@@ -52,6 +53,8 @@ const COLUMN_AIR: f32 = 4.0 * CELL_PAD;
 const HEADING_AIR: f32 = 2.0 * CELL_PAD + 16.0;
 /// The arrow of a list in its cell.
 const LIST_ARROW: f32 = 22.0;
+/// While somebody types in a cell: the keys of the grid are not for it.
+const TYPING_HINTS: &[(&str, &str)] = &[("Enter", "Save"), ("Esc", "Cancel")];
 /// The picture of the kind before a name, and the gap after it.
 const TILE: f32 = 24.0;
 const TILE_W: f32 = TILE + 6.0;
@@ -145,22 +148,14 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             .selected()
             .filter(|_| !state.is_one_row())
             .and_then(|key| {
-                let (index, (_, value)) = state
-                    .table()
-                    .rows()
-                    .iter()
-                    .enumerate()
-                    .find(|(_, (k, _))| k == key)?;
+                let (_, value) = state.table().rows().iter().find(|(k, _)| k == key)?;
                 let name = match value.field("name") {
                     Some(Value::Text(name)) if !name.is_empty() => name.clone(),
                     _ => key.to_owned(),
                 };
                 let (icon, tint) = kind_icon(value);
-                let subtitle = format!(
-                    "Row {} of {}",
-                    group_digits((index + 1) as u64),
-                    stem(&path)
-                );
+                // Not its number: in a sorted grid that is another one.
+                let subtitle = format!("{} \u{b7} {key}", stem(&path));
                 Some((name, subtitle, icon, tint))
             });
         // The menu of the file is at the end of the bar, also while the details are put
@@ -370,8 +365,8 @@ fn toolbar(
             false => format!("{} of {}", group_digits(shown as u64), count(all, "row")),
         }
     };
-    // It says when the grid shows less than the rows have: by the list, or for want of room.
-    let hidden = hidden_columns(ui, state, bar.width());
+    // It says when the grid shows less than the rows have.
+    let hidden = hidden_columns(state);
     let columns = match hidden {
         0 => "Columns".to_string(),
         hidden => format!("Columns \u{b7} {hidden} hidden"),
@@ -381,11 +376,13 @@ fn toolbar(
     // What the server has, where this tab knows it.
     let published = state.unpublished().filter(|_| publish.is_some());
     let published = published.map(|rows| match rows {
-        0 => "Published".to_string(),
-        1 => "1 row not published".to_string(),
-        rows => format!("{} rows not published", group_digits(rows as u64)),
+        0 => ("Published", String::new()),
+        rows => (
+            "Changed since publish",
+            format!("\n{} differ", count(rows, "row")),
+        ),
     });
-    let words_w = published.as_ref().map_or(0.0, |text| {
+    let words_w = published.as_ref().map_or(0.0, |(text, _)| {
         ui.painter().measure_text(text, style.fonts.body, None).x + 12.0
     });
     let text_w = ui
@@ -421,11 +418,13 @@ fn toolbar(
     let end = Rect::from_min_max(Pos2::new(bar.max.x - end_w, bar.min.y), bar.max);
     let id = ui.alloc_id("end");
     ui.run_at(end, Direction::LeftToRight, id, options, |ui| {
-        if let Some(text) = &published {
-            let tip = "What the server has\nCompared with the rows that this tab last gave \
-                       to it. Changed, new and removed rows count";
+        if let Some((text, differ)) = &published {
+            let tip = format!(
+                "What the server has\nCompared with the rows that this tab last gave to it. \
+                 Changed, new and removed rows count{differ}"
+            );
             ui.name_next("published");
-            let label = Label::new(text.as_str()).color(style.palette.text_secondary);
+            let label = Label::new(*text).color(style.palette.text_secondary);
             let label = centered(ui, |ui| label.show(ui));
             Tooltip::new(tip).show_for(ui, label.rect);
             ui.add_space(12.0 - options.spacing);
@@ -520,7 +519,7 @@ fn toolbar(
             if columns.clicked {
                 Popup::toggle(ui, list);
             }
-            column_list(ui, list, columns.rect, bar.width(), state);
+            column_list(ui, list, columns.rect, state);
             ui.name_next("Row Details");
             let tip = "Row Details\nThe fields of the selected row beside the grid. \
                        Without them the grid has room for more columns";
@@ -610,22 +609,16 @@ impl Room {
 }
 
 /// The list with a check for each column. The first one names the row and stays.
-fn column_list(ui: &mut Ui, id: Id, button: Rect, grid_w: f32, state: &mut TableEditorState) {
+fn column_list(ui: &mut Ui, id: Id, button: Rect, state: &mut TableEditorState) {
     let all = state.all_columns();
     let shown = state.columns().len();
     // The keys have a column beside the names. Without names they are the first one.
-    let key = is_joined(&all).then(|| key_fits(ui, state, grid_w));
+    let joined = is_joined(&all);
     Popup::new(id, button, 200.0).show(ui, |ui| {
-        let mut has_key = key.is_none_or(|fits| state.shows_key(fits));
-        if let Some(fits) = key {
-            // Why it is not there though nobody took it out. In words beside the name: the
-            // place at the right is for keys of the keyboard.
-            let label = match !has_key && !fits && state.key_follows_room() {
-                true => "Key \u{b7} no room",
-                false => "Key",
-            };
+        let mut has_key = !joined || state.shows_key();
+        if joined {
             ui.name_next("row key");
-            if ui.menu_check(label, None, &mut has_key) {
+            if ui.menu_check("Key", None, &mut has_key) {
                 state.show_key(has_key);
             }
         }
@@ -643,23 +636,18 @@ fn column_list(ui: &mut Ui, id: Id, button: Rect, grid_w: f32, state: &mut Table
                 for field in &all {
                     state.hide_column(&field.key, false);
                 }
-                if key.is_some() {
-                    state.show_key(true);
-                }
+                state.show_key(true);
             }
         }
     });
 }
 
-/// How many columns the grid does not show: those that were taken out in "Columns", and the
-/// keys where a grid of `width` has no room for them.
-fn hidden_columns(ui: &mut Ui, state: &mut TableEditorState, width: f32) -> usize {
+/// How many columns somebody took out in "Columns". The grid hides none by itself: without
+/// room for all of them it scrolls.
+fn hidden_columns(state: &TableEditorState) -> usize {
     let all = state.all_columns();
     let taken_out = all.len() - state.columns().len();
-    let has_key = !is_joined(&all) || {
-        let fits = key_fits(ui, state, width);
-        state.shows_key(fits)
-    };
+    let has_key = !is_joined(&all) || state.shows_key();
     taken_out + usize::from(!has_key)
 }
 
@@ -739,12 +727,6 @@ fn family_of(field: &Field, value: &Value) -> FontFamily {
         _ if field.key == "name" => FontFamily::Medium,
         _ => FontFamily::Ui,
     }
-}
-
-/// Whether a grid that is `width` wide has room for a column of keys beside all the others.
-fn key_fits(ui: &mut Ui, state: &mut TableEditorState, width: f32) -> bool {
-    let columns: f32 = column_widths(ui, state).iter().sum();
-    columns + key_width(ui, state) <= width - ScrollArea::GUTTER
 }
 
 /// The menu of the marked row: at the head of its details and under the right button.
@@ -970,8 +952,7 @@ fn grid(
     // Each column is as wide as its values. Without room for all they scroll sideways, and
     // the first, which names the row, stays.
     let widths = column_widths(ui, state);
-    let fits = key_fits(ui, state, ui.available().width());
-    let has_key = !joined || state.shows_key(fits);
+    let has_key = !joined || state.shows_key();
     let mut columns: Vec<_> = fields.iter().copied().map(Some).zip(widths).collect();
     if has_key {
         // After the names, or in their place.
@@ -1044,8 +1025,8 @@ fn grid(
         let down = SortDir::Descending;
         Some((column, if *is_down { down } else { SortDir::Ascending }))
     });
-    // The rows can be in the order of a column that is not shown, as that of the key in a
-    // narrow tab: it stays until another heading is clicked.
+    // The rows can be in the order of a column that was taken out: it stays until another
+    // heading is clicked.
     let has_hidden_sort = sort.is_none() && state.view.sort.is_some();
     let room = ui.available();
     // The row that adds one comes after the rows, where there are any.
@@ -1280,15 +1261,12 @@ fn add_row(ui: &mut Ui, row: Rect) -> bool {
 
 /// The picture of the kind of an ability, before its name.
 fn kind_tile(ui: &mut Ui, icons: &HashMap<String, TextureId>, area: Rect, row: &Value) {
-    let (icon, tint) = kind_icon(row);
-    let Some(icon) = icons.get(icon) else {
-        return;
-    };
+    let (icon, color) = kind_icon(row);
     let center = Pos2::new(area.min.x + TILE * 0.5, area.center().y);
-    let tile = Rect::from_center_size(center, Vec2::splat(TILE));
-    let ground = ui.style().palette.panel.lerp(tint, 0.12);
-    ui.painter().rect_filled(tile, 5.0, ground);
-    super::icons::paint_icon(ui, *icon, center, 16.0, tint);
+    let rect = Rect::from_center_size(center, Vec2::splat(TILE));
+    // That of the head of the details, smaller: one picture for one row.
+    let icon = icons.get(icon).copied();
+    Tile { icon, color }.paint(ui, rect, 16.0);
 }
 
 /// The cell of a field that the kind of this ability goes without.
@@ -1347,15 +1325,16 @@ fn kind_icon(row: &Value) -> (&'static str, Color) {
 }
 
 fn kind_icon_for(name: &str) -> (&'static str, Color) {
-    let (icon, hue) = match name {
-        "Strike" => ("node-event", 0),
-        "Projectile" => ("particles", 1),
-        "NovaAoe" | "Nova AoE" | "Nova aoe" | "Nova Aoe" => ("point-light", 2),
-        // No plus: the row under the last one adds a row with it.
-        "Heal" => ("character", 5),
-        _ => ("list-view", 6),
-    };
-    (icon, super::theme::ramp()[hue].bright)
+    let ramp = super::theme::ramp();
+    match name {
+        "Strike" => ("node-event", ramp[0].bright),
+        "Projectile" => ("particles", ramp[1].bright),
+        "NovaAoe" | "Nova AoE" | "Nova aoe" | "Nova Aoe" => ("point-light", ramp[2].bright),
+        // No plus: the row under the last one adds a row with it. The figure is of one pink:
+        // on the tile of a deep tone it has 4.5:1, which it has on none of the bright ones.
+        "Heal" => ("character", ramp[6].deep),
+        _ => ("list-view", ramp[6].bright),
+    }
 }
 
 fn key_cell(
@@ -1441,6 +1420,9 @@ fn key_field(
         .width(room.width())
         .height(room.height())
         .show_full(ui);
+    if edit.focused {
+        leave_field_hints(ui, TYPING_HINTS);
+    }
     let typed_wrong = (text != key).then(|| wrong_key(&text)).flatten();
     if let Some(wrong) = typed_wrong.as_deref().or(wrong) {
         crusty_gui::widgets::warning_sign(ui, room);
@@ -1742,6 +1724,9 @@ fn open_cell(ui: &mut Ui, open: &mut OpenCell, field: &Field) -> Option<Leave> {
         .request_focus(is_new)
         .show_full(ui);
     open.has_keys = edit.focused || is_new;
+    if open.has_keys {
+        leave_field_hints(ui, TYPING_HINTS);
+    }
     if let Some(wrong) = &open.wrong {
         crusty_gui::widgets::warning_sign(ui, room);
         show_tooltip_for(ui, room, wrong);
@@ -2387,7 +2372,20 @@ fn line_list(ui: &mut Ui, header: &str, lines: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fit, Room};
+    use super::{kind_icon_for, Fit, Room, Tile};
+    use crate::engine::editor::theme::tokens::contrast_ratio;
+    use crusty_gui::math::Color;
+
+    #[test]
+    fn the_figure_of_a_heal_is_read_on_its_tile() {
+        // The one colour of the picture `character`.
+        let figure = Color::from_srgb_u8(0xF4, 0x86, 0xBC, 255);
+        let (icon, color) = kind_icon_for("Heal");
+        assert_eq!(icon, "character");
+        let panel = crusty_gui::style::Style::default().palette.panel;
+        let contrast = contrast_ratio(figure, Tile::ground(panel, color));
+        assert!(contrast >= 4.5, "{contrast}");
+    }
 
     #[test]
     fn a_narrow_bar_puts_its_end_into_the_menu_and_cuts_nothing() {
