@@ -495,6 +495,8 @@ impl<'a> AssetSlot<'a> {
 pub(super) struct AssetField<'a> {
     pub id: Id,
     pub label: &'a str,
+    /// What a script calls it, if not by its label.
+    pub name: &'a str,
     pub help: &'a str,
     /// See [`LabelOf::mark`].
     pub mark: &'a str,
@@ -537,6 +539,7 @@ impl<'a> AssetField<'a> {
         Self {
             id,
             label,
+            name: label,
             help: "",
             mark: "",
             more: "",
@@ -557,6 +560,16 @@ impl<'a> AssetField<'a> {
             is_quiet_end: false,
             warning: None,
         }
+    }
+
+    /// Whether a compact one has its label above it in a row that is this wide.
+    pub fn is_above(in_file: bool, width: f32) -> bool {
+        let field = AssetField {
+            in_file,
+            is_compact: true,
+            ..AssetField::new(Id::new(""), "", &[AssetType::Texture])
+        };
+        field.label_above(width) > 0.0
     }
 
     /// How much room the label has above the slot in a row that is this wide.
@@ -588,7 +601,7 @@ impl<'a> AssetField<'a> {
             parent: self.parent,
             is_compact: self.is_compact,
             window_thumbs: self.window_thumbs,
-            ..AssetSlot::new(self.id, self.label, self.types)
+            ..AssetSlot::new(self.id, self.name, self.types)
         }
     }
 
@@ -630,7 +643,7 @@ impl<'a> AssetField<'a> {
         let is_loud = !self.is_quiet_end || ui.contains_pointer(row);
         let show = |end: End<'_>| {
             let tip = end.tip_for(label, self.count);
-            ui.named(label, |ui| {
+            ui.named(self.name, |ui| {
                 end.show_with(ui, pid, line, icons, tip, is_loud)
             })
         };
@@ -653,7 +666,7 @@ impl<'a> AssetField<'a> {
                 Vec2::new(row.max.x - at.min.x, 0.0),
             );
             let (_, used) = ui.run_at(below, down, pid.with("warning"), no_room, |ui| {
-                ui.named(label, |ui| Note::new(why).warning().show(ui))
+                ui.named(self.name, |ui| Note::new(why).warning().show(ui))
             });
             ui.allocate(Vec2::new(width, used.height()));
         }
