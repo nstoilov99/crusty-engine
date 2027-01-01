@@ -3,14 +3,17 @@
 
 use super::points::{Probe, Shade};
 use super::{some_entities, DebugView, Stage, Thing, SIZE};
+use crate::engine::assets::texture::Holds;
 use crate::engine::camera::{Camera3D, CameraView};
 use crate::engine::ecs::components::{DirectionalLight, Sky};
+use crate::engine::rendering::rendering_3d::material::Material;
 use crate::engine::rendering::rendering_3d::shadow::{
     cascades_around, Cascade, CASCADES, CASTER_REACH, SHADOW_MAP_SIZE,
 };
 use crate::engine::rendering::rendering_3d::shadow_mesh::tests::skinned_ball;
 use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh, Vertex3D};
 use glam::{Mat3, Mat4, Vec2, Vec3};
+use image::{Rgba, RgbaImage};
 use light_trace::Point;
 use std::sync::Arc;
 
@@ -586,6 +589,80 @@ fn an_instance_can_cast_no_shadow_and_receive_none() {
     assert!(picture == lit, "but the floor does not receive it");
     let (picture, ..) = look(true, &[], &[a_box]);
     assert!(picture == shaded, "the floor does");
+}
+
+/// Only the light on it does: neither the floor nor the box gets darker by it.
+#[test]
+fn a_normal_map_changes_no_shadow() {
+    let Some((mut stage, _, cube)) = sunny() else {
+        return;
+    };
+    let [floor, a_box] = some_entities();
+    let at = Vec3::new(30.0, 20.0, 5.0);
+    let flat = Mat4::from_translation(at - Vec3::Z * 0.5)
+        * Mat4::from_scale(Vec3::new(3000.0, 3000.0, 1.0));
+    let things = [
+        thing(floor, &cube, flat),
+        thing(a_box, &cube, Mat4::from_translation(at + Vec3::Z * 0.5)),
+    ];
+    let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+    // From the side, with the shadow beside the box.
+    camera.look_at(at + Vec3::new(1.8, -2.4, 3.0), at);
+    let camera = camera.view();
+
+    // The sun on each pixel without its shadow, how much of it the shadow leaves, and how much
+    // light from all sides the corners do.
+    let mut look = |tilt: Vec2| {
+        let up = (1.0 - tilt.length_squared()).sqrt();
+        let [x, y, z] = [tilt.x, tilt.y, up].map(|n| ((n * 0.5 + 0.5) * 255.0).round() as u8);
+        let map = RgbaImage::from_pixel(4, 4, Rgba([x, y, z, 255]));
+        let map = stage.gpu.textures.add_picture(&map, Holds::Normal);
+        let material = Material {
+            normal: map.expect("a texture"),
+            ..stage.materials.fallback().clone()
+        };
+        stage.wear(material);
+        stage.debug_view = DebugView::None;
+        let mut sun = |shadow: f32| {
+            stage.light.shadow_enabled = shadow;
+            stage.draw(&camera, &things);
+            stage.hdr()
+        };
+        let [lit, shaded] = [0.0, 1.0].map(&mut sun);
+        let sun = lit.iter().map(|light| light.x).collect::<Vec<_>>();
+        let left = shaded
+            .iter()
+            .zip(&lit)
+            .map(|(shaded, lit)| shaded.x / lit.x);
+        let left = left.collect::<Vec<_>>();
+        stage.debug_view = DebugView::Occlusion;
+        stage.draw(&camera, &things);
+        let open = stage.picture().iter().map(|pixel| pixel[0]).collect();
+        (sun, left, open)
+    };
+    let (sun, left, open): (_, _, Vec<u8>) = look(Vec2::ZERO);
+    // Of a flat floor with a box on it.
+    let dark = left.iter().filter(|left| **left < 0.01).count();
+    let corner = open.iter().filter(|open| **open < 230).count();
+    assert!(dark > 1000 && corner > 300, "{dark}, {corner} pixels");
+
+    for way in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+        let (sun_here, left_here, open_here) = look(way * 30f32.to_radians().sin());
+        let (mut other, mut count, mut most) = (0, 0, [0.0f32; 2]);
+        for pixel in 0..sun.len() {
+            most[1] = most[1].max(f32::from(open[pixel].abs_diff(open_here[pixel])));
+            // A side that the sun does not reach says nothing of its shadow.
+            if sun[pixel].min(sun_here[pixel]) < 0.01 {
+                continue;
+            }
+            count += 1;
+            other += usize::from((sun_here[pixel] / sun[pixel] - 1.0).abs() > 0.1);
+            most[0] = most[0].max((left[pixel] - left_here[pixel]).abs() * 255.0);
+        }
+        eprintln!("{way}: {most:?} of 255, other light on {other} of {count} pixels");
+        assert!(other > count / 2 && count > 30_000, "{other} of {count}");
+        assert!(most.iter().all(|most| *most <= 1.0), "{way}: {most:?}");
+    }
 }
 
 /// From the foot of the picture to the sky.

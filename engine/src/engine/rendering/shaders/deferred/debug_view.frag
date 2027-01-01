@@ -24,6 +24,7 @@ layout(location = 0) out vec4 out_color;
 #include "frame_uniforms.glsl"
 #include "shadow_cascades.glsl"
 #include "local_lights.glsl"
+#include "normals.glsl"
 
 // `DebugView`'s numbers. With another one here a view shows the wrong thing, and the test
 // `a_debug_view_shows_the_values_of_the_scene` fails.
@@ -83,9 +84,12 @@ void main() {
     vec4 albedo = texture(g_albedo, frag_uv);
     vec3 color = vec3(0.0);
     switch (params.view) {
-    case VIEW_NORMAL:
-        color = srgb_to_linear(texture(g_normal, frag_uv).rgb * 0.5 + 0.5);
+    case VIEW_NORMAL: {
+        // The one that light is reflected by. Grey is none.
+        vec3 normal = depth == 0.0 ? vec3(0.0) : unfolded(texture(g_normal, frag_uv).xy);
+        color = srgb_to_linear(normal * 0.5 + 0.5);
         break;
+    }
     case VIEW_ALBEDO:
         // A colour, so the usual encoding is right.
         color = albedo.rgb;

@@ -34,7 +34,7 @@ fn cooked(picture: &RgbaImage, holds: Holds) -> Shown<'static> {
 
 impl Stage {
     /// Everything has this material from now on.
-    fn wear(&mut self, material: Material) {
+    pub(super) fn wear(&mut self, material: Material) {
         self.materials.insert("a", Some(material), Vec::new());
         self.materials.update().expect("a table");
         self.material = self.materials.index("a").expect("in the table");
