@@ -1309,7 +1309,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
 - **The sky lights what is drawn** (`sky_light.glsl`, since M20.4). The second step of the pass
   `sky` adds up, for 24×32 directions, what a white surface that faces there sends back, and what
   surfaces of five values of roughness mirror from there. Below the horizon comes `SkyLight::below`, the
-  light of sunny ground, and at night `SkyLight::extra` on top of the sky. `indirect_reflected`
+  light of sunny ground, and on top of the sky `SkyLight::extra`, which counts only at night. `indirect_reflected`
   (`indirect_light.glsl`) makes of it what a surface sends to the eye, with the surface model of
   the sun; how much is mirrored is a formula, `mirrored_share`. Metal has nothing but what it mirrors. A
   scene without a `Sky` has its two colours instead, for both. Particles take the mean of all

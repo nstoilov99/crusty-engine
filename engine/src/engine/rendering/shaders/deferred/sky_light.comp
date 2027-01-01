@@ -10,18 +10,18 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 const uint SAMPLES = 256;
 
-// The sky is added up over cells that are as close as its own (`SKY_VIEW`): at the horizon a
-// few rays would miss most of a low sun's glow. The ground has one colour.
+// The sky is added up over cells that are smaller at the horizon, where a low sun's glow is, and
+// straight above, where a high sun's is: a few rays would miss most of it. The ground has one
+// colour.
 const uvec2 CELLS = uvec2(32, 24);
 
 vec3 on_white(vec3 normal) {
     vec2 to_sun = sky_side(sky_frame.to_sun);
     vec3 sum = vec3(0.0);
     for (uint y = 0; y < CELLS.y; y++) {
-        // The share of all directions between two heights is that of their sines.
-        float low = float(y) / float(CELLS.y), high = float(y + 1) / float(CELLS.y);
-        low = sin(low * low * low * SKY_PI / 2.0);
-        high = sin(high * high * high * SKY_PI / 2.0);
+        // Sines of heights, as the share of all directions between two heights is that of theirs.
+        float low = smoothstep(0.0, 1.0, float(y) / float(CELLS.y));
+        float high = smoothstep(0.0, 1.0, float(y + 1) / float(CELLS.y));
         float up = (low + high) / 2.0;
         float flat_part = sqrt(1.0 - up * up);
         for (uint x = 0; x < CELLS.x; x++) {

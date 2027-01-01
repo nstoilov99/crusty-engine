@@ -325,14 +325,14 @@ impl Atmosphere {
         let arrives = above_air * self.sun_at(0.0, to_sun.z);
         let sunlight = arrives * seen;
 
-        // Cells of the half of it on one side of the sun, smaller towards the sun and, as its
-        // glow is there, towards the horizon.
+        // Cells of the half of it on one side of the sun, smaller where its glow is: towards the
+        // sun, at the horizon and straight above.
         let ahead = Vec3::new(to_sun.x, to_sun.y, 0.0).normalize_or(Vec3::X);
         let aside = Vec3::Z.cross(ahead);
         let edge = |i: usize, of: usize| i as f32 / of as f32;
         let (mut from_above, mut all) = (Vec3::ZERO, Vec3::ZERO);
         for up in 0..UP {
-            let [low, high] = [up, up + 1].map(|i| edge(i, UP).powi(2));
+            let [low, high] = [up, up + 1].map(|i| smoothstep(0.0, 1.0, edge(i, UP)));
             let mu = (low + high) / 2.0;
             let side = (1.0 - mu * mu).sqrt();
             for around in 0..AROUND {

@@ -22,7 +22,8 @@ pub struct MaterialInstanceDef {
     pub base_material: String,
     #[serde(default = "default_base_color")]
     pub base_color_factor: [f32; 4],
-    #[serde(default = "default_one")]
+    /// Without it nothing is metal, as in a new material.
+    #[serde(default)]
     pub metallic_factor: f32,
     #[serde(default = "default_half")]
     pub roughness_factor: f32,
@@ -58,9 +59,6 @@ pub fn read_material(
 
 fn default_base_color() -> [f32; 4] {
     [1.0, 1.0, 1.0, 1.0]
-}
-fn default_one() -> f32 {
-    1.0
 }
 fn default_half() -> f32 {
     0.5
@@ -121,7 +119,7 @@ mod tests {
         let ron_str = r#"MaterialInstanceDef(base_material: "materials/test.material")"#;
         let def: MaterialInstanceDef = ron::from_str(ron_str).expect("parse with defaults");
         assert_eq!(def.base_color_factor, [1.0, 1.0, 1.0, 1.0]);
-        assert!((def.metallic_factor - 1.0).abs() < 1e-6);
+        assert_eq!(def.metallic_factor, 0.0);
         assert!((def.roughness_factor - 0.5).abs() < 1e-6);
         assert_eq!(def.emissive_factor, [0.0, 0.0, 0.0]);
     }

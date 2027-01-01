@@ -6602,6 +6602,36 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 
 - **The time of the two passes** on the RTX 5080: with M20.2, as for the other tasks.
 
+### M20.4 The sky as a light
+**Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-267.
+
+**Goal:** metal and gloss show the sky, and every surface gets the sky's light by what it faces.
+
+**What there is now:** after the sky itself, compute adds it up into a table of 24 by 32 directions: one layer for white surfaces, five for what is mirrored at a roughness of 1/5 to 1 (`sky_light.comp`).
+The lighting pass reads it (`sky_light.glsl`), with a formula for how much a surface mirrors (`indirect_light.glsl`). Without a `Sky` the two colours stay, for what is mirrored too. Metal gets no diffuse light any more, and particles get the sky's mean.
+
+**Decisions**
+
+- **A table in a buffer and not a picture with steps.** It goes into the frame's own descriptor set, as the lighting pass has all four that Vulkan guarantees. It takes 72 KB for each frame in flight.
+- **The white surfaces' layer adds up cells** that are small where the sky changes fast. 256 directions spread evenly were 6% off at a low sun.
+- **The share that is mirrored is fitted to our own surface model,** for metal and for paint. The published formulas are for another model, and off by up to 12%.
+- **The metal factor of a material counts without a texture,** and is 0 where a file leaves it out. Until now such a material was drawn as paint.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| What is mirrored is within 5% of the mean of a sum of 10,000 samples | @@OWNER@@ On average, yes: at most 4.1% for white metal and 4.8% for black paint, at five values of roughness and three hours. Nine of ten places are within 11%. One place is off by 70%: a smooth surface that mirrors the edge of the horizon at half past five. Proven on lavapipe by `surfaces_send_the_sum_over_the_suns_surface_model` |
+| Diffuse light within 2% of such a sum, for six directions | Proven by `a_white_surface_gets_the_sum_over_the_sky`, for nine hours, and with the sun straight above |
+| Light from above as before, within 5% | @@OWNER@@ 4.4% brighter at noon, 6% at 9:00, 8 to 11% at 7:00 and 17:30, the same at night. The old sum was too dark by as much; the new one is within 2% of the exact one |
+| Goldens change once, with a word for each reason | @@VERIFY@@ |
+
+**Deferred ledger**
+
+- **Metal and gloss indoors show the sky** until M20.6 knows what hides it.
+- **The time of the table and of the lighting pass** on the RTX 5080: with M20.2. The sky's budget is 0.15 ms.
+- **At night metal is brighter than the sky it mirrors,** as all surfaces get extra light at night. It goes with the nights themselves, if the owner wants other ones.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

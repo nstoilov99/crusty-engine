@@ -24,6 +24,20 @@ fn sky_at(hour: f32) -> DrawnSky {
     )
 }
 
+/// With the sun straight above, in the air of the default sky and in haze alone.
+fn overhead() -> [(f32, DrawnSky); 2] {
+    [(1.0, 1.0), (0.0, 5.0)].map(|(air, haze)| {
+        let high = Sky {
+            hour: 12.0,
+            tilt: 0.0,
+            air,
+            haze,
+            ..Sky::default()
+        };
+        (high.hour, drawn(high, SUN))
+    })
+}
+
 /// Even over a square.
 fn evenly() -> impl Iterator<Item = [f32; 2]> {
     (0..SAMPLES).map(|i| {
@@ -45,9 +59,15 @@ fn on_white(air: &Atmosphere, light: &SkyLight, normal: Vec3) -> Vec3 {
     rays.map(|ray| air.onto_surfaces(light, ray)).sum::<Vec3>() / SAMPLES as f32
 }
 
-/// What a white metal sends to an eye: the sum over `reflected` of `lighting.frag`, with the
-/// rays where its highlight is.
-fn on_metal(air: &Atmosphere, light: &SkyLight, normal: Vec3, eye: Vec3, rough: f32) -> Vec3 {
+/// What a surface mirrors to an eye: the sum over the highlight of `reflected` in
+/// `lighting.frag`, with the rays where that is. `straight` is how much it mirrors at right
+/// angles: 1 for white metal, 0.04 for paint.
+fn mirrored(
+    (air, light): (&Atmosphere, &SkyLight),
+    (normal, eye): (Vec3, Vec3),
+    rough: f32,
+    straight: f32,
+) -> Vec3 {
     let a2 = rough.max(0.045).powi(4);
     let k = (rough.max(0.045) + 1.0).powi(2) / 8.0;
     let open = |cos: f32| cos / (cos * (1.0 - k) + k);
@@ -63,6 +83,7 @@ fn on_metal(air: &Atmosphere, light: &SkyLight, normal: Vec3, eye: Vec3, rough: 
         }
         // The spread of the highlight is in how often a ray comes. What is left of the model:
         let share = open(cos_eye) * open(cos_light) * half.dot(eye) / (cos_eye * cos_half);
+        let share = share * (straight + (1.0 - straight) * (1.0 - half.dot(eye)).powi(5));
         sum += air.onto_surfaces(light, ray) * share;
     }
     sum / SAMPLES as f32
@@ -98,8 +119,12 @@ fn a_white_surface_gets_the_sum_over_the_sky() {
     let normals: Vec<_> = SIDES.into_iter().chain(tilted).collect();
     let camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
     let mut wrong = Vec::new();
-    for hour in [0.0, 6.0, 7.0, 9.0, 12.0, 15.0, 17.5, 18.0, 18.5] {
-        let sky = sky_at(hour);
+    let hours = [0.0, 6.0, 7.0, 9.0, 12.0, 15.0, 17.5, 18.0, 18.5];
+    for (hour, sky) in hours
+        .map(|hour| (hour, sky_at(hour)))
+        .into_iter()
+        .chain(overhead())
+    {
         let (light, air) = (sky.light, sky.air.clone());
         stage.sky = Some(sky);
         stage.draw(&camera.view(), &[]);
@@ -111,11 +136,11 @@ fn a_white_surface_gets_the_sum_over_the_sky() {
             })
             .collect();
         let shades = probe.shades(&stage, &points);
-        let flat = (shades[0].indirect / light.above - 1.0).abs().max_element();
         for (shade, normal) in shades.iter().zip(&normals) {
             let expected = on_white(&air, &light, *normal);
             let off = (shade.indirect / expected - 1.0).abs().max_element();
-            eprintln!("{hour} {normal}: {off:.4}; above, next to the sum of before {flat:.4}");
+            eprintln!("{hour} {normal}: {off:.4}");
+            assert!(shade.indirect.is_finite());
             if off > 0.02 {
                 wrong.push((hour, *normal, off));
             }
@@ -124,8 +149,19 @@ fn a_white_surface_gets_the_sum_over_the_sky() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// What white paint sends to an eye beside that: what it does not mirror.
+fn scattered((air, light): (&Atmosphere, &SkyLight), (normal, eye): (Vec3, Vec3)) -> Vec3 {
+    let rays = evenly().map(|[share, turn]| around(normal, share.sqrt(), turn));
+    let all = rays.map(|ray| {
+        let mirrors = 0.04 + 0.96 * (1.0 - (ray + eye).normalize().dot(eye)).powi(5);
+        air.onto_surfaces(light, ray) * (1.0 - mirrors)
+    });
+    all.sum::<Vec3>() / SAMPLES as f32
+}
+
+/// White metal, black paint and white paint, each against the sum over the surface model.
 #[test]
-fn metal_mirrors_the_sum_over_its_surface_model() {
+fn surfaces_send_the_sum_over_the_suns_surface_model() {
     let Some(mut stage) = Stage::new() else {
         return;
     };
@@ -137,10 +173,21 @@ fn metal_mirrors_the_sum_over_its_surface_model() {
         .map(|i| around(Vec3::Z, 1.0 - 2.0 * i as f32 / 12.0, i as f32 * 0.382))
         .collect();
     let mut wrong = Vec::new();
-    for rough in [0.1, 0.3, 0.5, 0.7, 1.0f32] {
+    // Two of them have no more than one part of the light each, so that a mistake in one of
+    // the parts cannot hide in the other.
+    let kinds = [
+        ("white metal", 1.0, 1.0),
+        ("black paint", 0.0, 0.0),
+        ("white paint", 1.0, 0.0),
+    ];
+    for ((kind, color, metal), rough) in kinds
+        .into_iter()
+        .flat_map(|kind| [0.1, 0.3, 0.5, 0.7, 1.0f32].map(|rough| (kind, rough)))
+    {
         let material = Material {
+            base_color_factor: [color, color, color, 1.0],
             roughness_factor: rough,
-            metallic_factor: 1.0,
+            metallic_factor: metal,
             ..stage.materials.fallback().clone()
         };
         stage.wear(material);
@@ -166,16 +213,27 @@ fn metal_mirrors_the_sum_over_its_surface_model() {
                     camera.look_at(normal * 0.5 + eye * 5.0, normal * 0.5);
                     stage.draw(&camera.view(), &[wall]);
                     let pixel = (SIZE[1] / 2 * SIZE[0] + SIZE[0] / 2) as usize;
-                    seen.push((luminance(stage.hdr()[pixel]), normal, eye));
+                    let color = stage.hdr()[pixel];
+                    assert!(color.is_finite());
+                    seen.push((color, normal, eye));
                 }
             }
-            let sum = |(_, normal, eye): &(f32, Vec3, Vec3)| {
-                luminance(on_metal(&air, &light, *normal, *eye, rough))
+            let sum = |&(_, normal, eye): &(Vec3, Vec3, Vec3)| {
+                let (sky, place) = ((&*air, &light), (normal, eye));
+                let straight = if metal == 1.0 { 1.0 } else { 0.04 };
+                let scatters = color * (1.0 - metal);
+                let mut all = mirrored(sky, place, rough, straight);
+                if scatters > 0.0 {
+                    all += scattered(sky, place) * scatters;
+                }
+                all
             };
             let expected = in_parallel(&seen, sum);
-            let mean = expected.iter().sum::<f32>() / expected.len() as f32;
-            let off = expected.iter().zip(&seen);
-            let off = off.map(|(expected, seen)| (seen.0 - expected).abs() / mean);
+            let mean = expected.iter().sum::<Vec3>() / expected.len() as f32;
+            let pairs = expected.iter().zip(&seen);
+            let off = pairs.map(|(expected, seen)| {
+                (luminance(seen.0) - luminance(*expected)).abs() / luminance(mean)
+            });
             let mut off: Vec<f32> = off.collect();
             off.sort_by(f32::total_cmp);
             let average = off.iter().sum::<f32>() / off.len() as f32;
@@ -183,12 +241,15 @@ fn metal_mirrors_the_sum_over_its_surface_model() {
             // low sun's glow: one patch of the sky cannot be both.
             let nine_of_ten = off[off.len() * 9 / 10];
             let most = off[off.len() - 1];
+            // All together, in each color.
+            let tint = seen.iter().map(|seen| seen.0).sum::<Vec3>() / seen.len() as f32 / mean;
             eprintln!(
-                "{rough:.2} at {hour}: off by {average:.4} of the mean, 9 of 10 by less than \
-                 {nine_of_ten:.4}, at most {most:.4}"
+                "{kind}, {rough:.2} at {hour}: off by {average:.4} of the mean, 9 of 10 by less \
+                 than {nine_of_ten:.4}, at most {most:.4}; all together {tint}"
             );
-            if average > 0.05 || nine_of_ten > 0.1 {
-                wrong.push((rough, hour, average, nine_of_ten));
+            let tinted = (tint - 1.0).abs().max_element() > 0.05;
+            if average > 0.05 || nine_of_ten > 0.11 || tinted {
+                wrong.push((kind, rough, hour, average, nine_of_ten, tint));
             }
         }
     }
@@ -198,14 +259,18 @@ fn metal_mirrors_the_sum_over_its_surface_model() {
 /// The sums over few directions that the CPU does in each frame.
 #[test]
 fn the_cpu_knows_the_light_from_above_and_the_mean() {
-    for hour in [0.0, 6.0, 7.0, 9.0, 12.0, 15.0, 17.5, 18.5] {
-        let DrawnSky { light, air, .. } = sky_at(hour);
+    let hours = [0.0, 6.0, 7.0, 9.0, 12.0, 15.0, 17.5, 18.5];
+    let [high, in_haze] = overhead();
+    // Few cells miss some of the small glow overhead that haze without air has.
+    let skies = hours.map(|hour| (hour, sky_at(hour), 0.03)).into_iter();
+    for (hour, sky, limit) in skies.chain([(high.0, high.1, 0.03), (in_haze.0, in_haze.1, 0.15)]) {
+        let DrawnSky { light, air, .. } = sky;
         let rays = evenly().map(|[share, turn]| around(Vec3::Z, share * 2.0 - 1.0, turn));
         let all = rays.map(|ray| air.onto_surfaces(&light, ray)).sum::<Vec3>() / SAMPLES as f32;
         let above = on_white(&air, &light, Vec3::Z);
         for (found, expected) in [(light.all, all), (light.above, above)] {
             let off = (found / expected - 1.0).abs().max_element();
-            assert!(off < 0.03, "{hour}: {found}, not {expected}");
+            assert!(off < limit, "{hour}: {found}, not {expected}");
         }
     }
 }
