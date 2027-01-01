@@ -626,7 +626,7 @@ pub struct Metrics {
     /// Alpha for transient surfaces (menus, dropdowns, tooltips) ONLY.
     /// 1.0 disables translucency globally. Simple alpha — no blur.
     pub popover_alpha: f32, // 0.96
-    pub scrim_alpha: f32,   // 0.45 — behind modals
+    pub scrim_alpha: f32,   // 0.55 — behind modals
 }
 
 impl Metrics {
@@ -642,7 +642,7 @@ impl Metrics {
             spacing: [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0],
             indent: 18.0,
             popover_alpha: 0.96,
-            scrim_alpha: 0.45,
+            scrim_alpha: 0.55,
         }
     }
 }
@@ -1235,6 +1235,6 @@ mod tests {
         assert_eq!([m.row_height, m.control_height], [22.0, 24.0]);
         assert_eq!(m.spacing, [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0]);
         assert_eq!(m.indent, 18.0);
-        assert_eq!([m.popover_alpha, m.scrim_alpha], [0.96, 0.45]);
+        assert_eq!([m.popover_alpha, m.scrim_alpha], [0.96, 0.55]);
     }
 }
