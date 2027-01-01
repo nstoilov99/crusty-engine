@@ -43,6 +43,13 @@ fn slot_arrow_w(style: &Style) -> f32 {
 /// The chevron at the right end of a field that opens a list. It points up while the list is
 /// `open`.
 pub fn paint_field_chevron(ui: &mut Ui, field: Rect, open: bool) {
+    let color = ui.style().palette.text_secondary;
+    paint_field_chevron_in(ui, field, open, color);
+}
+
+/// [`paint_field_chevron`] in another colour: quieter in the rows of a list that are not the
+/// one in work.
+pub fn paint_field_chevron_in(ui: &mut Ui, field: Rect, open: bool, color: Color) {
     let style = ui.style();
     let half = slot_arrow_w(&style) * 0.5;
     let right = field.max.x - inset_of(field.height());
@@ -55,7 +62,7 @@ pub fn paint_field_chevron(ui: &mut Ui, field: Rect, open: bool) {
             true => super::ChevronDirection::Up,
             false => super::ChevronDirection::Down,
         },
-        style.palette.text_secondary,
+        color,
     );
 }
 

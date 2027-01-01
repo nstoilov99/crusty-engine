@@ -42,7 +42,7 @@ pub use chip::{CountChip, FilterChip};
 pub use collapsing::CollapsingHeader;
 pub use color_field::{ColorField, hex_of};
 pub use color_picker::{ColorPicker, ColorPickerOutput, EyedropperState};
-pub use combo_box::{ComboBox, paint_field_chevron};
+pub use combo_box::{ComboBox, paint_field_chevron, paint_field_chevron_in};
 pub use context_menu::{context_menu_at, context_menu_for, context_menu_opens};
 pub use drag_value::{
     DragValue, DragValueOutput, MIXED, decimals_of, format_number, group_digits, quantity,
