@@ -28,7 +28,6 @@ use super::dialogs_crusty::{
 use super::document_frame::{section, section_named, DocumentFrame, Part, PartMenu};
 use super::file_menu::{FileMenu, Own};
 use super::hints::leave_field_hints;
-use super::keymap::{Action, Context, Keymap};
 use super::path_field::Browse;
 use super::pick_list::line_text;
 use super::property_panel::{beside_bars, Tile};
@@ -99,8 +98,6 @@ pub struct TableEditorPanelCtx<'a> {
     pub assets: &'a mut AssetBrowserPanel,
     /// This tab is the focused tab of its dock (gates the keyboard).
     pub focused: bool,
-    /// In a window of its own, where no menu does undo and redo: the keys for them.
-    pub keymap: Option<&'a Keymap>,
 }
 
 /// No field of a table names an object.
@@ -139,7 +136,6 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) {
         icons,
         assets,
         focused,
-        keymap,
     } = ctx;
     let id = Id::new("table_editor").with(state.path.as_str());
     let options = UiOptions {
@@ -260,9 +256,6 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) {
             }
         }
         file.act(assets);
-        if let Some(keymap) = keymap.filter(|_| has_keys) {
-            shortcuts(ui, state, keymap);
-        }
         dialog(ui, state);
     });
     let is_here = ui.contains_pointer(rect);
@@ -2006,18 +1999,6 @@ fn marked_field(state: &TableEditorState) -> Option<&'static Field> {
     let (_, name) = state.marked.as_ref()?;
     let ty = state.table().ty().row;
     ty.fields().iter().find(|field| field.key == *name)
-}
-
-/// The keys that the dock gives to the document, for a tab in its own window.
-fn shortcuts(ui: &Ui, state: &mut TableEditorState, keymap: &Keymap) {
-    for (_, action) in keymap.pressed(&ui.ctx().input, Context::Global) {
-        match action {
-            Action::UNDO => drop(state.undo()),
-            Action::REDO => drop(state.redo()),
-            Action::DELETE => state.clear_marked(),
-            _ => {}
-        }
-    }
 }
 
 // ── the details ──────────────────────────────────────────────────────────

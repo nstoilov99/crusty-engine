@@ -703,46 +703,57 @@ mod tests {
         assert_eq!(names(&doc), ["again"]);
     }
 
-    /// The host saves by the key that the user gave to Save: here it must do nothing more.
+    /// The tab has M for a new marker, and here it is the key of the user for Undo.
     #[test]
     fn a_key_does_only_what_the_user_chose() {
-        use crate::engine::editor::asset_docs::{edit_by_key, AssetDocument};
-        use crate::engine::editor::keymap::{Action, Chord, Keymap};
-        use crusty_gui::input::{Event, Key, RawInput};
+        use crate::engine::editor::asset_docs::{asset_doc_panel, AssetDocCtx, AssetDocument};
+        use crate::engine::editor::inspector_panel::InspectorPanel;
+        use crate::engine::editor::keymap::{Action, Chord, Context, Keymap};
+        use crate::engine::editor::panel_input_tests::{Keyed, Screen};
+        use crusty_gui::context::Ui;
+        use crusty_gui::input::{Key, Modifiers};
         let (_folder, mut doc) = of("keys", &[("Walk", &[])]);
         doc.add_marker(0.2);
         doc.add_marker(0.6);
-        let mut doc = AssetDocument::Clip(Box::new(doc));
-        let mut keymap = Keymap::default();
-        let (z, u) = (Chord::ctrl(Key::Char('z')), Chord::ctrl(Key::Char('u')));
-        let delete = Chord::plain(Key::Delete);
-        keymap.set_chords(Action::SAVE, vec![z, delete]);
-        keymap.set_chords(Action::UNDO, vec![u]);
-        keymap.set_chords(Action::DELETE, vec![Chord::plain(Key::F(8))]);
-        let mut press = |chord: Chord, left: usize| {
-            let mut gui = crusty_gui::context::Context::new();
-            let key = Event::Key {
-                key: chord.key,
-                pressed: true,
-                repeat: false,
-                modifiers: chord.mods,
+        let keys = [
+            (Action::SAVE, Chord::plain(Key::Delete)),
+            (Action::UNDO, Chord::plain(Key::Char('m'))),
+            (Action::DELETE, Chord::plain(Key::F(8))),
+        ];
+        let tab = Keyed::new(AssetDocument::Clip(Box::new(doc)), &keys);
+        let Some(mut screen) = Screen::new(tab, |ui, rect, tab, assets| {
+            let panel = |ui: &mut Ui, doc: &mut AssetDocument, _: &Keymap| {
+                let ctx = AssetDocCtx {
+                    doc,
+                    texture: None,
+                    assets,
+                    inspector: &mut InspectorPanel::new(),
+                    icons: &Default::default(),
+                    used_by: None,
+                    focused: true,
+                };
+                asset_doc_panel(ui, rect, ctx)
             };
-            gui.begin_frame(RawInput {
-                modifiers: chord.mods,
-                events: vec![key],
-                ..Default::default()
-            });
-            edit_by_key(&gui.input, &mut doc, &keymap);
-            let AssetDocument::Clip(doc) = &doc else {
+            tab.show(ui, Context::Global, panel, AssetDocument::edit);
+        }) else {
+            return;
+        };
+        // The name of a new marker has the keys.
+        screen.ctx.clear_focus();
+        screen.frame(vec![]);
+        for (key, left, saves) in [
+            (Key::Delete, 2, 1),
+            (Key::F(8), 1, 1),
+            (Key::Char('m'), 2, 1),
+            (Key::Char('m'), 1, 1),
+        ] {
+            screen.key(key, Modifiers::empty());
+            let AssetDocument::Clip(doc) = &screen.state.doc else {
                 unreachable!()
             };
-            assert_eq!(doc.markers().len(), left, "{chord}");
-        };
-        press(z, 2);
-        press(delete, 2);
-        press(Chord::plain(Key::F(8)), 1);
-        press(u, 2);
-        press(u, 1);
+            assert_eq!(doc.markers().len(), left, "{key:?}");
+            assert_eq!(screen.state.saves, saves, "{key:?}");
+        }
     }
 
     /// Another model took the place of the file, and its animation has another name.

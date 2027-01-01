@@ -23,7 +23,6 @@ use super::asset_docs::{
 };
 use super::document_frame::{done_note, section, section_named, DocumentFrame};
 use super::file_menu::FileMenu;
-use super::keymap::{Action, Context, Keymap};
 use super::row_layout::{icon_button, END_W};
 use super::snap::{SnapTool, SNAP_GAP};
 use super::value_chip::{moment, ValueChip};
@@ -124,8 +123,6 @@ pub struct CurveEditorPanelCtx<'a> {
     pub selection_outline: Color,
     /// This tab is the focused tab of its dock (gates keyboard editing).
     pub focused: bool,
-    /// In a window of its own, where no menu does undo and redo: the keys for them.
-    pub keymap: Option<&'a Keymap>,
 }
 
 /// A track's plot colour.
@@ -150,7 +147,6 @@ pub fn curve_editor_panel(ui: &mut Ui, tab_rect: Rect, ctx: CurveEditorPanelCtx)
         assets,
         selection_outline,
         focused,
-        keymap,
     } = ctx;
 
     // A release that landed while this tab was not being drawn (tab switch
@@ -336,7 +332,7 @@ pub fn curve_editor_panel(ui: &mut Ui, tab_rect: Rect, ctx: CurveEditorPanelCtx)
         state.scrubbing = false;
     }
     if focused {
-        handle_panel_keys(ui, state, keymap);
+        handle_panel_keys(ui, state);
     }
 }
 
@@ -2567,7 +2563,8 @@ enum CurveShortcut {
     Flatten,
 }
 
-fn handle_panel_keys(ui: &Ui, state: &mut CurveEditorState, keymap: Option<&Keymap>) {
+/// Undo, Save and the like were taken before: `Keymap::take_keys`.
+fn handle_panel_keys(ui: &Ui, state: &mut CurveEditorState) {
     let input = &ui.ctx().input;
     if ui.ctx().text_has_keys() || ui.ctx().modal_any_open() || state.rename.is_some() {
         // A focused text field owns the keyboard: Del must delete a character.
@@ -2580,9 +2577,8 @@ fn handle_panel_keys(ui: &Ui, state: &mut CurveEditorState, keymap: Option<&Keym
             state.frame_all();
         }
     }
-    // The key menu's digits are the panel's in both hosting modes: nothing in
-    // the editor keymap binds a bare digit, and they only do anything with
-    // keys selected — the same condition that puts the menu on screen.
+    // The key menu's digits only do anything with keys selected — the same
+    // condition that puts the menu on screen.
     if input.modifiers.is_empty() {
         let f = state.footer();
         for d in ['1', '2', '3', '4', '5', '6', '7', '8', '9'] {
@@ -2595,18 +2591,6 @@ fn handle_panel_keys(ui: &Ui, state: &mut CurveEditorState, keymap: Option<&Keym
                     None => {}
                 }
             }
-        }
-    }
-    // The host saves by the same keys: one press never does two things.
-    let Some(keymap) = keymap else {
-        return;
-    };
-    for (_, action) in keymap.pressed(input, Context::Global) {
-        match action {
-            Action::UNDO => state.undo(),
-            Action::REDO => state.redo(),
-            Action::DELETE => state.delete_selection(),
-            _ => {}
         }
     }
 }
@@ -2631,7 +2615,6 @@ mod tests {
                     assets,
                     icons: &Default::default(),
                     focused: true,
-                    keymap: Some(&Keymap::default()),
                     selection_outline: ui.style().palette.text,
                 },
             );

@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use crusty_gui::backend::TargetRenderer;
-use crusty_gui::context::{Context, CursorIcon};
+use crusty_gui::context::CursorIcon;
 // Re-exported so downstream HUD code can draw without a direct crusty-gui dep.
-pub use crusty_gui::context::Ui;
+pub use crusty_gui::context::{Context, KeyPress, Ui};
 pub use crusty_gui::dock::is_drop_target;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Event, RawInput};

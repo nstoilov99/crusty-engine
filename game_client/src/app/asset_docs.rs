@@ -8,7 +8,6 @@ use rust_engine::engine::editor::asset_docs::{
     asset_doc_panel, AssetDocCtx, AssetDocument, ClipPreview, MaterialDoc, MaterialPreviewRenderer,
     TextureDoc, TextureSlot,
 };
-use rust_engine::engine::editor::keymap::Keymap;
 use rust_engine::engine::editor::mesh_editor::{MeshPreviewRenderer, MeshPreviewState};
 use rust_engine::engine::gui::crusty::{Rect as CRect, TextureId, Ui as CUi};
 use rust_engine::engine::rendering::frame_packet::FramePacket;
@@ -60,9 +59,9 @@ pub(super) struct AssetTab<'a> {
     pub inspector: &'a mut InspectorPanel,
     pub icons: &'a HashMap<String, TextureId>,
     pub focused: bool,
-    /// Of a float window, which has a registry of its own and where the tab has the keys for
-    /// undo. `None` in the main window.
-    pub float: Option<(&'a HashMap<String, TextureId>, &'a Keymap)>,
+    /// The pictures of a float window, which has a registry of its own. `None` in the main
+    /// window.
+    pub float: Option<&'a HashMap<String, TextureId>>,
 }
 
 fn tab_of((kind, path): &DocKey) -> String {
@@ -96,7 +95,7 @@ impl AssetDocs {
             return dock_crusty::missing_document_panel(ui, kind.name(), path, why);
         };
         let texture = match about.float {
-            Some((pictures, _)) => pictures.get(about.tab).copied(),
+            Some(pictures) => pictures.get(about.tab).copied(),
             None => self.pictures.get(about.tab).and_then(|it| it.id),
         };
         let frame = ui.ctx().frame_index();
@@ -119,7 +118,6 @@ impl AssetDocs {
             icons: about.icons,
             used_by: uses.files.as_deref(),
             focused: about.focused,
-            keymap: about.float.map(|(_, keymap)| keymap),
         };
         asset_doc_panel(ui, rect, ctx);
     }
@@ -321,12 +319,6 @@ impl App {
             found.collect()
         });
         self.editor.scene.asset_docs.search = Some(search);
-    }
-
-    pub(super) fn active_asset_document(&mut self) -> Option<&mut AssetDocument> {
-        let tab = self.edit_target_document()?;
-        let mut open = self.editor.scene.asset_docs.open.iter_mut();
-        open.find(|(key, _)| tab_of(key) == tab).map(|(_, doc)| doc)
     }
 
     pub(super) fn save_asset_document(&mut self, key: &DocKey) -> Result<(), String> {

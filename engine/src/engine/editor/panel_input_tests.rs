@@ -1,5 +1,9 @@
 //! Pointer and keyboard events in document panels and settings windows.
 use super::asset_browser::AssetBrowserPanel;
+use super::command_palette::EditorAction;
+use super::curve_editor::{CurveEditorState, TrackRename};
+use super::curve_editor_crusty::{curve_editor_panel, CurveEditorPanelCtx};
+use super::keymap::{taken_keys, Action, Chord, Context as Keys, Keymap, KEYS_OF_DOCUMENTS};
 use super::mesh_editor::MeshEditorData;
 use super::mesh_editor_crusty::{mesh_editor_panel, MeshEditorPanelCtx};
 use super::settings_crusty::{
@@ -107,6 +111,45 @@ impl<T> Screen<T> {
     }
 }
 
+/// A document with the keys that a user chose, in the order of the host: the keys that all
+/// documents have, the panel, and then what those keys mean.
+pub(super) struct Keyed<D> {
+    pub doc: D,
+    keymap: Keymap,
+    pub saves: usize,
+}
+
+impl<D> Keyed<D> {
+    pub fn new(doc: D, keys: &[(Action, Chord)]) -> Self {
+        let mut keymap = Keymap::default();
+        for (action, chord) in keys {
+            keymap.set_chords(*action, vec![*chord]);
+        }
+        let saves = 0;
+        Self { doc, keymap, saves }
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        keys: Keys,
+        panel: impl FnOnce(&mut Ui, &mut D, &Keymap),
+        edit: impl Fn(&mut D, EditorAction),
+    ) {
+        let Self { doc, keymap, saves } = self;
+        keymap.take_keys(ui.ctx_mut(), keys, &KEYS_OF_DOCUMENTS);
+        panel(ui, doc, keymap);
+        for (_, action) in taken_keys(ui.ctx_mut()) {
+            match action {
+                Action::SAVE => *saves += 1,
+                Action::UNDO => edit(doc, EditorAction::Undo),
+                Action::REDO => edit(doc, EditorAction::Redo),
+                _ => edit(doc, EditorAction::Delete),
+            }
+        }
+    }
+}
+
 fn settings(prefs: bool) -> Option<Screen<SettingsState>> {
     let mut state = SettingsState::new(
         Default::default(),
@@ -193,6 +236,30 @@ fn footer_preserves_text() {
     assert_eq!(screen.state.project.name, "second");
 }
 
+fn mesh_screen(
+    mesh: MeshEditorData,
+    keys: &[(Action, Chord)],
+) -> Option<Screen<Keyed<MeshEditorData>>> {
+    Screen::new(Keyed::new(mesh, keys), |ui, rect, tab, asset_browser| {
+        let panel = |ui: &mut Ui, data: &mut MeshEditorData, _: &Keymap| {
+            let ctx = MeshEditorPanelCtx {
+                data,
+                texture: None,
+                asset_browser,
+                icons: &Default::default(),
+                focused: true,
+                float_thumbs: Some(&Default::default()),
+            };
+            mesh_editor_panel(ui, rect, ctx)
+        };
+        tab.show(ui, Keys::Global, panel, |mesh, action| match action {
+            EditorAction::Undo => mesh.undo(),
+            EditorAction::Redo => mesh.redo(),
+            _ => {}
+        });
+    })
+}
+
 #[test]
 fn mesh_scale_keeps_undo() {
     let mut mesh = MeshEditorData::new("test.fbx".into(), Default::default());
@@ -203,62 +270,31 @@ fn mesh_scale_keeps_undo() {
         material_path: String::new(),
     });
     mesh.edit(change);
-    let Some(mut screen) = Screen::new(mesh, |ui, rect, data, asset_browser| {
-        mesh_editor_panel(
-            ui,
-            rect,
-            MeshEditorPanelCtx {
-                data,
-                texture: None,
-                asset_browser,
-                icons: &Default::default(),
-                focused: true,
-                keymap: Some(&Default::default()),
-                float_thumbs: Some(&Default::default()),
-            },
-        );
-    }) else {
+    let Some(mut screen) = mesh_screen(mesh, &[]) else {
         return;
     };
     let field = "Import/Meters per unit";
     screen.write(field, "2");
     screen.key(Key::Char('z'), Modifiers::CTRL);
-    assert_eq!(screen.state.changes.slots.len(), 1);
+    assert_eq!(screen.state.doc.changes.slots.len(), 1);
 }
 
 /// Undo on another key, and Save on its old one: the host saves, and nothing is undone first.
 #[test]
 fn a_mesh_window_has_the_keys_of_the_user() {
-    use super::keymap::{Action, Chord, Keymap};
     let mut mesh = MeshEditorData::new("test.fbx".into(), Default::default());
     let mut change = mesh.changes.clone();
     change.settings.scale = 0.4;
     mesh.edit(change);
-    let Some(mut screen) = Screen::new(mesh, |ui, rect, data, asset_browser| {
-        let (z, u) = (Chord::ctrl(Key::Char('z')), Chord::ctrl(Key::Char('u')));
-        let mut keymap = Keymap::default();
-        keymap.set_chords(Action::UNDO, vec![u]);
-        keymap.set_chords(Action::SAVE, vec![z]);
-        mesh_editor_panel(
-            ui,
-            rect,
-            MeshEditorPanelCtx {
-                data,
-                texture: None,
-                asset_browser,
-                icons: &Default::default(),
-                focused: true,
-                keymap: Some(&keymap),
-                float_thumbs: None,
-            },
-        );
-    }) else {
+    let (z, u) = (Chord::ctrl(Key::Char('z')), Chord::ctrl(Key::Char('u')));
+    let Some(mut screen) = mesh_screen(mesh, &[(Action::UNDO, u), (Action::SAVE, z)]) else {
         return;
     };
     screen.key(Key::Char('z'), Modifiers::CTRL);
-    assert_eq!(screen.state.changes.settings.scale, 0.4);
+    assert_eq!(screen.state.doc.changes.settings.scale, 0.4);
+    assert_eq!(screen.state.saves, 1);
     screen.key(Key::Char('u'), Modifiers::CTRL);
-    assert_ne!(screen.state.changes.settings.scale, 0.4);
+    assert_ne!(screen.state.doc.changes.settings.scale, 0.4);
 }
 
 #[test]
@@ -299,4 +335,84 @@ fn undo_before_save() {
     screen.click("Project Settings/close");
     assert!(!screen.state.project_open);
     assert!(screen.state.take_input_rename().is_none());
+}
+
+/// With a linear key selected.
+fn curve_screen(save: Chord) -> Option<Screen<Keyed<CurveEditorState>>> {
+    use curve_asset::{CurveDoc, Interp, Track};
+    let mut track = Track::new("lean", "Lean");
+    track.keys = [0.0, 1.0]
+        .map(|t| curve_asset::Key {
+            t,
+            value: t,
+            interp: Interp::Linear,
+            tangent: Default::default(),
+        })
+        .into();
+    let mut doc = CurveDoc::default();
+    doc.tracks.push(track);
+    let mut state = CurveEditorState::from_doc(doc, "test.curve");
+    state.select_only(0);
+    let tab = Keyed::new(state, &[(Action::SAVE, save)]);
+    Screen::new(tab, |ui, rect, tab, assets| {
+        let panel = |ui: &mut Ui, state: &mut CurveEditorState, _: &Keymap| {
+            let ctx = CurveEditorPanelCtx {
+                state,
+                assets,
+                icons: &Default::default(),
+                focused: true,
+                selection_outline: ui.style().palette.text,
+            };
+            curve_editor_panel(ui, rect, ctx)
+        };
+        tab.show(ui, Keys::Global, panel, |_, _| {});
+    })
+}
+
+/// The curve has 3 for the shape of a key.
+#[test]
+fn a_key_that_saves_a_curve_does_not_change_it_first() {
+    let three = Key::Char('3');
+    let Some(mut screen) = curve_screen(Chord::plain(three)) else {
+        return;
+    };
+    let before = screen.state.doc.doc.clone();
+    screen.key(three, Modifiers::empty());
+    assert_eq!(screen.state.saves, 1);
+    assert_eq!(screen.state.doc.doc, before);
+    // The others are still those of the panel.
+    screen.key(Key::Char('1'), Modifiers::empty());
+    assert_ne!(screen.state.doc.doc, before);
+    assert_eq!(screen.state.saves, 1);
+}
+
+/// Save on the key that pastes: in a field it pastes, and the name that is not done yet
+/// stays out of the file.
+#[test]
+fn a_paste_into_a_track_name_saves_nothing() {
+    let (v, s) = (Key::Char('v'), Key::Char('s'));
+    for (key, saves) in [(v, 0), (s, 1)] {
+        let Some(mut screen) = curve_screen(Chord::ctrl(key)) else {
+            return;
+        };
+        screen.state.doc.rename = Some(TrackRename {
+            index: 0,
+            text: "Lean".into(),
+            first_frame: true,
+        });
+        for _ in 0..2 {
+            screen.frame(vec![]);
+        }
+        assert!(screen.ctx.text_focused());
+        screen.key(key, Modifiers::CTRL);
+        assert_eq!(screen.state.saves, saves, "{key:?}");
+        assert!(screen.state.doc.rename.is_some());
+        assert_eq!(screen.state.doc.doc.tracks[0].label, "Lean");
+        // Without the field the same key saves.
+        screen.state.doc.rename = None;
+        screen.frame(vec![]);
+        screen.frame(vec![]);
+        screen.key(key, Modifiers::CTRL);
+        assert_eq!(screen.state.saves, saves + 1, "{key:?}");
+    }
 }

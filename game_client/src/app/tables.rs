@@ -35,14 +35,6 @@ impl App {
         self.editor.ui.crusty_dock.open_tab(EditorTab::Table(key));
     }
 
-    /// The table whose tab in the main window has the keys.
-    pub(super) fn active_table_key(&self) -> Option<String> {
-        let key = self.edit_target_document()?;
-        let key = key.strip_prefix("table:")?.to_string();
-        let is_open = self.editor.scene.table_editors.contains_key(&key);
-        is_open.then_some(key)
-    }
-
     pub(super) fn table_edit(&mut self, key: &str, action: EditorAction) {
         let Some(table) = self.editor.scene.table_editors.get_mut(key) else {
             return;

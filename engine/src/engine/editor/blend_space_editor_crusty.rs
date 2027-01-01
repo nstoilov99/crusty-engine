@@ -12,7 +12,6 @@ use super::document_frame::{done_note, section, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::graph_editor::GraphEditorState;
 use super::input_editors_crusty::trash_button;
-use super::keymap::{Action, Context, Keymap};
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use super::pick_list::{line_text, name_text};
 use super::preview_stage::{floor_button, floor_switch, frame_button};
@@ -176,8 +175,6 @@ pub struct BlendSpaceEditorPanelCtx<'a> {
     pub selection_outline: Color,
     /// This tab is the focused tab of its dock (gates keyboard editing).
     pub focused: bool,
-    /// In a window of its own, where no menu does undo and redo: the keys for them.
-    pub keymap: Option<&'a Keymap>,
 }
 
 pub fn blend_space_editor_panel(ui: &mut Ui, tab_rect: Rect, ctx: BlendSpaceEditorPanelCtx) {
@@ -188,7 +185,6 @@ pub fn blend_space_editor_panel(ui: &mut Ui, tab_rect: Rect, ctx: BlendSpaceEdit
         texture,
         selection_outline,
         focused,
-        keymap,
         icons,
         assets,
         float_thumbs,
@@ -275,10 +271,6 @@ pub fn blend_space_editor_panel(ui: &mut Ui, tab_rect: Rect, ctx: BlendSpaceEdit
         },
     );
     file.act(both.1.assets);
-    if focused {
-        let state = both.0;
-        handle_panel_keys(ui, state, keymap);
-    }
 }
 
 struct AssetFields<'a> {
@@ -2621,25 +2613,6 @@ fn kept_inside(rect: Rect, bounds: Rect) -> Rect {
     rect.translate(Vec2::new(x, y))
 }
 
-fn handle_panel_keys(ui: &Ui, state: &mut BlendSpaceEditorState, keymap: Option<&Keymap>) {
-    let input = &ui.ctx().input;
-    if ui.ctx().text_has_keys() || ui.ctx().modal_any_open() {
-        return;
-    }
-    // The host saves by the same keys: one press never does two things.
-    let Some(keymap) = keymap else {
-        return;
-    };
-    for (_, action) in keymap.pressed(input, Context::Global) {
-        match action {
-            Action::UNDO => state.undo(),
-            Action::REDO => state.redo(),
-            Action::DELETE => state.delete_selection(),
-            _ => {}
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -2662,7 +2635,6 @@ mod tests {
                     texture: None,
                     selection_outline: ui.style().palette.text,
                     focused: true,
-                    keymap: Some(&Keymap::default()),
                 },
             );
         }) else {

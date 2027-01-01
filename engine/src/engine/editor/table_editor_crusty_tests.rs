@@ -11,6 +11,7 @@ use game_shared::table::{Table, TableType};
 use schema::Data;
 
 use super::asset_browser::AssetBrowserPanel;
+use super::keymap::{taken_keys, Action, Chord, Context as Keys, Keymap, KEYS_OF_DOCUMENTS};
 use super::table_csv::text_of;
 use super::table_editor::{SortBy, TableDialog, TableEditorState};
 use super::table_editor_crusty::{table_editor_panel, TableEditorPanelCtx};
@@ -30,6 +31,8 @@ struct Screen {
     size: Vec2,
     /// Where the tab is.
     panel: Rect,
+    keymap: Keymap,
+    saves: usize,
 }
 
 impl Screen {
@@ -50,11 +53,12 @@ impl Screen {
             file,
             size: SIZE,
             panel: Rect::from_min_size(Pos2::ZERO, SIZE),
+            keymap: Keymap::default(),
+            saves: 0,
         })
     }
 
     fn frame(&mut self, modifiers: Modifiers, events: Vec<Event>) {
-        let keymap = crate::engine::editor::keymap::Keymap::default();
         self.time += 1.0 / 60.0;
         let screen_rect = Rect::from_min_size(Pos2::ZERO, self.size);
         let panel = self.panel;
@@ -71,11 +75,21 @@ impl Screen {
             icons: &Default::default(),
             assets: &mut self.assets,
             focused: true,
-            keymap: Some(&keymap),
         };
+        // As the host does it: these keys before the tab is drawn, and what they mean after.
+        self.keymap
+            .take_keys(&mut self.ctx, Keys::Global, &KEYS_OF_DOCUMENTS);
         self.ctx.run_root(&mut self.text, screen_rect, |ui| {
             table_editor_panel(ui, panel, ctx);
         });
+        for (_, action) in taken_keys(&mut self.ctx) {
+            match action {
+                Action::SAVE => self.saves += 1,
+                Action::UNDO => drop(self.state.undo()),
+                Action::REDO => drop(self.state.redo()),
+                _ => self.state.clear_marked(),
+            }
+        }
         self.ctx.end_frame();
     }
 
@@ -936,4 +950,29 @@ fn a_table_is_published_when_it_is_saved() {
     s.state.save(&s.file).unwrap();
     s.click("Publish");
     assert!(s.state.wants_publish);
+}
+
+/// Who types on a cell means another value: not with a letter that is the key for something.
+#[test]
+fn a_letter_that_saves_a_table_opens_no_cell() {
+    let mut s = screen!("ui_save_letter", &three());
+    s.wait();
+    let save = Chord::plain(Key::Char('k'));
+    s.keymap.set_chords(Action::SAVE, vec![save]);
+    let mut press = |letter: char| {
+        let key = Event::Key {
+            key: Key::Char(letter),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::empty(),
+        };
+        let events = vec![key, Event::Text(letter.to_string())];
+        s.frame(Modifiers::empty(), events);
+        s.wait();
+        (s.saves, s.state.open_cell().map(|cell| cell.text.clone()))
+    };
+    assert_eq!(press('k'), (1, None));
+    assert_eq!(press('a'), (1, Some("a".into())));
+    // In the field it is a letter again.
+    assert_eq!(press('k'), (1, Some("ak".into())));
 }

@@ -6,7 +6,6 @@ use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, section_of_users, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::import_settings::{ImportRows, ImportWhat};
-use super::keymap::{Action, Context, Keymap};
 use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{floor_button, floor_switch, frame_button, stage, view_menu, VIEW_W};
 use super::property_panel::Bar;
@@ -35,8 +34,6 @@ pub struct MeshEditorPanelCtx<'a> {
     pub asset_browser: &'a mut AssetBrowserPanel,
     pub icons: &'a HashMap<String, TextureId>,
     pub focused: bool,
-    /// In a window of its own, where no menu does undo and redo: the keys for them.
-    pub keymap: Option<&'a Keymap>,
     pub float_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
 }
 
@@ -47,7 +44,6 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
         asset_browser,
         icons,
         focused,
-        keymap,
         float_thumbs,
     } = ctx;
     let path = data.mesh_path.clone();
@@ -55,15 +51,6 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
     let keys = focused && !ui.ctx().text_has_keys() && !ui.ctx().modal_any_open();
     let input = &ui.ctx().input;
     let fit = keys && input.modifiers.is_empty() && input.key_pressed(Key::Char('f'));
-    if let Some(keymap) = keymap.filter(|_| keys) {
-        for (_, action) in keymap.pressed(input, Context::Global) {
-            match action {
-                Action::UNDO => data.undo(),
-                Action::REDO => data.redo(),
-                _ => {}
-            }
-        }
-    }
     let file = FileMenu::new(&path, asset_browser);
     let sheet = DocumentFrame {
         path: &path,
@@ -291,7 +278,7 @@ fn details(
     let files = data.used_by.of(&path, asset_browser);
     section_of_users(ui, Some(files.len()), |ui| {
         let nothing = "Nothing yet. Drag the mesh into a scene.";
-        users(ui, &path, nothing, Some(files), icons, asset_browser);
+        users(ui, &path, nothing, files.as_deref(), icons, asset_browser);
     });
     if let Some(bind) = data.preview.as_ref().and_then(|it| it.bind.as_ref()) {
         // The preview has the new size before the file is imported again.
