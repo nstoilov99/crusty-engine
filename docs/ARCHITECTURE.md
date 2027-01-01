@@ -2402,11 +2402,38 @@ M16's gate is measured in a world of 128 × 128 cells that nobody commits: `carg
 | `cargo xtask fly` | `--fly`, `game_client/src/fly.rs` | The path in a window by the clock, with a release build. It waits for the start and then for nothing |
 | The count | `tools/big_world/src/count.rs`, a test | Triangles, calls and geometry blocks along the path by the rules of M16.10 to M16.12, before they are built |
 
+### What a cell can carry (M16)
+
+For whoever fills cells with more: navigation and game content (M19), light probes (M20).
+
+**The big world is the full load, not a sample.** Each of its 16,384 cells has terrain with a height every 2 m, 16 large props with collision and 64 small ones without, and
+everything together stays within the limits. `cargo xtask fly --headless` says for each frame how much is left:
+
+| Of a frame, at the floor preset | The big world needs | Limit |
+|---|---|---|
+| Indirect calls, in five views | 35 | 45, as `fly` checks it (the gate allows 64) |
+| Triangles, in five views | 2.3 million | 3 million |
+| GPU memory | 0.74 GB | 3 GB |
+| Process memory | 1.65 GB | 6 GB |
+
+**What costs what:**
+- **A call is a geometry block of 28 MiB in one view,** whether the view sees something of it or not. So it is the variety of meshes that counts, not how many instances there are.
+- **Triangles come from the props.** A mesh without good levels of detail costs more than a hundred others.
+- **Some things are always loaded, for the whole world:** the heights of 16,384 cells, their 262,144 large props, and a mesh for each of the 1,024 sectors. Data that is needed only near the camera does not belong there.
+- **The main thread has 2 ms for streaming in the worst frame.** Reading and building is the workers' (`lifecycle.rs`); the main thread hands over what is finished.
+
+**Something new for each cell** (a navmesh, probes) has to follow these rules:
+- It is **made by a rule** of the cook (`crates/rules`), which names every file that it reads. Collision is one rule for a whole scene that writes only the cells that came out different. A height on an edge is in
+  up to four cells, and a navmesh or a probe reads its neighbours too: all of them are made again.
+- It is **read through `asset_source`**, which finds it in the folder or in the pak, and never the whole pak.
+- It is **asked for by the streamer's rings** and may come late. The picture shows something coarser until then, never a hole; the game waits for what it stands on.
+- `detail.rs` learns **how a frame lacks it**, so that `fly` names the cell and the frame.
+- What the server needs too lives in `game_shared` and passes the wasm32 check.
+
 ## Future Architecture Plans
 
 See `docs/roadmap/ROADMAP.md`. Architecture-level items still open:
 
 - Parallel system execution (Task 58) — when a profile asks for it; systems share the world and declare structural work since M12.6
 - Stripping plugins from exports (no milestone)
-- Cooked asset pipeline and mmap paks (Task 44)
 - Multi-window viewport (second swapchain through the render-thread contract, Task 58.5)
