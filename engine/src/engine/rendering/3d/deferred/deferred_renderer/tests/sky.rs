@@ -7,7 +7,7 @@ use crate::engine::rendering::rendering_3d::{Atmosphere, DrawnSky, GpuMesh};
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
 
-fn drawn(sky: Sky, sun: Vec3) -> DrawnSky {
+pub(super) fn drawn(sky: Sky, sun: Vec3) -> DrawnSky {
     DrawnSky::new(Arc::new(Atmosphere::new(&sky)), &sky, sun)
 }
 
@@ -106,6 +106,7 @@ fn the_sky_is_only_where_nothing_is_drawn() {
         return;
     };
     stage.light.directional_light_intensity = 0.0;
+    stage.leave_out_indirect_light();
     let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
     let [entity] = some_entities();
     let camera = looking(Vec3::X);
@@ -192,6 +193,7 @@ fn the_fog_is_what_many_small_steps_add_up_to() {
     stage.renderer.resize(size[0], size[1]).expect("resized");
     stage.target = Stage::target(&stage.gpu, size);
     stage.light.directional_light_intensity = 0.0;
+    stage.leave_out_indirect_light();
     let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
     let air = Arc::new(Atmosphere::new(&Sky::default()));
     let [mut least, mut most, mut level] = [1.0f32, 0.0, 0.0];

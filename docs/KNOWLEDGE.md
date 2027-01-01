@@ -348,7 +348,7 @@ change; the other passes need a build.
   (`VULKAN_SDK`), of any version. Without one the Console says what to install.
   A reload writes no `.spv`: `cargo xtask shaders` does.
 - **A change to a file that passes share** (`frame_uniforms.glsl`,
-  `local_lights.glsl`, `sky.glsl`, `props.glsl`) is refused with a message: the
+  `local_lights.glsl`, `normals.glsl`, `sky.glsl`, `sky_light.glsl`, `props.glsl`) is refused with a message: the
   passes that are not reloaded would read the old layout.
 
 ## Editor Patterns
@@ -2045,12 +2045,25 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 
   Where the room stands on the grid changes hardly anything. It is more than 100% as a wall that faces a low sun gets more light than flat ground. The points lie along the corners
   of the room. The table comes from `cargo test -p rust_engine --lib what_the_suns_shadow -- --nocapture`. It is written down and not held.
-- **Irradiance is given over π,** so a value compares with `ambient_above` directly. A path tracer from elsewhere gives π times as much.
+- **Irradiance is given over π,** so a value compares with `indirect_light` directly. A path tracer from elsewhere gives π times as much.
 - **Two surfaces in one plane flicker on the screen, and in the tracer the first in the list counts** (up to 0.05 mm apart). Let boxes of different colours overlap by a centimetre instead.
 - **A path that carries more than 5% of its light ends by chance only once in 100 times.** More often, and a white closed room needs many times the samples for the same noise.
-- **The reference gives metal no light to send on,** while today's frame lights metal like paint. They differ there for a reason.
+- **The reference gives metal no light to send on.** In the frame, metal has only what it mirrors. They differ there for a reason.
+- **Metal beside paint within one triangle of the ground,** or within one texture, comes out up to 12.5% too bright: the reference has the mean colour times the mean share that is no metal.
 - **The rocks of the test scenes are copies of the big world's.** A test in `tools/big_world` says so when that makes other ones.
 - **The camera path of the village is made by a test,** `the_camera_path_of_the_bench_goes_along_a_street`. When the village changes, the test fails with the new text of the file.
+
+## Sky Light Gotchas (M20.4)
+
+- **What is mirrored is one patch of the sky,** looked up once. That is off by 2 to 4% of the mean on average, and by as much as the whole mean for a smooth surface that
+  mirrors the very edge of the horizon at a low sun: the patch is either sky or ground there.
+- **A rough surface does not look where a mirror would.** It gets most of its light from straight ahead, so the lookup turns from the mirrored direction to the normal with the cube of
+  the roughness. The usual formula (Frostbite's) is twice as far off with this surface model.
+- **Add up the sky over cells that get smaller at the horizon and at the sun.** With as many directions spread evenly, the light from above was up to 11% too dark.
+- **Half of above and below is not the mean of all directions:** it was up to 29% too dark, as the sky is brightest at the horizon. `SkyLight::all` is the mean.
+- **The surface model loses light at a flat angle,** as it does for the sun: a smooth metal ball has a thin dark rim. `mirrored_share` is fitted to it, so change both together.
+- **A metal needs no texture.** Without one the factor alone says how much is metal. Before M20.4 such a material was drawn as paint.
+- **A test of something else under a sky** calls `Stage::leave_out_indirect_light`, or the sky lights its black wall.
 
 ## Material Table and Synchronisation Gotchas (M14.4)
 

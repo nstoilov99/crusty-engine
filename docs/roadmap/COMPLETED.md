@@ -6571,7 +6571,7 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 **Found on the way**
 
 - **Today's shadow lets sun into a closed room** once the camera is 30 m away. From 100 m it comes to 11% of the light outside on average at half past five. M20 does not change it (approved with the plan).
-- **`ambient_above` is up to 8% darker than the sky it is made from,** for it adds up 36 directions, and these miss some of the glow around the sun.
+- **`ambient_above` is up to 8% darker than the sky it is made from,** for it adds up 36 directions, and these miss some of the glow around the sun. Done with M20.4.
 
 **Deferred ledger**
 

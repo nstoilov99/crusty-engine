@@ -165,6 +165,8 @@ pub struct SkyLight {
     /// The light from everywhere else, for what faces up and what faces down.
     pub above: Vec3,
     pub below: Vec3,
+    /// The mean of all directions.
+    pub all: Vec3,
     /// The sun's light before the air takes some: what [`Atmosphere::share_of_sun`] is a
     /// share of.
     pub above_air: Vec3,
@@ -172,6 +174,8 @@ pub struct SkyLight {
     pub disc: Vec3,
     /// The sky's own colour, which it has at night too.
     pub night: Vec3,
+    /// What surfaces get more than the sky has, from every direction of it.
+    pub extra: Vec3,
 }
 
 /// What a kilometre of an air scatters and takes away at the ground (of ozone, where it
@@ -321,28 +325,38 @@ impl Atmosphere {
         let arrives = above_air * self.sun_at(0.0, to_sun.z);
         let sunlight = arrives * seen;
 
-        // As much as a surface that faces up gets of each.
+        // Cells of the half of it on one side of the sun, smaller towards the sun and, as its
+        // glow is there, towards the horizon.
         let ahead = Vec3::new(to_sun.x, to_sun.y, 0.0).normalize_or(Vec3::X);
         let aside = Vec3::Z.cross(ahead);
-        let mut from_above = Vec3::ZERO;
+        let edge = |i: usize, of: usize| i as f32 / of as f32;
+        let (mut from_above, mut all) = (Vec3::ZERO, Vec3::ZERO);
         for up in 0..UP {
-            let mu = ((up as f32 + 0.5) / UP as f32).sqrt();
+            let [low, high] = [up, up + 1].map(|i| edge(i, UP).powi(2));
+            let mu = (low + high) / 2.0;
             let side = (1.0 - mu * mu).sqrt();
             for around in 0..AROUND {
-                let (sin, cos) = ((around as f32 + 0.5) / AROUND as f32 * PI).sin_cos();
+                let [near, far] = [around, around + 1].map(|i| edge(i, AROUND).powi(2));
+                let (sin, cos) = ((near + far) / 2.0 * PI).sin_cos();
                 let towards = (ahead * cos + aside * sin) * side + Vec3::Z * mu;
-                from_above += self.share_of_sun(towards, to_sun);
+                let share = self.share_of_sun(towards, to_sun) * (high - low) * (far - near);
+                all += share;
+                from_above += share * 2.0 * mu;
             }
         }
-        let above = above_air * from_above / (UP * AROUND) as f32 + sun * NIGHT_AMBIENT;
+        let above = above_air * from_above + sun * NIGHT_AMBIENT;
+        let below = (above + sunlight * to_sun.z.max(0.0) / PI) * GROUND_ALBEDO;
+        let all = above_air * all + sun * NIGHT_AMBIENT;
         SkyLight {
             path,
             sun: sunlight,
             above,
-            below: (above + sunlight * to_sun.z.max(0.0) / PI) * GROUND_ALBEDO,
+            below,
+            all: (all + below) / 2.0,
             above_air,
             disc: arrives * DISC,
             night: sun * NIGHT_SKY,
+            extra: sun * (NIGHT_AMBIENT - NIGHT_SKY),
         }
     }
 
@@ -375,8 +389,7 @@ impl Atmosphere {
         if towards.z < 0.0 {
             return light.below;
         }
-        let share = self.share_of_sun(towards, light.path.to_sun) + clear() * NIGHT_AMBIENT;
-        share * light.above_air
+        self.color(light, towards) + light.extra
     }
 
     /// The share of the sun's light that the sky sends from a direction. Below the

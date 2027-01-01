@@ -1,0 +1,11 @@
+(
+    name: "Gold 100",
+    base_color_factor: (1.0, 0.77, 0.34, 1.0),
+    metallic_factor: 1.0,
+    roughness_factor: 1.0,
+    emissive_factor: (0.0, 0.0, 0.0),
+    albedo_texture: "",
+    normal_texture: "",
+    metallic_roughness_texture: "",
+    ao_texture: "",
+)

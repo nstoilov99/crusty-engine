@@ -85,7 +85,8 @@ impl Probe {
             DescriptorSet::new(allocator, layouts[index].clone(), writes, []).expect("a set")
         };
         let (map, sampler) = (shadow_pass.shadow_map(), shadow_pass.shadow_sampler());
-        let uniforms = stage.renderer.frame_set.buffer(stage.slot).clone();
+        let frame = &stage.renderer.frame_set;
+        let frame = frame.sets(&gpu.descriptor_set_allocator, self.pipeline.layout(), 2);
         let sets = [
             set(
                 0,
@@ -98,7 +99,7 @@ impl Probe {
                 1,
                 vec![WriteDescriptorSet::image_view_sampler(0, map, sampler)],
             ),
-            set(2, vec![WriteDescriptorSet::buffer(0, uniforms)]),
+            frame.expect("sets").swap_remove(stage.slot),
         ];
         let to_sun = -Vec3::from(stage.light.directional_light_dir).normalize();
         let four = |[r, g, b]: [f32; 3]| [r, g, b, 0.0];

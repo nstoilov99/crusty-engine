@@ -705,13 +705,14 @@ impl DeferredRenderer {
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
                 // `light_clusters.comp` writes what this reads, and has to find the same place
-                // for a pixel. `sky_view.comp` shares the last.
+                // for a pixel. `sky_view.comp` and `sky_light.comp` share the last two.
                 ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag").with_fixed(
                     &[
                         "deferred/local_lights.glsl",
                         "deferred/frame_uniforms.glsl",
                         "deferred/normals.glsl",
                         "deferred/sky.glsl",
+                        "deferred/sky_light.glsl",
                     ],
                 ),
                 #[cfg(feature = "editor")]
@@ -1314,8 +1315,13 @@ impl DeferredRenderer {
         // the pools of those that are gone are let go in time.
         // Once a frame, or they would move while it is drawn.
         if sample.unwrap_or(0) == 0 {
-            self.plankton_system
-                .update_frame(&mut builder, plankton_emitters, camera, light)?;
+            self.plankton_system.update_frame(
+                &mut builder,
+                plankton_emitters,
+                camera,
+                light,
+                sky,
+            )?;
         }
         if !plankton_emitters.is_empty() {
             if let Some(timer) = timer.as_deref_mut() {
@@ -2790,7 +2796,8 @@ pub struct SceneLight {
     pub shadow_normal_offset: f32,
     pub directional_light_color: [f32; 3],
     pub directional_light_intensity: f32,
-    /// The light from everywhere else, for what faces up and what faces down.
+    /// The light from everywhere else, for what faces up and what faces down, in a scene
+    /// without a sky.
     pub ambient_above: [f32; 3],
     pub shadow_enabled: f32,
     pub ambient_below: [f32; 3],
@@ -2880,6 +2887,7 @@ mod tests {
     mod resolve;
     mod shadow;
     mod sky;
+    mod sky_light;
     mod supersample;
     mod textures;
 
