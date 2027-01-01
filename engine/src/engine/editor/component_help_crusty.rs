@@ -9,7 +9,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::FontFamily;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     decimals_of, format_number, marked_text_family, unit_suffix, with_unit_of, Button, EmptyState,
@@ -93,9 +93,20 @@ pub struct ComponentHelp {
     /// leads on, and Back comes home.
     back: Vec<(Name, Vec<Step>)>,
     forward: Vec<(Name, Vec<Step>)>,
+    /// The field that the Inspector is asked to show. It takes this.
+    pub(super) shows_in_panel: Option<(Name, Vec<Step>)>,
 }
 
 impl ComponentHelp {
+    /// The field that the page marks. That of a case that is in use is the choice above it.
+    fn asked(&self) -> &[Step] {
+        match self.field.split_last() {
+            _ if self.finds_nothing => &[],
+            Some((Step::Case(_), choice)) => choice,
+            _ => &self.field[..],
+        }
+    }
+
     /// Opens the page of `component` where it is about the field at `path`. A path that
     /// ends in a case is about the choice above it, which has that case now.
     pub fn show(&mut self, component: Name, path: &[Step]) {
@@ -286,20 +297,28 @@ pub struct HelpPlace {
 }
 
 impl HelpPlace {
-    /// In the middle of the panels, or as far to the left of that as the Inspector asks for:
-    /// what is explained stays in view.
+    /// Beside the Inspector, at its left: what is explained stays in view. At its right where
+    /// there is more room, and in the middle of the panels without one.
     fn rect(&self) -> Rect {
-        let area = self.area;
-        let size = Vec2::new(
-            SIZE.x.min(area.width() - 2.0 * AROUND),
-            SIZE.y.min(area.height() - 2.0 * AROUND),
-        );
-        let mut at = area.center() - size * 0.5;
+        let area = self.area.shrink(AROUND);
+        let (mut from, mut to) = (area.min.x, area.max.x);
+        let mut is_left = false;
         if let Some(inspector) = self.inspector {
-            let left = inspector.min.x - BESIDE - size.x;
-            at.x = at.x.min(left).max(area.min.x + AROUND);
+            is_left = inspector.min.x - from >= to - inspector.max.x;
+            match is_left {
+                true => to = inspector.min.x - BESIDE,
+                false => from = inspector.max.x + BESIDE,
+            }
         }
-        Rect::from_min_size(Pos2::new(at.x.round(), at.y.round()), size)
+        let width = SIZE.x.min((to - from).max(MIN_SIZE.x));
+        let size = Vec2::new(width, SIZE.y.min(area.height()));
+        let x = match self.inspector {
+            Some(_) if is_left => to - width,
+            Some(_) => from,
+            None => area.center().x - width * 0.5,
+        };
+        let y = area.center().y - size.y * 0.5;
+        Rect::from_min_size(Pos2::new(x.round(), y.round()), size)
     }
 }
 
@@ -473,7 +492,11 @@ fn component_list(
         help.takes_keys |= keys.submitted;
         // With room for the scroll bar also while there is none: a row is as wide
         // with a search as without.
-        let mut area = ScrollArea::new(ui.available_size().y)
+        let heights = groups.iter().flat_map(|(_, rows)| {
+            let rows = rows.iter().map(|row| (row.height(), true));
+            [(GROUP_H, false)].into_iter().chain(rows)
+        });
+        let mut area = ScrollArea::new(whole_rows(heights, ui.available_size().y))
             .auto_shrink(false)
             .keep_gutter()
             .inset(0.0)
@@ -509,6 +532,22 @@ fn component_list(
         });
     });
     chosen
+}
+
+/// As much of `room` as the list fills with whole rows, so that it does not open with a part of
+/// one. `rows`: the height of each, and whether the list may end with it: not with a caption.
+fn whole_rows(rows: impl Iterator<Item = (f32, bool)>, room: f32) -> f32 {
+    let (mut end, mut whole) = (0.0, 0.0);
+    for (height, may_end) in rows {
+        end += height;
+        if end > room {
+            return whole;
+        }
+        if may_end {
+            whole = end;
+        }
+    }
+    room
 }
 
 /// A component with its icon, or a field that the search found with what it is in.
@@ -604,12 +643,7 @@ fn component_page(
         let is_whole = page_title(ui, (ty, object), registry, icons, ways, &mut clicked);
         let height = ui.available_size().y;
         let page_top = ui.cursor().y;
-        // The field of a case that is in use is the choice above it.
-        let asked = match help.field.split_last() {
-            _ if help.finds_nothing => &[],
-            Some((Step::Case(_), choice)) => choice,
-            _ => &help.field[..],
-        };
+        let asked = &help.asked().to_vec()[..];
         let mut area = ScrollArea::new(height)
             .auto_shrink(false)
             .keep_gutter()
@@ -699,6 +733,9 @@ fn component_page(
         Some(TitleClick::Link(component)) => help.visit(component, &[]),
         Some(TitleClick::Back) => help.step(true),
         Some(TitleClick::Forward) => help.step(false),
+        Some(TitleClick::ShowInPanel) => {
+            help.shows_in_panel = Some((ty.key.clone(), help.asked().to_vec()));
+        }
         None => {}
     }
 }
@@ -715,6 +752,8 @@ fn is_within((from, to): (f32, f32), [top, bottom]: [f32; 2]) -> bool {
 
 /// What a click in the title of a page asks for.
 enum TitleClick {
+    /// The field of the page, in the Inspector.
+    ShowInPanel,
     /// The page of a component that the text names.
     Link(Name),
     Back,
@@ -890,14 +929,21 @@ fn page_title(
     ui.painter()
         .text_family(at, &title, TITLE, palette.text, None, medium);
     if let Some(object) = object {
-        // Whose values the page has.
-        let from = at.x + size.x + 10.0;
-        let line = Rect::from_min_max(
-            Pos2::new(from, row.min.y + 2.0),
-            Pos2::new(row.max.x - PAD, row.min.y + TITLE_H + 2.0),
-        );
-        let words = format!("of {object}");
-        line_text(ui, from, line, line.width(), &words, palette.text_secondary);
+        // Whose values the page has, and the way to them.
+        let room = row.max.x - PAD - (at.x + size.x + 12.0) - 2.0 * PAD;
+        let font = style.fonts.body;
+        let words = match object {
+            "" => "Show in the Inspector".to_string(),
+            name => format!("Show on {name}"),
+        };
+        let shown = ui.painter().elide(&words, font, room.max(0.0), Elide::End);
+        let button = Button::new(shown).tooltip(format!("{words}\nGoes there in the Inspector."));
+        let size = Vec2::new(button.desired_size(ui).x, WAY);
+        let at = Pos2::new(row.max.x - PAD - size.x, middle - WAY * 0.5);
+        ui.name_next("show on entity");
+        if button.at(Rect::from_min_size(at, size)).show(ui).clicked {
+            *clicked = Some(TitleClick::ShowInPanel);
+        }
     }
     let origin = Pos2::new(row.min.x + PAD, row.min.y + TITLE_H);
     let line_h = ui.painter().measure_text("Ag", font, None).y;
@@ -1085,13 +1131,16 @@ impl Page<'_> {
         let now = self.now.and_then(|now| now.at(&self.path));
         let facts = facts_of(field, now);
         if let Some(node) = ui.record(id, WidgetKind::Label, &label, name) {
-            let all = [facts.values.as_slice(), facts.range.as_slice()];
-            node.value = Some(all.concat().join(" \u{b7} "));
+            node.value = Some(facts.line());
             node.checked = Some(is_asked);
         }
         ui.add_space(3.0);
-        self.facts(ui, &facts);
         self.help(ui, &field.help, palette.text);
+        // The cases of a choice say it themselves.
+        let is_choice = inner_type(&field.kind).is_some_and(|ty| !ty.cases().is_empty());
+        if !is_choice {
+            self.facts(ui, &facts);
+        }
         if is_asked {
             self.place = Some((top, ui.cursor().y));
             self.group = self.names.last().map(|(_, top)| *top);
@@ -1109,51 +1158,32 @@ impl Page<'_> {
             ui.ctx_mut().paint.extend(text);
         }
         self.names.push((label.clone(), top));
-        ui.named(&label, |ui| self.inside(ui, &field.kind));
+        ui.named(&label, |ui| self.inside(ui, &field.kind, &field.default));
         self.names.pop();
         self.path.pop();
     }
 
-    /// What the selected entity has there now and what a new one has, side by side if there is
-    /// room, and below that how far it goes: under the name and over what the field is for.
+    /// What the selected entity has there now, what a new one has and how far it goes, in one
+    /// line below what the field is for.
     fn facts(&mut self, ui: &mut Ui, facts: &Facts) {
-        const GAP: f32 = 12.0;
+        let line = facts.line();
+        if line.is_empty() {
+            return;
+        }
+        ui.add_space(3.0);
         let style = ui.style();
         let (font, palette) = (style.fonts.body, style.palette);
-        let widths: Vec<f32> = facts
-            .values
-            .iter()
-            .map(|it| ui.painter().measure_text(it, font, None).x)
-            .collect();
-        let one_line = widths.iter().sum::<f32>() + GAP * widths.len() as f32 <= self.room();
+        let dim = palette.text_secondary;
+        let at = self.text(ui, &line, font, dim, FontFamily::Ui);
         // What it has now is what one looks for.
-        let color = |i: usize| match i == 0 && facts.has_now {
-            true => palette.text,
-            false => palette.text_secondary,
-        };
-        if one_line && !facts.values.is_empty() {
-            let row = self.place(ui, &facts.values[0], font, FontFamily::Ui);
-            let mut at = row.min;
-            for (i, (text, width)) in facts.values.iter().zip(widths).enumerate() {
-                ui.painter().text(at, text, font, color(i), None);
-                at.x += width + GAP;
-            }
-        } else {
-            for (i, text) in facts.values.iter().enumerate() {
-                self.text(ui, text, font, color(i), FontFamily::Ui);
-            }
-        }
-        if let Some(range) = &facts.range {
-            ui.add_space(2.0);
-            self.text(ui, range, font, palette.text_secondary, FontFamily::Ui);
-        }
-        if !facts.values.is_empty() || facts.range.is_some() {
-            ui.add_space(3.0);
+        if let Some(now) = facts.values.first().filter(|_| facts.has_now) {
+            let wrap = Some(self.room());
+            ui.painter().text(at.min, now, font, palette.text, wrap);
         }
     }
 
     /// The fields and cases of what a field holds.
-    fn inside(&mut self, ui: &mut Ui, kind: &Kind) {
+    fn inside(&mut self, ui: &mut Ui, kind: &Kind, default: &Value) {
         let Some(ty) = inner_type(kind) else {
             return;
         };
@@ -1163,7 +1193,8 @@ impl Page<'_> {
             Shape::Struct(fields) => self.fields(ui, fields),
             Shape::Choice(choice) => {
                 for case in &choice.cases {
-                    self.case(ui, case);
+                    let is_default = matches!(default, Value::Choice(key, _) if *key == case.key);
+                    self.case(ui, case, is_default);
                 }
             }
         }
@@ -1177,8 +1208,8 @@ impl Page<'_> {
     }
 
     /// One of the cases of a choice: its name, its help, and a line beside all that belongs to
-    /// it. The one in use says so.
-    fn case(&mut self, ui: &mut Ui, case: &Case) {
+    /// it. The one in use says so, and the one that a new one has.
+    fn case(&mut self, ui: &mut Ui, case: &Case, is_default: bool) {
         self.path.push(Step::Case(case.key.clone()));
         let style = ui.style();
         let palette = style.palette;
@@ -1197,12 +1228,18 @@ impl Page<'_> {
         let name = self.place(ui, &label, TEXT, medium);
         ui.painter()
             .text_family(name.min, &label, TEXT, palette.text, None, medium);
-        if is_used {
+        let state = match (is_used, is_default) {
+            (true, true) => "In use \u{b7} Default",
+            (true, false) => "In use",
+            (false, true) => "Default",
+            (false, false) => "",
+        };
+        if !state.is_empty() {
             let font = style.fonts.body;
-            let height = ui.painter().measure_text("In use", font, None).y;
+            let height = ui.painter().measure_text(state, font, None).y;
             let at = Pos2::new(name.max.x + 8.0, name.center().y - height * 0.5);
             ui.painter()
-                .text(at, "In use", font, palette.text_secondary, None);
+                .text(at, state, font, palette.text_secondary, None);
         }
         let id = ui.alloc_id(&label);
         if let Some(node) = ui.record(id, WidgetKind::Label, &label, name) {
@@ -1288,6 +1325,13 @@ struct Facts {
     range: Option<String>,
 }
 
+impl Facts {
+    fn line(&self) -> String {
+        let all = [self.values.as_slice(), self.range.as_slice()];
+        all.concat().join(" \u{b7} ")
+    }
+}
+
 /// `now`: what the selected entity has there.
 fn facts_of(field: &Field, now: Option<&Value>) -> Facts {
     let unit = unit_of(field);
@@ -1296,7 +1340,7 @@ fn facts_of(field: &Field, now: Option<&Value>) -> Facts {
         _ => limit,
     };
     let limits = match (field.range.min.map(shown), field.range.max.map(shown)) {
-        (Some(min), Some(max)) => Some(format!("From {min} to {max}")),
+        (Some(min), Some(max)) => Some(format!("{min} to {max}")),
         (Some(min), None) => Some(format!("{min} or more")),
         (None, Some(max)) => Some(format!("Up to {max}")),
         (None, None) => None,
@@ -1396,12 +1440,9 @@ mod tests {
     use crate::engine::ecs::components::{Camera, SpawnShape};
     use schema::{Range, Schema};
 
-    /// What is told of a field, in a line: `Default 2.5 m · From 0 to 10 m`.
+    /// What is told of a field, in a line: `Default 2.5 m · 0 to 10 m`.
     fn about_field(field: &Field) -> String {
-        let facts = facts_of(field, None);
-        [facts.values.as_slice(), facts.range.as_slice()]
-            .concat()
-            .join(" · ")
+        facts_of(field, None).line()
     }
 
     /// One word for one thing, and one spelling: as in the menus.
@@ -1416,6 +1457,33 @@ mod tests {
                 .collect();
             assert!(wrong.is_empty(), "{}: {wrong:?}", ty.ty.key);
         }
+    }
+
+    #[test]
+    fn the_list_opens_with_whole_rows() {
+        let rows = [(20.0, false), (24.0, true), (20.0, false), (24.0, true)];
+        let height = |room| whole_rows(rows.into_iter(), room);
+        assert_eq!(height(100.0), 100.0, "all of it fits");
+        assert_eq!(height(70.0), 44.0, "no caption without a row");
+    }
+
+    #[test]
+    fn it_opens_beside_the_inspector() {
+        let area = Rect::from_min_max(Pos2::new(0.0, 60.0), Pos2::new(1600.0, 860.0));
+        let inspector = |from: f32, to: f32| {
+            Some(Rect::from_min_max(
+                Pos2::new(from, 60.0),
+                Pos2::new(to, 860.0),
+            ))
+        };
+        let place = |area, inspector| HelpPlace { area, inspector }.rect();
+        assert_eq!(place(area, inspector(1250.0, 1600.0)).max.x, 1242.0);
+        assert_eq!(place(area, inspector(0.0, 350.0)).min.x, 358.0);
+        assert_eq!(place(area, None).center().x, 800.0);
+        // With little room it is narrower, and not over the Inspector.
+        let small = Rect::from_min_max(Pos2::new(0.0, 60.0), Pos2::new(1000.0, 700.0));
+        let beside = place(small, inspector(650.0, 1000.0));
+        assert_eq!((beside.min.x, beside.max.x), (24.0, 642.0));
     }
 
     #[test]
@@ -1464,11 +1532,11 @@ mod tests {
             min: Some(0.0),
             max: Some(std::f64::consts::FRAC_PI_2),
         };
-        assert_eq!(about_field(&angle), "Default 28.648° · From 0 to 90°");
+        assert_eq!(about_field(&angle), "Default 28.648° · 0 to 90°");
 
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
-        assert_eq!(about_field(fov), "Default 60.0° · From 30 to 120°");
+        assert_eq!(about_field(fov), "Default 60.0° · 30 to 120°");
     }
 
     #[test]

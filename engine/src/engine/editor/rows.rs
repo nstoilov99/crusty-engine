@@ -199,6 +199,8 @@ pub(super) struct Rows<'a> {
     path: Vec<Step>,
     /// The field below the pointer.
     pub pointed: Option<Vec<Step>>,
+    /// The field that is to come into view, with the keyboard in it.
+    pub goes_to: Option<Vec<Step>>,
     /// The key that opens the help of what the rows are of, if it has any.
     pub help_key: &'a str,
     /// What the panel is searched for: the labels show where it is in them.
@@ -683,6 +685,7 @@ impl<'a> Rows<'a> {
             was: Vec::new(),
             path: Vec::new(),
             pointed: None,
+            goes_to: None,
             help_key: "",
             mark: "",
             whole: &[],
@@ -733,6 +736,7 @@ impl<'a> Rows<'a> {
         let was = self.was_at(&here, field, shown);
         let was = was.as_deref();
         let top = ui.cursor();
+        let tab_place = ui.ctx().memory.tab_place();
         let is_whole = self.path.is_empty() && self.whole.contains(&field.key);
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
@@ -782,6 +786,12 @@ impl<'a> Rows<'a> {
                 rows.requests.push(request);
             }
         });
+        if self.goes_to.as_ref() == Some(&here) {
+            self.goes_to = None;
+            let end = Pos2::new(top.x + ui.available().width(), ui.cursor().y);
+            ui.scroll_to(Rect::from_min_max(top, end));
+            ui.ctx_mut().memory.focus_from(tab_place);
+        }
         // One in it was first.
         if self.pointed.is_none() && is_pointed(ui, top) {
             self.pointed = Some(here);

@@ -190,14 +190,23 @@ impl<'a> Bar<'a> {
         }
     }
 
+    fn id_of(title: &str) -> Id {
+        Id::new("inspector_section").with(title)
+    }
+
+    /// Opens the one with this title, as a click on its bar would.
+    pub fn open(ui: &mut Ui, title: &str) {
+        let memory = &mut ui.ctx_mut().memory;
+        memory.get_or_default(Self::id_of(title)).bool_state = true;
+    }
+
     pub fn show(self, ui: &mut Ui) -> Section<'a> {
         let style = ui.style();
         let palette = style.palette;
         let room = ui.available();
         let (left, right) = (room.min.x, room.max.x);
         let row = ui.allocate(Vec2::new(room.width(), BAR_H));
-        let id = Id::new("inspector_section").with(self.title);
-        let id = self.id.unwrap_or(id);
+        let id = self.id.unwrap_or(Self::id_of(self.title));
         // The button of the menu is where the arrows of the rows are, and no part of what
         // opens and closes the section.
         let menu = Rect::from_min_size(
