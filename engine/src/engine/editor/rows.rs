@@ -2105,6 +2105,7 @@ mod tests {
         time: f64,
         only_set: bool,
         was: Vec<Was>,
+        is_playing: bool,
         ty: Arc<Type>,
         value: Value,
         /// The rows are for these, too.
@@ -2124,6 +2125,7 @@ mod tests {
                 time: 0.0,
                 only_set: false,
                 was: Vec::new(),
+                is_playing: false,
                 ty: ty.into(),
                 value,
                 others: Vec::new(),
@@ -2142,6 +2144,7 @@ mod tests {
             let mut rows = Rows::new(id, &icons, &mut self.assets, colors, &Nothing);
             rows.only_set = self.only_set;
             rows.was = self.was.clone();
+            rows.is_playing = self.is_playing;
             let others = self.others.clone();
             rows.others = Cow::Borrowed(&others);
             draw(
@@ -2167,6 +2170,10 @@ mod tests {
         }
 
         fn click(&mut self, widget: &str) {
+            self.press(widget, MouseButton::Primary);
+        }
+
+        fn press(&mut self, widget: &str, button: MouseButton) {
             // A list that opens is in its place one frame later.
             self.frame(vec![]);
             self.frame(vec![]);
@@ -2177,7 +2184,7 @@ mod tests {
             let at = at.unwrap_or_else(|e| panic!("{widget}: {e:?}"));
             let press = |pressed| Event::PointerButton {
                 pos: at,
-                button: MouseButton::Primary,
+                button,
                 pressed,
                 modifiers: Modifiers::empty(),
             };
@@ -2370,8 +2377,17 @@ mod tests {
         let damage = screen.value.field("base_damage");
         assert_eq!(damage, Some(&Value::F32(4.0)));
         assert_eq!(screen.value.field("limit"), Some(&Value::F32(2.0)));
-        // It is as it was, and that is not the default.
+        // It is as it was, and that is not the default. The arrow is only for what was changed in
+        // this run: the way to the default is in the menu of the row until Stop.
         screen.edits();
+        screen.is_playing = true;
+        screen.frame(vec![]);
+        assert!(!screen.has("Base damage/reset"));
+        screen.press("Base damage", MouseButton::Secondary);
+        screen.click("Reset to Default");
+        assert_eq!(screen.value.field("base_damage"), Some(&Value::F32(5.0)));
+        screen.value.set("base_damage", Value::F32(4.0));
+        screen.is_playing = false;
         screen.click("Base damage/reset");
         assert_eq!(screen.value.field("base_damage"), Some(&Value::F32(5.0)));
     }
