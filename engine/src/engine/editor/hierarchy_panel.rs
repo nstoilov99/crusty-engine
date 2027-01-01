@@ -173,6 +173,8 @@ pub(crate) fn shorter_name(
     let others: Vec<Vec<char>> = beside
         .iter()
         .filter(|it| *it != name)
+        // One that is shown whole is never mistaken for one that is cut.
+        .filter(|it| it.chars().map(&mut width).sum::<f32>() > room)
         .map(|it| it.chars().collect())
         .collect();
     let others: Vec<Other> = others.iter().map(|it| Other::new(&letters, it)).collect();

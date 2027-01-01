@@ -586,8 +586,10 @@ fn a_name_is_cut_in_the_middle_and_keeps_what_tells_it_apart() {
     assert_eq!(cut("gym_step_0_down_1", &step, 9), "gym…own_1");
     assert_eq!(cut("Defeated", &[], 5), "De…ed");
     // Without room for a whole last word and what tells them apart, that they differ comes first.
-    let other = |name: &str| cut(name, &beside, 9);
-    assert_ne!(other("Ramp 15 Landing"), other("Ramp 30 Landing"));
+    for room in [7, 9] {
+        let cut = |name: &str| cut(name, &beside, room);
+        assert_ne!(cut("Ramp 15 Landing"), cut("Ramp 30 Landing"));
+    }
 }
 
 /// The names of the scene with the most that are alike, and those of ramps.
