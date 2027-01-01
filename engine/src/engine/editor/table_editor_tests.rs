@@ -6,7 +6,7 @@ use game_shared::table::{types, Table, TableType};
 use schema::{Data, Name, Schema, Value};
 
 use super::table_csv::{read, text_of, value_of, write};
-use super::table_editor::{SortBy, TableEditorState};
+use super::table_editor::{SortBy, TableEditorState, Typed};
 use super::table_samples::{Beast, Climate, Mood};
 
 const ABILITIES: &str = include_str!("../../../../content/data/abilities.table");
@@ -366,6 +366,39 @@ fn an_open_cell_belongs_to_its_row() {
     );
     assert_eq!(open.state.table().write(), ABILITIES);
     assert!(!open.state.is_dirty());
+}
+
+#[test]
+fn a_typed_key_or_number_is_unsaved_and_a_save_takes_it() {
+    let mut open = open("pending", ABILITIES);
+    let typed = |field: Option<&str>, text: &str| Typed {
+        row: "nova".into(),
+        field: field.map(name),
+        text: text.into(),
+        in_grid: field.is_none(),
+    };
+    // What is as the row has it is no edit: a click into a field changes nothing.
+    open.state.types(&typed(None, "nova"));
+    open.state.types(&typed(Some("cooldown_secs"), "8"));
+    assert!(!open.state.is_editing());
+    // From the first letter on it is one, before the field is left. A save takes it.
+    open.state.types(&typed(Some("cooldown_secs"), "2.5"));
+    assert!(open.state.is_editing() && !open.state.is_dirty());
+    let file = open.file.clone();
+    open.state.save(&file).unwrap();
+    assert_eq!(open.number("nova", "cooldown_secs"), 2.5);
+    assert!(!open.state.is_editing() && !open.state.is_dirty());
+    // A key that another row has stops the save, and says so.
+    open.state.types(&typed(None, "heal"));
+    assert!(open.state.is_editing());
+    let wrong = open.state.save(&file).unwrap_err();
+    assert!(wrong.starts_with("nova, key: there is a row"), "{wrong}");
+    // One that is free is the key of the row before the table is looked at: what the
+    // game says about it is about the new key.
+    open.state.types(&typed(None, "novax"));
+    let wrong = open.state.save(&file).unwrap_err();
+    assert!(open.state.row("nova").is_none() && open.state.row("novax").is_some());
+    assert!(wrong.starts_with("novax: "), "{wrong}");
 }
 
 #[test]

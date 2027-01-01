@@ -242,6 +242,12 @@ pub struct TableEditorState {
     pub keys_are_back: bool,
     /// See [`Typed`]. Who draws the field says it in each frame.
     pub typed: Option<Typed>,
+    /// A text that is not yet what its row holds, in a field that is not the open cell: a
+    /// key, or a number in the details. Who draws the field says it in each frame. The
+    /// table is unsaved from its first letter on, and a save takes it first.
+    pub pending: Option<Typed>,
+    /// Somebody said so in this frame.
+    is_pending_now: bool,
     /// The text that was last read or written. `None`: the file is gone.
     on_disk: Option<String>,
     /// The file is not what the editor last read, and the user wants to keep the rows.
@@ -296,6 +302,8 @@ impl TableEditorState {
             list: None,
             keys_are_back: false,
             typed: None,
+            pending: None,
+            is_pending_now: false,
             publish: None,
             wants_publish: false,
             on_disk: Some(text),
@@ -451,7 +459,55 @@ impl TableEditorState {
     /// Whether somebody is in the middle of an edit.
     pub fn is_editing(&self) -> bool {
         let typed = |open: &OpenCell| open.text != open.before;
-        self.held.is_some() || self.open.as_ref().is_some_and(typed)
+        self.held.is_some() || self.open.as_ref().is_some_and(typed) || self.pending.is_some()
+    }
+
+    /// What somebody types in a field that is not the open cell. It is [`pending`]
+    /// (Self::pending) while it differs from what the row holds.
+    pub fn types(&mut self, typed: &Typed) {
+        let differs = match &typed.field {
+            None => typed.text != typed.row,
+            Some(name) => {
+                let fields = self.table.ty().row.fields();
+                let field = fields.iter().find(|field| field.key == *name);
+                let held = self.row(&typed.row).and_then(|row| row.field(name));
+                let held = field.zip(held);
+                let text = held.and_then(|(field, value)| text_of(&field.kind, value));
+                // `8` is what `8.0` is.
+                let number = |text: &str| text.trim().parse::<f64>().ok();
+                let is_same = |held: &str| {
+                    held == typed.text
+                        || number(held)
+                            .zip(number(&typed.text))
+                            .is_some_and(|(a, b)| a == b)
+                };
+                !text.as_deref().is_some_and(is_same)
+            }
+        };
+        if differs {
+            self.pending = Some(typed.clone());
+            self.is_pending_now = true;
+        }
+    }
+
+    /// Gives the text that somebody types in a key or in the details to its row. An error
+    /// if it can be no value: then the field keeps it.
+    fn take_pending(&mut self) -> Result<(), String> {
+        let Some(typed) = self.pending.take() else {
+            return Ok(());
+        };
+        let row = &typed.row;
+        let Some(name) = &typed.field else {
+            let renamed = self.rename_row(row, &typed.text);
+            return renamed.map_err(|wrong| format!("{row}, key: {wrong}"));
+        };
+        let fields = self.table.ty().row.fields();
+        let Some(field) = fields.iter().find(|field| field.key == *name) else {
+            return Ok(());
+        };
+        let value = value_of(&field.kind, &typed.text);
+        let set = value.and_then(|value| self.set(row, name, value));
+        set.map_err(|wrong| format!("{row}, {name}: {wrong}"))
     }
 
     /// Whether other rows can come without a loss, and without anybody's text or pointer
@@ -642,6 +698,10 @@ impl TableEditorState {
         let is_fresh = std::mem::take(&mut self.is_fresh);
         if !is_held || (is_other && !is_fresh) {
             self.held = None;
+        }
+        // Nobody types it any more: the field took it, or dropped it.
+        if !std::mem::take(&mut self.is_pending_now) {
+            self.pending = None;
         }
         // It changed on disk while somebody was typing here.
         let can_come = self.disk.as_ref().is_some_and(|it| it.error().is_none());
@@ -1131,6 +1191,7 @@ impl TableEditorState {
     /// user says first which one is right.
     pub fn save(&mut self, file: &Path) -> Result<(), String> {
         self.finish_cell()?;
+        self.take_pending()?;
         self.look_at(file)?;
         if self.disk.is_some() {
             return Err("it changed on disk: say in its tab which rows are right".into());

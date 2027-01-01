@@ -599,6 +599,7 @@ pub struct ReadSlot<'a> {
     width: Option<f32>,
     over: Option<Color>,
     before: f32,
+    as_field: bool,
 }
 
 /// From the edge of a slot to its text, as in a field.
@@ -619,7 +620,15 @@ impl<'a> ReadSlot<'a> {
             width: None,
             over: None,
             before: 0.0,
+            as_field: false,
         }
+    }
+
+    /// With the ground and the edge of a field: for the twin of a field in which somebody
+    /// types elsewhere. It follows that one, and looks no different while it does.
+    pub fn as_field(mut self) -> Self {
+        self.as_field = true;
+        self
     }
 
     /// Left free in front of the text, for a picture that the caller draws.
@@ -694,12 +703,17 @@ impl<'a> ReadSlot<'a> {
     pub fn show_in(self, ui: &mut Ui, rect: Rect) {
         let style = ui.style();
         let palette = style.palette;
-        let ground = match self.over {
-            Some(ground) => ground.lerp(Color::WHITE, READ_OVER),
-            None => style.read_ground(),
+        let ground = match (self.as_field, self.over) {
+            (true, _) => palette.input,
+            (false, Some(ground)) => ground.lerp(Color::WHITE, READ_OVER),
+            (false, None) => style.read_ground(),
         };
-        ui.painter()
-            .rect_filled(rect, style.rounding.widget, ground);
+        let round = style.rounding.widget;
+        ui.painter().rect_filled(rect, round, ground);
+        if self.as_field {
+            ui.painter()
+                .rect_stroke(rect, round, style.metrics.border, palette.stroke);
+        }
         let mut left = rect.min.x + SLOT_PAD + self.before;
         let mut right = rect.max.x - SLOT_PAD;
         if let Some(icon) = self.icon {

@@ -23,6 +23,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Instant;
 
+use super::asset_docs::facts::Users;
 use crusty_gui::widgets::CanvasView;
 use curve_asset::{parse_curve, serialize_curve, CurveDoc, Interp, Key, Tangent, Track};
 
@@ -588,6 +589,10 @@ pub fn snap_to(v: f32, step: f32) -> f32 {
 pub struct CurveEditorState {
     /// Content-relative path — the tab key and the resolver key.
     pub path: String,
+    /// Who plays the curve, for "Used by".
+    pub used_by: Users,
+    /// Of the file as it was read or written last, in bytes.
+    pub file_size: u64,
     pub doc: CurveDoc,
     /// Plot pan/zoom. World units are pixels at zoom 1: x = seconds ×
     /// [`PX_PER_SECOND`], y = −value × [`PX_PER_UNIT`] (screen y grows down,
@@ -674,12 +679,16 @@ impl CurveEditorState {
         let text = std::fs::read_to_string(abs_path)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
         let doc = parse_curve(&text).map_err(|e| e.to_string())?;
-        Ok(Self::from_doc(doc, content_rel))
+        let mut state = Self::from_doc(doc, content_rel);
+        state.file_size = text.len() as u64;
+        Ok(state)
     }
 
     pub fn from_doc(doc: CurveDoc, content_rel: &str) -> Self {
         Self {
             path: content_rel.to_string(),
+            used_by: Users::default(),
+            file_size: 0,
             saved: doc.clone(),
             doc,
             view: CanvasView::default(),
@@ -746,6 +755,7 @@ impl CurveEditorState {
         let text = serialize_curve(&self.doc).map_err(|e| e.to_string())?;
         crate::engine::utils::atomic_file::atomic_write(abs_path, &text)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
+        self.file_size = text.len() as u64;
         self.stack.mark_saved();
         self.saved.clone_from(&self.doc);
         self.dirty = false;

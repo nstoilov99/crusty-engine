@@ -17,6 +17,7 @@
 
 use super::asset_browser::{AssetBrowserPanel, BrowserKind};
 use super::asset_docs::{
+    facts::{about, users},
     split_bar,
     transport::{Transport, Wish},
 };
@@ -26,6 +27,7 @@ use super::row_layout::{icon_button, END_W};
 use super::snap::{SnapTool, SNAP_GAP};
 use super::value_chip::{moment, ValueChip};
 use crate::engine::assets::asset_type::AssetType;
+use crate::engine::assets::metadata::size_in_words;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key as UiKey, Modifiers};
@@ -64,7 +66,7 @@ const PILE_PX: f32 = 9.0;
 /// Marks of keys that are no farther apart than this are told as keys on one place.
 const PILE_GAP: f32 = 2.0;
 /// Keys at one place are drawn this far apart, side by side: each is seen.
-const PILE_STEP: f32 = 3.0;
+const PILE_STEP: f32 = 8.0;
 /// Key glyph radius in screen pixels: constant against the *view* (a keyframe
 /// is a handle, not content, so it must not shrink as you zoom out) but not
 /// against UI scale.
@@ -180,12 +182,11 @@ pub fn curve_editor_panel(
 
     let path = state.path.clone();
     let file = FileMenu::new(&path, assets);
-    // Play has its key in the tooltip of its button: the plot says how to move in it.
+    // Four at most. Play has its key in the tooltip of its button, and the plot moves as
+    // every other one does.
     let mut hints = vec![
         ("", "Double-click to add a key"),
         ("", "Right-click a key for its shape"),
-        ("", "Middle-drag to pan"),
-        ("", "Scroll to zoom"),
         ("Shift", "Select more"),
         ("F", "Fit"),
     ];
@@ -196,11 +197,14 @@ pub fn curve_editor_panel(
         .is_some_and(|track| state.is_locked(track))
     {
         hints.drain(..2);
+    } else if state.has_selection() {
+        hints[0] = ("Del", "Delete key");
     }
-    // Of the keys that lie on the selected one only one is seen.
+    // Of the keys that lie on the selected one only one is on top.
     let next = format!("Next of {} keys", state.pile.len());
     if state.pile.len() > 1 {
         hints.insert(0, ("Tab", &next));
+        hints.truncate(4);
     }
     // Tab goes through them while the plot has the keys, and not on to a button.
     let has_plot_keys = focused
@@ -241,6 +245,7 @@ pub fn curve_editor_panel(
                 now: state.playhead,
                 length,
                 blocked: (length <= 0.0).then_some("Add a key after zero to play the curve"),
+                beside: None,
             }
             .controls(ui, bar, icons, keys, true);
             match wish {
@@ -269,39 +274,29 @@ pub fn curve_editor_panel(
             }
             let top = tools.center().y - h * 0.5;
             let fit_w = fit_button(ui, Pos2::new(tools.max.x - 8.0, top), state);
-            // On for the track that it writes to. Where that has a key at the playhead
-            // already, the key is selected: the button never asks for a track or a time.
+            // For the track that it writes to, at the playhead: the button never asks for a
+            // track or a time, and never changes its word. Where a key is already, it is
+            // off and says so; Shift adds the second key of a step there.
             if let Some(target) = state.key_track() {
                 let track = &state.doc.tracks[target];
                 let at = format!("{:.3} s", state.playhead);
                 let is_taken = track.keys.iter().any(|key| key.t == state.playhead);
                 let second = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
                 let name = &track.label;
-                let why_not = state.is_locked(target).then(|| format!("{name} is locked"));
-                let tip = match (is_taken, second) {
-                    (false, _) => format!("Add Key at {at}\n{name}"),
-                    (true, true) => {
-                        format!("Add a second key at {at}\n{name}\nThe curve steps there")
-                    }
-                    (true, false) => format!(
-                        "Select the key at {at}\n{name}\nWith Shift: add a second one there, \
-                         so that the curve steps"
-                    ),
+                let why_not = match (state.is_locked(target), is_taken && !second) {
+                    (true, _) => Some(format!("{name} is locked")),
+                    (false, true) => Some("A key is here. Shift adds a step".to_string()),
+                    (false, false) => None,
                 };
-                // It says what a click does here: at a time that has a key that is selected,
-                // and Shift adds the second one of a step. As wide as the longest of them.
-                let button = |ui: &Ui, is_taken: bool, second: bool| match (is_taken, second) {
-                    (false, _) => Button::add(ui, "Add Key"),
-                    (true, false) => Button::new("Select Key"),
-                    (true, true) => Button::add(ui, "Add Step"),
+                let tip = match is_taken {
+                    false => format!("Add Key at {at}\n{name}"),
+                    true => format!("Add a second key at {at}\n{name}\nThe curve steps there"),
                 };
-                let widths = [(false, false), (true, false), (true, true)]
-                    .map(|(is_taken, second)| button(ui, is_taken, second).desired_size(ui).x);
-                let width = widths.into_iter().fold(0.0, f32::max);
                 ui.name_next("Add key");
-                let add = button(ui, is_taken, second)
+                let add = Button::add(ui, "Add Key")
                     .tooltip(tip)
                     .blocked(why_not.as_deref());
+                let width = add.desired_size(ui).x;
                 let place = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, h));
                 if add.at(place).show(ui).clicked {
                     state.add_key_at_playhead(target, second);
@@ -333,6 +328,19 @@ pub fn curve_editor_panel(
                 };
                 section_named(ui, "Keys", &title, |ui| key_details(ui, state));
             }
+            section(ui, "Used by", |ui| {
+                let nothing = "Nothing plays it yet. A script graph does, with a Timeline node";
+                let files = state.used_by.of(ui, &state.path, assets);
+                users(ui, &state.path, nothing, Some(files), icons, assets);
+            });
+            let tracks = &state.doc.tracks;
+            let keys: usize = tracks.iter().map(|track| track.keys.len()).sum();
+            let facts = [
+                ("Tracks", tracks.len().to_string()),
+                ("Keys", keys.to_string()),
+                ("File size", size_in_words(state.file_size)),
+            ];
+            about(ui, &facts);
         },
     );
     file.act(assets);
@@ -374,9 +382,9 @@ fn locked_names(state: &CurveEditorState) -> String {
 }
 
 /// Room for "Add Key", the snap group and "Fit" beside the transport.
-const BAR_TOOLS_W: f32 = 440.0;
-/// The snap group with its word.
-const SNAP_W: f32 = 250.0;
+const BAR_TOOLS_W: f32 = 500.0;
+/// The snap group.
+const SNAP_W: f32 = 320.0;
 /// The steps that the lists of the snap group offer.
 const SNAP_STEPS: [f32; 6] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0];
 
@@ -399,25 +407,19 @@ fn fit_button(ui: &mut Ui, end: Pos2, state: &mut CurveEditorState) -> f32 {
     width
 }
 
-/// Both kinds of snapping, with the switches and lists that the viewport has.
-fn snap_group(ui: &mut Ui, at: Pos2, state: &mut CurveEditorState, icons: &Icons) {
-    let st = ui.style();
-    let (h, font) = (st.metrics.control_height, st.fonts.body);
-    let size = ui.painter().measure_text("Snap", font, None);
-    let text_at = Pos2::new(at.x, at.y + (h - size.y) * 0.5);
-    let color = st.palette.text_secondary;
-    ui.painter().text(text_at, "Snap", font, color, None);
-    let mut at = Pos2::new(at.x + size.x + 8.0, at.y);
+/// Both kinds of snapping, with the switches and lists that the viewport has. Each says
+/// what it is: no word before the two that is weaker than they are.
+fn snap_group(ui: &mut Ui, mut at: Pos2, state: &mut CurveEditorState, icons: &Icons) {
     let snap = &mut state.snap;
     let kinds = [
         (
-            ["snap time", "Time snapping", "Time"],
+            ["snap time", "Time snapping", "Snap time"],
             "s",
             &mut snap.time,
             &mut state.time_step,
         ),
         (
-            ["snap value", "Value snapping", "Value"],
+            ["snap value", "Value snapping", "Snap value"],
             "",
             &mut snap.value,
             &mut state.value_step,
@@ -438,6 +440,9 @@ fn snap_group(ui: &mut Ui, at: Pos2, state: &mut CurveEditorState, icons: &Icons
         at.x += tool.show(ui, at, icons, on, step, None) + 2.0 * SNAP_GAP;
     }
 }
+
+/// How strong the eye and the lock of a row are that nobody points at.
+const REST_KEY: f32 = 0.4;
 
 /// Where the name of a track is in its row, which goes on below the value, and the value.
 /// Behind them are two keys that are `key` wide.
@@ -544,7 +549,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons, selection: C
             track: i,
             color: Color::TRANSPARENT,
             edge: st.palette.window,
-            ring: (selected && state.has_selection()).then(|| key_ring(state, i, selection, &st)),
+            ring: (selected && state.has_selection()).then_some(selection),
             is_hollow: state.is_locked(i),
         };
         let live = format!("{:.3}", t.sample(state.playhead));
@@ -622,8 +627,8 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons, selection: C
         };
         slot.show_in(ui, value.shrink2(Vec2::new(0.0, 2.0)));
         let (hidden, locked) = (state.is_hidden(i), state.is_locked(i));
-        // The two keys of a row are there where they say something: under the pointer, in
-        // the selected row, and for a track that is hidden or locked.
+        // The two keys of a row are in every row, so that a track is hidden without choosing
+        // it first: faint, and full under the pointer, in the selected row and when on.
         let is_near = selected || ui.contains_pointer(row);
         let keys = Rect::from_min_max(Pos2::new(row.max.x - h * 2.0, row.min.y), row.max);
         let options = UiOptions {
@@ -654,12 +659,14 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons, selection: C
                         ),
                     ] {
                         let place = ui.allocate(Vec2::splat(h));
-                        if !(is_near || on) {
-                            continue;
-                        }
                         let pick = usize::from(!on);
                         ui.name_next(name);
                         let key = icon_button(ui, icons.get(icon[pick]).copied(), tip[pick]);
+                        let tint = st.palette.text_secondary;
+                        let key = match is_near || on {
+                            true => key,
+                            false => key.icon_tint(tint.with_alpha(tint.a * REST_KEY)),
+                        };
                         if key.toggled(on).at(place).show(ui).clicked {
                             match name {
                                 "visible" => state.toggle_hidden(i),
@@ -744,8 +751,21 @@ fn length_row(ui: &mut Ui, state: &mut CurveEditorState) {
             let slot = ReadSlot::number(&text, "s").why(&why);
             slot.width(ui.available_size().x).show(ui)
         });
-        ui.name_next("length note");
-        Note::new(&why).show(ui);
+        // One note for a lock. Where the chosen track is the locked one, Keys have it,
+        // with the button that unlocks.
+        if duration == 0.0 {
+            ui.name_next("length note");
+            Note::new(&why).show(ui);
+        } else if !state.is_locked(state.selected_track) {
+            let note = Note::new(&why).button(Some("Unlock"));
+            if ui.named("length note", |ui| note.show_both(ui)[0]) {
+                for track in 0..state.doc.tracks.len() {
+                    if state.is_locked(track) {
+                        state.toggle_locked(track);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -870,7 +890,14 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
         if let Some(new) = shape.filter(|new| Some(*new) != state.shape()) {
             state.set_shape(new);
         }
-        if shape == Some(Shape::Free) {
+        // Only where there are two handles to link: the first and the last key have one.
+        let has_two = match state.selection.as_slice() {
+            &[index] => [ArmSide::In, ArmSide::Out]
+                .iter()
+                .all(|side| arm_live(&state.doc.tracks[track], index, *side)),
+            _ => true,
+        };
+        if shape == Some(Shape::Free) && has_two {
             let mut linked = state.footer().tangent == Some(TangentMode::User);
             let before = linked;
             FormRow::new("Link handles")
@@ -886,6 +913,18 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
         }
         if let (Some(Shape::Free), &[index]) = (shape, state.selection.as_slice()) {
             slopes(ui, state, track, index);
+        }
+        // How a key goes away is to be seen, with its key on the keyboard.
+        let word = match f.count {
+            1 => "Delete Key",
+            _ => "Delete Keys",
+        };
+        let delete = FormRow::new("").name("Delete").show(ui, |ui| {
+            let button = Button::new(word).tooltip(format!("{word} (Del)"));
+            button.takes_focus(false).show(ui).clicked
+        });
+        if delete.inner {
+            state.delete_selection();
         }
     }
 }
@@ -1033,15 +1072,15 @@ fn plot(
                         key: key_time.as_ref().and_then(|it| it.number),
                         end,
                     };
-                    draw_axes(ui, scope, state.value_px, s, &st, taken);
+                    // Whose values the numbers at the left are.
+                    let chosen = state.selected_track;
+                    let name = (state.doc.tracks.get(chosen))
+                        .filter(|_| !state.is_hidden(chosen))
+                        .map(|track| (track.label.as_str(), track_tint(state, chosen)));
+                    draw_axes(ui, scope, state.value_px, s, &st, taken, name);
                     ui.ctx_mut().paint.push(PaintCmd::PushClip(plot));
                     if let Some(time) = key_time {
-                        time.paint(
-                            ui,
-                            scope,
-                            s,
-                            key_ring(state, state.selected_track, selection, &st),
-                        );
+                        time.paint(ui, scope, s, selection);
                     }
                     draw_loop_extent(ui, scope, s, state, &st);
                     draw_snap_guides(ui, scope, s, state, &st);
@@ -1185,7 +1224,16 @@ fn tick_label(x: f32, width: f32, end: Option<f32>, s: f32) -> Option<f32> {
     (!is_cut).then_some(from)
 }
 
-fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, taken: Taken) {
+/// `name`: the track whose values the axis at the left has, and its colour.
+fn draw_axes(
+    ui: &mut Ui,
+    scope: &CanvasScope,
+    vpu: f32,
+    s: f32,
+    st: &Style,
+    taken: Taken,
+    name: Option<(&str, Color)>,
+) {
     let tag = taken.tag;
     let r = scope.rect();
     let (t0, v1) = to_curve(scope, vpu, r.min);
@@ -1251,14 +1299,26 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, tak
         }
     }
 
+    // Above the numbers of the values, whose they are: in the colour of the track, quieter
+    // than its curve.
+    let mut top = ruler.max.y + small;
+    if let Some((name, color)) = name {
+        let size = p.measure_text(name, small, None);
+        let at = Pos2::new(r.min.x + 6.0 * s, ruler.max.y + 6.0 * s);
+        let ground = Rect::from_min_size(at, size).expand(3.0 * s);
+        p.rect_filled(ground, st.rounding.small, st.palette.panel);
+        p.text(at, name, small, color.with_alpha(color.a * DIM), None);
+        top = ground.max.y + small;
+    }
+
     // Value ticks + labels down the left edge.
     let mut j = (v0 / v_step).floor();
     while j * v_step <= v1 {
         let v = j * v_step;
         j += 1.0;
         let y = to_screen(scope, vpu, 0.0, v).y;
-        // A value has its line and its number below the ruler, or neither.
-        if y < ruler.max.y + small || y > r.max.y {
+        // A value has its line and its number below the ruler and the name, or neither.
+        if y < top || y > r.max.y {
             continue;
         }
         let minor = to_screen(scope, vpu, 0.0, v + 0.5 * v_step).y;
@@ -1375,15 +1435,6 @@ impl KeyTime {
             let (small, mono) = (st.fonts.small, FontFamily::Mono);
             p.text_family(number.min, &self.text, small, color, None, mono);
         }
-    }
-}
-
-/// The colour of what says that a key is selected: gray where its track is locked, the key
-/// is chosen and stays where it is.
-fn key_ring(state: &CurveEditorState, track: usize, selection: Color, st: &Style) -> Color {
-    match state.is_locked(track) {
-        true => st.palette.text_secondary,
-        false => selection,
     }
 }
 
@@ -1673,10 +1724,14 @@ fn piles(keys: &[PlotKey], s: f32) -> Vec<(Pos2, Vec<(usize, usize)>)> {
     piles.into_iter().map(|(at, _, pile)| (at, pile)).collect()
 }
 
-/// The keys where they are drawn: those at one place side by side, [`PILE_STEP`] apart and
-/// around that place, so that each is seen. The pointer takes them where they are.
+/// The keys where they are drawn: those of which one would cover the other side by side,
+/// [`PILE_STEP`] apart and around their place, in their order across. That is more than
+/// half a mark: each shows its own edge, and two are seen as two before a pointer is near.
+/// The pointer takes them where they are.
 fn spread(keys: &[PlotKey], s: f32) -> Vec<PlotKey> {
     let step = PILE_STEP * s;
+    // As high as a mark: what is farther apart up or down is seen as it is.
+    let reach = 2.0 * KEY_R * s;
     let mut drawn = keys.to_vec();
     let mut is_placed = vec![false; keys.len()];
     for first in 0..keys.len() {
@@ -1686,13 +1741,16 @@ fn spread(keys: &[PlotKey], s: f32) -> Vec<PlotKey> {
         let at = keys[first].at;
         let is_there = |i: &usize| {
             let other = keys[*i].at;
-            !is_placed[*i] && (other.x - at.x).abs() < step && (other.y - at.y).abs() < step
+            !is_placed[*i] && (other.x - at.x).abs() < step && (other.y - at.y).abs() < reach
         };
-        let there: Vec<usize> = (first..keys.len()).filter(is_there).collect();
-        let middle = there.len().saturating_sub(1) as f32 * 0.5;
+        let mut there: Vec<usize> = (first..keys.len()).filter(is_there).collect();
+        there.sort_by(|a, b| keys[*a].at.x.total_cmp(&keys[*b].at.x));
+        let count = there.len() as f32;
+        let center = there.iter().map(|i| keys[*i].at.x).sum::<f32>() / count;
+        let middle = (count - 1.0) * 0.5;
         for (n, i) in there.into_iter().enumerate() {
             is_placed[i] = true;
-            drawn[i].at.x = at.x + (n as f32 - middle) * step;
+            drawn[i].at.x = center + (n as f32 - middle) * step;
         }
     }
     drawn
@@ -1809,7 +1867,9 @@ fn draw_tracks(
                 track: ti,
                 color: track_tint(state, ti),
                 edge: st.palette.window,
-                ring: selected.then(|| key_ring(state, ti, selection, st)),
+                // Yellow also where the track is locked: the key is chosen, and hollow says
+                // that it stays where it is.
+                ring: selected.then_some(selection),
                 is_hollow: state.is_locked(ti),
             };
             mark.paint(&mut p, key.at, key_r);
@@ -2619,21 +2679,26 @@ mod tests {
             addr: (track, 0),
             at: Pos2::new(x, y),
         };
-        // Two at one place, one that is near enough to be told apart, one far away.
+        // Two of which one covers the other, one that is clear of them, one far away.
         let keys = [
             key(0, 10.0, 5.0),
-            key(1, 10.5, 5.0),
-            key(2, 14.0, 5.0),
+            key(1, 11.0, 15.0),
+            key(2, 19.0, 5.0),
             key(3, 80.0, 5.0),
         ];
         let drawn = spread(&keys, 1.0);
         let across: Vec<f32> = drawn.iter().map(|key| key.at.x).collect();
-        assert_eq!(across, [8.5, 11.5, 14.0, 80.0]);
-        assert!(drawn.iter().all(|key| key.at.y == 5.0), "each at its value");
+        assert_eq!(across, [6.5, 14.5, 19.0, 80.0]);
+        let down: Vec<f32> = drawn.iter().map(|key| key.at.y).collect();
+        assert_eq!(down, [5.0, 15.0, 5.0, 5.0], "each at its value");
         // Three are around their place, and as far apart at every scale of the UI.
         let three = [key(0, 0.0, 0.0), key(1, 0.0, 1.0), key(2, 0.0, 0.0)];
         let across: Vec<f32> = spread(&three, 2.0).iter().map(|key| key.at.x).collect();
-        assert_eq!(across, [-6.0, 0.0, 6.0]);
+        assert_eq!(across, [-16.0, 0.0, 16.0]);
+        // One above the other with air between them stays where it is.
+        let apart = [key(0, 10.0, 5.0), key(1, 10.0, 20.0)];
+        let across: Vec<f32> = spread(&apart, 1.0).iter().map(|key| key.at.x).collect();
+        assert_eq!(across, [10.0, 10.0]);
     }
 
     #[test]

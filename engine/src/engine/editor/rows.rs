@@ -220,6 +220,9 @@ pub(super) struct Rows<'a> {
     /// this many at least, as its column does. `8.0 s` there, and not the `8.000 s` of a
     /// moment on a ruler.
     pub least_digits: Option<usize>,
+    /// The widest that the field of one number is, where the column of the fields is wider:
+    /// the rule of the settings windows, for the wide panel of a document.
+    pub most_number: Option<f32>,
     requests: Vec<Request>,
 }
 
@@ -850,6 +853,7 @@ impl<'a> Rows<'a> {
             whole: &[],
             in_file: false,
             least_digits: None,
+            most_number: None,
             requests: Vec::new(),
         }
     }
@@ -1591,6 +1595,13 @@ impl<'a> Rows<'a> {
         value: &Value,
     ) -> Option<New> {
         let id = self.id;
+        let room = match (self.most_number, kind) {
+            (Some(most), Kind::Int(_) | Kind::F32 | Kind::Angle(_)) => {
+                let size = Vec2::new(room.width().min(most), room.height());
+                Rect::from_min_size(room.min, size)
+            }
+            _ => room,
+        };
         for value in std::iter::once(value).chain(self.others().flatten()) {
             if let Value::Raw(text) = value {
                 unknown(ui, room, text);

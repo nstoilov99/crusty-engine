@@ -215,7 +215,8 @@ impl<'a> Ui<'a> {
     /// Like [`painter`](Self::painter) but targets the overlay buffer, so the
     /// drawing renders above the regular UI (tooltips, drag previews).
     pub fn overlay_painter(&mut self) -> crate::paint::Painter<'_> {
-        let clip = self.clip;
+        // No panel cuts it: a tooltip above or below its panel keeps its words.
+        let clip = self.ctx.screen_rect();
         let rings = self.shows_focus();
         crate::paint::Painter::new(&mut self.ctx.overlay_paint, &mut *self.text, clip)
             .with_rings(rings)

@@ -294,6 +294,8 @@ pub struct BlendSpaceEditorState {
     /// The files that have the blend space in them, and the frame in which they were
     /// last listed.
     pub used_by: Users,
+    /// Of the file as it was read or written last, in bytes.
+    pub file_size: u64,
     /// Right-click menu pending/open: screen anchor, doc coords, the sample
     /// under the click if any.
     pub menu: Option<CanvasMenu>,
@@ -333,7 +335,9 @@ impl BlendSpaceEditorState {
     pub fn open(abs_path: &Path, content_rel: &str) -> Result<Self, String> {
         let text = std::fs::read_to_string(abs_path)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
-        Ok(Self::from_doc(parse_blend_space(&text)?, content_rel))
+        let mut state = Self::from_doc(parse_blend_space(&text)?, content_rel);
+        state.file_size = text.len() as u64;
+        Ok(state)
     }
 
     pub fn from_doc(doc: BlendSpaceDoc, content_rel: &str) -> Self {
@@ -360,6 +364,7 @@ impl BlendSpaceEditorState {
             sort: None,
             order: Vec::new(),
             used_by: Users::default(),
+            file_size: 0,
             menu: None,
             shown: false,
             preview_bound: None,
@@ -557,6 +562,7 @@ impl BlendSpaceEditorState {
         let text = serialize_blend_space(&self.doc)?;
         crate::engine::utils::atomic_file::atomic_write(abs_path, &text)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
+        self.file_size = text.len() as u64;
         self.stack.mark_saved();
         self.dirty = false;
         self.last_saved_at = Some(crate::engine::utils::clock::now());

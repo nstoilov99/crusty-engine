@@ -133,6 +133,7 @@ pub struct Table {
     reveal_row: Option<usize>,
     reveal_column: Option<usize>,
     whole_columns: bool,
+    foot_rows: usize,
 }
 
 /// Result of [`Table::show`] — the active sort, also handed to the body
@@ -155,6 +156,7 @@ impl Table {
             reveal_row: None,
             reveal_column: None,
             whole_columns: false,
+            foot_rows: 0,
         }
     }
 
@@ -207,10 +209,17 @@ impl Table {
     }
 
     /// Sideways the columns come whole: none is seen half beside the first one, which stays.
-    /// How many there are beyond an edge is a small button in the head there, which goes to
-    /// the next one.
+    /// How many there are beyond an edge is a small button at the right end of the head,
+    /// "1 left" before "2 right", which goes to the next one and names them in its tooltip.
     pub fn whole_columns(mut self) -> Self {
         self.whole_columns = true;
+        self
+    }
+
+    /// The last `count` rows are no rows of the list, as one with a button that adds a row:
+    /// the line after the first column, which stays, ends before them.
+    pub fn foot_rows(mut self, count: usize) -> Self {
+        self.foot_rows = count;
         self
     }
 
@@ -290,12 +299,29 @@ impl Table {
             true => stops(&widths),
             false => Vec::new(),
         };
+        // The buttons that say how many columns are beyond an edge, each with the gap after
+        // it. They stand at the right end of the head, and have their room there first.
+        let font = style.fonts.body;
+        let more_w = |ui: &mut Ui, count: usize, side: Side| {
+            let words = more_text(count, side);
+            ui.painter().measure_text(&words, font, None).x + 2.0 * MORE_PAD + MORE_GAP
+        };
+        let most = stops.len().saturating_sub(1).max(1);
+        let most_before = more_w(ui, most, Side::Left);
+        if !stops.is_empty() && max_x > 0.0 {
+            // At the end the one for the columns at the left is there, too.
+            max_x += most_before;
+        }
         // The last stop shows the end of the last column, with room left over.
         max_x = stop_from(&stops, max_x).unwrap_or(max_x);
         if let Some(column) = self.reveal_column.filter(|column| *column > 0) {
             let left = total(&widths[..column.min(widths.len())]) - pinned_w;
             let width = widths.get(column).copied().unwrap_or(0.0);
-            let room = view_w - pinned_w;
+            let buttons = match stops.is_empty() {
+                true => 0.0,
+                false => most_before + more_w(ui, most, Side::Right),
+            };
+            let room = view_w - pinned_w - buttons;
             state.offset.x = state.offset.x.max(left + width - room).min(left);
             state.offset.x = stop_from(&stops, state.offset.x).unwrap_or(state.offset.x);
         }
@@ -303,41 +329,29 @@ impl Table {
         // A dragged bar, or columns that became wider, leave it between two.
         state.offset.x = stop_near(&stops, state.offset.x).unwrap_or(state.offset.x);
 
-        // Whole columns at the right edge too: one that is cut there is not drawn. The
-        // button that says how many are beyond it has its room in the head first.
-        let font = style.fonts.body;
-        let more_w = |ui: &mut Ui, count: usize| {
-            ui.painter().measure_text(&more_text(count), font, None).x + 2.0 * MORE_PAD
-        };
-        let mut seen_w = view_w;
-        let mut after = 0;
-        if self.whole_columns {
-            seen_w = whole_end(&widths, state.offset.x, view_w);
-            after = beyond(&widths, state.offset.x, view_w);
-        }
-        let mut more_after = None;
-        if after > 0 {
-            // One more can give way to the button.
-            let width = more_w(ui, after + 1);
-            seen_w = whole_end(&widths, state.offset.x, view_w - width - MORE_GAP);
-            after = beyond(&widths, state.offset.x, seen_w);
-            let left = origin.x + view_w - width - MORE_GAP;
-            more_after = Some(more_rect(left, width, origin.y, header_h));
-        }
-        // Those before the first one that is seen: their button is at the end of the heading
-        // that stays, where that leaves room.
+        // Whole columns at the right edge too: one that is cut there is not drawn.
         let before = stops.iter().filter(|stop| **stop < state.offset.x - 0.5);
         let before = before.count();
-        let mut more_before = None;
-        if let (true, Some(first)) = (before > 0, self.columns.first()) {
-            let width = more_w(ui, before);
-            let heading = ui.painter().measure_text(&first.header, font, None).x;
-            let taken = 6.0 + first.indent + heading + 16.0 + MORE_GAP;
-            let left = origin.x + pinned_w - width - MORE_GAP;
-            if left >= origin.x + taken {
-                more_before = Some(more_rect(left, width, origin.y, header_h));
-            }
+        let before_w = match before {
+            0 => 0.0,
+            count => more_w(ui, count, Side::Left),
+        };
+        let mut seen_w = view_w;
+        let (mut after, mut after_w) = (0, 0.0);
+        if self.whole_columns {
+            seen_w = whole_end(&widths, state.offset.x, view_w - before_w);
+            after = beyond(&widths, state.offset.x, view_w - before_w);
         }
+        if after > 0 {
+            // One more can give way to the button.
+            after_w = more_w(ui, after + 1, Side::Right);
+            seen_w = whole_end(&widths, state.offset.x, view_w - before_w - after_w);
+            after = beyond(&widths, state.offset.x, seen_w);
+        }
+        let end = origin.x + view_w;
+        let more = |left: f32, width: f32| more_rect(left, width - MORE_GAP, origin.y, header_h);
+        let more_after = (after > 0).then(|| more(end - after_w, after_w));
+        let more_before = (before > 0).then(|| more(end - after_w - before_w, before_w));
         let on_more = [more_before, more_after]
             .iter()
             .flatten()
@@ -411,9 +425,8 @@ impl Table {
                     color: style.palette.hover,
                 });
             }
-            let sorted = state.sort.is_some_and(|(by, _)| by == i);
-            let mark = if sorted { 16.0 } else { 0.0 };
-            let room = (cell.width() - 12.0 - col.indent - mark).max(0.0);
+            // Where the heading is does not change with the order, or under the pointer.
+            let room = (cell.width() - 12.0 - col.indent).max(0.0);
             let shown = ui
                 .painter()
                 .elide(&col.header, font, room, crate::text::Elide::End);
@@ -442,14 +455,23 @@ impl Table {
                     super::show_tooltip_for(ui, seen, &format!("Sort by {}", col.header));
                 }
             }
-            // Sort indicator: an up chevron (^) for ascending, a down
-            // chevron (v) for descending.
-            if let Some((_, dir)) = state.sort.filter(|(by, _)| *by == i) {
+            // Sort indicator: an up chevron (^) for ascending, a down chevron (v) for
+            // descending. Under the pointer a heading that is not sorted shows the one that
+            // a click gives, fainter: that it sorts is seen before the click.
+            let sorted = state.sort.filter(|(by, _)| *by == i).map(|(_, dir)| dir);
+            let offered = (is_pointed && ui.contains_pointer(seen)).then_some(SortDir::Ascending);
+            let strength = if sorted.is_some() { 1.0 } else { OFFERED };
+            if let Some(dir) = sorted.or(offered) {
                 let half = style.fonts.small * 0.4;
                 let width = (style.fonts.small * 0.12).max(1.5);
                 let color = style.palette.text;
-                // Beside the label, or over the end of a long one.
-                let cx = (text_pos.x + text_w + 6.0 + half).min(cell.max.x - 9.0);
+                let color = color.with_alpha(color.a * strength);
+                // After the words, or over the end of long ones. Before a number's, which
+                // end where the numbers do.
+                let cx = match col.numeric {
+                    true => (text_pos.x - 6.0 - half).max(cell.min.x + 9.0),
+                    false => (text_pos.x + text_w + 6.0 + half).min(cell.max.x - 9.0),
+                };
                 let cy = cell.min.y + header_h * 0.5;
                 // Outer arms sit on one side of `cy`, the tip on the other.
                 let up = if dir == SortDir::Ascending {
@@ -499,21 +521,33 @@ impl Table {
         );
         // Over the headings: where it stands no column is.
         let mut goes_to = None;
+        let headers = |columns: &[Column]| {
+            let names: Vec<_> = columns.iter().map(|it| it.header.as_str()).collect();
+            names.join(", ")
+        };
+        let last = self.columns.len();
         let mores = [
-            (more_before, before, "earlier columns", "Earlier Columns"),
-            (more_after, after, "more columns", "More Columns"),
+            (more_before, before, Side::Left, 1..(1 + before).min(last)),
+            (more_after, after, Side::Right, last - after.min(last)..last),
         ];
-        for (rect, count, name, tip) in mores {
+        for (rect, count, side, beyond) in mores {
             let Some(rect) = rect else { continue };
-            ui.name_next(name);
-            let tip = format!("{tip}\nShows the next one. Shift and the wheel scroll too");
-            let button = super::Button::new(more_text(count)).tooltip(tip);
+            ui.name_next(match side {
+                Side::Left => "earlier columns",
+                Side::Right => "more columns",
+            });
+            // Which ones they are, and then how to get there.
+            let tip = format!(
+                "{}\nClick to show the next one. Shift and the wheel scroll too",
+                headers(&self.columns[beyond])
+            );
+            let button = super::Button::new(more_text(count, side)).tooltip(tip);
             if !button.at(rect).show(ui).clicked {
                 continue;
             }
-            goes_to = match name {
-                "more columns" => stops.iter().find(|stop| **stop > state.offset.x + 0.5),
-                _ => stops.iter().rfind(|stop| **stop < state.offset.x - 0.5),
+            goes_to = match side {
+                Side::Right => stops.iter().find(|stop| **stop > state.offset.x + 0.5),
+                Side::Left => stops.iter().rfind(|stop| **stop < state.offset.x - 0.5),
             };
         }
         let goes_to = goes_to.copied();
@@ -528,6 +562,7 @@ impl Table {
             max_x,
             row_height: self.row_height,
             max_height: self.max_height,
+            foot_rows: self.foot_rows,
             header_h,
             striped: self.striped,
             stripe_color: {
@@ -560,9 +595,22 @@ const FADE_W: f32 = 16.0;
 const MORE_H: f32 = 22.0;
 const MORE_PAD: f32 = 8.0;
 const MORE_GAP: f32 = 4.0;
+/// How strong the arrow of a heading is that is not sorted, under the pointer.
+const OFFERED: f32 = 0.4;
 
-fn more_text(count: usize) -> String {
-    format!("{count} more")
+/// Beyond which edge columns are.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Left,
+    Right,
+}
+
+/// `2 left`, `1 right`: how many columns are beyond that edge.
+fn more_text(count: usize, side: Side) -> String {
+    match side {
+        Side::Left => format!("{count} left"),
+        Side::Right => format!("{count} right"),
+    }
 }
 
 fn more_rect(left: f32, width: f32, top: f32, header_h: f32) -> Rect {
@@ -666,6 +714,7 @@ pub struct TableBody<'ui, 'p> {
     max_x: f32,
     row_height: f32,
     max_height: f32,
+    foot_rows: usize,
     header_h: f32,
     striped: bool,
     stripe_color: Color,
@@ -710,9 +759,11 @@ impl TableBody<'_, '_> {
         };
         let body_h = total_h.min((self.max_height - bar_h).max(0.0));
         let body = Rect::from_min_size(self.origin, Vec2::new(self.view_w, body_h));
-        // The bar is right below the rows: it is theirs.
-        let outer = Rect::from_min_size(self.origin, Vec2::new(self.outer_w, body_h + bar_h));
-        let _ = self.ui.allocate(outer.size());
+        // The bar that scrolls sideways is at the lower edge of the room, where the bar of
+        // every panel is: under a few rows it would stand in the middle of nothing.
+        let room_h = body_h.max(self.max_height);
+        let outer = Rect::from_min_size(self.origin, Vec2::new(self.outer_w, room_h));
+        let _ = self.ui.allocate(Vec2::new(self.outer_w, body_h));
 
         // Scroll handling.
         let max_y = (total_h - body_h).max(0.0);
@@ -797,7 +848,10 @@ impl TableBody<'_, '_> {
         // cut. Whole columns begin at the first one: nothing is cut there, the line says
         // that they go on below it, and the head has its button for those beyond.
         let top = body.min.y - self.header_h;
-        let foot = outer.max.y - bar_h;
+        let foot = body.max.y;
+        // The rows of the list, without those at its foot.
+        let listed = num_rows.saturating_sub(self.foot_rows) as f32 * self.row_height;
+        let list_end = (body.min.y - offset + listed).clamp(body.min.y, foot);
         let grounds = [
             (top, style.palette.header),
             (body.min.y, style.palette.panel),
@@ -819,7 +873,7 @@ impl TableBody<'_, '_> {
         if self.offset.x > 0.0 {
             let x = self.columns.pinned.max.x;
             self.ui.ctx_mut().paint.push(PaintCmd::Rect {
-                rect: Rect::from_min_max(Pos2::new(x - 1.0, body.min.y), Pos2::new(x, foot)),
+                rect: Rect::from_min_max(Pos2::new(x - 1.0, body.min.y), Pos2::new(x, list_end)),
                 color: style.palette.stroke_strong,
             });
             if cuts {
@@ -901,7 +955,13 @@ impl TableRow<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{beyond, stop_from, stop_near, stops, whole_end};
+    use super::{Side, beyond, more_text, stop_from, stop_near, stops, whole_end};
+
+    #[test]
+    fn each_edge_says_how_many_columns_are_beyond_it() {
+        assert_eq!(more_text(1, Side::Left), "1 left");
+        assert_eq!(more_text(2, Side::Right), "2 right");
+    }
 
     #[test]
     fn whole_columns_stop_where_a_column_begins() {
