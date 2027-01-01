@@ -10,12 +10,40 @@
 
 mod common;
 
-use common::{repo_root, vulkan_support};
+use common::{
+    client, client_with_anti_aliasing, repo_root, vulkan_support, Client, CLIENTS_AT_ONCE,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::time::Duration;
 
 const FRAMES: &[&str] = &["frame_00000.png", "frame_00015.png", "frame_00029.png"];
+
+/// Too many at once run a PC out of memory, and then they crash. A started
+/// client keeps its place until the test lets go of it, not until it ends: these
+/// end at their arguments, before they have a device.
+#[test]
+fn only_so_many_clients_run_at_once() {
+    let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|threads| {
+        for _ in 0..3 * CLIENTS_AT_ONCE {
+            threads.spawn(|| {
+                let mut command = client();
+                command.stdout(Stdio::null()).stderr(Stdio::null());
+                let started = command.args(["--size", "wide"]).spawn();
+                let mut client = started.expect("the client starts");
+                most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                std::thread::sleep(Duration::from_millis(20));
+                assert!(!client.wait().expect("the client ends").success());
+                running.fetch_sub(1, SeqCst);
+            });
+        }
+    });
+    let most = most.into_inner();
+    assert!((1..=CLIENTS_AT_ONCE).contains(&most), "{most} at once");
+}
 
 /// Run 30 frames of the client headless, capturing `frames` into `dir`, and
 /// return every file it wrote.
@@ -31,13 +59,10 @@ fn capture_from(
     frames: &str,
     validate: bool,
 ) -> BTreeMap<String, Vec<u8>> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
+    let mut command = client_with_anti_aliasing();
     command
         .current_dir(game)
-        // lavapipe compiles shaders for the host CPU; pinning the vector
-        // width keeps its output the same across machines (M11.3 relies on it).
-        .env("LP_NATIVE_VECTOR_WIDTH", "256")
-        .args(["--headless", "--scene", scene, "--size", "640x360"])
+        .args(["--scene", scene, "--size", "640x360"])
         .args(["--frames", "30", "--capture-frames", frames, "--capture"])
         .arg(dir);
     files_of(command, dir, validate).0
@@ -45,7 +70,7 @@ fn capture_from(
 
 /// Runs a client that captures into `dir`, and gives every file it wrote and what it said.
 fn files_of(
-    mut command: Command,
+    mut command: Client,
     dir: &Path,
     validate: bool,
 ) -> (BTreeMap<String, Vec<u8>>, String) {
@@ -166,10 +191,11 @@ fn a_scene_keeps_its_materials() {
         return;
     };
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless-keeps");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
+    let mut command = client_with_anti_aliasing();
     command
-        .current_dir(repo_root())
-        .args(["--headless", "--scene", "scenes/main.scene"])
+        // No picture is compared, and with it lavapipe can break its heap (CRU-255).
+        .env_remove("LP_NATIVE_VECTOR_WIDTH")
+        .args(["--scene", "scenes/main.scene"])
         .args(["--size", "64x36", "--frames", "621"])
         .args(["--capture-frames", "10,620", "--capture"])
         .arg(&dir);
