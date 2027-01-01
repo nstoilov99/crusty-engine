@@ -200,7 +200,7 @@ impl Transport {
     }
 
     fn by_key(&self, ui: &Ui, has_keys: bool, step: f32) -> Option<Wish> {
-        if !has_keys {
+        if !has_keys || !ui.ctx().input.modifiers.is_empty() {
             return None;
         }
         if ui.ctx().input.key_pressed(Key::Space) && self.blocked.is_none() {
@@ -278,4 +278,38 @@ pub(super) fn time_field(time: &mut f32, length: f32) -> DragValue<'_> {
         .speed(0.005)
         .unit("s")
         .width(TIME_W)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::editor::panel_input_tests::Screen;
+    use crusty_gui::input::Modifiers;
+    #[test]
+    fn plain_keys() {
+        let Some(mut screen) = Screen::new(0, |ui, _, count, _| {
+            let play = Transport {
+                id: Id::new("test"),
+                what: "clip",
+                is_running: false,
+                is_looped: false,
+                now: 0.0,
+                length: 1.0,
+                blocked: None,
+                beside: None,
+            };
+            if play.by_key(ui, true, STEP).is_some() || super::super::plain_key(ui, Key::Char('f'))
+            {
+                *count += 1;
+            }
+        }) else {
+            return;
+        };
+        screen.key(Key::Space, Modifiers::SHIFT);
+        screen.key(Key::Char('f'), Modifiers::CTRL);
+        assert_eq!(screen.state, 0);
+        screen.key(Key::Space, Modifiers::empty());
+        screen.key(Key::Char('f'), Modifiers::empty());
+        assert_eq!(screen.state, 2);
+    }
 }
