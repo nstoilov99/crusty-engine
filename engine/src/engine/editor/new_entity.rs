@@ -123,9 +123,9 @@ impl NewEntity {
         Self::Cube,
         Self::Sphere,
         Self::Plane,
+        Self::DirectionalLight,
         Self::PointLight,
         Self::SpotLight,
-        Self::DirectionalLight,
         Self::Sky,
         Self::Camera,
     ];

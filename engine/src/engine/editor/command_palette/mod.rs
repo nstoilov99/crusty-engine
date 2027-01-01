@@ -148,9 +148,14 @@ pub fn additions(
 ) -> Vec<Entry> {
     let all = new_entity::additions(assets, world).into_iter().map(|it| {
         let id = format!("add:{}", it.entity.label());
+        // The name says already that it adds something.
+        let detail = match &it.entity {
+            new_entity::NewEntity::Prefab(_) => "Prefab",
+            _ => "",
+        };
         let action = EditorAction::Menu(MenuAction::AddEntity(it.entity));
         let name = format!("Add {}", it.name);
-        let entry = Entry::new(Kind::Command, id, name, "Add".into(), action);
+        let entry = Entry::new(Kind::Command, id, name, detail.into(), action);
         Entry {
             refused: refused.or(it.blocked),
             rest_key: format!("{} new create object entity", entry.rest_key),
