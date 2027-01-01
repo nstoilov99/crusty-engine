@@ -16,7 +16,7 @@ use crate::subgizmo::scale::ScaleParams;
 use crate::subgizmo::translation::TranslationParams;
 use crate::subgizmo::{
     ArcballSubGizmo, RotationSubGizmo, ScaleSubGizmo, SubGizmo, SubGizmoControl,
-    TranslationSubGizmo, common::TransformKind, handles::HandleName,
+    TranslationSubGizmo, common::TransformKind, handles::{AxisMark, HandleName, Handles},
 };
 
 /// A 3D transformation gizmo.
@@ -205,6 +205,20 @@ impl Gizmo {
     pub fn handle_name(&self) -> Option<HandleName> {
         let pointed = self.subgizmos.iter().find(|subgizmo| subgizmo.is_focused());
         pointed.and_then(|subgizmo| subgizmo.name())
+    }
+
+    /// The letters of the arrows or cubes that one could not tell without them. None while one
+    /// of them is dragged.
+    pub fn axis_marks(&self) -> Vec<AxisMark> {
+        let modes = self.enabled_modes();
+        let mut kinds = [GizmoMode::TranslateX, GizmoMode::ScaleX].into_iter();
+        let mode = kinds.find(|&mode| modes.contains(mode));
+        match mode {
+            Some(mode) if self.active_subgizmo_id.is_none() && self.config.viewport.is_finite() => {
+                Handles::of(&self.config, mode).axis_marks()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Checks all sub-gizmos for intersections with the cursor. If there is one, return true.
