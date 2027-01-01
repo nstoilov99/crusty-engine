@@ -1114,3 +1114,69 @@ fn the_node_search_survives_a_word_that_finds_nothing() {
     .map(on_graph);
     run(&dir, &steps.each_ref().map(String::as_str));
 }
+
+/// The keys go over what is drawn: folders are among the files, and what is chosen stays when the
+/// tiles become a list.
+#[test]
+fn the_arrow_keys_walk_over_the_assets_and_their_folders() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-assets", &["curves/duck_hop.curve"]);
+    let is_on =
+        |item: &str| format!(r#"AssertWidget(widget: "dock/assets/items/{item}", checked: true)"#);
+    let [curves, input, models] = ["curves", "input", "models"].map(is_on);
+    let duck = is_on("models|Duck.glb");
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Tap(key: ArrowDown)"#,
+            &curves,
+            r#"Tap(key: ArrowRight)"#,
+            r#"Tap(key: ArrowRight)"#,
+            &models,
+            r#"Tap(key: ArrowLeft)"#,
+            &input,
+            r#"Click(widget: "dock/assets/list view")"#,
+            &input,
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Tap(key: ArrowDown)"#,
+            r#"Tap(key: ArrowDown)"#,
+            r#"Tap(key: ArrowDown)"#,
+            &models,
+            r#"Tap(key: Enter)"#,
+            r#"Tap(key: ArrowDown)"#,
+            &duck,
+            r#"Tap(key: Backspace)"#,
+            r#"AssertWidget(widget: "dock/assets/items/models")"#,
+        ],
+    );
+}
+
+#[test]
+fn the_arrow_keys_walk_over_the_rows_of_the_hierarchy() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-rows", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"Type("duck")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#,
+            // The search is done, and the other rows are there again.
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Sun")"#,
+            r#"Tap(key: Home)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: false)"#,
+            // The keys of the rows work where the arrows left them.
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"Type("sun")"#,
+            r#"Tap(key: Enter)"#,
+            r#"Tap(key: Delete)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Sun", exists: false)"#,
+        ],
+    );
+}
