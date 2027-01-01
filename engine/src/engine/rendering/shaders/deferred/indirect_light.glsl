@@ -14,8 +14,8 @@ vec3 indirect_light(vec3 normal, vec3 above, vec3 below) {
 
 // How much a surface mirrors of an even light from all around, by the surface model of the sun
 // (`reflected`): this share for its colour at right angles, and this much on top at any. Fitted
-// to the sums over that model, for metal and for paint to 2.5% up to 45 degrees from straight on,
-// and beyond that to 0.04 and 0.01.
+// to the sums over that model, for metal and for paint to 3% up to 45 degrees from straight on,
+// and beyond that to 0.05 and 0.015.
 vec2 mirrored_share(float roughness, float cos_eye) {
     vec4 rough = vec4(1.0, roughness, roughness * roughness, roughness * roughness * roughness);
     vec4 eye = vec4(1.0, cos_eye, cos_eye * cos_eye, cos_eye * cos_eye * cos_eye);

@@ -22,7 +22,7 @@ f6238c01ac663afa deferred/frame_uniforms.glsl
 6081d8dc01a4c3c4 deferred/gbuffer.vert
 42047f0ad3e5e561 deferred/grid.frag
 d75c58ab5c239f94 deferred/grid.vert
-c135ac024cc6b39d deferred/indirect_light.glsl
+2c9982624b4f843f deferred/indirect_light.glsl
 954a72e16dac3622 deferred/light_at_points.comp
 4f4f908bdc08482a deferred/light_clusters.comp
 2f3cd46843249152 deferred/lighting.frag

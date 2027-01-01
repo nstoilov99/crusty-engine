@@ -229,6 +229,7 @@ fn surfaces_send_the_sum_over_the_suns_surface_model() {
                 all
             };
             let expected = in_parallel(&seen, sum);
+            assert!(expected.iter().all(|color| color.is_finite()));
             let mean = expected.iter().sum::<Vec3>() / expected.len() as f32;
             let pairs = expected.iter().zip(&seen);
             let off = pairs.map(|(expected, seen)| {
@@ -269,6 +270,7 @@ fn the_cpu_knows_the_light_from_above_and_the_mean() {
         let all = rays.map(|ray| air.onto_surfaces(&light, ray)).sum::<Vec3>() / SAMPLES as f32;
         let above = on_white(&air, &light, Vec3::Z);
         for (found, expected) in [(light.all, all), (light.above, above)] {
+            assert!(found.is_finite() && expected.is_finite());
             let off = (found / expected - 1.0).abs().max_element();
             assert!(off < limit, "{hour}: {found}, not {expected}");
         }
