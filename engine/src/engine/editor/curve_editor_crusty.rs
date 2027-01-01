@@ -241,6 +241,7 @@ pub fn curve_editor_panel(
                 now: state.playhead,
                 length,
                 blocked: (length <= 0.0).then_some("Add a key after zero to play the curve"),
+                beside: None,
             }
             .controls(ui, bar, icons, keys, true);
             match wish {

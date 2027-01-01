@@ -6,11 +6,13 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, ButtonVariant, DragValue};
 use std::collections::HashMap;
 
 use super::timeline::time_in_words;
 use super::{bar_button, in_place, Panel};
+use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::line_text;
 
 /// Of the field with a time.
@@ -36,8 +38,12 @@ pub(crate) struct Transport {
     /// In seconds.
     pub now: f32,
     pub length: f32,
-    /// Why it cannot play now.
+    /// Why it cannot play now: the tooltip of Play, which is off.
     pub blocked: Option<&'static str>,
+    /// What stands beside the time while it is blocked, with the sign of a warning. The
+    /// tooltip of Play is at the right of these words then, and goes on with what to do:
+    /// what is below the bar stays to be read.
+    pub beside: Option<&'static str>,
 }
 
 /// What the user wants of it.
@@ -104,22 +110,8 @@ impl Transport {
         let mut left = bar.min.x + pad;
         let mut wish = self.by_key(ui, has_keys, by.seconds);
 
-        // Not the green one of the toolbar, which plays the game.
-        let (icon, tip) = match self.is_running {
-            true => ("pause", format!("Pause {} (Space)", self.what)),
-            false => ("caret-right", format!("Play {} (Space)", self.what)),
-        };
-        let play = bar_button(ui, bar, left, "Play", icon_for(icon), &tip);
-        // The one that has a ground of its own while nothing is on: it is what most come
-        // for, and its small arrow alone is lost beside the others.
-        let play = play.variant(ButtonVariant::Standard);
-        let play = play.icon_tint(match self.blocked {
-            None => style.palette.text,
-            Some(_) => style.palette.text_disabled,
-        });
-        if play.blocked(self.blocked).show(ui).clicked {
-            wish = Some(Wish::PlayOrPause);
-        }
+        // Play comes last: its tooltip can go by what is after the time.
+        let at_play = left;
         left += step;
         if start_button(ui, bar, left, icon_for("step")) {
             wish = Some(Wish::ToStart);
@@ -172,7 +164,35 @@ impl Transport {
         let size = ui.painter().measure_text(&text, style.fonts.body, None).x;
         let color = style.palette.text_secondary;
         line_text(ui, left, bar, size + 1.0, &text, color);
-        (wish, left + size + 2.0 * pad)
+        left += size + 2.0 * pad;
+        let why = self.beside.filter(|_| self.blocked.is_some()).map(|why| {
+            let words = why_not(ui, bar, left, why, icon_for("warning"));
+            left = words.max.x + 2.0 * pad;
+            words
+        });
+
+        // Not the green one of the toolbar, which plays the game.
+        let (icon, tip) = match (self.blocked, self.is_running) {
+            (Some(why), _) => ("caret-right", why.to_string()),
+            (None, true) => ("pause", format!("Pause {} (Space)", self.what)),
+            (None, false) => ("caret-right", format!("Play {} (Space)", self.what)),
+        };
+        let play = bar_button(ui, bar, at_play, "Play", icon_for(icon), &tip);
+        // The one that has a ground of its own while nothing is on: it is what most come
+        // for, and its small arrow alone is lost beside the others.
+        let play = play.variant(ButtonVariant::Standard);
+        let play = match (self.blocked, why) {
+            (None, _) => play.icon_tint(style.palette.text),
+            (Some(_), None) => play.icon_tint(style.palette.text_disabled).enabled(false),
+            (Some(_), Some(words)) => play
+                .icon_tint(style.palette.text_disabled)
+                .enabled(false)
+                .tooltip_right_of(words),
+        };
+        if play.show(ui).clicked {
+            wish = Some(Wish::PlayOrPause);
+        }
+        (wish, left)
     }
 
     fn go(&self, to: f32) -> Wish {
@@ -201,6 +221,27 @@ impl Transport {
             .filter(|(key, _)| ui.ctx().input.key_pressed(*key));
         pressed.next().map(|(_, wish)| wish)
     }
+}
+
+/// Why nothing plays, in the bar from `left` on: the sign of a warning and its words.
+/// Returns where they are.
+fn why_not(ui: &mut Ui, bar: Rect, left: f32, why: &str, sign: Option<TextureId>) -> Rect {
+    const SIGN: f32 = 16.0;
+    const GAP: f32 = 6.0;
+    let style = ui.style();
+    let words = ui.painter().measure_text(why, style.fonts.body, None).x;
+    let mut at = left;
+    if let Some(sign) = sign {
+        let center = Pos2::new(at + SIGN * 0.5, bar.center().y);
+        paint_icon(ui, sign, center, SIGN, own_colors(false));
+        at += SIGN + GAP;
+    }
+    line_text(ui, at, bar, words + 1.0, why, style.palette.text);
+    let rect = Rect::from_min_max(Pos2::new(left, bar.min.y), Pos2::new(at + words, bar.max.y));
+    ui.name_next("why not");
+    let id = Id::new(("why it does not play", left.to_bits()));
+    ui.record_named(id, WidgetKind::Label, why, rect);
+    rect
 }
 
 /// The icon of one step on, the other way round.

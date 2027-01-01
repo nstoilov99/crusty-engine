@@ -21,25 +21,18 @@ use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::row_layout::label_width;
 use crate::engine::editor::theme::tokens::asset_color;
 
+/// Four at most: what all canvases do is in Help.
 const HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
-    ("\u{2190}/\u{2192}", "Step 10 ms"),
-    ("", "Drag to move playhead"),
+    STEP_HINT,
     ("", "Scroll to zoom"),
-    ("Shift", "Scroll to pan"),
     ("F", "Fit"),
 ];
-/// Without the key that would play it: first why, and what to do about it.
-const MUTE_HINTS: &[(&str, &str)] = &[
-    ("", NO_DEVICE),
-    HINTS[1],
-    HINTS[2],
-    HINTS[3],
-    HINTS[4],
-    HINTS[5],
-];
-/// In the status bar, and under the pointer on Play, which is off.
-const NO_DEVICE: &str = "No audio output. Check your system's sound settings.";
+/// Without the key that would play it.
+const MUTE_HINTS: &[(&str, &str)] = &[STEP_HINT, ("", "Drag to move playhead"), HINTS[2], HINTS[3]];
+const STEP_HINT: (&str, &str) = ("\u{2190}/\u{2192}", "Step 10 ms");
+/// Beside the time while nothing can be heard, said once; Play, which is off, says what to do.
+const NO_DEVICE: (&str, &str) = ("No audio output", "Check your system's sound settings");
 /// A sound has no frames: short enough to find where a beat begins.
 const STEP: Step = Step {
     seconds: 0.01,
@@ -178,7 +171,8 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         is_looped: doc.is_looped,
         now: doc.now,
         length: doc.length,
-        blocked: (!doc.has_device).then_some(NO_DEVICE),
+        blocked: (!doc.has_device).then_some(NO_DEVICE.1),
+        beside: Some(NO_DEVICE.0),
     };
     let (wish, _) = transport.with_step(ui, bar, panel, STEP);
     match wish {
@@ -188,7 +182,6 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         Some(Wish::Loop(is_looped)) => doc.is_looped = is_looped,
         None => {}
     }
-    // Without a device Play is off and says why: nothing else in the bar does.
     let pad = ui.style().spacing.padding;
     let fit = Button::new("Fit")
         .tooltip("Fit (F)")

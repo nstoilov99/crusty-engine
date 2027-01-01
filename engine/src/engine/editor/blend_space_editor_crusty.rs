@@ -1372,6 +1372,7 @@ fn top_bar(
         length: pv.length,
         blocked: (pv.status.is_some() || pv.length <= 0.0)
             .then_some("Add a sample with a clip that the preview mesh can play"),
+        beside: None,
     };
     let (wish, left) = match has_samples {
         true => transport.controls(ui, bar, icons, keys, false),
