@@ -1431,11 +1431,17 @@ fn gpu() {
         let [near, middle] = match number("APART", 1.0) as i32 {
             1 => [close, none],
             2 => [none, close],
+            // The closer probes end inside the houses or the first room.
+            3 => [[Vec2::splat(-1e5), Vec2::new(number("EDGE", 0.0), 1e5)], close],
             _ => [none, none],
         };
         let scene = &case.scene;
         let meshes = scene.meshes(&stage);
-        for hour in HOURS {
+        let hours = match std::env::var("HOUR") {
+            Ok(hour) => vec![hour.parse().expect("an hour")],
+            Err(_) => HOURS.to_vec(),
+        };
+        for hour in hours {
             let (_, light) = scene.sky_at(hour);
             let to_sun = light.path.to_sun;
             let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
