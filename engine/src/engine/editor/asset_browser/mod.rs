@@ -321,6 +321,7 @@ impl AssetBrowserPanel {
     /// Build an `AssetFilter` from the panel's current search / type / folder
     /// state. Used by the crusty view to run registry queries.
     pub(crate) fn build_filter(&self) -> AssetFilter {
+        let finds = !self.search_text.is_empty() || !self.type_filter.is_empty();
         AssetFilter {
             search_text: if self.search_text.is_empty() {
                 None
@@ -330,8 +331,9 @@ impl AssetBrowserPanel {
             // The browser filters the displayed kind, including material instances.
             asset_types: None,
             tags: None,
-            folder: Some(self.current_folder.clone()),
-            include_subfolders: !self.search_text.is_empty() || !self.type_filter.is_empty(),
+            // A search and a filter are for all of the project, whatever folder is open.
+            folder: (!finds).then(|| self.current_folder.clone()),
+            include_subfolders: finds,
             sort_by: SortCriteria::Name,
             sort_ascending: true,
         }
