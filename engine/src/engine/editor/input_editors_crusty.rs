@@ -668,18 +668,13 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
         Selected::Context(_) => None,
     };
     let mut right = rect.max.x - 6.0;
-    if let (Some(_), Some(icon)) = (&wrong, icons.get("warning")) {
+    if let (Some(_), Some(icon)) = (&wrong, icons.get("error")) {
         let center = Pos2::new(right - ICON * 0.5, middle);
         paint_icon(ui, *icon, center, ICON, own_colors(false));
     }
     if wrong.is_some() {
         right -= ICON + 4.0;
     }
-    let text = if wrong.is_some() {
-        palette.danger_text
-    } else {
-        text
-    };
     match row {
         Selected::Context(name) => {
             let priority = page.edited().context(name).map_or(0, |it| it.priority);

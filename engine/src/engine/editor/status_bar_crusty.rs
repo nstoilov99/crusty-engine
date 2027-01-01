@@ -493,8 +493,7 @@ fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> f32 {
         .painter()
         .elide(reason, WORD_SIZE, REASON_MAX_W, Elide::End);
     let at = Pos2::new(right - word_width(ui, &text), cy - WORD_SIZE * 1.25 * 0.5);
-    // It stops the save, as the field that it leads to says in the same colour.
-    let color = ctx.theme.palette.status.error;
+    let color = ui.style().palette.text;
     let used = ui.painter().text(at, &text, WORD_SIZE, color, None);
     let area = Rect::from_min_size(at, used);
     let id = ui.alloc_id("save reason");
@@ -511,7 +510,9 @@ fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> f32 {
         reason_link(ui).is_clicked = reason.clicked;
     }
     ui.record(id, WidgetKind::Label, reason, area);
-    at.x - 4.0
+    // It stops the save: with the sign of the field that it leads to.
+    let left = at.x - 20.0;
+    left + 16.0 - super::field_errors::error_icon(ui, left, cy)
 }
 
 /// The word on the chip of a bottom panel.

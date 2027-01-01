@@ -40,6 +40,7 @@ pub fn of_widgets(icons: &HashMap<String, TextureId>) -> WidgetIcons {
         search: icons.get("search").copied(),
         reset: icons.get("undo").copied(),
         warning: icons.get("warning").copied(),
+        error: icons.get("error").copied(),
         add: icons.get("add").copied(),
     }
 }

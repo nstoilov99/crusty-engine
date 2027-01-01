@@ -513,21 +513,21 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, project: bool) -> Option<usiz
             let at = Pos2::new(x, row.center().y - size.y * 0.5);
             ui.painter().text(at, text, line, color, None);
         };
-        let color = if rows.blocked(at) {
-            palette.danger_text
-        } else {
-            color
-        };
         text(ui, row.min.x + 8.0, name, color);
         if rows.is_searching() {
             let found = found.to_string();
             let width = ui.painter().measure_text(&found, line, None).x;
             text(ui, row.max.x - 8.0 - width, &found, color);
-        } else if let Some(why) = rows.problem_of(at).filter(|_| !rows.blocked(at)) {
+        } else if let Some(why) = rows.problem_of(at) {
             let center = Pos2::new(row.max.x - 14.0, row.center().y);
 
-            if let Some(icon) = ui.ctx().icons.warning {
-                let place = ui.ctx().snap_square(center, 16.0);
+            let icons = ui.ctx().icons;
+            let icon = match rows.blocked(at) {
+                true => icons.error,
+                false => icons.warning,
+            };
+            if let Some(icon) = icon {
+                let place = ui.ctx().snap_square(center, 14.0);
                 ui.painter().image(place, icon, Color::WHITE);
             }
             if resp.hovered {

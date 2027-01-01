@@ -23,6 +23,8 @@ pub struct WidgetIcons {
     pub reset: Option<TextureId>,
     /// Before the text of a warning.
     pub warning: Option<TextureId>,
+    /// Before the text of what stops a save.
+    pub error: Option<TextureId>,
     /// Of [`Button::add`].
     pub add: Option<TextureId>,
 }
@@ -313,7 +315,6 @@ impl<'a> FormRow<'a> {
 
         let color = match (self.enabled, default.is_some()) {
             (false, _) => palette.text_disabled,
-            (true, _) if self.blocking && self.warning.is_some() => palette.danger_text,
             (true, true) => palette.text,
             (true, false) => palette.label(),
         };
@@ -356,6 +357,13 @@ impl<'a> FormRow<'a> {
             Some((why, fix)) => (Some(why.as_str()), Some(fix.as_str())),
             None => (self.warning, self.fix),
         };
+        if text.is_some() && (self.blocking || is_typed) {
+            // Yellow would be what is selected, and orange what has the keyboard.
+            let edge = Rect::from_min_max(place.min, Pos2::new(used.max.x, place.max.y));
+            let (round, line) = (style.rounding.widget, style.metrics.border);
+            ui.painter()
+                .rect_stroke(edge, round, line, palette.danger_text);
+        }
         if let Some(text) = text {
             // The sign is below the field. Of several fields the one that is wrong has it, too.
             if let Some(wrong) = ui.ctx_mut().memory.field_of_row.take()
@@ -469,8 +477,19 @@ pub fn marked_text_family(
 /// below it: a cell of a table, a field in a list. An edge would look like that of the field
 /// that is typed in.
 pub fn warning_sign(ui: &mut Ui, field: Rect) {
+    let icon = ui.ctx().icons.warning;
+    sign(ui, field, icon);
+}
+
+/// The same for a value with which nothing can be saved.
+pub fn error_sign(ui: &mut Ui, field: Rect) {
+    let icon = ui.ctx().icons.error;
+    sign(ui, field, icon);
+}
+
+fn sign(ui: &mut Ui, field: Rect, icon: Option<TextureId>) {
     const SIGN: f32 = 14.0;
-    let Some(icon) = ui.ctx().icons.warning else {
+    let Some(icon) = icon else {
         return;
     };
     let center = Pos2::new(field.max.x - SIGN * 0.5 - 4.0, field.center().y);
@@ -774,11 +793,11 @@ impl<'a> Note<'a> {
             }
         });
         let also_w = also.as_ref().map_or(0.0, |it| it.desired_size(ui).x + GAP);
-        let icon = ui
-            .ctx()
-            .icons
-            .warning
-            .filter(|_| self.is_warning && !self.blocking);
+        let icons = ui.ctx().icons;
+        let icon = match self.blocking {
+            true => icons.error,
+            false => icons.warning.filter(|_| self.is_warning),
+        };
         let icon_w = icon.map_or(0.0, |_| ICON + GAP);
         let width = ui.available_size().x;
         let beside = button_size.map_or(0.0, |size| size.x + GAP) + also_w;
@@ -809,8 +828,8 @@ impl<'a> Note<'a> {
         let top = rect.min.y + (line_h - text.y) * 0.5;
         // The icon says what it is. The words are to be read.
         let color = match (self.is_warning, icon.is_some()) {
+            (_, true) => palette.text,
             _ if self.blocking => palette.danger_text,
-            (true, true) => palette.text,
             (true, false) => palette.warning,
             (false, _) => palette.text_secondary,
         };

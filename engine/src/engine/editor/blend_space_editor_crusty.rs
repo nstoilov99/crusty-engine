@@ -837,7 +837,7 @@ fn sample_row(
         // Inside the field, before the arrow of its list. Behind the field are its two keys.
         let end = clip_area.max.x - 2.0 * (ICON_BUTTON + GAP) - LIST_ARROW;
         let field = Rect::from_min_max(clip_area.min, Pos2::new(end, clip_area.max.y));
-        crusty_gui::widgets::warning_sign(ui, field);
+        crusty_gui::widgets::error_sign(ui, field);
     }
     let mut picked = pick.filter(|clip| *clip != sample.clip);
     if is_fresh && picked.is_none() && !Popup::is_open(ui, slot_id) {

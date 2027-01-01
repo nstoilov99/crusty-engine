@@ -210,6 +210,12 @@ rows share, and 24px at the end for the way back.
   outlines, and never orange. If it cannot be undone: "This cannot be undone."
 - **Yellow** is what is selected, in a graph, a curve, a map or the 3D view. A warning is the icon and
   its words. Nothing else is yellow: not slow, not missing, not wrong.
+- **What stops a save** is the error icon, the words in `text`, a red edge at the field and the words
+  below it. The page in a list and the status bar have the same icon. What can still be saved has the
+  warning icon and no edge. The button that mends it is under the field, in the column of the fields,
+  and never in the footer. Words are never red to say that something is wrong.
+- **A changed value** has the arrow back in its own 24 px at the end of the row, always in sight. An
+  orange bar at the left is only what is chosen, an orange dot only what is not saved.
 - **Orange** is what has the keyboard, the mark of what is chosen, and what is not saved.
 - **Words for what differs.** "Change" and "unsaved" are about the file. "Override" is a value that is
   not as in the prefab or the parent. A name that is not used yet: "Will be saved as".
@@ -217,17 +223,24 @@ rows share, and 24px at the end for the way back.
   in the frame of the edit. A value that is put back by hand is saved again.
 - **A name that is taken** is one block everywhere: below the field the icon and "This name is taken",
   under it "Use lamp_1" and "Replace…". The footer has Cancel and the main button.
-- **An underline** is a link, under the pointer. What a search found has a gray ground.
+- **An underline** is a link, under the pointer; in running text always. What a search found has a gray ground.
 - **Above or beside** is chosen by the width of a panel and never by its height.
 - **A name that is too long** is cut in the middle, a path at a "/" at the front. Nothing is cut
-  without "…".
+  without "…". It has one cut and never two, gets the whole free width, and is the same with and without
+  the pointer: what shows under the pointer lies over its end, on the ground of the row.
+- **A choice of two or three** that are never off is a segmented control. No word that flips.
+- **Sorted** is an arrow after the word of the heading.
+- **Used by**, then **About this file**: the last two parts of each editor of a file.
 - **Numbers.** `87%`, `0.7 s`, `×1.0`, `1.81 m`. Text is at least 11 px, the letter of an axis 10 px.
 - **A bare icon** has 24 px to hit, a ground under the pointer and a tooltip.
 - **An asset** is chosen in one field: a picture slot, or one row of at most 360 px with a small
-  picture, the name, the list and the find icon.
+  picture, the name, the list and the find icon. Behind it are three places of 24 px: eyedropper, find,
+  way back. One with nothing to do stays empty, so that they are in line from row to row. When less than
+  120 px are left for the name, the label goes above the field.
 - **A file that opens** (Used by, a scene in a list) has the find icon at its end, and the underline
   under the pointer.
-- **Undone** and what is like it stands at the middle of the bottom of the document.
+- **Undone** and what is like it stands at the middle of the bottom of the picture
+  or the map, never over rows or buttons.
 - **A row of a list** has its bin 8 px after its last field, under the pointer and on the
   selected row.
 - **A pop-up** is as wide as its words. It starts at the left edge of its button; if it would leave
@@ -244,7 +257,8 @@ rows share, and 24px at the end for the way back.
 - **A search field** has the magnifier and says "Search assets", without dots.
 - **A picture slot** (mesh, material, character, parent) has one shape, also when it is empty or
   mixed: label above, 44 px picture, list. A map, a clip or a curve is always one row.
-- **What cannot be edited** stands on `read_ground()`: `ReadSlot`.
+- **What cannot be edited** stands on `read_ground()`: `ReadSlot`. Its numbers are mono, its words are not.
+- **A tooltip** is the name with its key behind it, without brackets, then a quieter line that says more.
 - **No heading** that says again what the title of the page or of the section says.
 - **Words.** Entity, not object. "Frame" in 3D and "Fit" in 2D, never "Focus". "Scroll to zoom". "Open
   Folder". Color, Meters, Center, License. 49,112. Curly quotes around a name. A path has the font of

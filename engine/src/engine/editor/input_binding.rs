@@ -193,7 +193,7 @@ fn first_mark(ui: &mut Ui, id: Id, room: Rect, modifiers: &[InputModifier], icon
     let wrong = modifiers.iter().find_map(modifier_problem);
     let middle = room.center().y;
     let mut x = room.min.x;
-    if let (Some(_), Some(icon)) = (wrong, icons.get("warning")) {
+    if let (Some(_), Some(icon)) = (wrong, icons.get("error")) {
         let center = Pos2::new(x + WARNING * 0.5, middle);
         paint_icon(ui, *icon, center, WARNING, own_colors(false));
         x += WARNING + 4.0;

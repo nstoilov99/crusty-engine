@@ -1,10 +1,10 @@
-//! Values that cannot be saved. Their labels, explanations and links appear in red. What
+//! Values that cannot be saved. They have the error icon, and a red edge at the field. What
 //! only looks unusual is a warning ([`Rows::problem`](super::settings_rows::Rows::problem)):
 //! that one can be saved.
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::show_tooltip_for;
@@ -54,6 +54,19 @@ fn link_texts(links: Vec<String>, both_fit: bool) -> Vec<String> {
     }
 }
 
+/// The sign of what stops a save, from `left` on. Returns the room that it takes with the gap
+/// behind it.
+pub(crate) fn error_icon(ui: &mut Ui, left: f32, middle: f32) -> f32 {
+    const ICON: f32 = 14.0;
+    let Some(icon) = ui.ctx().icons.error else {
+        return 0.0;
+    };
+    let center = Pos2::new(left + ICON * 0.5, middle);
+    let place = ui.ctx().snap_square(center, ICON);
+    ui.painter().image(place, icon, Color::WHITE);
+    ICON + 6.0
+}
+
 /// The links to `errors`, from the left of `room` and in the middle of its height. Returns
 /// the one to go to if its link was clicked.
 pub(crate) fn error_link<'a>(
@@ -64,7 +77,7 @@ pub(crate) fn error_link<'a>(
 ) -> Option<&'a FieldError> {
     let style = ui.style();
     let palette = style.palette;
-    let mut left = room.min.x;
+    let mut left = room.min.x + error_icon(ui, room.min.x, room.center().y);
     let font = style.fonts.body;
     let most = (room.max.x - left).max(0.0);
     let links: Vec<String> = errors.iter().map(|error| error.link(pages)).collect();
@@ -90,13 +103,12 @@ pub(crate) fn error_link<'a>(
         ui.name_next(if nth == 0 { "fix" } else { "fix 2" });
         let (link, focused) = ui.interact_focusable(id, place);
         ui.record(id, WidgetKind::Button, text, place);
-        ui.painter()
-            .text(at, &shown, font, palette.danger_text, None);
+        ui.painter().text(at, &shown, font, palette.text, None);
         // The line says that it leads somewhere.
         let line = Pos2::new(at.x, at.y + size.y);
         let line = Rect::from_min_size(line, Vec2::new(size.x, style.metrics.border));
         if link.hovered {
-            ui.painter().rect_filled(line, 0.0, palette.danger_text);
+            ui.painter().rect_filled(line, 0.0, palette.text);
         }
         if focused {
             ui.painter()
