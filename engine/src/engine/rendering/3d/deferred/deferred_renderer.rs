@@ -2873,6 +2873,7 @@ mod tests {
     mod paint;
     mod particles;
     mod points;
+    mod probes;
     mod resolve;
     mod shadow;
     mod sky;

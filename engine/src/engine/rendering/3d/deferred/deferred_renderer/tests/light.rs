@@ -19,26 +19,26 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 /// Those of the gate of M20. The sun is up from 6 to 18.
-const HOURS: [f32; 5] = [7.0, 9.0, 12.0, 15.0, 17.5];
+pub(super) const HOURS: [f32; 5] = [7.0, 9.0, 12.0, 15.0, 17.5];
 /// From one of the closed rooms to the next one.
 const ROOMS_APART: f32 = 200.0;
 /// How far the first corner of each is off the whole metres, along every axis.
 const OFF_THE_GRID: [f32; 3] = [0.0, 0.25, 0.5];
 
 /// A scene of `tests/visual/project`.
-struct Scene {
-    world: hecs::World,
-    files: AssetFiles,
+pub(super) struct Scene {
+    pub(super) world: hecs::World,
+    pub(super) files: AssetFiles,
     /// What stands still in it.
-    tree: Tree,
+    pub(super) tree: Tree,
     sky: Sky,
     /// Before the air takes some of it.
     sun: Vec3,
-    air: Arc<Atmosphere>,
+    pub(super) air: Arc<Atmosphere>,
 }
 
 impl Scene {
-    fn read(path: &str) -> Self {
+    pub(super) fn read(path: &str) -> Self {
         let project = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/visual/project/content"
@@ -64,13 +64,13 @@ impl Scene {
         }
     }
 
-    fn sky_at(&self, hour: f32) -> (Sky, SkyLight) {
+    pub(super) fn sky_at(&self, hour: f32) -> (Sky, SkyLight) {
         let sky = Sky { hour, ..self.sky };
         (sky, self.air.light(&sky, self.sun))
     }
 
     /// Calls it with all of the light at an hour, as the tracer takes it.
-    fn lit<R>(&self, hour: f32, then: impl FnOnce(&Light) -> R) -> R {
+    pub(super) fn lit<R>(&self, hour: f32, then: impl FnOnce(&Light) -> R) -> R {
         let (_, light) = self.sky_at(hour);
         then(&Light {
             sky: &|towards| self.air.onto_surfaces(&light, towards),
@@ -82,7 +82,7 @@ impl Scene {
         })
     }
 
-    fn meshes(&self, stage: &Stage) -> BTreeMap<String, GpuMesh> {
+    pub(super) fn meshes(&self, stage: &Stage) -> BTreeMap<String, GpuMesh> {
         let mut meshes = BTreeMap::new();
         for (_, it) in self.world.query::<&MeshRenderer>().iter() {
             meshes.entry(it.mesh_path.clone()).or_insert_with(|| {
@@ -97,7 +97,7 @@ impl Scene {
     }
 
     /// Draws it with the light of an hour, as the game does.
-    fn draw(&self, stage: &mut Stage, meshes: &BTreeMap<String, GpuMesh>, hour: f32, from: Vec3) {
+    pub(super) fn draw(&self, stage: &mut Stage, meshes: &BTreeMap<String, GpuMesh>, hour: f32, from: Vec3) {
         let (sky, light) = self.sky_at(hour);
         let sun = lights::sun(&self.world).expect("a sun");
         stage.light.directional_light_dir = (-light.path.to_sun).into();
@@ -124,7 +124,7 @@ impl Scene {
 }
 
 /// The corner of one of the closed rooms, inside, and its size.
-fn room(number: usize) -> (Vec3, Vec3) {
+pub(super) fn room(number: usize) -> (Vec3, Vec3) {
     let off = Vec3::splat(OFF_THE_GRID[number]);
     let corner = Vec3::new(ROOMS_APART * number as f32 - 2.0, -2.0, 0.0);
     (corner + off, Vec3::new(4.0, 4.0, 3.0))
@@ -132,7 +132,7 @@ fn room(number: usize) -> (Vec3, Vec3) {
 
 /// One for every 5 x 5 cm of its walls, its floor and its ceiling, and along its corners one
 /// for every 5 cm, a centimetre beside them.
-fn points_in_room(number: usize) -> Vec<Point> {
+pub(super) fn points_in_room(number: usize) -> Vec<Point> {
     let (corner, size) = room(number);
     let mut points = Vec::new();
     for axis in 0..3 {

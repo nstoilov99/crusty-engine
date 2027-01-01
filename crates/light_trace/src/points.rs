@@ -53,6 +53,15 @@ impl Tree {
         points
     }
 
+    /// Spike: whether a place is inside of something closed.
+    pub fn is_inside(&self, place: Vec3) -> bool {
+        let point = Point {
+            position: place,
+            normal: Vec3::ZERO,
+        };
+        self.is_covered(&point, 77)
+    }
+
     /// Whether a triangle before that with this number, counted from 1, has the same place.
     fn is_double(&self, point: &Point, number: u64) -> bool {
         let from = point.position.as_dvec3() + point.normal.as_dvec3() * 1e-4;
