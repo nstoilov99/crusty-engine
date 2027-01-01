@@ -297,7 +297,7 @@ A click has at least 22 by 22 px to hit, also at a lock, an eye and a checkbox.
 
 ## Asset tiles
 
-- Thumbnail area never tints — selection wraps it (`selection.fill` caption + accent line at the bottom).
+- Thumbnail area never tints — selection wraps it (`selection.fill` caption + accent line at the left, as in every list).
 - 2px bottom type edge in the asset's `type_colors` entry + small mono type label.
 - One tooltip, single instance, structured: name / type · size / mono path. Tooltips never stack.
 
