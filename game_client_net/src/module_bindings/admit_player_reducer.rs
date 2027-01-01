@@ -6,41 +6,49 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
-pub(super) struct DevNewCharacterArgs {}
+pub(super) struct AdmitPlayerArgs {
+    pub transfer: u64,
+    pub traveller: Vec<u8>,
+}
 
-impl From<DevNewCharacterArgs> for super::Reducer {
-    fn from(args: DevNewCharacterArgs) -> Self {
-        Self::DevNewCharacter
+impl From<AdmitPlayerArgs> for super::Reducer {
+    fn from(args: AdmitPlayerArgs) -> Self {
+        Self::AdmitPlayer {
+            transfer: args.transfer,
+            traveller: args.traveller,
+        }
     }
 }
 
-impl __sdk::InModule for DevNewCharacterArgs {
+impl __sdk::InModule for AdmitPlayerArgs {
     type Module = super::RemoteModule;
 }
 
 #[allow(non_camel_case_types)]
-/// Extension trait for access to the reducer `dev_new_character`.
+/// Extension trait for access to the reducer `admit_player`.
 ///
 /// Implemented for [`super::RemoteReducers`].
-pub trait dev_new_character {
-    /// Request that the remote module invoke the reducer `dev_new_character` to run as soon as possible.
+pub trait admit_player {
+    /// Request that the remote module invoke the reducer `admit_player` to run as soon as possible.
     ///
     /// This method returns immediately, and errors only if we are unable to send the request.
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
-    /// /// Use [`dev_new_character:dev_new_character_then`] to run a callback after the reducer completes.
-    fn dev_new_character(&self) -> __sdk::Result<()> {
-        self.dev_new_character_then(|_, _| {})
+    /// /// Use [`admit_player:admit_player_then`] to run a callback after the reducer completes.
+    fn admit_player(&self, transfer: u64, traveller: Vec<u8>) -> __sdk::Result<()> {
+        self.admit_player_then(transfer, traveller, |_, _| {})
     }
 
-    /// Request that the remote module invoke the reducer `dev_new_character` to run as soon as possible,
+    /// Request that the remote module invoke the reducer `admit_player` to run as soon as possible,
     /// registering `callback` to run when we are notified that the reducer completed.
     ///
     /// This method returns immediately, and errors only if we are unable to send the request.
     /// The reducer will run asynchronously in the future,
     ///  and its status can be observed with the `callback`.
-    fn dev_new_character_then(
+    fn admit_player_then(
         &self,
+        transfer: u64,
+        traveller: Vec<u8>,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
             + Send
@@ -48,15 +56,22 @@ pub trait dev_new_character {
     ) -> __sdk::Result<()>;
 }
 
-impl dev_new_character for super::RemoteReducers {
-    fn dev_new_character_then(
+impl admit_player for super::RemoteReducers {
+    fn admit_player_then(
         &self,
+        transfer: u64,
+        traveller: Vec<u8>,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
             + Send
             + 'static,
     ) -> __sdk::Result<()> {
-        self.imp
-            .invoke_reducer_with_callback(DevNewCharacterArgs {}, callback)
+        self.imp.invoke_reducer_with_callback(
+            AdmitPlayerArgs {
+                transfer,
+                traveller,
+            },
+            callback,
+        )
     }
 }

@@ -2192,9 +2192,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the zones with the collision (`use_world`). Take another name than `rust-engine-dev`, where you have a
   world of one zone: a world may only grow. Before it publishes, `host` refuses to turn one zone into four,
   to drop a zone and to take a cell from one. `cargo xtask zones-check` tries this on a server of its own.
-- **Playing in another zone than the first:** `--connect <address> <world>-2 --world <world> --net-id <name>`. Without
-  `--net-id` that zone refuses you, because a real player begins in zone 0. Without `--world` you get a login of
-  your own for that database, which no other zone knows.
+- **Playing in another zone than the first:** walk there. A login that begins in zone 0 is led to the zone that
+  has its player. A test calls `dev_teleport`, or `SpacetimeNetClient::dev_go`, which tries
+  until the player is there. Both reach a neighbour and no zone beyond it. `--connect <address> <world>-2 --world <world>` works only for a player who is already there.
 - **In the client, key by who and not by number** (`game_shared::net::protocol`): `ActorId` for a player or an NPC,
   `ActorRef` for one life of them, `NetId` for a row. Two zones give out the same `entity_id`s, and a player gets another one
   in each. Only a call to the server still takes a bare `entity_id`, until M17.6.
@@ -2203,8 +2203,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   leaves a world that `host` refuses until you wipe again. By hand (`spacetime delete`) take the
   start zone last: it lists the others, and a database that is published again under the old name also has the old
   identity, so a mix of old and new zones is not noticed by the server.
-- **A zone has only its cells and those around them.** Beyond that is no ground, and whoever walks
-  there falls, until M17.4 builds a wall. To get a fallen player back, damage them until they die
+- **A zone has only its cells and those around them.** Beyond that is no ground, and a wall a metre before it
+  (`game_shared::border`). Nothing holds an NPC or a `dev_teleport`. To get a fallen player back, damage them until they die
   (`spacetime call --server http://127.0.0.1:3100 <database> dev_damage <entity_id> 10000.0`): they come
   back at the zone's spawn point.
 - **NPCs walk at the height of the zone's spawn point,** so it needs flat ground for 10 m around
@@ -2248,7 +2248,10 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   Publish under a new name, or wipe it and lose its players.
 - **The bindings follow the module.** After a change to a table or a reducer:
   `spacetime generate --lang rust --module-path server/game_module --out-dir
-  game_client_net/src/module_bindings`.
+  game_client_net/src/module_bindings`. After a change to `admit_player`, `ask_transfer` or `report_to_neighbour`,
+  also those with which the module calls another copy of itself:
+  `spacetime generate --bindings module --lang rust --module-path server/game_module --out-dir server/game_module/src/neighbour`.
+  The module only compiles with the old ones in place, so change the reducer, generate, and then change its callers.
 - **To upgrade SpacetimeDB:** first stop every server that `host` started, with
   `cargo xtask host --stop`: a running one stays on its old version. Set the `=`
   version in `server/game_module`, both modules of `server/idc_check` and `game_client_net`.
@@ -2368,7 +2371,25 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A login is stored for each server address,** port included. Through a proxy one is somebody else.
 - **The greybox's camera stands still** at (−24, 0, 14) and looks along +X. For a picture of players put them in front of it.
 - **`seam-250` and `seams-500` of `server-gate` are not part of the gate,** and are run by name. The first has everybody in sight of everybody, over one
-  border; in the second the bots walk along four borders, so that links open and close.
+  border; in the second the bots walk along four borders, so that links open and close, and cross them.
+
+## Handoff Gotchas (M17.4)
+
+- **`cargo xtask handoff-check` is the test of faults,** about 7 minutes on a server of its own. `--kills 2` is a look. It fails
+  if its faults did not hit both a call that had not run and a result that was not back: then it proved nothing.
+- **Fifty players cross in one tick** if a closed border holds them first: `set_player_limit` 0 in the next zone, let them walk, then 250. All
+  stand at the same wall then. The change takes up to a second, until the next report.
+- **A player in transit is not in `held_intent`.** So a loop over those online leaves them out by itself. Code that finds a player another way
+  (`dev_damage`, a target by number) has to ask `handoff::in_transit`.
+- **While a result is under way the player is in both zones,** once with a session or an `arrival` and once frozen. Look for the row with more `handoffs`, and never
+  for the only one.
+- **The result of a call comes even if its reducer fails, and then it is gone.** To hold a handoff open in a test, call `fail_results(true)` in the old zone as the owner: it
+  asks again each second and never learns the answer, until you turn it off.
+- **Nobody is handed over before their client has said to which zones it is connected** (`connected_to`). A test that calls reducers by itself meets a closed border.
+- **After a handoff that was rolled back the player is where they were before the step over the border,** not where they stood when they were let go.
+- **An empty private table more leaves the clients connected, and to take it away disconnects them.** So one Cargo feature (`another_build`) makes both kinds of publish, as often as
+  one likes. A column more can only be had once.
+- **`spacetime sql` starts a program and takes some 50 ms.** To look at something that lasts that long, ask over HTTP (`Asker` in `xtask::spacetime`).
 
 ## Inter-database Call Gotchas (M17)
 

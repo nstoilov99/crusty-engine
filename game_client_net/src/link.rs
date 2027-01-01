@@ -18,16 +18,17 @@ use game_shared::net::protocol::{
 use game_shared::world_grid::{cell_key, far_cells, near_cells};
 use glam::IVec2;
 use spacetimedb_sdk::{
-    Compression, DbContext, SubscriptionHandle as _, Table, TableWithPrimaryKey,
+    Compression, DbContext, Identity, SubscriptionHandle as _, Table, TableWithPrimaryKey,
 };
 use tokio::runtime::{Builder, Runtime};
 
 use crate::clock::NetClock;
 use crate::local_time_us;
 use crate::module_bindings::{
-    ping, Config, ConfigTableAccess, DbConnection, EntityCoarseTableAccess, Npc, NpcTableAccess,
-    OwnPlayerTableAccess, Player, PlayerPos, PlayerPosTableAccess, PlayerTableAccess, RemoteTables,
-    SubscriptionHandle, Tombstone, TombstoneTableAccess, Zone, ZoneTableAccess,
+    ping, Config, ConfigTableAccess, DbConnection, EntityCoarseTableAccess, MovedToTableAccess,
+    Npc, NpcTableAccess, OwnPlayer, OwnPlayerTableAccess, Player, PlayerPos, PlayerPosTableAccess,
+    PlayerTableAccess, RemoteTables, SubscriptionHandle, Tombstone, TombstoneTableAccess,
+    TransitTableAccess, Zone, ZoneTableAccess,
 };
 
 /// M9.6: from an open socket until its players are there. Generous vs the observed WAN
@@ -60,7 +61,7 @@ pub(crate) struct Flags {
     pub connected: AtomicBool,
     pub disconnected: AtomicBool,
     pub base_applied: AtomicBool,
-    pub own_applied: AtomicBool,
+    own_applied: AtomicBool,
     /// The cell subscription that was asked for last is there (one at a time).
     interest_applied: AtomicBool,
     /// Replicated rows changed since the last snapshot (plan D3: callbacks
@@ -140,10 +141,8 @@ pub(crate) type Cells = BTreeSet<(i32, i32)>;
 pub(crate) struct Interest {
     /// Everybody in full in the 3×3 cells around it, and beyond those only where they are.
     pub anchor: IVec2,
-    /// Only these. `None` is all, where one plays.
+    /// Only these: where the zone's players can be. `None` is all, in a world of one zone.
     pub cells: Option<Arc<Cells>>,
-    /// Whose cooldowns: one's own, where one plays.
-    pub cooldowns_of: Option<u64>,
 }
 
 impl Interest {
@@ -164,9 +163,6 @@ impl Interest {
             .flat_map(|cell| FULL.map(|table| of(table, cell)))
             .collect();
         queries.extend(far.map(|cell| of("entity_coarse", cell)));
-        queries.extend(self.cooldowns_of.map(|entity_id| {
-            format!("SELECT * FROM ability_cooldown WHERE entity_id = {entity_id}")
-        }));
         queries
     }
 }
@@ -176,13 +172,13 @@ pub(crate) struct Link {
     pub flags: Arc<Flags>,
     pub clock: NetClock,
     base: Option<SubscriptionHandle>,
+    /// Whose cooldowns are asked for: the client's own player in this zone.
+    cooldowns: Option<(u64, SubscriptionHandle)>,
     interest: Option<(Interest, SubscriptionHandle)>,
     /// The next one: the old one goes only when this one is there, so that nothing in
     /// both is gone in between (plan D3 § 6).
     next_interest: Option<(Interest, SubscriptionHandle)>,
-    interest_swaps: u32,
     last_ping: Option<Instant>,
-    pings_sent: u64,
 }
 
 impl Link {
@@ -239,11 +235,10 @@ impl Link {
             flags,
             clock: NetClock::default(),
             base: None,
+            cooldowns: None,
             interest: None,
             next_interest: None,
-            interest_swaps: 0,
             last_ping: None,
-            pings_sent: 0,
         })
     }
 
@@ -262,10 +257,17 @@ impl Link {
         self.flags.connected.load(Ordering::Acquire) && self.conn.try_identity().is_some()
     }
 
-    /// Asks for what every zone tells everybody, once.
+    /// Asks for what every zone tells everybody, and for what it knows of this client's own
+    /// player, once.
     pub fn subscribe_base(&mut self) {
+        let Some(me) = self.conn.try_identity().filter(|_| self.connected()) else {
+            return;
+        };
         if self.base.is_none() {
-            let tables = ["config", "zone", "tombstone"];
+            self.subscribe("own", own_queries(me), |flags| {
+                flags.own_applied.store(true, Ordering::Release);
+            });
+            let tables = ["config", "zone", "border", "tombstone"];
             let queries = tables.map(|table| format!("SELECT * FROM {table}"));
             let applied = |flags: &Flags| flags.base_applied.store(true, Ordering::Release);
             self.base = Some(self.subscribe("base", queries.into(), applied));
@@ -296,19 +298,20 @@ impl Link {
 
     /// Asks for this instead of what was before, one change at a time. The SDK
     /// counts who asks for a row, so one in both sets never leaves the cache; others go
-    /// without a tombstone (out of scope).
-    pub fn ask_for(&mut self, interest: Interest) {
+    /// without a tombstone (out of scope). Whether such a change has just ended.
+    pub fn ask_for(&mut self, interest: Interest) -> bool {
+        let mut swapped = false;
         if self.next_interest.is_some() && self.flags.interest_applied.load(Ordering::Acquire) {
             let old = std::mem::replace(&mut self.interest, self.next_interest.take());
             if let Some((_, old)) = old {
                 let _ = old.unsubscribe();
             }
-            self.interest_swaps += 1;
+            swapped = true;
             self.flags.mark_dirty();
         }
         let now = self.interest.as_ref().map(|(now, _)| now);
         if self.next_interest.is_some() || now == Some(&interest) {
-            return;
+            return swapped;
         }
         self.flags.interest_applied.store(false, Ordering::Release);
         let queries = interest.queries();
@@ -317,6 +320,40 @@ impl Link {
             flags.mark_dirty();
         });
         self.next_interest = Some((interest, sub));
+        swapped
+    }
+
+    /// Asks for the cooldowns of the client's own player.
+    pub fn ask_for_cooldowns(&mut self, entity_id: u64) {
+        if self.cooldowns.as_ref().map(|(of, _)| *of) == Some(entity_id) {
+            return;
+        }
+        let query = format!("SELECT * FROM ability_cooldown WHERE entity_id = {entity_id}");
+        let new = self.subscribe("cooldowns", vec![query], |_| {});
+        if let Some((_, old)) = self.cooldowns.replace((entity_id, new)) {
+            let _ = old.unsubscribe();
+        }
+    }
+
+    /// The rows of the client's own player, if this zone has any. After a handoff the zone
+    /// that they left has them too, until it knows how that ended.
+    pub fn own_rows(&self) -> Option<(Player, OwnPlayer)> {
+        let me = self.conn.try_identity()?;
+        let p = self.conn.db.player().owner_identity().find(&me)?;
+        let own = self.conn.db.own_player().owner_identity().find(&me)?;
+        Some((p, own))
+    }
+
+    pub fn own_applied(&self) -> bool {
+        self.flags.own_applied.load(Ordering::Acquire)
+    }
+
+    /// Where this zone sends the client's player just now, or sent them.
+    pub fn sent_to(&self) -> Option<u32> {
+        let me = self.conn.try_identity()?;
+        let db = &self.conn.db;
+        let transit = db.transit().player().find(&me).map(|t| t.to_zone);
+        transit.or_else(|| Some(db.moved_to().player().find(&me)?.zone_id))
     }
 
     /// The cells asked for first are there.
@@ -324,39 +361,27 @@ impl Link {
         self.interest.is_some()
     }
 
-    pub fn interest_swaps(&self) -> u32 {
-        self.interest_swaps
-    }
-
-    /// Sends one if it is time and `allow` says so. The first has to go before the first
+    /// Sends one if it is time and `allow` says so, and says whether it did. The first has to go before the first
     /// cells are asked for: its answer would wait behind all their rows.
     ///
     /// The answer is the reducer's own. The row that it writes is one for each login,
     /// so two clients of one login would read each other's.
-    pub fn ping(&mut self, allow: impl FnOnce() -> bool) {
+    pub fn ping(&mut self, allow: impl FnOnce() -> bool) -> bool {
         let due = self.last_ping.is_none_or(|t| t.elapsed() >= PING_INTERVAL);
         if !due || !allow() {
-            return;
+            return false;
         }
         self.last_ping = Some(Instant::now());
         let flags = self.flags.clone();
         let sent_us = local_time_us();
-        let sent = self
-            .conn
-            .reducers
-            .ping_then(self.pings_sent, move |ctx, result| {
-                let server = ctx.event.timestamp.to_micros_since_unix_epoch();
-                if let (Ok(Ok(())), Ok(mut pongs)) = (result, flags.pongs.lock()) {
-                    pongs.push((sent_us, server.max(0) as u64, local_time_us()));
-                }
-            });
-        if sent.is_ok() {
-            self.pings_sent += 1;
-        }
-    }
-
-    pub fn pings_sent(&self) -> u64 {
-        self.pings_sent
+        // Nobody reads the number.
+        let sent = self.conn.reducers.ping_then(0, move |ctx, result| {
+            let server = ctx.event.timestamp.to_micros_since_unix_epoch();
+            if let (Ok(Ok(())), Ok(mut pongs)) = (result, flags.pongs.lock()) {
+                pongs.push((sent_us, server.max(0) as u64, local_time_us()));
+            }
+        });
+        sent.is_ok()
     }
 
     /// Sets the clock by the pings that are back.
@@ -426,6 +451,21 @@ impl Link {
         });
         out.coarse.extend(coarse.filter(|c| Some(c.actor) != me));
     }
+}
+
+fn own_queries(me: Identity) -> Vec<String> {
+    let me = me.to_hex();
+    vec![
+        "SELECT * FROM ability".to_string(),
+        format!("SELECT * FROM account WHERE identity = 0x{me}"),
+        format!("SELECT * FROM player WHERE owner_identity = 0x{me}"),
+        format!("SELECT * FROM own_player WHERE owner_identity = 0x{me}"),
+        format!("SELECT * FROM transit WHERE player = 0x{me}"),
+        format!("SELECT * FROM arrival WHERE player = 0x{me}"),
+        format!("SELECT * FROM moved_to WHERE player = 0x{me}"),
+        // Dev/test only (≤10 tiny rows): WASM parity replay results.
+        "SELECT * FROM parity_result".to_string(),
+    ]
 }
 
 pub(crate) fn player_row(zone_id: u32, p: &Player) -> NetId {

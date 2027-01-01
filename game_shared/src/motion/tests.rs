@@ -301,6 +301,47 @@ fn tall_ledge_blocks() {
     assert!(state.pos.x < 33.0, "climbed 0.6 m ledge: x {}", state.pos.x);
 }
 
+/// A closed border is 3 m outside: here at x = 33, on flat ground, on slopes and beside things.
+#[test]
+fn a_border_stops_a_step_on_the_ground() {
+    let cfg = MotionConfig::default();
+    let hold = |from: Vec3, to: Vec3| Vec3::new(to.x.min(from.x.max(33.0)), to.y, to.z);
+    let slope = |z0, z1| {
+        let mut tris = floor(0.0, 0.0, 31.0, 60.0, z0, 0).to_vec();
+        tris.extend(ramp_x(31.0, 51.0, 0.0, 60.0, z0, z1, 0));
+        store_from_tris(&tris)
+    };
+    let mut ledge = floor(0.0, 0.0, 60.0, 60.0, 0.0, 0).to_vec();
+    ledge.extend(floor(33.05, 0.0, 60.0, 60.0, 0.3, 0));
+    ledge.extend(wall_neg_x(33.05, 0.0, 60.0, 0.0, 0.3, 0));
+    let grounds = [
+        ("flat", flat_store()),
+        ("up", slope(0.0, 15.0)),
+        ("down", slope(20.0, 5.0)),
+        ("ledge", store_from_tris(&ledge)),
+    ];
+    for (name, store) in &grounds {
+        for dir in [[1.0, 0.0], [0.8, 0.6]] {
+            let down = store.raycast(Vec3::new(30.0, 20.0, 50.0), Vec3::NEG_Z, 60.0);
+            let ground = 50.0 - down.expect("a ground").toi;
+            let mut state = MotionState::standing_at(&cfg, Vec3::new(30.0, 20.0, ground));
+            let intent = walk(dir, true, false);
+            let mut free = state;
+            for _ in 0..40 {
+                state = step_within(&cfg, &state, &intent, store, hold);
+                free = step(&cfg, &free, &intent, store);
+                assert!(state.grounded, "{name} {dir:?}: {state:?}");
+                assert!(state.pos.x <= 33.0, "{name} {dir:?}: {state:?}");
+            }
+            assert!(state.pos.x > 32.95, "{name} {dir:?}: {state:?}");
+            assert!((state.pos.y - free.pos.y).abs() < 0.3, "{name} slides");
+            // Nothing is left to correct: whoever stops there stays there.
+            let rest = run(&cfg, state, &MoveIntent::IDLE, 5, store);
+            assert!(rest.pos.distance(state.pos) < 0.02, "{name}: {rest:?}");
+        }
+    }
+}
+
 #[test]
 fn snaps_down_small_drop() {
     // 0.2 m drop (< snap_dist 0.3): stays grounded across the edge.

@@ -9,7 +9,6 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 pub struct Border {
     pub zone_id: u32,
     pub open: bool,
-    pub players: u32,
 }
 
 impl __sdk::InModule for Border {
@@ -22,7 +21,6 @@ impl __sdk::InModule for Border {
 pub struct BorderCols {
     pub zone_id: __sdk::__query_builder::Col<Border, u32>,
     pub open: __sdk::__query_builder::Col<Border, bool>,
-    pub players: __sdk::__query_builder::Col<Border, u32>,
 }
 
 impl __sdk::__query_builder::HasCols for Border {
@@ -31,7 +29,6 @@ impl __sdk::__query_builder::HasCols for Border {
         BorderCols {
             zone_id: __sdk::__query_builder::Col::new(table_name, "zone_id"),
             open: __sdk::__query_builder::Col::new(table_name, "open"),
-            players: __sdk::__query_builder::Col::new(table_name, "players"),
         }
     }
 }

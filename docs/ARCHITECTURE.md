@@ -2146,7 +2146,8 @@ tests/visual/<track>.ron ──► scenario::load_all ──► one build per fe
 |---|---|---|
 | Command runner | `tools/xtask` (`cargo xtask`, alias in `.cargo/config.toml`) | One Rust program for Linux and Windows; each command is a module. It depends on no engine crate, so it builds in seconds. |
 | Local server | `xtask::spacetime`, `xtask::world` (the databases of one world); `cargo xtask host`, `cargo xtask publish-data`, `cargo xtask zones-check`, `cargo xtask idc-check` | Starts SpacetimeDB with data, signing keys and CLI config in a directory of its own, publishes, calls, queries, stops. The public key that the server hands out tells it from any other on the port. `host` leaves the server running for clients, with one database or with `--zones` one for each zone of the world manifest (`game_shared::zones`); `publish-data` gives a running world only its abilities. `zones-check` hosts four, runs `game_client_net/tests/zones.rs`, kills the server, hosts them again and runs `tests/seams.rs`; `idc-check` runs `server/idc_check` (two modules, one calling the other) on a free port, in a temporary directory, and stops it. |
-| Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). `seam-<bots>` and `seams-<bots>`, which are not part of the gate, host the zones of the world manifest instead, one database each, and share the offline players out. Their bots play in the first two or four, and ticks and round trips are told for each zone, ages and links for the worst border. |
+| Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). `seam-<bots>` and `seams-<bots>`, which are not part of the gate, host the zones of the world manifest instead, one database each, and share the offline players out. Their bots play in the first two or four, and ticks and round trips are told for each zone, ages and links for the worst border. In `seams` they also cross, and the handoffs are timed and audited. |
+| Handoff check | `xtask::handoff_check`, `xtask::handoffs`, `net_bots`' `crowd`; `cargo xtask handoff-check` | 50 players cross a border together while the server is killed, 20 times, and go back and forth while a zone gets another build. After each fault the logs (`handoff_log`) and the rows of all zones have to fit: every transfer ended as one of the two, every player is there once. `server-gate seams-<bots>` runs the same audit at its end |
 | Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, `golden_of`, another scenario to compare with, `similar_to`, one whose golden it must look like by a least structural similarity, as a whole and, if it says so, at the edges, `trail`, the place where a thing has been and nothing of it may be left, `writes`, the files that the run writes in a copy of the project, `project`, another project that the scene is of, and `server`, what the database of a local game server has to answer afterwards. Those with a server run only with `verify --server`, which `server-gate` begins with, because CI has no SpacetimeDB. |
 | Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
 | Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
@@ -2328,6 +2329,35 @@ database, and each has a connection of its own.
 others, for bolts, and for the cast bar of a target. The HUD has a clock for each zone that only goes forward.
 
 **Casts.** A cast at somebody in another zone is not sent until M17.6: their number may be somebody else's in one's own zone.
+
+## Handing a Player Over (M17.4)
+
+`server/game_module/src/handoff.rs` has the server's side, `game_shared/src/border.rs` the walls, and `client.rs` and
+`neighbours.rs` in `game_client_net` the client's. Why it is so is in ADR 0006, decisions 1 to 6; who may do what, in the identity
+contract, §§ 4.5, 5 and 6.
+
+```
+      old zone                          new zone                       client
+ move_tick: 4 m outside
+   transit row, no session
+   admit_outbox ───── admit_player ──> all rows, `handoffs` + 1
+                                       admitted, arrival ────────────> the row with the most handoffs
+   on_admit_result <───── result ─────                                 is in the new zone: links swap
+     committed: rows go, moved_to                       <── take_over ─ with the inputs without an answer
+     refused: transit goes, arrival    ──────────────────────────────> take_over in the old zone
+```
+
+| Part | Notes |
+|---|---|
+| `Place` (`game_shared`) | Where a position is for one zone: own cells, margin, whose cell. `hold` keeps a horizontal move behind a wall, `crossing` says to which zone it leads. `motion::step_within` asks it inside the step; a world of one zone has no `Place` |
+| `border`, `neighbour_state`, `report_outbox` | Each second a zone tells its neighbours for how many players it has room, and its oldest open transfer. Silent for 2 s, full, or of another world: closed |
+| `crossing` | Which neighbours the player's client is connected to (`connected_to`). To others the border is closed for them |
+| `transit` and `go_offline` | Whoever is let go is not in `held_intent`, so no loop about players meets them, and a restart does not list them again |
+| `Traveller` | Goes as bytes with a version, so a new field changes neither the call nor the outbox. A zone that does not know the version refuses, and the player stays |
+| `ask_outbox` | For a `transit` row without a call, because the reducer for its result failed. Only the answer "unknown transfer" rolls back |
+| `handoff_log` | What happened to each transfer, in both zones, for the audit. Kept for an hour of ticks |
+| `src/neighbour/` | Generated: the module's bindings to another copy of itself |
+| `NetEvent::ZoneChanged` | The client plays in another zone now. The game finds its player's new row by the actor, in the next snapshot |
 
 ## Streamed Worlds and Terrain (M16.8)
 
