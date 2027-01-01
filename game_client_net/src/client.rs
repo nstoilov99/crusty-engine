@@ -168,6 +168,7 @@ pub struct SpacetimeNetClient {
     inputs_sent: u64,
     /// By the own links before this one.
     pings_before: u64,
+    swaps_before: u32,
     /// See [`Self::without_world_events`].
     world_events: bool,
     /// See [`Self::abilities`]. With the last hash that was looked at.
@@ -212,6 +213,7 @@ impl SpacetimeNetClient {
             pending_inputs: Vec::new(),
             inputs_sent: 0,
             pings_before: 0,
+            swaps_before: 0,
             world_events: true,
             abilities: (NO_ABILITIES, None),
             input_epoch: 0,
@@ -614,6 +616,7 @@ impl SpacetimeNetClient {
 
     fn teardown(&mut self) {
         self.pings_before = self.pings_sent();
+        self.swaps_before = self.interest_swap_count();
         self.handshake_deadline = None;
         self.neighbours = Neighbours::default();
         self.anchor = None;
@@ -696,9 +699,9 @@ impl SpacetimeNetClient {
         }
     }
 
-    /// Completed interest swaps (acceptance-test observability).
+    /// Completed interest swaps in the zones played in, over all connections (for tests and reports).
     pub fn interest_swap_count(&self) -> u32 {
-        self.own.as_ref().map_or(0, Link::interest_swaps)
+        self.swaps_before + self.own.as_ref().map_or(0, Link::interest_swaps)
     }
 
     /// This client's player, once the server has let it in.
