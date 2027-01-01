@@ -214,16 +214,11 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 ("", "Drag a number to change it"),
             ],
         };
-        let mut show_details = |ui: &mut Ui, state: &mut TableEditorState| {
-            let mut sheet = Rect::from_min_size(ui.cursor(), ui.available_size());
-            let act = row_footer(ui, &mut sheet, &entries);
-            chosen.set(act.or(chosen.take()));
-            frame.details(ui, sheet, |ui| details(ui, id, icons, assets, state));
-        };
         let acts = if state.is_one_row() {
             toolbar(ui, icons, state, &file);
             strips(ui, state);
-            show_details(ui, state);
+            let sheet = Rect::from_min_size(ui.cursor(), ui.available_size());
+            frame.details(ui, sheet, |ui| details(ui, id, icons, assets, state));
             Vec::new()
         } else {
             let has_details = !state.details_hidden;
@@ -248,7 +243,12 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                     )
                     .0
                 },
-                has_details.then_some(show_details),
+                has_details.then_some(|ui: &mut Ui, state: &mut TableEditorState| {
+                    let mut sheet = ui.available();
+                    let act = row_footer(ui, &mut sheet, &entries);
+                    chosen.set(act.or(chosen.take()));
+                    frame.details(ui, sheet, |ui| details(ui, id, icons, assets, state));
+                }),
             )
         };
         for act in acts.into_iter().chain(chosen.take()) {
