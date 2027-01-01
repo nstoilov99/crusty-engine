@@ -9,7 +9,7 @@ use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, show_tooltip_for, Button, ComboBox, FormRow, Note,
+    context_menu_at, context_menu_opens, Button, ComboBox, FormRow, Note, ReadSlot,
     SelectableValue, TextEdit, Tooltip,
 };
 
@@ -32,23 +32,25 @@ use crate::engine::editor::row_layout::{label_width, END_W};
 use crate::engine::editor::theme;
 use crate::engine::editor::theme::tokens::asset_color;
 
-/// While the pointer is not over the timeline.
+/// While the pointer is not over the timeline. Four at most: what all canvases do is in Help.
 const HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
     STEP_HINT,
     ORBIT_FRAME_HINTS[0],
-    ORBIT_FRAME_HINTS[1],
-    ORBIT_FRAME_HINTS[2],
-    ORBIT_FRAME_HINTS[3],
+    ("F", "Frame"),
 ];
 const LINE_HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
     STEP_HINT,
     ("M", "Add marker"),
+    ("F", "Frame"),
+];
+/// While a marker is selected: what is done with it comes first.
+const MARKER_HINTS: &[(&str, &str)] = &[
     ("F2", "Rename marker"),
     ("Del", "Delete marker"),
-    ("F", "Frame"),
-    ("", "Drag to move playhead"),
+    ("Space", "Play or pause"),
+    STEP_HINT,
 ];
 const STEP_HINT: (&str, &str) = ("\u{2190}/\u{2192}", "Step 1 frame");
 const FLAG_H: f32 = 24.0;
@@ -61,10 +63,14 @@ const FLAG_W: f32 = 140.0;
 const ROW_EDGE: f32 = 2.0;
 const NAME_HINTS: &[(&str, &str)] = &[("Enter", "Rename"), ("Esc", "Cancel")];
 const ADD_TIP: &str = "Add Marker (M)\nAt the playhead";
-/// The frame of a marker in its row: as wide as `129.5`, and the room behind it, so that
-/// the number and its head are told from the name.
-const FRAME_W: f32 = 40.0;
-const FRAME_GAP: f32 = 6.0;
+/// The frame of a marker in its row, at least: as wide as `12–13`.
+const FRAME_W: f32 = 48.0;
+/// Between two fields of a row.
+const FIELD_GAP: f32 = 6.0;
+/// From the last field of a row to its bin.
+const BIN_GAP: f32 = 8.0;
+/// A name with less room than this gets that of the bin too, which is then behind the fields.
+const LEAST_NAME: f32 = 72.0;
 /// How near to a frame a time is that is at it. A time in a file has three digits.
 const AT_FRAME: f32 = 0.02;
 /// From the edge of a field to what is in it.
@@ -90,7 +96,11 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel)
         kind: BrowserKind::of_type(AssetType::Animation),
         icons: panel.icons,
         part: None,
-        hints: if doc.is_over_line { LINE_HINTS } else { HINTS },
+        hints: match (doc.selected(), doc.is_over_line) {
+            (Some(_), _) => MARKER_HINTS,
+            (None, true) => LINE_HINTS,
+            (None, false) => HINTS,
+        },
     };
     let mut both = (doc, &mut panel);
     frame.show(
@@ -128,6 +138,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
         now: doc.now,
         length: doc.length(),
         blocked: None,
+        beside: None,
     };
     let (wish, left) = transport.show(ui, bar, panel);
     match wish {
@@ -241,13 +252,24 @@ fn frame_in_words(time: f32) -> String {
     }
 }
 
-/// The frame that a time is in, for a column: there is no half one, and the time is beside it.
+/// The frame that a time is at, for a column: `12`, or `12–13` between two.
 fn frame_number(time: f32) -> String {
     let frame = time / STEP;
     match (frame - frame.round()).abs() < AT_FRAME {
         true => format!("{}", frame.round()),
-        false => format!("{}", frame.floor()),
+        false => format!("{}\u{2013}{}", frame.floor(), frame.ceil()),
     }
+}
+
+/// How wide the frames of all markers are: one width for all rows.
+fn frame_width(ui: &mut Ui, doc: &ClipDoc) -> f32 {
+    let (font, mono) = (ui.style().fonts.mono, FontFamily::Mono);
+    let widths = doc.markers().iter().map(|marker| {
+        let text = frame_number(marker.time_seconds);
+        let size = ui.painter().measure_text_family(&text, font, None, mono);
+        size.x + 2.0 * FIELD_PAD
+    });
+    widths.fold(FRAME_W, f32::max).ceil()
 }
 
 /// Where the flag of each marker is.
@@ -493,18 +515,18 @@ fn character_row(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel) {
 fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>) {
     let style = ui.style();
     let secondary = style.palette.text_secondary;
+    let frame_w = frame_width(ui, doc);
     if doc.markers().is_empty() {
         let text = "No markers yet. Press M to mark a moment such as a foot touching the ground.";
         note(ui, Note::new(text));
     } else {
         let head = ui.allocate(Vec2::new(ui.available_size().x, style.fonts.body * 1.5));
-        let left = head.min.x;
-        line_text(ui, left, head, TIME_W, "Time", secondary);
-        // Ends where its numbers do.
-        let words = ui.painter().measure_text("Frame", style.fonts.body, None).x;
-        let end = left + TIME_W + 6.0 + FRAME_W;
-        line_text(ui, end - words, head, words + 1.0, "Frame", secondary);
-        let left = end + FRAME_GAP + 6.0;
+        // Each above the left edge of its fields.
+        let mut left = head.min.x;
+        for (name, width) in [("Time", TIME_W), ("Frame", frame_w)] {
+            line_text(ui, left, head, width, name, secondary);
+            left += width + FIELD_GAP;
+        }
         let room = (head.max.x - left).max(1.0);
         line_text(ui, left, head, room, "Name", secondary);
     }
@@ -516,7 +538,7 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
     for at in 0..doc.markers().len() {
         // `markers/1/time`, `…/name`, `…/delete`.
         let is_deleted = ui.named_in(&["markers", &(at + 1).to_string()], |ui| {
-            marker_row(ui, doc, at, panel, to_name == Some(at))
+            marker_row(ui, doc, at, panel, (to_name == Some(at), frame_w))
         });
         if is_deleted {
             delete = Some(at);
@@ -531,8 +553,14 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
     }
 }
 
-/// Returns whether it is to be deleted.
-fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named: bool) -> bool {
+/// Returns whether it is to be deleted. `is_named`: its name gets the keyboard now.
+fn marker_row(
+    ui: &mut Ui,
+    doc: &mut ClipDoc,
+    at: usize,
+    panel: &Panel,
+    (is_named, frame_w): (bool, f32),
+) -> bool {
     let style = ui.style();
     let height = style.metrics.control_height;
     let fields = ui.allocate(Vec2::new(ui.available_size().x, height));
@@ -560,13 +588,21 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
     }
     let marker = doc.markers()[at].clone();
     let (mut time, mut name) = (marker.time_seconds, marker.name);
-    let place = Rect::from_min_max(fields.min, Pos2::new(fields.max.x - END_W, fields.max.y));
+    let edge = fields.max.x - END_W;
+    // The bin is 8 px after the name, where the fields of the other parts end. In a panel
+    // too narrow for that the name goes on to there, and the bin is behind it.
+    let fixed = TIME_W + frame_w + 2.0 * FIELD_GAP;
+    let is_bin_inside = edge - fields.min.x - fixed - BIN_GAP - END_W >= LEAST_NAME;
+    let (last, bin) = match is_bin_inside {
+        true => (edge - BIN_GAP - END_W, edge - END_W),
+        false => (edge, edge),
+    };
+    let place = Rect::from_min_max(fields.min, Pos2::new(last, fields.max.y));
     let length = doc.length();
     // Only the selected row has its fields: the first click on a row selects it and shows
     // its moment, and starts no typing. The others look as the fields that they become.
     let is_selected = doc.selected() == Some(at);
     let (moved, field) = in_place(ui, id.with("fields"), place, |ui| {
-        let left = ui.cursor();
         let moved = match is_selected {
             true => {
                 ui.name_next("time");
@@ -578,17 +614,14 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
                 false
             }
         };
-        let frame = ui.allocate(Vec2::new(FRAME_W + FRAME_GAP, height));
         let text = frame_number(marker.time_seconds);
-        let (font, mono) = (ui.style().fonts.mono, FontFamily::Mono);
-        let quiet = ui.style().palette.text_secondary;
-        let mut painter = ui.painter();
-        let size = painter.measure_text_family(&text, font, None, mono);
-        let end = frame.max.x - FRAME_GAP;
-        let at = Pos2::new(end - size.x, frame.center().y - size.y * 0.5);
-        painter.text_family(at, &text, font, quiet, None, mono);
-        let area = Rect::from_min_max(left, frame.max);
-        show_tooltip_for(ui, area, &frame_in_words(marker.time_seconds));
+        let words = frame_in_words(marker.time_seconds);
+        ui.name_next("frame");
+        let slot = ReadSlot::number(&text, "").why(&words).width(frame_w);
+        match is_selected {
+            true => slot.over(style.palette.selection_fill).show(ui),
+            false => slot.show(ui),
+        };
         let room = ui.available_size().x.max(1.0);
         let field = match is_selected {
             true => {
@@ -603,11 +636,7 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
         };
         (moved, field)
     });
-    // In the column at the end, where every row has its arrow back or its bin.
-    let end = Rect::from_min_size(
-        Pos2::new(place.max.x, place.min.y),
-        Vec2::new(END_W, height),
-    );
+    let end = Rect::from_min_size(Pos2::new(bin, place.min.y), Vec2::new(END_W, height));
     // While somebody types, only the row of the caret has it: the pointer rests anywhere.
     let is_typing = ui.ctx().text_was_focused();
     let is_shown = doc.selected() == Some(at) || (!is_typing && ui.contains_pointer(row));
@@ -651,8 +680,14 @@ fn quiet_field(ui: &mut Ui, name: &str, text: &str, unit: &str, width: f32) {
         true => (style.fonts.body, FontFamily::Ui),
         false => (style.fonts.mono, FontFamily::Mono),
     };
+    // With the edge of the field that it becomes, stronger under the pointer.
+    let edge = match ui.contains_pointer(rect) {
+        true => style.palette.stroke_strong,
+        false => style.palette.stroke,
+    };
     let mut painter = ui.painter();
     painter.rect_filled(rect, style.rounding.widget, style.palette.input);
+    painter.rect_stroke(rect, style.rounding.widget, style.metrics.border, edge);
     let small = style.fonts.small;
     let of_unit = painter.measure_text_family(unit, small, None, FontFamily::Mono);
     let end = rect.max.x - FIELD_PAD - of_unit.x;
@@ -682,7 +717,7 @@ mod tests {
         assert_eq!(frame_in_words(0.0), "Frame 0");
         // As a number beside the time.
         assert_eq!(frame_number(0.367), "11");
-        assert_eq!(frame_number(0.55), "16");
+        assert_eq!(frame_number(0.55), "16\u{2013}17");
         assert_eq!(frame_number(0.4), "12");
         assert_eq!(frame_number(0.0), "0");
     }
