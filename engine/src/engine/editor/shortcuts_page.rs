@@ -246,7 +246,9 @@ fn shortcut(
         .reset(is_own.then(|| words(default)))
         .show(ui, |ui| {
             let listening = (state.waiting == Some(action)).then_some(state.index.unwrap_or(0));
-            let count = chords.len().max(listening.unwrap_or(0) + 1);
+            let adding = chords.len() == 1
+                && (listening == Some(1) || Popup::is_open(ui, slot_id(action, 1).with("list")));
+            let count = if adding { 2 } else { chords.len().max(1) };
             let width =
                 (ui.available_size().x.min(SLOT_W) - 8.0 * (count - 1) as f32) / count as f32;
             ui.set_spacing(8.0);
@@ -260,6 +262,9 @@ fn shortcut(
             selected
         });
     ui.add_space(GAP);
+    if state.waiting == Some(action) && ui.ctx().input.pointer_released {
+        state.waiting = None;
+    }
     if let Some((at, pick)) = row.inner {
         if let Some(at) = at {
             state.change_one(keymap, action, at, pick);
@@ -382,6 +387,10 @@ fn ask_to_move(
     });
 }
 
+fn slot_id(action: Action, at: usize) -> Id {
+    Id::new(("shortcut", action.id(), at))
+}
+
 /// A press starts capture. A pick from the arrow has the chord already.
 fn slot(
     ui: &mut Ui,
@@ -396,7 +405,7 @@ fn slot(
         width.min(ui.available_size().x),
         ui.style().metrics.control_height,
     ));
-    let id = Id::new(("shortcut", action.id(), at));
+    let id = slot_id(action, at);
     let enabled = action.status() == ActionStatus::Live;
     let field = KeyField {
         id,
@@ -502,7 +511,7 @@ fn choose(
                 mods.set(flag, on);
             }
         });
-        if count == 1 {
+        if count == 1 && at == 0 {
             if Button::add(ui, "Add Another Shortcut").show(ui).clicked {
                 listen = Some((Some(count), BindingChange::Listen));
             }
@@ -553,12 +562,17 @@ pub(super) fn hear(ui: &mut Ui, keymap: &mut Keymap, state: &mut Rebinding) {
         ui.ctx_mut().input.consume_keys_and_presses();
         return;
     }
-    if ui.ctx().input.pointer_pressed {
-        state.waiting = None;
-    }
     let Some(action) = state.waiting else {
         return;
     };
+    if ui.ctx().input.pointer_pressed {
+        // Keep the new field until release. Otherwise its arrow lands on the
+        // first field when that one grows back to fill the row.
+        if state.index != Some(1) || keymap.chords_for(action).len() != 1 {
+            state.waiting = None;
+        }
+        return;
+    }
     // Ctrl or Shift alone comes as a key without a name: more is to follow.
     let mut presses = ui.ctx().input.key_presses.iter();
     let Some(press) = presses.find(|it| it.key != Key::Unknown).cloned() else {
