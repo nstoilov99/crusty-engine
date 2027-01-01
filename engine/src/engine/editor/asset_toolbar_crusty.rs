@@ -14,12 +14,13 @@ use crusty_gui::widgets::{Button, FilterChip, Popup, ScrollArea, Slider};
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind, ViewMode};
 use super::asset_browser_crusty::{
-    path_name, picture_size_key, push_create_event, truncate_to_width, type_color, type_item,
-    PictureSize, CREATE_ENTRIES,
+    path_name, picture_size_key, push_create_event, searches, truncate_to_width, type_color,
+    type_item, PictureSize, CREATE_ENTRIES,
 };
 use super::icons::{own_colors, paint_icon};
 use super::import_name::NameRow;
 use super::path_field::{content_folder, Browse, PathField};
+use super::pick_list::line_text;
 use super::search_field::{search_field, SEARCH_H};
 use super::widgets::bar_button;
 use crate::engine::assets::{
@@ -142,9 +143,12 @@ fn tools(
     let own_search = width + INSET * 2.0 < OWN_SEARCH_W;
     let around_search = add_w + filter_w + GAP * 2.0 + if has_room { BUTTON + GAP } else { 0.0 };
     let style = ui.style();
-    let picture = ui.ctx().memory.data_get::<PictureSize>(picture_size_key());
-    let picture = picture.and_then(|it| it.0);
-    let can_size = panel.view_mode == ViewMode::Grid && picture.is_some();
+    let picture = ui
+        .ctx()
+        .memory
+        .data_get::<PictureSize>(picture_size_key())
+        .copied();
+    let can_size = panel.view_mode == ViewMode::Grid;
     let count_size =
         ui.painter()
             .measure_text_family(count_text, style.fonts.small, None, FontFamily::Mono);
@@ -223,10 +227,10 @@ fn tools(
         false => next(search_w),
     };
     at(ui, search_rect, "search", |ui| {
-        let hint = if search_w < SEARCH_MIN_W {
+        let hint = if search_w < 150.0 {
             "Search"
         } else {
-            "Search assets"
+            "Search all assets"
         };
         search_field(ui, "search", &mut panel.search_text, hint, search_w);
     });
@@ -306,14 +310,13 @@ fn tools(
                 .width(SIZE_W)
                 .quiet()
                 .show(ui);
-            let size = picture.unwrap_or_default();
+            let size = picture.map_or(panel.grid_item_size, |it| it.0);
             ui.tooltip_for(slider.rect, &format!("Picture size: {size:.0} px"));
         });
     }
     ui.tab_group("asset views", |ui| {
         if let Some(rect) = folder_rect {
-            let folders =
-                icon_button(icons, "tree-view", "Show folders").toggled(panel.show_folders);
+            let folders = icon_button(icons, "tree-view", "Folders").toggled(panel.show_folders);
             if put(ui, rect, "toggle folders", folders) {
                 panel.show_folders = !panel.show_folders;
             }
@@ -331,11 +334,22 @@ fn tools(
     (top + BUTTON, inline)
 }
 
-/// The folders down to the one that is shown. Of a path
+/// The folders down to the one that is shown, or that it is what a search found. Of a path
 /// that is too long the first ones are left out, behind "…". Returns where it ends.
 fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
     let style = ui.style();
     let (small, dim) = (style.fonts.small, style.palette.text_secondary);
+    if searches(panel) {
+        // The folder is still the one that is open when the search ends.
+        let line = Rect::from_min_size(Pos2::new(row.min.x, y), Vec2::new(row.width(), CRUMB_H));
+        let says = format!("Results in {CONTENT_NAME}");
+        let id = Id::new("ab_results");
+        ui.name_next("results");
+        ui.record(id, WidgetKind::Label, &says, line);
+        let at = line.min.x + CRUMB_PAD;
+        line_text(ui, at, line, line.width(), &says, style.palette.text);
+        return y + CRUMB_H;
+    }
     let current = panel.current_folder.clone();
     let mut folders: Vec<(String, PathBuf)> = current
         .ancestors()

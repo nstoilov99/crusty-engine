@@ -266,7 +266,11 @@ impl PickList<'_> {
     /// `12 materials`, and `2 of 12 materials` with a search.
     fn count(&self, found: usize, all: usize) -> String {
         let what = self.hint.strip_prefix("Search ").unwrap_or_default();
-        let what = what.strip_suffix(" to add").unwrap_or(what);
+        // What can be added is of many kinds, which have no name together.
+        let what = match what {
+            "what to add" => "kinds",
+            _ => what.strip_suffix(" to add").unwrap_or(what),
+        };
         match found == all {
             true => format!("{all} {what}"),
             false => format!("{found} of {all} {what}"),
@@ -549,7 +553,9 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, search: &str, marks: (bool, 
     let mut end = rect.max.x - ROW_PAD;
     if let Some(note) = &pick.note {
         let font = style.fonts.small;
-        let room = rect.width() * NOTE_PART;
+        // Why it cannot be picked is to be read whole.
+        let part = if is_free { NOTE_PART } else { 0.5 };
+        let room = rect.width() * part;
         let shown = ui.painter().elide(note, font, room, Elide::End);
         let size = ui.painter().measure_text(&shown, font, None);
         let at = Pos2::new(end - size.x, rect.center().y - size.y * 0.5);

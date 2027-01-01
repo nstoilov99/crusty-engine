@@ -838,8 +838,8 @@ fn a_hidden_field_does_not_keep_the_keyboard() {
     let dir = project("keys-hidden-field", &[]);
     let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
     // Back through the tabs of the panel, the toolbar, the menus, the status
-    // bar and the buttons of the asset browser: a bar is one stop.
-    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 8]);
+    // bar, and the buttons and the slider of the asset browser: a bar is one stop.
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 9]);
     steps.extend([
         r#"Type("Du")"#,
         r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,

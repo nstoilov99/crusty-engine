@@ -25,6 +25,7 @@ use crate::engine::scene::instance::Instance;
 use game_shared::components::CharacterMovement;
 use hecs::Entity;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -143,53 +144,153 @@ pub(crate) const ICON_X: f32 = 24.0;
 /// Pixel size icons are drawn at inside the row.
 pub(crate) const ICON_SIZE: f32 = 16.0;
 /// Of each of the two columns at the right edge: the lock and the eye. As wide as a control is
-/// high, so that a click on one does not hit the other. Keeps their icons away from the edge
+/// high, with a gap between them, so that a click on one does not hit the other. Keeps their icons away from the edge
 /// itself, where a click would grab the line between two panels.
 pub(crate) const FLAG_WIDTH: f32 = 24.0;
 
-/// `name` with some of its words left out, so that it `fits`: between two words, and such that
-/// it is not what one of its `siblings` would be called, too. None if not even that has room.
+/// `name` cut in the middle to `room`, such that it is not what one of `beside` would be called,
+/// too. `width`: of one letter. At the end of a word rather than in it, and with two cuts only
+/// where one cannot tell it from the others.
 pub(crate) fn shorter_name(
     name: &str,
-    siblings: &[String],
-    mut fits: impl FnMut(&str) -> bool,
-) -> Option<String> {
-    const BETWEEN: [char; 2] = [' ', '_'];
-    let words: Vec<&str> = name.split_inclusive(BETWEEN).collect();
-    let count = words.len();
-    let gap = if name.contains(' ') { " … " } else { "…" };
-    // How many others would be called the same, how much is left of it, and what that is.
-    let mut best: Option<(usize, usize, String)> = None;
+    beside: &[String],
+    room: f32,
+    mut width: impl FnMut(char) -> f32,
+) -> String {
+    let letters: Vec<char> = name.chars().collect();
+    let widths: Vec<f32> = letters.iter().map(|it| width(*it)).collect();
+    if widths.iter().sum::<f32>() <= room {
+        return name.to_string();
+    }
+    let dots = width('…');
+    let others: Vec<Vec<char>> = beside
+        .iter()
+        .filter(|it| *it != name)
+        .map(|it| it.chars().collect())
+        .collect();
+    let others: Vec<Other> = others.iter().map(|it| Other::new(&letters, it)).collect();
+    let (same, head, tail) = one_cut(&letters, &widths, &others, room - dots);
+    let text = |from: usize, to: usize| letters[from..to].iter().collect::<String>();
+    let end = letters.len() - tail;
+    if same > 0 {
+        let cuts = two_cuts(&letters, &widths, &others, room - 2.0 * dots);
+        if let Some((head, middle, end)) = cuts {
+            let middle = text(middle.start, middle.end);
+            return format!("{}…{middle}…{}", text(0, head), text(end, letters.len()));
+        }
+    }
+    format!("{}…{}", text(0, head), text(end, letters.len()))
+}
+
+/// A name beside the one that is cut, and how many letters both start and end with.
+struct Other<'a> {
+    letters: &'a [char],
+    head: usize,
+    tail: usize,
+}
+
+impl<'a> Other<'a> {
+    fn new(name: &[char], letters: &'a [char]) -> Self {
+        let same = |(a, b): &(&char, &char)| a == b;
+        let head = name.iter().zip(letters).take_while(same).count();
+        let tail = name.iter().rev().zip(letters.iter().rev());
+        let tail = tail.take_while(same).count();
+        Self {
+            letters,
+            head,
+            tail,
+        }
+    }
+
+    /// Whether it would read the same with only so many letters left at its ends.
+    fn is_same(&self, head: usize, tail: usize) -> bool {
+        head <= self.head && tail <= self.tail && head + tail < self.letters.len()
+    }
+}
+
+/// Between the words of a name.
+fn is_gap(letter: char) -> bool {
+    matches!(letter, ' ' | '_' | '-' | '.')
+}
+
+/// How many others read the same, and how many letters stay at the start and at the end.
+fn one_cut(letters: &[char], widths: &[f32], others: &[Other], room: f32) -> (usize, usize, usize) {
+    let count = letters.len();
+    let mut best = (usize::MAX, f32::MIN, 1, 0);
+    let mut start_width = 0.0;
     for head in 1..count {
+        start_width += widths[head - 1];
+        if start_width > room && head > 1 {
+            break;
+        }
+        // "Ramp…Landing", without the space before the cut.
+        if is_gap(letters[head - 1]) {
+            continue;
+        }
+        let mut wide = start_width;
         for tail in 0..count - head {
-            let start = words[..head].concat();
-            let start = start.trim_end_matches(BETWEEN);
-            let end = words[count - tail..].concat();
-            let shown = match tail {
-                0 => format!("{start}…"),
-                _ => format!("{start}{gap}{end}"),
-            };
-            if !fits(&shown) {
+            if tail > 0 {
+                wide += widths[count - tail];
+            }
+            if tail > 0 && wide > room {
+                break;
+            }
+            if tail > 0 && is_gap(letters[count - tail]) {
                 continue;
             }
-            // One that is as short as this is written in full.
-            let is_same = |other: &String| {
-                other != name
-                    && other.len() > start.len() + end.len() + 1
-                    && other.starts_with(start)
-                    && other.ends_with(&end)
-            };
-            let same = siblings.iter().filter(|it| is_same(it)).count();
-            let kept = start.len() + end.len();
-            let is_better = best
-                .as_ref()
-                .is_none_or(|(least, most, _)| same < *least || same == *least && kept > *most);
-            if is_better {
-                best = Some((same, kept, shown));
+            let same = others.iter().filter(|it| it.is_same(head, tail)).count();
+            // A whole word is worth some letters, and so is a start that can be read.
+            let at_word = [is_gap(letters[head]), is_gap(letters[count - tail - 1])];
+            let whole = at_word.into_iter().filter(|it| *it).count() as f32;
+            let short = 3usize.saturating_sub(head) + 2usize.saturating_sub(tail);
+            let worth = (head + tail) as f32 + 2.5 * whole - 2.0 * short as f32;
+            if same < best.0 || same == best.0 && worth > best.1 {
+                best = (same, worth, head, tail);
             }
         }
     }
-    best.map(|(.., shown)| shown)
+    (best.0, best.2, best.3)
+}
+
+/// The start, a word in the middle and the end, if that tells it from all `others`: in a narrow
+/// panel the number in the middle of `gym_step_0_down_1` is what differs.
+fn two_cuts(
+    letters: &[char],
+    widths: &[f32],
+    others: &[Other],
+    room: f32,
+) -> Option<(usize, Range<usize>, usize)> {
+    let count = letters.len();
+    let wide = |range: Range<usize>| widths[range].iter().sum::<f32>();
+    let words = (1..count).filter(|at| is_gap(letters[at - 1]) && !is_gap(letters[*at]));
+    let words = words.map(|from| {
+        let length = letters[from..].iter().take_while(|it| !is_gap(**it));
+        from..from + length.count()
+    });
+    let mut best: Option<(usize, usize, Range<usize>, usize)> = None;
+    for word in words {
+        let middle = &letters[word.clone()];
+        for head in 1..word.start.saturating_sub(1) {
+            for end in word.end + 2..count {
+                if wide(0..head) + wide(word.clone()) + wide(end..count) > room {
+                    continue;
+                }
+                let tail = count - end;
+                let is_same = others.iter().any(|it| {
+                    let between = it.letters.get(head..it.letters.len().saturating_sub(tail));
+                    let mut words = between
+                        .into_iter()
+                        .flat_map(|it| it.split(|it| is_gap(*it)));
+                    it.is_same(head, tail) && words.any(|it| it == middle)
+                });
+                let kept = head + middle.len() + tail;
+                if !is_same && best.as_ref().is_none_or(|best| kept > best.0) {
+                    best = Some((kept, head, word.clone(), end));
+                }
+            }
+        }
+    }
+    best.map(|(_, head, word, end)| (head, word, end))
 }
 
 /// Scene Hierarchy Panel state

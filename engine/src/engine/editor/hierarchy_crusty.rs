@@ -13,8 +13,7 @@ use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::response::Response;
-use crusty_gui::text::Elide;
-use crusty_gui::text::FontFamily;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, group_digits, marked_text_family, Button, EmptyState,
@@ -46,9 +45,6 @@ use crate::engine::ecs::SceneView;
 use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 use crate::engine::scene::instance::Instance;
 
-/// What a name has left at least before the key that locks is there, too.
-const SHORTEST_NAME: f32 = 56.0;
-
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
 /// Between the edge of the field that renames a row and the text in it: that of a field.
@@ -78,6 +74,8 @@ struct Tree<'a> {
     /// All rows have room: the fill of one goes to the edge of the panel, where the scroll
     /// bar would be.
     to_edge: bool,
+    /// The keyboard is the scene's.
+    has_keys: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -169,6 +167,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 keymap,
                 read_only,
                 to_edge: false,
+                has_keys,
             };
             // Whole rows: the line below them cuts none.
             let rows = ((tree.max.y - ui.cursor().y) / ROW_HEIGHT).floor();
@@ -182,14 +181,21 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             );
             let found = panel.found.map(|(matches, _)| matches);
             let differs = differs_from(scene, selection);
-            let texts = counted(found, selection.count(), panel.entities, differs);
+            // The ground is a row that can be selected like any other.
+            let is_ground = world_object.is_some() && selection.world_selected();
+            let selected = selection.count() + usize::from(is_ground);
+            let texts = counted(found, selected, panel.entities, differs);
             // What is selected is not among what the search found.
             let is_listed = |it: &Entity| panel.row_of(*it).is_some();
             let lost = selection.primary().filter(|_| {
                 let mut all = selection.all().iter();
                 found.is_some() && !all.any(is_listed)
             });
-            if say_how_many(ui, tree, &texts, lost.is_some()) {
+            let reveal = lost.map(|it| match selection.count() {
+                1 => format!("Reveal {}", shown_name(scene, it)),
+                _ => "Reveal Selection".to_string(),
+            });
+            if say_how_many(ui, tree, &texts, reveal.as_deref()) {
                 lost.into_iter().for_each(|it| panel.show(it));
             }
             if !read_only {
@@ -462,10 +468,10 @@ fn differs_from(scene: SceneView<'_>, selection: &Selection) -> Option<(String, 
     }
 }
 
-/// Below the rows, always: how many there are, in the longest of `texts` that has room. With
-/// `is_lost`, that the selection is not among what the search found. Returns whether to go
-/// there.
-fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String], is_lost: bool) -> bool {
+/// Below the rows, always: how many there are, in the longest of `texts` that has room.
+/// `reveal`: the way to a selection that is not among what the search found. Returns whether to
+/// go there.
+fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String], reveal: Option<&str>) -> bool {
     let style = ui.style();
     let line = Rect::from_min_max(Pos2::new(tree.min.x, tree.max.y), {
         Pos2::new(tree.max.x, tree.max.y + FOOTER_H)
@@ -481,11 +487,10 @@ fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String], is_lost: bool) -> boo
     let room = line.width() - 2.0 * MARGIN;
     let mut width = |text: &str| ui.painter().measure_text(text, font, None).x;
     let x = line.min.x + MARGIN;
-    const LOST: &str = "selection hidden";
-    let (whole, shown, link) = if is_lost {
+    let (whole, shown, link) = if let Some(reveal) = reveal {
         let found = texts.last().map_or("", String::as_str);
         let before = format!("{found} · ");
-        let (before_w, link_w) = (width(&before), width(LOST));
+        let (before_w, link_w) = (width(&before), width(reveal));
         // The way back is what counts, where both have no room.
         let has_both = before_w + link_w <= room;
         let from = if has_both { x + before_w } else { x };
@@ -498,7 +503,7 @@ fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String], is_lost: bool) -> boo
         } else {
             String::new()
         };
-        (format!("{before}{LOST}"), shown, Some(link))
+        (format!("{before}{reveal}"), shown, Some((reveal, link)))
     } else {
         let fitting = texts.iter().find(|text| width(text) <= room);
         let shown = fitting.or(texts.last()).cloned().unwrap_or_default();
@@ -508,7 +513,7 @@ fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String], is_lost: bool) -> boo
     let id = ui.alloc_id("count");
     ui.name_next("count");
     ui.record(id, WidgetKind::Label, &whole, line);
-    let Some(link) = link else {
+    let Some((reveal, link)) = link else {
         if shown != whole {
             Tooltip::new(whole).show_for(ui, line);
         }
@@ -517,10 +522,10 @@ fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String], is_lost: bool) -> boo
     let id = ui.alloc_id("show selection");
     ui.name_next("show selection");
     let (response, has_focus) = ui.interact_focusable(id, link);
-    ui.record(id, WidgetKind::Button, LOST, link);
+    ui.record(id, WidgetKind::Button, reveal, link);
     let ink = style.palette.text;
     let room = link.width() + 1.0;
-    pick_list::line_text(ui, link.min.x, link, room, LOST, ink);
+    pick_list::name_text(ui, link.min.x, link, room, reveal, ink);
     let y = link.center().y + font * 0.5 + 1.0;
     let under = match response.hovered {
         true => ink,
@@ -533,7 +538,10 @@ fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String], is_lost: bool) -> boo
     }
     if response.hovered {
         ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
-        Tooltip::new("Show the selection\nClears the search and goes to it.").show_for(ui, link);
+        Tooltip::new(format!(
+            "{reveal}\nThe search does not find it. Clears the search."
+        ))
+        .show_for(ui, link);
     }
     response.clicked
 }
@@ -665,13 +673,13 @@ fn render_world_row(
     };
     let size = style.fonts.body;
     let text_h = ui.painter().measure_text(name, size, None).y;
-    ui.painter().text(
-        Pos2::new(icon_rect.max.x + 12.0, center_y - text_h * 0.5),
-        name,
-        size,
-        color,
-        None,
-    );
+    let at = Pos2::new(icon_rect.max.x + 12.0, center_y - text_h * 0.5);
+    let room = row_rect.max.x - MARGIN - at.x;
+    let shown = ui.painter().elide(name, size, room, Elide::Middle);
+    if shown != name {
+        ui.tooltip_for(row_rect, name);
+    }
+    ui.painter().text(at, &shown, size, color, None);
 
     if resp.clicked && !picking {
         selection.select_world();
@@ -717,9 +725,19 @@ fn draw_mark(
     }
 }
 
-/// The names of the rows around `row` that are under the same one.
+/// How many of the two keys at the end of a row have room beside a name, of the `room` that both
+/// have: first the lock goes, then the eye. The menu of the row has them, too.
+pub(super) fn flag_columns(room: f32) -> usize {
+    match room {
+        _ if room >= 68.0 + 2.0 * FLAG_WIDTH => 2,
+        _ if room >= 60.0 + FLAG_WIDTH => 1,
+        _ => 0,
+    }
+}
+
+/// The names of the rows around `row` that are under the same one: more than are ever in sight.
 fn names_beside(panel: &HierarchyPanel, tree: Tree<'_>, row: usize) -> Vec<String> {
-    const NEAR: usize = 20;
+    const NEAR: usize = 60;
     let rows = &panel.flat_rows;
     let near = row.saturating_sub(NEAR)..(row + NEAR + 1).min(rows.len());
     near.filter(|at| *at != row && rows[*at].parent == rows[row].parent)
@@ -907,21 +925,21 @@ fn render_row(
     let mark_says = mark.and_then(|_| lost.or_else(|| role.tip()));
     let locked = panel.flag_of(tree.editor(), Flag::Locked, row_idx);
     let keys = [(Flag::Locked, locked), (Flag::Hidden, hidden)];
-    // One that is on is always there. The same open eye in each row says nothing: it is
-    // there to click, in the row that is pointed at, and the name has the room in all
-    // others. Neither is there beside the field of a new name.
+    // One that is on is always there. The same open eye in each row says nothing: it is there
+    // to click, in the row that is pointed at or has the keyboard. Neither is there beside the
+    // field of a new name.
     let is_pointed_at = ui.contains_pointer(row_rect) && !dragging;
-    let has_keys = !read_only && is_pointed_at;
+    let is_at = tree.has_keys && is_selected && selection.primary() == entity;
+    let has_keys = !read_only && (is_pointed_at || is_at);
     // Label / rename editor. Label x layout: icon + 8px spacing + 4px.
     let label_x = icon_rect.max.x + 12.0;
-    // The lock is in the menu as well: in a narrow panel the name goes before it.
-    let has_lock = has_keys && label_x + SHORTEST_NAME <= row_rect.max.x - 2.0 * FLAG_WIDTH;
+    let columns = flag_columns(row_rect.max.x - label_x);
     let is_shown = |flag: Flag, by: Option<usize>| {
-        let is_there = match flag {
-            Flag::Locked => has_lock,
-            Flag::Hidden => has_keys,
+        let column = match flag {
+            Flag::Hidden => 1,
+            Flag::Locked => 2,
         };
-        !is_renaming && (by.is_some() || is_there)
+        !is_renaming && (by.is_some() || has_keys && column <= columns)
     };
 
     if is_renaming {
@@ -959,8 +977,8 @@ fn render_row(
     } else {
         // Of several, the first is the one that the Inspector and the gizmo go by.
         let is_one_of_more = is_selected && selection.primary() != entity;
-        // The one that all goes by stands out, also when it is hidden: that is what the eye says.
-        let color = if is_selected && !is_one_of_more {
+        // What is selected is as light as ever when it is hidden: that is what the eye says.
+        let color = if is_selected {
             style.palette.selection_text
         } else if !is_visible || role.is_part {
             style.palette.text_secondary
@@ -972,30 +990,25 @@ fn render_row(
             false => FontFamily::Ui,
         };
         let size = style.fonts.body;
-        // A name has the room of the keys that are not there.
-        let keys = match () {
-            _ if is_shown(Flag::Locked, locked) => 2.0 * FLAG_WIDTH,
-            _ if is_shown(Flag::Hidden, hidden) => FLAG_WIDTH,
-            _ => MARGIN,
+        // The keys have their room also while they are not there, so that no name changes under
+        // the pointer.
+        let columns = match () {
+            _ if locked.is_some() => 2,
+            _ if hidden.is_some() => columns.max(1),
+            _ => columns,
         };
+        let keys = (columns as f32 * FLAG_WIDTH).max(MARGIN);
         let mark_w = mark.map_or(0.0, |it| mark_width(it) + MARK_GAP);
         let room = row_rect.max.x - keys - mark_w - label_x;
         let mut painter = ui.painter();
-        let mut fits = |text: &str| {
-            let width = painter.measure_text_family(text, size, None, family).x;
-            width <= room
+        let mut width = |text: &str| painter.measure_text_family(text, size, None, family).x;
+        let shown = if width(&name) <= room {
+            name.clone()
+        } else {
+            let near = names_beside(panel, tree, row_idx);
+            let mut letter = [0; 4];
+            shorter_name(&name, &near, room, |it| width(it.encode_utf8(&mut letter)))
         };
-        let shorter = match fits(&name) {
-            true => Some(name.clone()),
-            false => {
-                let near = names_beside(panel, tree, row_idx);
-                shorter_name(&name, &near, fits)
-            }
-        };
-        // Of one long word the middle goes: many names end in a number, which is what tells
-        // them apart.
-        let shown = shorter
-            .unwrap_or_else(|| painter.elide_family(&name, size, room, Elide::Middle, family));
         let text_h = painter.measure_text(&shown, size, None).y;
         let at = Pos2::new(label_x, center_y - text_h * 0.5);
         // Left of the keys, which say something themselves.
@@ -1224,7 +1237,7 @@ fn flag_these(ids: Vec<Uuid>, flag: Flag, on: bool, name: String) -> HierarchyRe
 const STAYS: &str = "The root of a prefab stays: all of the prefab is below it";
 
 fn nothing_copied(panel: &HierarchyPanel) -> Option<&'static str> {
-    (!panel.can_paste).then_some("Copy an entity first")
+    (!panel.can_paste).then_some("Nothing copied")
 }
 
 /// What can be done with the selection, where `entity` with this role is the row that was clicked.
@@ -1276,7 +1289,7 @@ fn row_menu(
         let above = parent_of(entity).map(|parent| !panel.in_prefab || parent_of(parent).is_some());
         let why = match above {
             _ if role.is_part => Some("It is a part of a prefab. Open the prefab to move it"),
-            None => Some("It has no parent"),
+            None => Some("Already at the top"),
             Some(false) => Some("All of a prefab is below its root"),
             Some(true) => None,
         };
@@ -1585,7 +1598,7 @@ fn flag_button(
         ),
     };
     let at = Pos2::new(row_rect.max.x - FLAG_WIDTH * column, row_rect.center().y);
-    let rect = Rect::from_center_size(at, Vec2::new(FLAG_WIDTH, ROW_HEIGHT));
+    let rect = Rect::from_center_size(at, Vec2::new(FLAG_WIDTH - 2.0, ROW_HEIGHT));
     let id = row_id.with(name);
     // What a click does, or why it does nothing.
     let says = match by {
