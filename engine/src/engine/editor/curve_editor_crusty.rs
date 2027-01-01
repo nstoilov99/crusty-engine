@@ -20,7 +20,7 @@ use super::asset_docs::{
     split_bar,
     transport::{Transport, Wish},
 };
-use super::document_frame::{section, section_named, DocumentFrame};
+use super::document_frame::{done_note, section, section_named, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::row_layout::{icon_button, END_W};
 use super::snap::{SnapTool, SNAP_GAP};
@@ -97,9 +97,6 @@ const MARQUEE_FILL_ALPHA: f32 = 0.08;
 const LOOP_LINE_ALPHA: f32 = 0.35;
 /// A ghost arm (a key whose mode is derived, not hand-set) against a real one.
 const GHOST_ARM_ALPHA: f32 = 0.55;
-/// How long a status message stays up. The graph canvas' value, so the two
-/// panels' messages behave the same.
-const TOAST_MS: f32 = 1800.0;
 
 /// What the panel wants the host to do after the frame. Save is the host's
 /// job — only it can reach the plan/curve caches a written `.curve` invalidates
@@ -278,7 +275,7 @@ pub fn curve_editor_panel(
                 snap_group(ui, Pos2::new(left, top), state, icons);
             }
             let menu_at = plot(ui, plot_rect, s, selection_outline, state);
-            draw_toast(ui, plot_rect, state);
+            done_note(ui, plot_rect, &mut state.toast);
             key_menu(ui, state, menu_at);
         },
         |ui, state| {
@@ -2240,43 +2237,6 @@ fn plot_hint(ui: &mut Ui, rect: Rect, state: &CurveEditorState, st: &Style) {
 /// The transient status line: what the last gesture did. Bottom-centre and
 /// fading, the same place and curve the graph canvas uses — one message at a
 /// time rather than a stack, because this panel's gestures are one at a time.
-fn draw_toast(ui: &mut Ui, rect: Rect, state: &mut CurveEditorState) {
-    let Some((text, at)) = state.toast.clone() else {
-        return;
-    };
-    let age = crate::engine::utils::clock::elapsed(at).as_millis() as f32 / TOAST_MS;
-    if age >= 1.0 {
-        state.toast = None;
-        return;
-    }
-    // Hold, then fade over the last third — the graph canvas' curve, so the
-    // two panels' messages behave identically.
-    let alpha = (1.0 - (age - 0.66) / 0.34).clamp(0.0, 1.0);
-    let st = ui.style();
-    let font = st.fonts.body;
-    let pad = st.spacing.padding;
-    let h = st.metrics.control_height;
-    let mut p = ui.painter();
-    let w = p.measure_text(&text, font, None).x + pad * 2.0;
-    let chip = Rect::from_min_size(
-        Pos2::new(rect.center().x - w * 0.5, rect.max.y - pad - h),
-        Vec2::new(w, h),
-    );
-    // A note of what was done: no edge, so that it does not look like a button.
-    p.rect_filled(
-        chip,
-        st.rounding.small,
-        st.palette.elevated.with_alpha(alpha),
-    );
-    p.text(
-        Pos2::new(chip.min.x + pad, chip.center().y - font * 0.62),
-        &text,
-        font,
-        st.palette.text_secondary.with_alpha(alpha),
-        None,
-    );
-}
-
 // ── keyboard ────────────────────────────────────────────────────────────────
 
 const SHAPE_KEYS: [char; 6] = ['4', '7', '2', '1', '5', '9'];

@@ -1,5 +1,6 @@
 //! Shared canvas, hint and scrollable Details column for asset tabs.
 use std::collections::HashMap;
+use std::time::Instant;
 
 use super::asset_browser::BrowserKind;
 use super::asset_browser_crusty::type_color;
@@ -228,6 +229,44 @@ pub fn reveal(ui: &mut Ui, path: &str, rect: Rect) {
         let (top, bottom) = (rect.min.y - start, rect.max.y - start);
         memory.data_insert(id, Reveal { top, bottom });
     }
+}
+
+/// How long a note of what was done is there.
+const NOTE_MS: f32 = 1800.0;
+
+/// "Undone: Move Key" and what is like it, at the middle of the bottom of the `document`,
+/// in every editor at the same place. It goes by itself, and is taken out of `note` then.
+pub fn done_note(ui: &mut Ui, document: Rect, note: &mut Option<(String, Instant)>) {
+    let Some((text, at)) = note.clone() else {
+        return;
+    };
+    let age = crate::engine::utils::clock::elapsed(at).as_millis() as f32 / NOTE_MS;
+    if age >= 1.0 {
+        *note = None;
+        return;
+    }
+    // It holds, then fades over the last third.
+    let alpha = (1.0 - (age - 0.66) / 0.34).clamp(0.0, 1.0);
+    let style = ui.style();
+    let font = style.fonts.body;
+    let pad = style.spacing.padding;
+    let height = style.metrics.control_height;
+    let mut painter = ui.painter();
+    let words = painter.measure_text(&text, font, None);
+    let width = words.x + pad * 2.0;
+    let chip = Rect::from_min_size(
+        Pos2::new(
+            document.center().x - width * 0.5,
+            document.max.y - 12.0 - height,
+        ),
+        Vec2::new(width, height),
+    );
+    // No edge, so that it does not look like a button.
+    let ground = style.palette.elevated.with_alpha(alpha);
+    painter.rect_filled(chip, style.rounding.small, ground);
+    let at = Pos2::new(chip.min.x + pad, chip.center().y - words.y * 0.5);
+    let color = style.palette.text_secondary.with_alpha(alpha);
+    painter.text(at, &text, font, color, None);
 }
 
 /// A bar over the full width, and rows below it: `body` draws one after the other.
