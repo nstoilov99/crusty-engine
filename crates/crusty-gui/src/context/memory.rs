@@ -126,6 +126,10 @@ pub struct Memory {
     /// just-clicked widget gets to re-claim it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focused_widget: Option<Id>,
+    /// The list that has the keyboard and leaves the host its shortcuts. Cleared at the start of
+    /// every frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) list_focus: Option<Id>,
     /// The mouse was used last, and not a key that goes from widget to widget or presses one.
     /// The widget that was clicked has the keyboard, but nobody asks where that is.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -653,6 +657,7 @@ impl Memory {
         self.tab_group_open = None;
         self.text_focus_before = std::mem::take(&mut self.text_focus);
         self.took_typed = false;
+        self.list_focus = None;
         self.typed_now = None;
         for entry in self.widgets.values_mut() {
             entry.seen_this_frame = false;

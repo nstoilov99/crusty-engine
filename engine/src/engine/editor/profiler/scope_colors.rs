@@ -8,28 +8,29 @@ pub(in crate::engine::editor) fn scope_category(name: &str) -> (theme::Hue, Opti
         .categories
         .iter()
         .find(|c| c.scopes.contains(&name));
-    let slot = if name.contains("physics") {
+    let budget_ms = budget.map(|c| c.budget_ms);
+    // Only colours that stay clear when they are dark: gold and orange turn to brown, and red is
+    // for a frame that took too long. What belongs to no system is gray.
+    let slot = if name.contains("physics") || name.contains("transform") {
         4
-    } else if name.contains("transform") {
-        5
+    } else if name.contains("anim") || name.contains("foot") {
+        11
     } else if name.contains("ecs") || name.contains("update") {
         9
     } else if name.contains("light") {
-        2
+        7
     } else if name.contains("geometry") || name.contains("mesh") {
         10
-    } else if name.contains("present") || name.contains("swapchain") {
-        1
-    } else if name.contains("ui") || name.contains("editor") {
-        11
+    } else if name.contains("ui") || name.contains("editor") || name.contains("crusty") {
+        5
     } else if name.starts_with("App::") {
         8
     } else if name.contains("render") || name.contains("pass") {
         6
     } else {
-        7
+        return (theme::neutral(), budget_ms);
     };
-    (theme::ramp()[slot], budget.map(|c| c.budget_ms))
+    (theme::ramp()[slot], budget_ms)
 }
 
 #[cfg(test)]

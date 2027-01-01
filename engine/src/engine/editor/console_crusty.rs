@@ -18,16 +18,26 @@ use crusty_gui::widgets::{
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
 use super::console::{ConsoleLog, LogFilter, LogIndex, LogLevel, LogMessage, LogRun, Origin};
 use super::console_cmd::{CommandContext, ConsoleCommandSystem};
+use super::hints::{leave_field_hints, leave_hints};
 use super::icons::{own_colors, paint_icon};
 use super::widgets::bar_button;
 
 type Icons = HashMap<String, TextureId>;
 const ROW: f32 = 22.0;
 const SUGGESTION_H: f32 = 24.0;
+const SUGGESTION_KEYS: [(&str, &str); 3] = [
+    ("Tab", "Complete"),
+    ("\u{2191}/\u{2193}", "Choose"),
+    ("Esc", "Close"),
+];
 /// A line of a message that has several.
 const LINE: f32 = 16.0;
 /// The rows of the log that stay in view above the details of one.
-const ROWS_ABOVE: f32 = 4.0;
+const ROWS_ABOVE: f32 = 2.0;
+/// The most lines of a message that its details show at once.
+const DETAIL_LINES: usize = 8;
+/// In the details, around the words, and for the line with when and where.
+const DETAIL_EDGE: f32 = 8.0 + LINE;
 /// Under this width the search has a row of its own, and all of it.
 const ONE_ROW: f32 = 645.0;
 /// The column of the files that messages are about.
@@ -36,6 +46,8 @@ const SOURCE_W: f32 = 200.0;
 const FOOTER_H: f32 = 26.0;
 /// Between the log and the command line, and below that.
 const COMMAND_GAP: f32 = 4.0;
+/// So much of a row may be behind the list of commands: there are no letters there.
+const UNDER_LIST: f32 = 4.0;
 const MOST_SUGGESTIONS: usize = 6;
 /// The same in a panel lower than this: a dock of 260 px without its tabs.
 const LOW_SUGGESTIONS: usize = 5;
@@ -46,10 +58,10 @@ const SIDE: f32 = 420.0;
 const SUGGESTIONS_W: std::ops::RangeInclusive<f32> = 320.0..=560.0;
 /// How strong the ground of an error is.
 const ERROR_GROUND: f32 = 0.03;
-/// The line with the rest of the chosen message, in a low log.
-const MORE_H: f32 = 22.0;
-/// Under this width a row has no time and no source, and the message up to three lines.
+/// Under this width a row has no time and no source, and the message as many lines as it needs.
 const COMPACT: f32 = 480.0;
+/// There, what a command does is under its name, and this much in.
+const NOTE_IN: f32 = 12.0;
 
 pub struct ConsolePanelCtx<'a> {
     pub messages: &'a mut ConsoleLog,
@@ -76,6 +88,8 @@ struct LogView {
     below: Option<usize>,
     /// "Newest" was clicked.
     jumps: bool,
+    /// Clear Log was chosen in the menu of a line. In the next frame: this one still draws them.
+    clears: bool,
     wrapped: HashMap<u64, Wrapped>,
     /// The message whose details were shown in the last frame.
     detailed: Option<u64>,
@@ -143,10 +157,11 @@ impl LogView {
         ((info + warn + err) as u64).saturating_sub(shown)
     }
 
-    fn copy(&self, log: &ConsoleLog) {
+    /// What is selected, or `all` that the log shows.
+    fn copy(&self, log: &ConsoleLog, all: bool) {
         let mut lines = Vec::new();
         for run in &self.index.runs {
-            if self.selected.is_empty() || self.selected.contains(&run.first) {
+            if all || self.selected.is_empty() || self.selected.contains(&run.first) {
                 let msg = log.message(run.first);
                 let mut line = format!("{} {} {}", msg.time(), msg.level.prefix(), msg.text);
                 if let Some(source) = &msg.source {
@@ -174,8 +189,8 @@ fn filter_width(ui: &mut Ui, count: usize) -> f32 {
     ui.painter().measure_text_family(&count, font, None, mono).x + 12.0
 }
 
-/// The levels, in `room`. On is the ground and the line, also for a level without messages:
-/// there only its number is quiet. Info has a picture only where its word has no room: its
+/// The levels, in `room`. On is the ground and the line, and the ground alone for a level without
+/// messages, which is quiet. Info has a picture only where its word has no room: its
 /// messages have none.
 fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
     let (info, warn, err) = ctx.messages.counts();
@@ -214,7 +229,12 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
         ui.end_scope();
         let x = row.min.x + 6.0;
         let p = style.palette;
-        if *on {
+        let is_quiet = is_empty || !*on;
+        if *on && is_empty {
+            // There is nothing that it shows: no orange line.
+            ui.painter()
+                .rect_filled(row, style.rounding.small, p.selection_fill);
+        } else if *on {
             ui.painter()
                 .selected_segment(row, style.rounding.small, &style);
         } else {
@@ -234,11 +254,10 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
                 icon,
                 Pos2::new(x + 7.0, row.center().y),
                 14.0,
-                own_colors(!*on),
+                own_colors(is_quiet),
             );
         }
-        let ink = if *on { p.text } else { p.text_secondary };
-        let number = if is_empty { p.text_secondary } else { ink };
+        let ink = if is_quiet { p.text_secondary } else { p.text };
         let at = Pos2::new(x + icon_w, row.center().y - font * 0.625);
         if lw > 0.0 {
             ui.painter().text(at, label, font, ink, None);
@@ -247,7 +266,7 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
             at + Vec2::new(lw, 0.0),
             &count,
             font,
-            number,
+            ink,
             None,
             FontFamily::Mono,
         );
@@ -271,22 +290,19 @@ fn search(ui: &mut Ui, view: &mut LogView, width: f32, find: bool) {
     }
 }
 
-/// What Copy takes: what is selected, or else all that the log shows.
-fn copy_label(selected: usize, is_filtered: bool) -> String {
+/// What a line's menu copies.
+fn copy_label(selected: usize) -> String {
     match selected {
-        0 if is_filtered => "Copy Shown".into(),
-        0 => "Copy All".into(),
-        1 => "Copy Line".into(),
+        0 | 1 => "Copy Line".into(),
         count => format!("Copy {} Lines", group_digits(count as u64)),
     }
 }
 
-/// How wide Copy is, whatever it says, and Clear Log.
+/// How wide Copy All is, and Clear Log.
 fn actions_sizes(ui: &mut Ui) -> (f32, f32) {
-    let labels = [copy_label(0, true), copy_label(20, false)];
-    let widths = labels.map(|label| bar_button(None, &label).desired_size(ui).x);
-    let clear = bar_button(None, "Clear Log").desired_size(ui).x;
-    (widths[0].max(widths[1]), clear)
+    let [copy, clear] =
+        ["Copy All", "Clear Log"].map(|label| bar_button(None, label).desired_size(ui).x);
+    (copy, clear)
 }
 
 /// Room for [`actions`]. Undo has some only while it is there: it is the first of them, so that
@@ -300,15 +316,13 @@ fn actions_width(ui: &mut Ui, can_undo: bool) -> f32 {
     copy + 4.0 + clear + if can_undo { size + 4.0 } else { 0.0 }
 }
 
-/// Undo of Clear, Copy and Clear Log: in a narrow panel the rows of a menu. Returns whether to
-/// copy.
+/// Undo of Clear, Copy All and Clear Log: in a narrow panel the rows of a menu. Returns whether
+/// to copy all that the log shows.
 fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow: bool) -> bool {
     let size = ui.style().metrics.control_height;
     let now = ui.ctx().time();
     let is_empty = ctx.messages.iter().next().is_none();
     let can_undo = view.can_undo(ctx.messages);
-    let count = view.selected.len();
-    let label = copy_label(count, view.hidden(ctx.messages) > 0);
     let nothing = view.index.runs.is_empty();
     let no_copy = nothing.then_some("There are no visible messages to copy");
     let no_clear = is_empty.then_some("The log is empty");
@@ -327,7 +341,7 @@ fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow
         let mut copy = false;
         Popup::new(id, more.rect, 160.0).show(ui, |ui| {
             ui.name_next("copy");
-            copy = ui.menu_item_blocked(&label, Some("Ctrl+C"), no_copy);
+            copy = ui.menu_item_blocked("Copy All", None, no_copy);
             ui.separator();
             ui.name_next("clear");
             if ui.menu_item_blocked("Clear Log", None, no_clear) {
@@ -342,8 +356,7 @@ fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow
         });
         return copy;
     }
-    let (copy_w, _) = actions_sizes(ui);
-    let copy = bar_button(None, &label).exact_size(Vec2::new(copy_w, size));
+    let copy = bar_button(None, "Copy All");
     let clear = bar_button(None, "Clear Log");
     if can_undo {
         ui.name_next("undo clear");
@@ -356,18 +369,9 @@ fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, is_narrow
         }
     }
     ui.name_next("copy");
-    let shown = view.index.runs.len();
-    let hint = match count {
-        0 if shown == 1 => "Copy the message shown  Ctrl+C".to_owned(),
-        0 => format!(
-            "Copy the {} messages shown  Ctrl+C",
-            group_digits(shown as u64)
-        ),
-        1 => "Copy the selected message  Ctrl+C".to_owned(),
-        count => format!(
-            "Copy {} selected messages  Ctrl+C",
-            group_digits(count as u64)
-        ),
+    let hint = match view.index.runs.len() {
+        1 => "Copy the message shown".to_owned(),
+        shown => format!("Copy the {} messages shown", group_digits(shown as u64)),
     };
     let copy = copy.tooltip(hint).blocked(no_copy).show(ui).clicked;
     ui.name_next("clear");
@@ -466,6 +470,9 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                 .ctx_mut()
                 .input
                 .consume_shortcut(Shortcut::ctrl(Key::Char('f')));
+        if std::mem::take(&mut view.clears) {
+            view.clear(ctx.messages, ui.ctx().time());
+        }
         let copy = head(ui, &mut ctx, &mut view, height, find);
         if view.index.update(ctx.messages, ctx.filter, &view.query) {
             view.selected.clear();
@@ -480,16 +487,10 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             view.anchor = None;
         }
         let latest = std::mem::take(&mut view.jumps);
-        if copy
-            || (keys
-                && !ui.ctx().text_focused()
-                && !ui.ctx().text_was_focused()
-                && ui
-                    .ctx_mut()
-                    .input
-                    .consume_shortcut(Shortcut::ctrl(Key::Char('c'))))
-        {
-            view.copy(ctx.messages);
+        let is_typing = ui.ctx().text_focused() || ui.ctx().text_was_focused();
+        let copies = Shortcut::ctrl(Key::Char('c'));
+        if copy || keys && !is_typing && ui.ctx_mut().input.consume_shortcut(copies) {
+            view.copy(ctx.messages, copy);
         }
 
         ui.add_space(4.0);
@@ -501,25 +502,26 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         };
         let footer = if hidden > 0 { FOOTER_H } else { 0.0 };
         let room = (ui.available_size().y - bar - footer).max(0.0);
-        // One chosen message says all of itself above the command line. No row gets
-        // higher for it, so the log does not move under the pointer.
-        let chosen = view.selected.first().copied();
-        let chosen = chosen.filter(|_| view.selected.len() == 1);
+        // One chosen message that its row cuts says all of itself above the command line. No row
+        // gets higher for it, so the log does not move under the pointer.
+        let one = view.selected.first().copied();
+        let one = one.filter(|_| view.selected.len() == 1);
         let width = ui.available_size().x;
-        let chosen = chosen.filter(|_| width >= COMPACT);
-        let rest = chosen.and_then(|id| rest_of(ui, ctx.messages.message(id), width));
-        let detail_h = rest.as_ref().map_or(0.0, |_| detail_height(room));
-        // One line stands right under the last whole row.
-        let is_one_line = detail_h == MORE_H;
-        let detail_h = match is_one_line {
-            true => room - ((room - MORE_H) / ROW).floor() * ROW,
+        let text = one
+            .filter(|_| width >= COMPACT)
+            .and_then(|id| whole_text(ui, ctx.messages.message(id), width));
+        let detail_h = text
+            .as_ref()
+            .map_or(0.0, |it| detail_height(it.lines.len(), room));
+        let detail_h = match width >= 500.0 && detail_h > 0.0 {
+            // It begins right under the last whole row.
+            true => room - ((room - detail_h) / ROW).floor() * ROW,
             false => detail_h,
         };
-        let chosen = chosen.filter(|_| detail_h > 0.0);
-        let grown = view.selected.first().copied();
-        let grown = grown.filter(|_| width < COMPACT && view.selected.len() == 1);
-        let is_new = chosen.or(grown).is_some() && chosen.or(grown) != view.detailed;
-        view.detailed = chosen.or(grown);
+        let chosen = one.filter(|_| detail_h > 0.0);
+        let grown = one.filter(|_| width < COMPACT);
+        let is_new = one.is_some() && one != view.detailed;
+        view.detailed = one;
         let log_h = room - detail_h;
         let command_id = Id::new("log command");
         let log_rect = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, log_h));
@@ -560,10 +562,10 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         } else {
             // The list of commands takes its place from the log, where that is high enough:
             // so it stands on the command line, and the newest message above it.
-            let above = log_h + footer - view.list_h;
-            let seen_h = match chosen {
-                None if above >= 2.0 * ROW => above.min(log_h),
-                _ => log_h,
+            let above = log_h + footer + detail_h - view.list_h;
+            let seen_h = match view.list_h > 0.0 && above >= ROW - UNDER_LIST {
+                true => above.clamp(ROW, log_h.max(ROW)),
+                false => log_h,
             };
             // Snap the common fixed-height view to complete lines, even in a short dock.
             let fixed = log_rect.width() >= 500.0 && seen_h >= ROW;
@@ -585,12 +587,16 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             let is_lower = seen_h < std::mem::replace(&mut view.seen_h, seen_h);
             if latest || is_lower && was_at_end && !is_new {
                 list = list.reveal(f32::MAX, f32::MAX);
-            } else if let (true, true, Some(id)) = (fixed, is_new, chosen) {
-                // The details took the place of the last rows: the chosen one stays in view.
-                let runs = view.index.runs.iter();
-                let above = runs.take_while(|run| run.first != id);
+            } else if let (true, true, Some(id)) = (fixed, is_new, one) {
+                // The details took the place of the last rows: the chosen one stays in view, and
+                // all its lines do.
+                let runs = || view.index.runs.iter();
+                let above = runs().take_while(|run| run.first != id);
                 let at: usize = above.map(|run| run.lines).sum();
-                list = list.reveal(at as f32 * ROW, (at + 1) as f32 * ROW);
+                let lines = runs()
+                    .find(|run| run.first == id)
+                    .map_or(1, |run| run.lines);
+                list = list.reveal(at as f32 * ROW, (at + lines) as f32 * ROW);
             }
             list.show(ui, |ui| {
                 let width = ui.available_size().x;
@@ -649,13 +655,10 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         if hidden > 0 {
             say_hidden(ui, &mut ctx, &mut view, hidden);
         }
-        if let (Some(id), Some([line, rest])) = (chosen, rest) {
+        if let (Some(id), Some(text)) = (chosen, text) {
             let size = Vec2::new(ui.available_size().x, detail_h);
             let area = ui.allocate(size);
-            match is_one_line {
-                true => one_line_more(ui, area, &rest),
-                false => details(ui, area, &mut ctx, &view, (id, &line)),
-            }
+            details(ui, area, &mut ctx, &view, (id, &text));
         }
         let popup = command_id.with("suggestions");
         let open = Popup::is_open(ui, popup);
@@ -671,13 +674,14 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             Popup::toggle(ui, popup);
         }
         let bar_rect = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, bar));
-        let look = SuggestionLook::new(ui, &matches);
+        let mut look = SuggestionLook::new(ui, &matches);
         let most = match tab_rect.height() < LOW {
             true => LOW_SUGGESTIONS,
             false => MOST_SUGGESTIONS,
         };
-        let screen = ui.ctx().screen_rect();
-        let above = bar_rect.min.y - screen.min.y;
+        // The newest row stays in sight above the list.
+        let above = bar_rect.min.y - log_rect.min.y - ROW;
+        look.is_low = look.height(matches.len().min(2)) > above;
         let shown = suggestions_in(above, look, matches.len(), most);
         // A pop-up stands 2 px from its anchor, and this one 4 px from the field.
         let field = bar_rect.min + Vec2::new(0.0, COMMAND_GAP - 2.0);
@@ -695,10 +699,13 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         }
         view.completion.open = Popup::is_open(ui, popup);
         view.list_h = match view.completion.open {
+            true if look.is_low => look.height(shown),
             true => look.height(shown) + 4.0,
             false => 0.0,
         };
+        view.completion.is_low = look.is_low;
         command(ui, ctx, &mut view, command_id, picked, bar);
+        leave_hints(ui, tab_rect, &[("Ctrl+F", "Search"), ("Ctrl+C", "Copy")]);
     });
     ui.ctx_mut().memory.data_insert(id, view);
 }
@@ -749,19 +756,18 @@ fn row_heights(ui: &mut Ui, ctx: &ConsolePanelCtx, view: &mut LogView, width: f3
     let wrapped = &mut view.wrapped;
     let chosen = view.selected.first().filter(|_| view.selected.len() == 1);
     let height = |run: &LogRun| {
-        let (text, source) = ctx.messages.message(run.first).parts();
+        let msg = ctx.messages.message(run.first);
         let count = if run.last > run.first { 60.0 } else { 0.0 };
-        let chars = (width - count - 32.0) / glyph.max(1.0);
-        let chars = chars.floor().max(1.0) as usize;
+        let chars = chars_in(width - count - 32.0, glyph);
         let wrapped = wrapped.entry(run.first).or_default();
         if wrapped.chars != chars {
-            *wrapped = Wrapped::new(text, chars);
+            *wrapped = Wrapped::new(msg, chars, glyph);
         }
-        let lines = match chosen == Some(&run.first) {
-            true => wrapped.lines.len() + about_lines(source, chars),
-            false => wrapped.at_rest.len(),
+        let about = match chosen == Some(&run.first) {
+            true => about_lines(msg.parts().1, chars),
+            false => 0,
         };
-        ROW + lines.saturating_sub(1) as f32 * LINE
+        ROW + (wrapped.lines.len() + about).saturating_sub(1) as f32 * LINE
     };
     view.index.runs.iter().map(height).collect()
 }
@@ -787,6 +793,8 @@ struct SuggestionLook {
     help: f32,
     /// How wide the short names are.
     short: f32,
+    /// In a panel too low for it: lower rows, and the keys are in the status bar.
+    is_low: bool,
 }
 
 impl SuggestionLook {
@@ -804,7 +812,7 @@ impl SuggestionLook {
         for it in matches {
             let mono = FontFamily::Mono;
             name = name.max(painter.measure_text_family(it.name, font, None, mono).x);
-            short = short.max(painter.measure_text_family(&it.short, font, None, mono).x);
+            short = short.max(painter.measure_text(&it.short, font, None).x);
             help = help.max(painter.measure_text(it.help, font, None).x);
         }
         Self::fit(name, help, short)
@@ -819,19 +827,28 @@ impl SuggestionLook {
             width: wanted.ceil().clamp(least, most),
             help: at,
             short,
+            is_low: false,
+        }
+    }
+
+    fn row(&self) -> f32 {
+        match self.is_low {
+            true => ROW,
+            false => SUGGESTION_H,
         }
     }
 
     /// Of the whole list with `rows` commands and its keys.
     fn height(&self, rows: usize) -> f32 {
-        rows as f32 * SUGGESTION_H + HintStrip::HEIGHT + 2.0 * Self::AROUND + 2.0
+        let keys = if self.is_low { 0.0 } else { HintStrip::HEIGHT };
+        rows as f32 * self.row() + keys + 2.0 * Self::AROUND + 2.0
     }
 }
 
-/// How many of `count` suggestions are shown at once in `room`: three at least.
+/// How many of `count` suggestions are shown at once in `room`: two at least.
 fn suggestions_in(room: f32, look: SuggestionLook, count: usize, most: usize) -> usize {
-    let fit = ((room - look.height(0)) / SUGGESTION_H).floor().max(0.0) as usize;
-    count.min(fit.clamp(3, most))
+    let fit = ((room - look.height(0)) / look.row()).floor().max(0.0) as usize;
+    count.min(fit.clamp(2, most))
 }
 
 /// The word for what a message is.
@@ -844,53 +861,79 @@ fn level_name(msg: &LogMessage) -> &'static str {
     }
 }
 
+/// So many letters have room in `width`.
+fn chars_in(width: f32, glyph: f32) -> usize {
+    (width / glyph.max(1.0)).floor().max(1.0) as usize
+}
+
+/// What the message says, without the sign of a command.
+fn words_of(msg: &LogMessage) -> &str {
+    let text = msg.parts().0;
+    match msg.origin {
+        Origin::Command => text.strip_prefix("> ").unwrap_or(text),
+        _ => text,
+    }
+}
+
+/// A name and what explains it, in a line of an answer that has both in columns.
+fn columns(msg: &LogMessage, line: &str) -> Option<(usize, usize)> {
+    let end = line.find("   ").filter(|_| msg.origin == Origin::Answer)?;
+    let after = line[end..].find(|it: char| it != ' ')?;
+    (end > 0).then_some((end, end + after))
+}
+
+/// A message in lines that have room, at words where that is possible. Nothing is left out.
 #[derive(Default)]
 struct Wrapped {
     chars: usize,
-    lines: Vec<String>,
-    /// What is shown while it is not chosen: three lines of a long message, and the beginning of
-    /// each line of an answer that has several.
-    at_rest: Vec<String>,
+    /// With whether it explains the one above it.
+    lines: Vec<(String, bool)>,
 }
 
 impl Wrapped {
-    fn new(text: &str, chars: usize) -> Self {
-        let mut lines = Vec::new();
-        for mut line in text.split('\n') {
-            while let Some((end, _)) = line.char_indices().nth(chars) {
-                let split = line[..end]
-                    .rfind(char::is_whitespace)
-                    .filter(|n| *n > 0)
-                    .unwrap_or(end);
-                lines.push(line[..split].to_string());
-                line = line[split..].trim_start();
-            }
-            lines.push(line.to_string());
-        }
-        let cut = |line: &str| {
-            let begin: String = line.chars().take(chars.saturating_sub(1)).collect();
-            format!("{}…", begin.trim_end())
-        };
-        let at_rest = if text.contains('\n') {
-            let is_long = |line: &str| line.chars().count() > chars;
-            // Of two columns the first one: of the second there would be a letter or two.
-            let line = |line: &str| match line.split_once("   ").filter(|_| is_long(line)) {
-                Some((name, _)) => name.to_string(),
-                None if is_long(line) => cut(line),
-                None => line.to_string(),
-            };
-            text.split('\n').map(line).collect()
-        } else {
-            let mut first: Vec<_> = lines.iter().take(3).cloned().collect();
-            if let Some(last) = first.last_mut().filter(|_| lines.len() > 3) {
-                *last = cut(last);
-            }
-            first
-        };
-        Self {
+    /// `chars` of the width `glyph` have room in a line.
+    fn new(msg: &LogMessage, chars: usize, glyph: f32) -> Self {
+        let mut all = Self {
             chars,
-            lines,
-            at_rest,
+            lines: Vec::new(),
+        };
+        let note_chars = chars_in(chars as f32 * glyph - NOTE_IN, glyph);
+        for line in words_of(msg).split('\n') {
+            match columns(msg, line) {
+                Some((end, from)) => {
+                    all.add(&line[..end], chars, false);
+                    all.add(&line[from..], note_chars, true);
+                }
+                None => all.add(line, chars, false),
+            }
+        }
+        all
+    }
+
+    fn add(&mut self, mut line: &str, chars: usize, is_note: bool) {
+        while let Some((end, _)) = line.char_indices().nth(chars) {
+            let split = match line[end..].starts_with(char::is_whitespace) {
+                true => Some(end),
+                false => line[..end].rfind(char::is_whitespace),
+            };
+            let split = split.filter(|n| *n > 0).unwrap_or(end);
+            self.lines.push((line[..split].to_string(), is_note));
+            line = line[split..].trim_start();
+        }
+        self.lines.push((line.to_string(), is_note));
+    }
+
+    fn draw(&self, ui: &mut Ui, at: Pos2) {
+        let style = ui.style();
+        let (font, p) = (style.fonts.body, style.palette);
+        for (i, (line, is_note)) in self.lines.iter().enumerate() {
+            let (x, color) = match is_note {
+                true => (NOTE_IN, p.text_secondary),
+                false => (0.0, p.text),
+            };
+            let at = at + Vec2::new(x, i as f32 * LINE);
+            ui.painter()
+                .text_family(at, line, font, color, None, FontFamily::Mono);
         }
     }
 }
@@ -920,7 +963,7 @@ fn level_sign(ui: &mut Ui, icons: &Icons, msg: &LogMessage, center: Pos2) {
 
 fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut LogView, run: LogRun) {
     let msg = ctx.messages.message(run.first);
-    let (text, source) = msg.parts();
+    let source = msg.parts().1;
     let style = ui.style();
     let p = style.palette;
     let font = style.fonts.body;
@@ -941,11 +984,7 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     let mono = FontFamily::Mono;
     let glyph = ui.painter().measure_text_family("0", font, None, mono).x;
     let left = row.min.x + if compact { 26.0 } else { words_at(glyph) };
-    let message = if msg.origin == Origin::Command {
-        text.strip_prefix("> ").unwrap_or(text)
-    } else {
-        text
-    };
+    let message = words_of(msg);
     // The files are a column of their own at the right, so that both have a straight edge.
     let source_w = SOURCE_W.min(row.width() * 0.33);
     // A line of the engine's own code says nothing to most: the tooltip has it.
@@ -1044,7 +1083,6 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
             FontFamily::Mono,
         );
     }
-    let color = p.text;
     if let Some(wrapped) = view.wrapped.get(&run.first).filter(|_| compact) {
         if is_chosen {
             let at = Pos2::new(left, label_y + wrapped.lines.len() as f32 * LINE);
@@ -1058,32 +1096,21 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
             ui.painter()
                 .text_family(at, &when, font, p.text_secondary, None, mono);
         }
-        let lines = match is_chosen {
-            true => &wrapped.lines,
-            false => &wrapped.at_rest,
-        };
-        for (i, line) in lines.iter().enumerate() {
-            let at = Pos2::new(left, label_y + i as f32 * LINE);
-            let line = if i == 0 && msg.origin == Origin::Command {
-                line.strip_prefix("> ").unwrap_or(line)
-            } else {
-                line
-            };
-            ui.painter()
-                .text_family(at, line, font, color, None, FontFamily::Mono);
-        }
+        wrapped.draw(ui, Pos2::new(left, label_y));
     } else {
-        ui.painter().text_family(
-            Pos2::new(left, label_y),
-            &line,
-            font,
-            color,
-            None,
-            FontFamily::Mono,
-        );
-        for (i, line) in more_lines.iter().enumerate() {
-            let at = Pos2::new(left, label_y + (i + 1) as f32 * ROW);
-            ui.painter().text_family(at, line, font, color, None, mono);
+        for (i, line) in [line].into_iter().chain(more_lines).enumerate() {
+            let at = Pos2::new(left, label_y + i as f32 * ROW);
+            // What explains a command is quieter than its name.
+            let (name, note) = match columns(msg, &line) {
+                Some((end, from)) => (&line[..end], Some((from, &line[from..]))),
+                None => (&line[..], None),
+            };
+            ui.painter().text_family(at, name, font, p.text, None, mono);
+            if let Some((from, note)) = note {
+                let at = at + Vec2::new(line[..from].chars().count() as f32 * glyph, 0.0);
+                ui.painter()
+                    .text_family(at, note, font, p.text_secondary, None, mono);
+            }
         }
     }
     if let Some(count) = count {
@@ -1114,8 +1141,17 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
         }
     }
     ui.context_menu_for(id, hit, |ui| {
-        if ui.menu_item_shortcut("Copy", "Ctrl+C", true) {
-            view.copy(ctx.messages);
+        ui.name_next("Copy Line");
+        if ui.menu_item_shortcut(copy_label(view.selected.len()), "Ctrl+C", true) {
+            view.copy(ctx.messages, false);
+        }
+        if ui.menu_item("Copy All") {
+            view.copy(ctx.messages, true);
+        }
+        ui.separator();
+        if ui.menu_item("Clear Log") {
+            view.clears = true;
+            ui.ctx_mut().request_repaint();
         }
     });
     ui.end_scope();
@@ -1173,16 +1209,14 @@ fn source_link(
     }
 }
 
-/// How high the details of the chosen message, whose row is cut, are in a wide log with `room`
-/// above the command line: all of it where four rows stay in view, or one line.
-fn detail_height(room: f32) -> f32 {
-    const ALL: f32 = 56.0;
-    if room - ALL >= ROWS_ABOVE * ROW {
-        ALL
-    } else if room - MORE_H >= 2.0 * ROW {
-        MORE_H
-    } else {
-        0.0
+/// How high the details of a message of so many lines are in a log with `room` above the command
+/// line: all of them where that leaves some rows in view, or as many as there is room for.
+fn detail_height(lines: usize, room: f32) -> f32 {
+    let most = ((room - ROWS_ABOVE * ROW - DETAIL_EDGE) / LINE).floor();
+    match most < 1.0 {
+        true if room >= ROW + DETAIL_EDGE + LINE => DETAIL_EDGE + LINE,
+        true => 0.0,
+        false => DETAIL_EDGE + lines.min(DETAIL_LINES).min(most as usize) as f32 * LINE,
     }
 }
 
@@ -1191,51 +1225,22 @@ fn words_at(glyph: f32) -> f32 {
     30.0 + "00:00:00".len() as f32 * glyph + 12.0
 }
 
-/// The line of a message for which a log of this `width` has no room, and what its row leaves
-/// out of it.
-fn rest_of(ui: &mut Ui, msg: &LogMessage, width: f32) -> Option<[String; 2]> {
-    let font = ui.style().fonts.body;
-    let mono = FontFamily::Mono;
+/// All of a message whose row cuts it in a log of this `width`, as its details show it.
+fn whole_text(ui: &mut Ui, msg: &LogMessage, width: f32) -> Option<Wrapped> {
+    let (font, mono) = (ui.style().fonts.body, FontFamily::Mono);
     let glyph = ui.painter().measure_text_family("0", font, None, mono).x;
     let room = width - ScrollArea::GUTTER - words_at(glyph) - 24.0 - SOURCE_W.min(width / 3.0);
-    let chars = (room / glyph.max(1.0)).max(2.0) as usize;
-    let text = msg.parts().0;
-    let line = cut_line(text, chars)?.to_string();
-    Some([line, rest_after(text, chars)?])
+    let chars = chars_in(room, glyph);
+    let is_cut = |line: &str| line.chars().count() > chars;
+    if !words_of(msg).split('\n').any(is_cut) {
+        return None;
+    }
+    let room = width - DETAIL_LEFT - 8.0 - ScrollArea::GUTTER;
+    Some(Wrapped::new(msg, chars_in(room, glyph), glyph))
 }
 
-/// The first line of a message that has more than `chars` letters.
-fn cut_line(text: &str, chars: usize) -> Option<&str> {
-    text.split('\n').find(|line| line.chars().count() > chars)
-}
-
-/// What follows the first `chars` letters of it, from the start of a word on.
-fn rest_after(text: &str, chars: usize) -> Option<String> {
-    let text = cut_line(text, chars)?;
-    // The last letter that fits is the "…" of the row.
-    let first = Wrapped::new(text, chars - 1).lines.first()?.len();
-    Some(text[first..].trim_start().to_owned())
-}
-
-/// Below a low log: the rest of the chosen message, under its words.
-fn one_line_more(ui: &mut Ui, area: Rect, rest: &str) {
-    let style = ui.style();
-    let p = style.palette;
-    let font = style.fonts.body;
-    let mono = FontFamily::Mono;
-    ui.painter().rect_filled(area, 0.0, p.header);
-    ui.name_next("details");
-    ui.record(Id::new("log details"), WidgetKind::Label, rest, area);
-    let glyph = ui.painter().measure_text_family("0", font, None, mono);
-    let left = area.min.x + words_at(glyph.x);
-    let at = Pos2::new(left, area.min.y + (MORE_H - glyph.y) * 0.5);
-    let room = (area.max.x - 8.0 - left).max(0.0);
-    let text = ui
-        .painter()
-        .elide_family(rest, font, room, Elide::End, mono);
-    ui.painter()
-        .text_family(at, &text, font, p.text, None, mono);
-}
+/// Where the words of the details begin, after the picture.
+const DETAIL_LEFT: f32 = 30.0;
 
 /// The quiet lines below the chosen message in a narrow log: when it came, and its file, on
 /// a line of its own where both do not fit.
@@ -1244,18 +1249,17 @@ fn about_lines(source: Option<&str>, chars: usize) -> usize {
     1 + usize::from(source.is_some_and(|it| time + it.chars().count() > chars))
 }
 
-/// The line of the message with this `id` that its row cuts, in whole, and below it when it
-/// came, what it is and the file that it is about.
+/// The message with this `id` in whole, and below it when it came, what it is and the file that
+/// it is about.
 fn details(
     ui: &mut Ui,
     area: Rect,
     ctx: &mut ConsolePanelCtx,
     view: &LogView,
-    (id, text): (u64, &str),
+    (id, text): (u64, &Wrapped),
 ) {
     let msg = ctx.messages.message(id);
     let source = msg.parts().1.map(str::to_string);
-    let command = msg.origin == Origin::Command;
     let level = level_name(msg);
     let (time, utc) = (msg.time(), msg.utc_time());
     let run = view.index.runs.iter().find(|run| run.first == id);
@@ -1272,29 +1276,31 @@ fn details(
     let scope = Id::new("log details");
     ui.name_next("details");
     ui.record_scope(scope, WidgetKind::Label, &whole, area, |_| {});
-    let left = area.min.x + 30.0;
+    let left = area.min.x + DETAIL_LEFT;
     let right = area.max.x - 8.0;
     let at = Pos2::new(area.min.x + 15.0, area.min.y + 6.0 + LINE * 0.5);
     level_sign(ui, ctx.icons, ctx.messages.message(id), at);
-    // One line is for when and where; the message has the others.
-    let lines = ((area.height() - 8.0) / LINE).floor() as usize - 1;
     let glyph = ui.painter().measure_text_family("0", font, None, mono).x;
-    let chars = ((right - left) / glyph.max(1.0)).floor().max(1.0) as usize;
-    let shown = text.strip_prefix("> ").filter(|_| command).unwrap_or(text);
-    let wrapped = Wrapped::new(shown, chars);
-    let is_cut = wrapped.lines.len() > lines;
-    for (i, line) in wrapped.lines.iter().take(lines).enumerate() {
-        let at = Pos2::new(left, area.min.y + 5.0 + i as f32 * LINE);
-        let mut line = line.clone();
-        if is_cut && i + 1 == lines {
-            line = line.chars().take(chars.saturating_sub(1)).collect();
-            line.push('…');
-        }
-        ui.painter()
-            .text_family(at, &line, font, p.text, None, mono);
-    }
-    // Right under the message, also where that is one line.
-    let y = area.min.y + 7.0 + wrapped.lines.len().min(lines) as f32 * LINE;
+    // The last line is for when and where; the message has the others, and scrolls in them.
+    let lines = ((area.height() - DETAIL_EDGE) / LINE).floor().max(1.0);
+    let from = Pos2::new(left, area.min.y + 5.0);
+    let size = Vec2::new(area.max.x - left, lines * LINE);
+    let opts = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let place = Rect::from_min_size(from, size);
+    ui.run_at(place, Direction::TopDown, scope.with(id), opts, |ui| {
+        let scroll = ScrollArea::new(lines * LINE).inset(0.0).spacing(0.0);
+        let scroll = scroll.auto_shrink(false).keep_gutter().rows(LINE);
+        scroll.show(ui, |ui| {
+            let at = ui.cursor();
+            let height = text.lines.len() as f32 * LINE;
+            ui.allocate(Vec2::new(ui.available_size().x, height));
+            text.draw(ui, at);
+        });
+    });
+    let y = from.y + 2.0 + (text.lines.len() as f32).min(lines) * LINE;
     let mut about = format!("{time} · {level}");
     if times > 1 {
         about.push_str(&format!(" · {} times", group_digits(times)));
@@ -1322,18 +1328,15 @@ fn details(
             .text_family(dot, "·", font, p.text_secondary, None, mono);
         source_link(ui, ctx.assets, view.keyboard, scope, rect, &source, &label);
     }
-    if is_cut {
-        let body = Rect::from_min_max(area.min, Pos2::new(area.max.x, y));
-        Tooltip::new(shown).show_for(ui, body);
-    }
     ui.end_scope();
 }
 
 /// A command that begins with what is typed.
 struct Suggestion {
     name: &'static str,
-    /// Its other names.
+    /// Its other names, as `or ec`.
     short: String,
+    aliases: &'static [&'static str],
     help: &'static str,
     /// Only one of these begins like that.
     is_by_short: bool,
@@ -1341,7 +1344,7 @@ struct Suggestion {
 
 impl Suggestion {
     fn is_called(&self, name: &str) -> bool {
-        let mut names = self.short.split(' ').chain([self.name]);
+        let mut names = self.aliases.iter().chain([&self.name]);
         names.any(|it| it.eq_ignore_ascii_case(name))
     }
 }
@@ -1352,6 +1355,8 @@ struct Completion {
     index: usize,
     dismissed: bool,
     open: bool,
+    /// See [`SuggestionLook::is_low`].
+    is_low: bool,
 }
 
 impl Completion {
@@ -1381,7 +1386,11 @@ impl Completion {
                 let has_short = meta.aliases.iter().any(|it| it.starts_with(&prefix));
                 (has_name || has_short).then(|| Suggestion {
                     name: meta.name,
-                    short: meta.aliases.join(" "),
+                    short: match meta.aliases {
+                        [] => String::new(),
+                        all => format!("or {}", all.join(", ")),
+                    },
+                    aliases: meta.aliases,
                     help: meta.description,
                     is_by_short: !has_name,
                 })
@@ -1417,7 +1426,7 @@ impl Completion {
         let start = (self.index + 1).saturating_sub(shown);
         let mut chosen = None;
         for (i, it) in matches.iter().enumerate().skip(start).take(shown) {
-            let rect = ui.allocate(Vec2::new(ui.available_size().x, SUGGESTION_H));
+            let rect = ui.allocate(Vec2::new(ui.available_size().x, look.row()));
             ui.name_next(&format!("complete {}", it.name));
             let hit = ui.interact(Id::new("log suggestion").with(it.name), rect);
             if hit.hovered && ui.ctx().input.pointer_pressed {
@@ -1429,13 +1438,13 @@ impl Completion {
             } else if hit.hovered {
                 painter.hovered_row(rect, style.rounding.small, &style);
             }
-            let at = rect.min + Vec2::new(SuggestionLook::PAD, 4.0);
+            let at = rect.min + Vec2::new(SuggestionLook::PAD, (look.row() - 16.0) * 0.5);
             let mono = FontFamily::Mono;
             painter.text_family(at, it.name, font, p.text, None, mono);
             let end = rect.max.x - SuggestionLook::PAD;
-            let short = painter.measure_text_family(&it.short, font, None, mono).x;
+            let short = painter.measure_text(&it.short, font, None).x;
             let short_at = Pos2::new(end - short, at.y);
-            painter.text_family(short_at, &it.short, font, p.text_secondary, None, mono);
+            painter.text(short_at, &it.short, font, p.text_secondary, None);
             let help_at = Pos2::new(rect.min.x + look.help, at.y);
             let room = (end - look.short - help_at.x).max(0.0);
             let summary = painter.elide(it.help, font, room, Elide::End);
@@ -1444,9 +1453,10 @@ impl Completion {
                 ui.tooltip_for(rect, it.help);
             }
         }
-        let strip = ui.allocate(Vec2::new(ui.available_size().x, HintStrip::HEIGHT));
-        HintStrip::new(&[("Tab", "Complete"), ("↑/↓", "Choose"), ("Esc", "Close")])
-            .show_in(ui, strip);
+        if !look.is_low {
+            let strip = ui.allocate(Vec2::new(ui.available_size().x, HintStrip::HEIGHT));
+            HintStrip::new(&SUGGESTION_KEYS).show_in(ui, strip);
+        }
         let tab = ui
             .ctx_mut()
             .input
@@ -1483,6 +1493,22 @@ fn command(
             .hint("Type a command")
             .keep_focus_on_submit(true)
             .show_full(ui);
+        if out.focused {
+            let hints = [
+                ("Enter", "Run"),
+                ("\u{2191}/\u{2193}", "Earlier commands"),
+                ("Tab", "Complete"),
+            ];
+            // The list of commands says itself what the keys do there, if it has room for that.
+            leave_field_hints(
+                ui,
+                match (view.completion.open, view.completion.is_low) {
+                    (false, _) => &hints,
+                    (true, true) => &SUGGESTION_KEYS,
+                    (true, false) => &[],
+                },
+            );
+        }
         if out.response.hovered && !out.focused {
             let tip = "Command\n↑ and ↓ bring back earlier ones, Tab completes a name";
             ui.tooltip_for(out.response.rect, tip);
@@ -1571,10 +1597,8 @@ mod tests {
 
     #[test]
     fn copy_says_what_it_copies() {
-        assert_eq!(copy_label(0, false), "Copy All");
-        assert_eq!(copy_label(0, true), "Copy Shown");
-        assert_eq!(copy_label(1, true), "Copy Line");
-        assert_eq!(copy_label(3, true), "Copy 3 Lines");
+        assert_eq!(copy_label(1), "Copy Line");
+        assert_eq!(copy_label(3), "Copy 3 Lines");
     }
 
     #[test]
@@ -1587,31 +1611,46 @@ mod tests {
 
     #[test]
     fn wrap_handles_long_unicode_tokens_and_blank_lines() {
-        let w = Wrapped::new("one two\n\nééééé", 4);
-        assert_eq!(w.lines, ["one", "two", "", "éééé", "é"]);
-        assert_eq!(w.at_rest, ["one…", "", "ééé…"]);
-        let columns = Wrapped::new("echo     Print\nstat", 6);
-        assert_eq!(columns.at_rest, ["echo", "stat"]);
-        let long = Wrapped::new("one two six ten", 4);
-        assert_eq!(long.at_rest, ["one", "two", "six…"]);
+        let lines = |msg: LogMessage, chars| {
+            let lines = Wrapped::new(&msg, chars, 8.0).lines;
+            lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
+        };
+        let all = lines(LogMessage::info("one two\n\nééééé"), 4);
+        assert_eq!(all, ["one", "two", "", "éééé", "é"]);
+        assert_eq!(
+            lines(LogMessage::info("one two six"), 7),
+            ["one two", "six"]
+        );
+        let mut command = LogMessage::info("> help me");
+        command.origin = Origin::Command;
+        assert_eq!(lines(command, 4), ["help", "me"]);
+    }
+
+    #[test]
+    fn what_explains_a_command_is_under_its_name() {
+        let mut answer = LogMessage::info("echo     Print text\nType help");
+        let plain = Wrapped::new(&answer, 12, 8.0).lines;
+        assert!(plain.iter().all(|(_, is_note)| !is_note));
+        answer.origin = Origin::Answer;
+        let lines = Wrapped::new(&answer, 12, 8.0).lines;
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|(line, note)| (&line[..], *note))
+            .collect();
+        let expected = [("echo", false), ("Print text", true), ("Type help", false)];
+        assert_eq!(lines, expected);
     }
 
     #[test]
     fn the_details_of_a_message_leave_rows_in_view() {
-        assert_eq!(detail_height(4.0 * ROW + 56.0), 56.0);
-        // A low dock has one line for the rest of a message that its row cuts.
-        assert_eq!(detail_height(75.0), MORE_H);
-        assert_eq!(detail_height(60.0), 0.0);
-    }
-
-    #[test]
-    fn one_line_more_has_what_the_row_leaves_out() {
-        assert!(rest_after("one two three", 13).is_none());
-        let rest = |chars| rest_after("one two three", chars);
-        assert_eq!(rest(12).as_deref(), Some("three"));
-        assert_eq!(rest(5).as_deref(), Some("two three"));
-        assert!(rest_after("one\ntwo", 5).is_none(), "each has a row");
-        assert_eq!(rest_after("one\ntwo three", 5).as_deref(), Some("three"));
+        let room = |lines: f32| ROWS_ABOVE * ROW + DETAIL_EDGE + lines * LINE;
+        let height = |lines: usize| DETAIL_EDGE + lines as f32 * LINE;
+        assert_eq!(detail_height(3, room(20.0)), height(3));
+        assert_eq!(detail_height(30, room(20.0)), height(DETAIL_LINES));
+        // A low dock has fewer of them, and they scroll.
+        assert_eq!(detail_height(5, room(2.0)), height(2));
+        assert_eq!(detail_height(5, room(0.0)), height(1));
+        assert_eq!(detail_height(5, 40.0), 0.0);
     }
 
     #[test]
@@ -1635,7 +1674,14 @@ mod tests {
         assert_eq!(suggestions_in(900.0, look, 20, MOST_SUGGESTIONS), 6);
         assert_eq!(suggestions_in(900.0, look, 20, LOW_SUGGESTIONS), 5);
         assert_eq!(suggestions_in(900.0, look, 2, MOST_SUGGESTIONS), 2);
-        assert_eq!(suggestions_in(40.0, look, 20, MOST_SUGGESTIONS), 3);
+        assert_eq!(suggestions_in(40.0, look, 20, MOST_SUGGESTIONS), 2);
+        let low = SuggestionLook {
+            is_low: true,
+            ..look
+        };
+        assert_eq!(low.height(2), 54.0);
+        assert_eq!(suggestions_in(54.0, low, 20, LOW_SUGGESTIONS), 2);
+        assert_eq!(suggestions_in(76.0, low, 20, LOW_SUGGESTIONS), 3);
     }
 
     #[test]

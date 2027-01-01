@@ -37,6 +37,8 @@ const SEARCH_MIN_W: f32 = 120.0;
 const SEARCH_MAX_W: f32 = 260.0;
 const SIZE_W: f32 = 96.0;
 const CRUMB_H: f32 = BUTTON;
+/// Less is no use for the name of a folder.
+const CRUMB_LEAST: f32 = 64.0;
 const CHIP_GAP: f32 = 4.0;
 /// More rows of chips would leave no room for the assets.
 const CHIP_ROWS: usize = 2;
@@ -47,19 +49,20 @@ const MENU_TOP_H: f32 = 56.0;
 /// two letters. The path above the assets is still there.
 pub(super) const FOLDERS_MIN_W: f32 = 320.0;
 
-/// Draws all of it from the top of `ui` on, `count` saying what is shown below.
+/// Draws all of it from the top of `ui` on, `counts` saying what is shown below: whole, and short
+/// for where that has no room.
 pub(super) fn asset_toolbar(
     ui: &mut Ui,
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
-    count: &str,
+    counts: &[String; 2],
 ) {
     let area = ui.available();
     let row = Rect::from_min_max(
         Pos2::new(area.min.x + INSET, area.min.y + ROW_GAP),
         Pos2::new((area.max.x - INSET).max(area.min.x + INSET), area.max.y),
     );
-    let (y, inline) = tools(ui, row, panel, icons, count);
+    let (y, inline) = tools(ui, row, panel, icons, counts);
     let mut y = y + ROW_GAP;
     if !inline && chips_fit_below(row, y) {
         y = chips(ui, row, y, panel);
@@ -120,7 +123,7 @@ fn tools(
     row: Rect,
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
-    count_text: &str,
+    [count_text, short_count]: &[String; 2],
 ) -> (f32, bool) {
     let width = row.width();
     // Keep an open menu anchored when the first check adds the count.
@@ -230,7 +233,8 @@ fn tools(
         } else {
             "Search all assets"
         };
-        search_field(ui, "search", &mut panel.search_text, hint, search_w);
+        let id = search_field(ui, "search", &mut panel.search_text, hint, search_w);
+        panel.search_id = Some(id);
     });
     let filter_rect = next(filter_w);
     let chip_space = Rect::from_min_max(
@@ -266,6 +270,20 @@ fn tools(
     if !one_row {
         let mut path_row = row;
         path_row.max.x = if own_search { row.max.x } else { x - GAP };
+        if own_search {
+            // Their number has room behind the path alone.
+            let whole = ui.painter().measure_text(count_text, font, None).x;
+            let text = match whole + CRUMB_LEAST <= width {
+                true => count_text,
+                false => short_count,
+            };
+            let size = ui.painter().measure_text(text, font, None);
+            let end = path_row.max.x - 4.0;
+            path_row.max.x = end - size.x - GAP;
+            let at = Pos2::new(end - size.x, top + (CRUMB_H - size.y) * 0.5);
+            let color = style.palette.text_secondary;
+            ui.painter().text(at, text, font, color, None);
+        }
         path(ui, path_row, top, panel);
     }
     // With a row for the search, the views are beside Add and Filter.
@@ -303,7 +321,7 @@ fn tools(
                 .quiet()
                 .show(ui);
             let size = picture.map_or(panel.grid_item_size, |it| it.0);
-            ui.tooltip_for(slider.rect, &format!("Picture size: {size:.0} px"));
+            ui.tooltip_for(slider.rect, &format!("Tile size\n{size:.0} px"));
         });
     }
     ui.tab_group("asset views", |ui| {
@@ -334,10 +352,7 @@ fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
     if searches(panel) {
         // The folder is still the one that is open when the search ends.
         let line = Rect::from_min_size(Pos2::new(row.min.x, y), Vec2::new(row.width(), CRUMB_H));
-        let says = match panel.search_text.is_empty() {
-            true => format!("{CONTENT_NAME} · Filtered"),
-            false => format!("Results in {CONTENT_NAME}"),
-        };
+        let says = format!("Results in {CONTENT_NAME}");
         let id = Id::new("ab_results");
         ui.name_next("results");
         ui.record(id, WidgetKind::Label, &says, line);

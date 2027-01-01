@@ -341,7 +341,8 @@ impl Context {
             || self.memory.active_widget.is_some()
             || self.dnd.is_dragging();
         let wants_pointer = owns_pointer || self.memory.any_widget_contains(self.input.pointer_pos);
-        let wants_keyboard = self.memory.focused_widget.is_some();
+        let focused = self.memory.focused_widget;
+        let wants_keyboard = focused.is_some() && focused != self.memory.list_focus;
         if let Some(tree) = &mut self.tree {
             tree.end_frame();
         }

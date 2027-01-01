@@ -280,10 +280,34 @@ impl PickList<'_> {
         self.show_in(ui, popup, picks, current, below)
     }
 
+    /// With a first line that says what it is for.
+    pub fn show_titled<K: Clone + PartialEq>(
+        self,
+        ui: &mut Ui,
+        title: &str,
+        picks: &[Pick<K>],
+        current: Option<&K>,
+    ) -> Option<Picked<K>> {
+        let popup = Popup::new(self.id, self.anchor, self.width(ui, picks));
+        self.show_all(ui, popup, Some(title), picks, current, |_, _| {})
+    }
+
     pub fn show_in<K: Clone + PartialEq>(
         self,
         ui: &mut Ui,
         popup: Popup,
+        picks: &[Pick<K>],
+        current: Option<&K>,
+        below: impl FnOnce(&mut Ui, usize),
+    ) -> Option<Picked<K>> {
+        self.show_all(ui, popup, None, picks, current, below)
+    }
+
+    fn show_all<K: Clone + PartialEq>(
+        self,
+        ui: &mut Ui,
+        popup: Popup,
+        title: Option<&str>,
         picks: &[Pick<K>],
         current: Option<&K>,
         below: impl FnOnce(&mut Ui, usize),
@@ -302,6 +326,11 @@ impl PickList<'_> {
         let mut clears = false;
         popup.show(ui, |ui| {
             let width = ui.available().width();
+            if let Some(title) = title {
+                let line = ui.allocate(Vec2::new(width, ROW_H));
+                let (x, color) = (line.min.x + ROW_PAD, ui.style().palette.text_secondary);
+                line_text(ui, x, line, line.width() - 2.0 * ROW_PAD, title, color);
+            }
             let edit = SearchField::new(&mut search, self.hint)
                 .width(width)
                 .request_focus(focus)

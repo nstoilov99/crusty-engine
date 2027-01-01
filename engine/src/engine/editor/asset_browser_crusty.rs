@@ -20,8 +20,8 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    group_digits, paint_chevron, show_tooltip_for, ChevronDirection, EmptyState, Label, Note,
-    SectionTitle, Tooltip,
+    group_digits, list_stop_interact, paint_chevron, show_tooltip_for, ChevronDirection,
+    EmptyState, Label, Note, SectionTitle, Tooltip,
 };
 use crusty_gui::widgets::{Button, ScrollArea, Splitter, TextEdit};
 
@@ -84,6 +84,14 @@ pub struct AssetBrowserPanelCtx<'a> {
     pub has_keys: bool,
 }
 
+/// What is shown now, in its order.
+#[derive(Clone, Copy)]
+struct Visible<'a> {
+    files: &'a [AssetId],
+    /// With the folders, which come first where no tree has them.
+    all: &'a [AssetId],
+}
+
 /// Owned per-frame snapshot of one visible asset so rendering can mutate
 /// the panel freely.
 struct AssetRow {
@@ -91,6 +99,7 @@ struct AssetRow {
     name: String,
     label: String,
     kind: Option<BrowserKind>,
+    /// Of a folder: how many files are in it and below it.
     folder_count: Option<usize>,
     asset_type: AssetType,
     size: u64,
@@ -179,33 +188,28 @@ pub(super) fn searches(panel: &AssetBrowserPanel) -> bool {
     !panel.search_text.is_empty() || !panel.type_filter.is_empty()
 }
 
-/// What the panel shows, files and folders: "3 files, 16 folders".
-fn shown_count((files, folders): (usize, usize)) -> String {
-    let some = |count: usize, one: &str| {
-        let more = if count == 1 { "" } else { "s" };
-        format!("{} {one}{more}", group_digits(count as u64))
-    };
-    match (files, folders) {
-        (_, 0) => some(files, "file"),
-        (0, _) => some(folders, "folder"),
-        _ => format!("{}, {}", some(files, "file"), some(folders, "folder")),
+fn files(count: usize) -> String {
+    let more = if count == 1 { "" } else { "s" };
+    format!("{} file{more}", group_digits(count as u64))
+}
+
+/// What the panel shows: the files, and how many are in the folders of this one. Together they
+/// are the number behind it in the tree.
+fn shown_count(here: usize, below: usize) -> String {
+    match (here, below) {
+        (_, 0) => files(here),
+        (0, _) => format!("{} in folders", files(below)),
+        _ => format!(
+            "{} · {} in folders",
+            files(here),
+            group_digits(below as u64)
+        ),
     }
 }
 
-/// What a folder says beside its name in the tree.
-fn folder_note(count: usize) -> String {
-    match count {
-        0 => "Empty".into(),
-        _ => format!("({})", group_digits(count as u64)),
-    }
-}
-
-fn item_count(count: usize) -> String {
-    match count {
-        0 => "Empty".into(),
-        1 => "1 item".into(),
-        _ => format!("{} items", group_digits(count as u64)),
-    }
+/// What a folder says behind its name.
+fn folder_note(count: Option<usize>) -> String {
+    count.map_or(String::new(), |it| format!("({})", group_digits(it as u64)))
 }
 
 /// Draw the asset browser into the dock tab's content rect (physical pixels).
@@ -227,16 +231,6 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                 has_keys,
             } = ctx;
             panel.process_rescan();
-            if !has_keys
-                || ui.ctx().input.pointer_pressed
-                || ui.ctx().input.right_pressed
-                || ui.ctx().text_focused()
-            {
-                ui.ctx_mut()
-                    .memory
-                    .data_remove::<Option<AssetId>>(Id::new("asset_keyboard_focus"));
-            }
-
             // ── snapshot the visible assets ─────────────────────────────
             let sort_id = Id::new("ab_list_sort");
             let sort = ui
@@ -286,80 +280,53 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                 let query = panel.search_text.to_lowercase();
                 rows.sort_by_key(|row| !row.label.to_lowercase().contains(&query));
             }
-            let visible_ids: Vec<AssetId> = rows.iter().map(|r| r.id).collect();
+            let file_ids: Vec<AssetId> = rows.iter().map(|r| r.id).collect();
             let tree = panel.registry.folder_tree();
             let shows_folders = panel.show_folders && rect.width() >= FOLDERS_MIN_W;
+            let folder = tree
+                .find(&panel.current_folder)
+                .filter(|_| !searches(panel));
             // Beside the tree, which has the folders, there are the files alone.
-            let mut in_tree = Vec::new();
-            if !filter.include_subfolders {
-                let folder = panel
-                    .current_folder
-                    .ancestors()
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .skip(1)
-                    .try_fold(&*tree, |node, path| {
-                        node.children.iter().find(|f| f.path == path)
-                    });
-                if let Some(folder) = folder.filter(|_| shows_folders) {
-                    let paths = folder.children.iter().map(|it| it.path.clone());
-                    in_tree = paths.collect();
-                } else if let Some(folder) = folder {
-                    rows.splice(
-                        0..0,
-                        folder.children.iter().map(|f| {
-                            let count = f.item_count;
-                            let modified = panel
-                                .registry
-                                .root_path()
-                                .join(&f.path)
-                                .metadata()
-                                .and_then(|m| m.modified())
-                                .unwrap_or(SystemTime::UNIX_EPOCH);
-                            AssetRow {
-                                id: AssetId::from_path(&with_slashes(&f.path)),
-                                name: f.name.clone(),
-                                label: f.name.clone(),
-                                kind: None,
-                                folder_count: Some(count),
-                                asset_type: AssetType::Unknown,
-                                size: 0,
-                                size_str: item_count(count),
-                                modified,
-                                modified_str: if modified == SystemTime::UNIX_EPOCH {
-                                    String::new()
-                                } else {
-                                    format_date(modified, this_year)
-                                },
-                                path: f.path.clone(),
-                                thumb: None,
-                            }
-                        }),
-                    );
+            if let Some(folder) = folder.filter(|_| !shows_folders) {
+                let folders = folder.children.iter();
+                let folders: Vec<_> = folders
+                    .map(|it| folder_row(it, panel.registry.root_path(), this_year))
+                    .collect();
+                rows.splice(0..0, folders);
+            }
+            let below = folder.map_or(0, |it| it.total_asset_count - it.asset_count);
+            let shown_ids: Vec<AssetId> = rows.iter().map(|r| r.id).collect();
+            let visible = Visible {
+                files: &file_ids,
+                all: &shown_ids,
+            };
+            panel.forget_hidden(&shown_ids);
+            if std::mem::take(&mut panel.chooses_first) && panel.selection.is_empty() {
+                if let Some(&first) = shown_ids.first() {
+                    choose(ui, panel, first);
                 }
             }
-            let counts = (visible_ids.len(), rows.len() - visible_ids.len());
-            panel.forget_hidden(&visible_ids);
 
             let can_open_import = panel.import_path.is_none();
             if can_open_import {
-                handle_keyboard(ui, panel, &visible_ids, has_keys);
+                handle_keyboard(ui, panel, &rows, visible, has_keys);
             }
 
             leave_hints(
                 ui,
                 rect,
                 &[
-                    ("", "Double-click to open"),
-                    ("", "Drag into the scene"),
+                    ("Arrows", "Choose"),
+                    ("Enter", "Open"),
+                    ("Backspace", "Folder above"),
                     ("F2", "Rename"),
-                    ("Del", "Delete"),
+                    ("", "Drag into the scene"),
                 ],
             );
 
             // ── chrome ──────────────────────────────────────────────────
-            asset_toolbar(ui, panel, icons, &shown_count(counts));
+            let counts = [shown_count(file_ids.len(), below), files(file_ids.len())];
+            asset_toolbar(ui, panel, icons, &counts);
             duplicate_notice(ui, panel);
 
             // Its field is in the tree. Without that, nobody could end it, and it would
@@ -372,6 +339,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             // paint the folder/grid area on the inner-panel fill
             // (surface[1]); only the toolbar keeps the tab fill.
             let content_top = ui.cursor().y;
+            keep_ring(ui, content_top, has_keys);
             let panel_fill = ui.style().palette.panel;
             ui.painter().rect_filled(
                 Rect::from_min_max(Pos2::new(rect.min.x, content_top), rect.max),
@@ -397,11 +365,11 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                         },
                         |ui| {
                             let panel = &mut cell.borrow_mut();
-                            render_content(ui, panel, icons, &rows, &visible_ids, &in_tree);
+                            render_content(ui, panel, icons, &rows, visible, folder, has_keys);
                         },
                     );
             } else {
-                render_content(ui, panel, icons, &rows, &visible_ids, &in_tree);
+                render_content(ui, panel, icons, &rows, visible, folder, has_keys);
             }
 
             render_delete_confirmation(ui, panel, icons);
@@ -433,7 +401,8 @@ fn sort_rows(rows: &mut [AssetRow], sort: ListSortState) {
 fn handle_keyboard(
     ui: &mut Ui,
     panel: &mut AssetBrowserPanel,
-    visible: &[AssetId],
+    rows: &[AssetRow],
+    visible: Visible<'_>,
     has_keys: bool,
 ) {
     // The rename TextEdit handles Enter/Escape itself.
@@ -444,8 +413,18 @@ fn handle_keyboard(
         }
         return;
     }
+    // From the search down to what it found.
+    let search = panel.search_id;
+    let focused = ui.ctx().memory.focused_widget;
+    if focused.is_some() && focused == search && ui.ctx().input.key_pressed(Key::ArrowDown) {
+        if let Some(&first) = visible.all.first() {
+            ui.ctx_mut().memory.focused_widget = Some(items_id());
+            choose(ui, panel, first);
+        }
+        return;
+    }
     // Skip while a text field (search / console) has focus.
-    if ui.ctx().memory.focused_widget.is_some() {
+    if focused.is_some_and(|it| it != items_id()) {
         return;
     }
 
@@ -460,18 +439,27 @@ fn handle_keyboard(
         return;
     }
 
-    if !has_keys {
+    if !has_keys && focused.is_none() {
         return;
     }
+    let primary = panel.selection.primary();
+    let chosen = rows.iter().find(|row| Some(row.id) == primary);
+    let chosen_folder = chosen.filter(|row| row.folder_count.is_some());
 
     if ui.ctx().input.key_pressed(Key::Enter) {
-        if let Some(id) = panel.selection.primary() {
+        if let Some(folder) = chosen_folder {
+            open_folder(panel, folder.path.clone());
+            panel.selection.clear();
+            panel.chooses_first = true;
+        } else if let Some(id) = primary {
             panel.events.push(AssetBrowserEvent::AssetOpened { id });
         }
     }
 
     if ui.ctx().input.key_pressed(Key::Delete) {
-        if let Some(id) = panel.selection.primary() {
+        if let Some(folder) = chosen_folder {
+            ask_to_delete_folder(panel, folder.path.clone());
+        } else if let Some(id) = primary {
             if let Some(meta) = panel.registry.get(id) {
                 let path = meta.path.clone();
                 let target = DeleteTarget::Asset { id, path };
@@ -479,18 +467,7 @@ fn handle_keyboard(
                 panel.delete_confirmation = Some(question);
             }
         } else if !panel.current_folder.as_os_str().is_empty() {
-            let full_path = panel.registry.root_path().join(&panel.current_folder);
-            if full_path.exists() {
-                let file_count = std::fs::read_dir(&full_path)
-                    .map(|entries| entries.count())
-                    .unwrap_or(0);
-                let target = DeleteTarget::Folder {
-                    path: panel.current_folder.clone(),
-                    is_empty: file_count == 0,
-                };
-                let question = DeleteConfirmation::new(target, file_count);
-                panel.delete_confirmation = Some(question);
-            }
+            ask_to_delete_folder(panel, panel.current_folder.clone());
         }
     }
 
@@ -532,21 +509,17 @@ fn handle_keyboard(
     }
 
     if ui.ctx().input.key_pressed(Key::Backspace) && !panel.current_folder.as_os_str().is_empty() {
-        if let Some(parent) = panel.current_folder.parent() {
-            let parent_path = parent.to_path_buf();
-            panel.current_folder = parent_path.clone();
-            panel
-                .events
-                .push(AssetBrowserEvent::FolderChanged { path: parent_path });
+        if let Some(parent) = panel.current_folder.parent().map(Path::to_path_buf) {
+            // The one that it comes from, or the first where the tree has the folders.
+            let left = folder_id(&panel.current_folder);
+            open_folder(panel, parent);
+            choose(ui, panel, left);
+            panel.chooses_first = true;
         }
     }
 
     if ui.ctx().input.key_pressed(Key::F(5)) {
         panel.request_rescan();
-    }
-
-    if visible.is_empty() {
-        return;
     }
 
     if ui
@@ -558,41 +531,129 @@ fn handle_keyboard(
             duplicate(ui, panel, id);
         }
     }
-    if ui.ctx().input.key_pressed(Key::ArrowDown) {
-        if let Some(primary) = panel.selection.primary() {
-            if let Some(idx) = visible.iter().position(|&id| id == primary) {
-                if idx + 1 < visible.len() {
-                    panel.selection.select(visible[idx + 1]);
-                }
-            }
-        } else {
-            panel.selection.select(visible[0]);
+    let input = &ui.ctx().input;
+    let arrow = [
+        (Key::ArrowLeft, Step::Before),
+        (Key::ArrowRight, Step::After),
+        (Key::ArrowUp, Step::Above),
+        (Key::ArrowDown, Step::Below),
+    ]
+    .into_iter()
+    .find(|(key, _)| input.key_pressed(*key));
+    if let Some((_, step)) = arrow {
+        let at = primary.and_then(|id| visible.all.iter().position(|it| *it == id));
+        if let Some(to) = walk(at, visible.all.len(), panel.columns, step) {
+            choose(ui, panel, visible.all[to]);
         }
-    }
-    if ui.ctx().input.key_pressed(Key::ArrowUp) {
-        if let Some(primary) = panel.selection.primary() {
-            if let Some(idx) = visible.iter().position(|&id| id == primary) {
-                if idx > 0 {
-                    panel.selection.select(visible[idx - 1]);
-                }
-            }
-        } else {
-            panel.selection.select(visible[visible.len() - 1]);
-        }
-    }
-    let keyboard = Id::new("asset_keyboard_focus");
-    if ui.ctx().input.key_pressed(Key::ArrowDown) || ui.ctx().input.key_pressed(Key::ArrowUp) {
-        panel.scrolls_to = panel.selection.primary();
-        ui.ctx_mut().memory.data_insert(keyboard, panel.scrolls_to);
     }
     if ui
         .ctx_mut()
         .input
         .consume_shortcut(Shortcut::ctrl(Key::Char('a')))
     {
-        for &id in visible {
+        for &id in visible.files {
             panel.selection.add(id);
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Step {
+    Before,
+    After,
+    Above,
+    Below,
+}
+
+/// Where an arrow key leads from the one `at` this place, of `count` that are drawn in rows of
+/// `columns`. Without a place it begins at the near end.
+fn walk(at: Option<usize>, count: usize, columns: usize, step: Step) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let columns = columns.max(1);
+    let Some(at) = at else {
+        let from_end = matches!(step, Step::Before | Step::Above);
+        return Some(if from_end { last } else { 0 });
+    };
+    Some(match step {
+        // In a list they lead nowhere.
+        Step::Before | Step::After if columns == 1 => at,
+        Step::Before => at.saturating_sub(1),
+        Step::After => (at + 1).min(last),
+        Step::Above => at.checked_sub(columns).unwrap_or(at),
+        // The last row may be shorter than the one above it.
+        Step::Below if at / columns < last / columns => (at + columns).min(last),
+        Step::Below => at,
+    })
+}
+
+/// The place of the keyboard in all tiles or rows: one stop for Tab.
+fn items_id() -> Id {
+    Id::new("asset items")
+}
+
+fn ring_id() -> Id {
+    Id::new("asset_keyboard_focus")
+}
+
+/// Chooses one with the keys: it comes into view and has the ring.
+fn choose(ui: &mut Ui, panel: &mut AssetBrowserPanel, id: AssetId) {
+    panel.selection.select(id);
+    panel.scrolls_to = Some(id);
+    ui.ctx_mut().memory.data_insert(ring_id(), Some(id));
+}
+
+/// The ring is there as long as somebody works with the keys. A click on the bar, such as for the
+/// other view, leaves it; one on the files, which are below `top`, takes it away.
+fn keep_ring(ui: &mut Ui, top: f32, has_keys: bool) {
+    let input = &ui.ctx().input;
+    let pressed = input.pointer_pressed || input.right_pressed;
+    let in_bar = input.pointer_pos.is_some_and(|it| it.y < top);
+    let focused = ui.ctx().memory.focused_widget == Some(items_id());
+    let is_elsewhere = !has_keys && !focused;
+    if is_elsewhere || pressed && !in_bar || ui.ctx().text_focused() {
+        ui.ctx_mut()
+            .memory
+            .data_remove::<Option<AssetId>>(ring_id());
+    }
+}
+
+fn open_folder(panel: &mut AssetBrowserPanel, path: PathBuf) {
+    panel.navigate_to_folder(path.clone());
+    panel.events.push(AssetBrowserEvent::FolderChanged { path });
+}
+
+/// What is asked before a folder goes, with all that is in it.
+fn ask_to_delete_folder(panel: &mut AssetBrowserPanel, path: PathBuf) {
+    let entries = std::fs::read_dir(panel.registry.root_path().join(&path));
+    let Ok(file_count) = entries.map(|it| it.count()) else {
+        return;
+    };
+    let is_empty = file_count == 0;
+    let target = DeleteTarget::Folder { path, is_empty };
+    panel.delete_confirmation = Some(DeleteConfirmation::new(target, file_count));
+}
+
+/// A folder among the files has an id as they have, from its path.
+fn folder_id(path: &Path) -> AssetId {
+    AssetId::from_path(&with_slashes(path))
+}
+
+fn folder_row(folder: &FolderNode, root: &Path, this_year: i32) -> AssetRow {
+    let modified = root.join(&folder.path).metadata();
+    let modified = modified.and_then(|it| it.modified()).ok();
+    AssetRow {
+        id: folder_id(&folder.path),
+        name: folder.name.clone(),
+        label: folder.name.clone(),
+        kind: None,
+        folder_count: Some(folder.total_asset_count),
+        asset_type: AssetType::Unknown,
+        size: 0,
+        size_str: "–".into(),
+        modified: modified.unwrap_or(SystemTime::UNIX_EPOCH),
+        modified_str: modified.map_or(String::new(), |it| format_date(it, this_year)),
+        path: folder.path.clone(),
+        thumb: None,
     }
 }
 
@@ -695,11 +756,7 @@ fn render_folder_pane(
     ui.add_space(4.0);
     // Whole rows, and some air below the last one.
     let height = ui.available_size().y;
-    let row_h = match height < LOW_TREE {
-        true => LOW_FOLDER_ROW_H,
-        false => FOLDER_ROW_H,
-    };
-    let rows = ((height - BOTTOM) / row_h).floor();
+    let rows = ((height - BOTTOM) / FOLDER_ROW_H).floor();
     // Another folder is open: its row comes into view, once.
     let opened = Id::new("ab_tree_folder");
     let last = ui.ctx().memory.data_get::<PathBuf>(opened);
@@ -707,13 +764,13 @@ fn render_folder_pane(
     let folder = panel.current_folder.clone();
     ui.ctx_mut().memory.data_insert(opened, folder);
     ui.named("folders", |ui| {
-        ScrollArea::new(rows.max(1.0) * row_h)
-            .rows(row_h)
+        ScrollArea::new(rows.max(1.0) * FOLDER_ROW_H)
+            .rows(FOLDER_ROW_H)
             .auto_shrink(false)
             .inset(0.0)
             .spacing(0.0)
             .show(ui, |ui| {
-                render_folder_node(ui, panel, icons, tree, (0, row_h), is_new);
+                render_folder_node(ui, panel, icons, tree, 0, is_new);
             });
     });
 }
@@ -721,9 +778,6 @@ fn render_folder_pane(
 /// Below the last row of the folders and of the files.
 const BOTTOM: f32 = 4.0;
 const FOLDER_ROW_H: f32 = 22.0;
-/// In a low panel, where each row that is in sight counts.
-const LOW_FOLDER_ROW_H: f32 = 20.0;
-const LOW_TREE: f32 = 200.0;
 /// How wide the tree is before somebody drags its edge.
 const FOLDERS_W: f32 = 184.0;
 const FOLDER_INDENT: f32 = 16.0;
@@ -733,7 +787,7 @@ fn render_folder_node(
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     node: &FolderNode,
-    (depth, row_h): (usize, f32),
+    depth: usize,
     reveals: bool,
 ) {
     let is_root = node.path.as_os_str().is_empty();
@@ -746,7 +800,7 @@ fn render_folder_node(
     );
 
     let width = ui.available().width();
-    let row_rect = ui.allocate(Vec2::new(width, row_h));
+    let row_rect = ui.allocate(Vec2::new(width, FOLDER_ROW_H));
     if reveals && is_selected {
         ui.scroll_to(row_rect);
     }
@@ -811,12 +865,14 @@ fn render_folder_node(
         // Chevron.
         if has_children {
             let ch_rect = Rect::from_min_size(
-                Pos2::new(left + indent - 4.0, row_rect.min.y),
-                Vec2::splat(row_h),
+                Pos2::new(left + indent - 5.0, row_rect.min.y),
+                Vec2::new(24.0, FOLDER_ROW_H),
             );
             ui.name_next("expand");
             let ch_resp = ui.interact(row_id.with("chevron"), ch_rect);
-            if let Some(n) = ui.record(row_id.with("chevron"), WidgetKind::Toggle, "", ch_rect) {
+            let does = if is_expanded { "Close" } else { "Open" };
+            let says = format!("{does} {}", node.name);
+            if let Some(n) = ui.record(row_id.with("chevron"), WidgetKind::Toggle, &says, ch_rect) {
                 n.checked = Some(is_expanded);
             }
             let color = if ch_resp.hovered {
@@ -833,7 +889,7 @@ fn render_folder_node(
                 color,
             );
             if ch_resp.hovered {
-                ui.tooltip_for(ch_rect, if is_expanded { "Close" } else { "Open" });
+                ui.tooltip_for(ch_rect, does);
             }
             if ch_resp.clicked {
                 if is_expanded {
@@ -890,7 +946,7 @@ fn render_folder_node(
             // The bar above says how many are in the one that is open.
             let note = match is_root {
                 true => String::new(),
-                false => folder_note(node.item_count),
+                false => folder_note(node.count()),
             };
             let note_w = ui.painter().measure_text(&note, body, None).x;
             let room = row_rect.max.x - label_x - 3.0;
@@ -963,8 +1019,9 @@ fn render_folder_node(
             ui.tooltip_for(
                 body_rect,
                 &format!(
-                    "{} · {} assets ({} total)",
-                    node.name, node.asset_count, node.total_asset_count
+                    "{}\n{}",
+                    node.name,
+                    shown_count(node.asset_count, node.total_asset_count - node.asset_count)
                 ),
             );
         }
@@ -1018,23 +1075,14 @@ fn render_folder_node(
             panel.request_rescan();
         }
         if delete {
-            let full_path = panel.registry.root_path().join(&ctx_path);
-            let file_count = std::fs::read_dir(&full_path)
-                .map(|entries| entries.count())
-                .unwrap_or(0);
-            let target = DeleteTarget::Folder {
-                path: ctx_path,
-                is_empty: file_count == 0,
-            };
-            let question = DeleteConfirmation::new(target, file_count);
-            panel.delete_confirmation = Some(question);
+            ask_to_delete_folder(panel, ctx_path);
         }
         ui.end_scope();
     }
 
     if is_expanded {
         for child in &node.children {
-            render_folder_node(ui, panel, icons, child, (depth + 1, row_h), reveals);
+            render_folder_node(ui, panel, icons, child, depth + 1, reveals);
         }
     }
 }
@@ -1321,8 +1369,8 @@ impl AssetRow {
     /// What stands below its name in a tile: the kind, or how much is in a folder.
     fn says(&self) -> String {
         match self.folder_count {
-            Some(count) => item_count(count),
-            None => self.kind().to_string(),
+            Some(count) if count > 0 => files(count),
+            _ => self.kind().to_string(),
         }
     }
 
@@ -1336,15 +1384,23 @@ impl AssetRow {
     }
 }
 
-fn asset_tooltip(ui: &mut Ui, row: &AssetRow, rect: Rect) {
+/// Under the pointer, and while the keyboard is on a name that `is_cut`: what it says would
+/// cover the tiles that the arrow keys go to.
+fn asset_tooltip(ui: &mut Ui, row: &AssetRow, rect: Rect, is_cut: bool) {
+    let has_keys = keyboard_focus(ui, row);
+    if has_keys && !is_cut && !ui.contains_pointer(rect) {
+        return;
+    }
     let meta = match row.folder_count {
-        Some(n) => format!("Folder · {}", item_count(n)),
+        Some(count) => format!("Folder · {}", files(count)),
         None => format!("{} · {} · {}", row.kind(), row.size_str, row.modified_str),
     };
-    let tip = Tooltip::new(&row.label)
-        .meta(meta)
-        .path(with_slashes(&row.path));
-    if keyboard_focus(ui, row) {
+    let path = with_slashes(&row.path);
+    let mut tip = Tooltip::new(&row.label).meta(meta);
+    if path != row.label {
+        tip = tip.path(path);
+    }
+    if has_keys && is_cut {
         tip.show_focused(ui, rect);
     } else {
         tip.show_for(ui, rect);
@@ -1354,7 +1410,7 @@ fn asset_tooltip(ui: &mut Ui, row: &AssetRow, rect: Rect) {
 fn keyboard_focus(ui: &Ui, row: &AssetRow) -> bool {
     ui.ctx()
         .memory
-        .data_get::<Option<AssetId>>(Id::new("asset_keyboard_focus"))
+        .data_get::<Option<AssetId>>(ring_id())
         .copied()
         .flatten()
         == Some(row.id)
@@ -1366,16 +1422,14 @@ fn folder_tile(
     panel: &mut AssetBrowserPanel,
     row: &AssetRow,
     response: &crusty_gui::response::Response,
+    is_cut: bool,
 ) {
     let path = &row.path;
     if response.clicked {
-        panel.navigate_to_folder(path.clone());
-        panel
-            .events
-            .push(AssetBrowserEvent::FolderChanged { path: path.clone() });
+        open_folder(panel, path.clone());
     }
-    if response.hovered {
-        asset_tooltip(ui, row, response.rect);
+    if response.hovered || keyboard_focus(ui, row) {
+        asset_tooltip(ui, row, response.rect, is_cut);
     }
     if let Some(drag) = ui.dnd_drop_target::<DragAsset>(response.rect) {
         panel.events.push(AssetBrowserEvent::AssetMoved {
@@ -1400,63 +1454,99 @@ fn folder_tile(
     });
 }
 
-/// `in_tree`: the folders of the open one, where the tree has them and not `rows`.
+/// `folder`: the open one, unless something is searched for.
 fn render_content(
     ui: &mut Ui,
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     rows: &[AssetRow],
-    visible_ids: &[AssetId],
-    in_tree: &[PathBuf],
+    visible: Visible<'_>,
+    folder: Option<&FolderNode>,
+    has_keys: bool,
 ) {
     // Below the toolbar, which is in the same `Ui` while there are no folders.
     let mut content_rect = ui.available();
     content_rect.min.y = ui.cursor().y;
-    if let Some(first) = in_tree.first().filter(|_| rows.is_empty()) {
-        let hint = match in_tree.len() {
-            1 => "Its folder is in the tree.".to_string(),
-            count => format!("Its {count} folders are in the tree."),
-        };
-        let name = first.file_name().unwrap_or_default().to_string_lossy();
-        let state = EmptyState::new("No files in this folder").hint(&hint);
-        ui.name_next("open_first_folder");
-        let open = Button::new(format!("Open “{name}”"));
-        if state.button(open).show(ui, content_rect) {
-            panel.navigate_to_folder(first.clone());
-            let path = first.clone();
-            panel.events.push(AssetBrowserEvent::FolderChanged { path });
-        }
+    if let Some(folder) = folder.filter(|_| rows.is_empty()) {
+        say_no_files(ui, panel, folder, content_rect);
         background_context_menu(ui, icons, panel, content_rect);
         return;
     }
     if rows.is_empty() {
-        let filtered = searches(panel);
-        let state = if !panel.search_text.is_empty() {
-            EmptyState::nothing_matches(&panel.search_text)
-        } else if filtered {
-            EmptyState::new("No assets of this type").button(Button::new("Clear Filters"))
-        } else {
-            EmptyState::new("No assets yet").button(Button::new("Import…"))
+        let state = match panel.search_text.is_empty() {
+            true => EmptyState::new("No assets of this type").button(Button::new("Clear Filters")),
+            false => EmptyState::nothing_matches(&panel.search_text),
         };
         if state.show(ui, content_rect) {
-            if !filtered {
-                panel.import_path = Some(String::new());
-            } else if !panel.search_text.is_empty() {
-                panel.search_text.clear();
-            } else {
-                panel.type_filter.clear();
+            match panel.search_text.is_empty() {
+                true => panel.type_filter.clear(),
+                false => panel.search_text.clear(),
             }
         }
         background_context_menu(ui, icons, panel, content_rect);
         return;
     }
 
-    let over_row = ui.named("items", |ui| match panel.view_mode {
-        ViewMode::Grid => render_grid(ui, panel, icons, rows, visible_ids),
-        ViewMode::List => render_list(ui, panel, icons, rows, visible_ids),
+    // The other view shows what was chosen in this one.
+    if panel.shown_mode != panel.view_mode {
+        panel.shown_mode = panel.view_mode;
+        panel.scrolls_to = panel.scrolls_to.or(panel.selection.primary());
+    }
+    let over_row = ui.named("items", |ui| {
+        stop_for_tab(ui, panel, visible, content_rect, has_keys);
+        match panel.view_mode {
+            ViewMode::Grid => render_grid(ui, panel, icons, rows, visible),
+            ViewMode::List => render_list(ui, panel, icons, rows, visible),
+        }
     });
     let bg = if over_row { Rect::ZERO } else { content_rect };
     background_context_menu(ui, icons, panel, bg);
+}
+
+/// Tab stops at all tiles or rows once, `area`, and the arrow keys go on from there.
+fn stop_for_tab(
+    ui: &mut Ui,
+    panel: &AssetBrowserPanel,
+    visible: Visible<'_>,
+    area: Rect,
+    has_keys: bool,
+) {
+    let id = items_id();
+    let focused = list_stop_interact(ui, id, has_keys);
+    ui.name_next("all");
+    ui.record(id, WidgetKind::Canvas, "Assets", area);
+    let has_ring = ui.ctx().memory.data_get::<Option<AssetId>>(ring_id());
+    if focused && has_ring.is_none() {
+        let first = panel.selection.primary().or(visible.all.first().copied());
+        ui.ctx_mut().memory.data_insert(ring_id(), first);
+    }
+}
+
+/// Instead of the files: what else is in the folder, and the way on.
+fn say_no_files(ui: &mut Ui, panel: &mut AssetBrowserPanel, folder: &FolderNode, rect: Rect) {
+    if let Some(first) = folder.children.first() {
+        let state = EmptyState::new("Only folders in here");
+        ui.name_next("open_first_folder");
+        let open = Button::new(format!("Open “{}”", first.name));
+        if state.button(open).show(ui, rect) {
+            open_folder(panel, first.path.clone());
+        }
+    } else if folder.other_count > 0 {
+        let title = format!("{} of other kinds", files(folder.other_count));
+        let state = EmptyState::new(&title);
+        let state = state.hint("They are made by the editor and do not open here.");
+        ui.name_next("reveal_folder");
+        if state.button(Button::new(REVEAL_LABEL)).show(ui, rect) {
+            let path = folder.path.clone();
+            let event = AssetBrowserEvent::RevealFolderInExplorer { path };
+            panel.events.push(event);
+        }
+    } else {
+        let state = EmptyState::new("No assets yet").button(Button::new("Import…"));
+        if state.show(ui, rect) {
+            panel.import_path = Some(String::new());
+        }
+    }
 }
 
 /// An asset scrolled out of the view is not drawn, but it is in the UI
@@ -1495,6 +1585,9 @@ pub(super) fn tile_width(size: f32) -> f32 {
     (size * 0.75 + 48.0).round().max(124.0)
 }
 
+/// Under this width the tiles are as small as they can be, with one line for a name.
+const SMALL_TILES_W: f32 = 300.0;
+const SMALL_TILE_H: f32 = 36.0;
 /// Beside the picture of a low tile: 220 px in all at the usual size.
 const LOW_TILE_TEXT: f32 = 180.0;
 /// The same where the names are longer, if there is room.
@@ -1538,7 +1631,8 @@ impl Grid {
     /// Tiles with the picture beside the name. In a panel with room for one only, that has all
     /// of it, and a name that is still too long a second line.
     fn low(view: Vec2, wanted: f32, longest: f32) -> Self {
-        let (gap, inset) = (4.0, 3.0);
+        let is_small = view.x < SMALL_TILES_W && wanted <= 48.0;
+        let (gap, inset) = (if is_small { 2.0 } else { 4.0 }, 3.0);
         let side = compact_thumbnail(wanted).min((view.y - 10.0).max(32.0));
         let room = (view.x - 2.0 * inset).max(1.0);
         let wide = side + (longest + LOW_PAD).clamp(LOW_TILE_TEXT, LOW_TILE_TEXT_MOST);
@@ -1549,11 +1643,12 @@ impl Grid {
             1 => room,
             _ => wide.min((room + gap) / columns as f32 - gap),
         };
-        let two_lines = columns == 1 && longest > w - side - LOW_PAD;
+        let two_lines = columns == 1 && !is_small && longest > w - side - LOW_PAD;
         let more = if two_lines { NAME_LINE } else { 0.0 };
+        let text_h = if is_small { SMALL_TILE_H } else { TILE_TEXT_H };
         Self {
             columns,
-            size: Vec2::new(w, (TILE_TEXT_H + more).max(side + 4.0)),
+            size: Vec2::new(w, (text_h + more).max(side + 4.0)),
             thumb: side,
             gap,
             inset,
@@ -1611,10 +1706,14 @@ fn render_grid(
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     rows: &[AssetRow],
-    visible_ids: &[AssetId],
+    visible: Visible<'_>,
 ) -> bool {
     let view = ui.available_size() - Vec2::new(0.0, BOTTOM);
-    let wanted = panel.grid_item_size;
+    // Beside the scene there is room for many names, or for a few pictures.
+    let wanted = match view.x < SMALL_TILES_W {
+        true => 48.0,
+        false => panel.grid_item_size,
+    };
     let longest = longest_name(ui, rows);
     let layout = |width: f32| {
         let grid = Grid::files(Vec2::new(width, view.y), wanted, longest);
@@ -1644,8 +1743,8 @@ fn render_grid(
     if whole_rows {
         area = area.rows(pitch);
     }
-    if let Some(place) = place_to_show(panel, visible_ids) {
-        let place = place + rows.len() - visible_ids.len();
+    panel.columns = grid.columns;
+    if let Some(place) = place_to_show(panel, visible.all) {
         let top = inset + grid.offset(place).y;
         area = area.reveal(top - inset, top + grid.size.y + inset);
     }
@@ -1662,7 +1761,7 @@ fn render_grid(
             }
             over_card |= ui.contains_pointer(card);
             let beside = || names_beside(rows, i);
-            render_grid_card(ui, panel, icons, row, card, &grid, visible_ids, &beside);
+            render_grid_card(ui, panel, icons, row, card, &grid, visible.files, &beside);
         }
     });
     over_card
@@ -1838,6 +1937,7 @@ fn render_grid_card(
         Pos2::new(card.min.x + 6.0, edge.max.y)
     };
     let label_rect = Rect::from_min_max(start, Pos2::new(card.max.x - 5.0, card.max.y));
+    let mut is_cut = false;
     if is_renaming {
         match rename_edit(
             ui,
@@ -1868,6 +1968,7 @@ fn render_grid_card(
             Some(_) => first.to_owned(),
             None => cut_name(ui, first, max, beside),
         };
+        is_cut = first.contains('…') || second.as_ref().is_some_and(|it| it.contains('…'));
         // Under a picture all names start on one line. Beside one the words stand in its middle.
         let lines = 1.0 + if second.is_some() { 1.0 } else { 0.0 };
         let y = if compact {
@@ -1903,7 +2004,7 @@ fn render_grid_card(
 
     // Interactions.
     if row.folder_count.is_some() {
-        folder_tile(ui, icons, panel, row, &resp);
+        folder_tile(ui, icons, panel, row, &resp, is_cut);
     } else if !is_renaming {
         let was_selected = panel.selection.is_selected(row.id);
         if resp.clicked {
@@ -1922,7 +2023,7 @@ fn render_grid_card(
             path: row.path.clone(),
         });
         if (resp.hovered || keyboard_focus(ui, row)) && !ui.ctx().dnd.is_dragging() {
-            asset_tooltip(ui, row, card);
+            asset_tooltip(ui, row, card, is_cut);
         }
         asset_context_menu(ui, panel, row, card);
     }
@@ -1941,8 +2042,11 @@ const SIZE_W: f32 = 80.0;
 const MODIFIED_W: f32 = 140.0;
 const FOLDER_W: f32 = 180.0;
 
-/// The names have what the other columns leave of `width`, and those end with it. The least
-/// important ones go before they squeeze out the name. `of_many`: the rows are from several
+/// The longest name that a list has room for. What is left is free at the right end.
+const NAME_MOST: f32 = 480.0;
+
+/// The names have what the other columns leave of `width`, to a limit, and those are right behind
+/// them. The least important ones go before they squeeze out the name. `of_many`: the rows are from several
 /// folders, so that each one says from which.
 fn list_columns(width: f32, of_many: bool) -> [f32; 5] {
     let from = |least: f32, column: f32| if width >= least { column } else { 0.0 };
@@ -1953,7 +2057,7 @@ fn list_columns(width: f32, of_many: bool) -> [f32; 5] {
         true => from(740.0, FOLDER_W),
         false => 0.0,
     };
-    let name = width - kind - folder - size - modified;
+    let name = (width - kind - folder - size - modified).min(NAME_MOST);
     [name, kind, folder, size, modified]
 }
 
@@ -1974,7 +2078,7 @@ fn render_list(
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     rows: &[AssetRow],
-    visible_ids: &[AssetId],
+    visible: Visible<'_>,
 ) -> bool {
     // The line below the heads is close to them: three rows have room in the low dock.
     ui.set_spacing(0.0);
@@ -2081,8 +2185,9 @@ fn render_list(
         .inset(0.0)
         .keep_gutter()
         .spacing(0.0);
-    if let Some(place) = place_to_show(panel, visible_ids) {
-        let top = (place + rows.len() - visible_ids.len()) as f32 * row_h;
+    panel.columns = 1;
+    if let Some(place) = place_to_show(panel, visible.all) {
+        let top = place as f32 * row_h;
         area = area.reveal(top, top + row_h);
     }
     area.show(ui, |ui| {
@@ -2090,16 +2195,22 @@ fn render_list(
             let next = rows.get(i + 1);
             let joins = next.is_some_and(|it| panel.selection.is_selected(it.id));
             let beside = || names_beside(rows, i);
-            over_row |= render_list_row(ui, panel, icons, row, visible_ids, widths, joins, &beside);
+            over_row |=
+                render_list_row(ui, panel, icons, row, visible.files, widths, joins, &beside);
         }
     });
     over_row
 }
 
-/// Which of the shown ones the panel has to scroll to, in this frame only.
-fn place_to_show(panel: &mut AssetBrowserPanel, visible_ids: &[AssetId]) -> Option<usize> {
-    let asset = panel.scrolls_to.take()?;
-    visible_ids.iter().position(|id| *id == asset)
+/// Which of the shown ones the panel has to scroll to, once. The folder that has it may be open
+/// only from the next frame on.
+fn place_to_show(panel: &mut AssetBrowserPanel, shown: &[AssetId]) -> Option<usize> {
+    let wanted = panel.scrolls_to?;
+    let place = shown.iter().position(|id| *id == wanted);
+    if place.is_some() || !panel.selection.is_selected(wanted) {
+        panel.scrolls_to = None;
+    }
+    place
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2175,6 +2286,7 @@ fn render_list_row(
 
     // Name (or rename editor).
     let name_x = left + 28.0;
+    let mut is_cut = false;
     if is_renaming {
         let edit_rect = Rect::from_min_max(
             Pos2::new(name_x, row_rect.min.y + 2.0),
@@ -2192,8 +2304,27 @@ fn render_list_row(
             RenameResult::Pending => {}
         }
     } else {
-        let room = widths[0] - 36.0;
+        // Its number is behind the name of a folder, as in the tree.
+        let note = row.folder_count.filter(|it| *it > 0 && !is_tall);
+        let note = folder_note(note);
+        let note_w = ui.painter().measure_text(&note, body, None).x;
+        let all = widths[0] - 36.0;
+        let room = if note.is_empty() {
+            all
+        } else {
+            all - note_w - 6.0
+        };
         let name = cut_name(ui, &row.name, room, beside);
+        is_cut = name != row.name;
+        let name_w = ui.painter().measure_text(&name, body, None).x;
+        line_text(
+            ui,
+            name_x + name_w + 6.0,
+            row_rect,
+            note_w + 1.0,
+            &note,
+            dim,
+        );
         let (search, color) = (&panel.search_text, style.palette.text);
         let mut line = row_rect;
         if is_tall {
@@ -2252,7 +2383,7 @@ fn render_list_row(
 
     // Interactions.
     if row.folder_count.is_some() {
-        folder_tile(ui, icons, panel, row, &resp);
+        folder_tile(ui, icons, panel, row, &resp, is_cut);
     } else if !is_renaming {
         let was_selected = panel.selection.is_selected(row.id);
         if resp.clicked {
@@ -2271,7 +2402,7 @@ fn render_list_row(
             path: row.path.clone(),
         });
         if (resp.hovered || keyboard_focus(ui, row)) && !ui.ctx().dnd.is_dragging() {
-            asset_tooltip(ui, row, row_rect);
+            asset_tooltip(ui, row, row_rect, is_cut);
         }
         asset_context_menu(ui, panel, row, row_rect);
     }
@@ -2324,7 +2455,11 @@ fn render_delete_confirmation(
         }
         DeleteTarget::Folder { .. } => format!(
             "Content/{path}\n\nThis deletes the folder and everything in it from disk ({}).",
-            item_count(confirmation.file_count)
+            match confirmation.file_count {
+                0 => "it is empty".into(),
+                1 => "1 item".into(),
+                count => format!("{} items", group_digits(count as u64)),
+            }
         ),
     };
     let more = |ui: &mut Ui| asset_users(ui, users, icons);
@@ -2484,11 +2619,39 @@ mod tests {
     }
 
     #[test]
-    fn the_count_names_files_and_folders() {
-        assert_eq!(shown_count((3, 16)), "3 files, 16 folders");
-        assert_eq!(shown_count((1, 0)), "1 file");
-        assert_eq!(shown_count((0, 1)), "1 folder");
-        assert_eq!(shown_count((0, 0)), "0 files");
+    fn the_count_adds_up_to_the_number_in_the_tree() {
+        assert_eq!(shown_count(3, 37), "3 files · 37 in folders");
+        assert_eq!(shown_count(1, 0), "1 file");
+        assert_eq!(shown_count(0, 1), "1 file in folders");
+        assert_eq!(shown_count(0, 0), "0 files");
+        assert_eq!(folder_note(Some(65)), "(65)");
+        assert_eq!(folder_note(None), "");
+    }
+
+    #[test]
+    fn the_arrows_go_to_the_tile_that_is_seen_there() {
+        // Three rows: 0 to 3, 4 to 7, 8 and 9.
+        let to = |at: usize, step: Step| walk(Some(at), 10, 4, step);
+        assert_eq!(to(1, Step::Below), Some(5));
+        assert_eq!(to(5, Step::Above), Some(1));
+        assert_eq!(to(5, Step::After), Some(6));
+        assert_eq!(to(4, Step::Before), Some(3));
+        // Nothing is right below it, but there is one row more.
+        assert_eq!(to(7, Step::Below), Some(9));
+        for (at, step) in [
+            (0, Step::Before),
+            (2, Step::Above),
+            (8, Step::Below),
+            (9, Step::After),
+        ] {
+            assert_eq!(to(at, step), Some(at), "{step:?}");
+        }
+        // A list: one row up and down, and nothing beside it.
+        assert_eq!(walk(Some(1), 3, 1, Step::Below), Some(2));
+        assert_eq!(walk(Some(1), 3, 1, Step::After), Some(1));
+        assert_eq!(walk(None, 3, 1, Step::Below), Some(0));
+        assert_eq!(walk(None, 3, 1, Step::Above), Some(2));
+        assert_eq!(walk(None, 0, 4, Step::Below), None);
     }
 
     #[test]
@@ -2548,14 +2711,19 @@ mod tests {
         let long = Grid::low(Vec2::new(200.0, 300.0), 96.0, 200.0);
         assert_eq!((long.two_lines, long.size.y), (true, 58.0));
         assert!(long.is_low());
+        // The smallest have one line, and so more of them are in sight.
+        let small = Grid::low(Vec2::new(200.0, 300.0), 48.0, 200.0);
+        assert_eq!((small.two_lines, small.row_pitch()), (false, 38.0));
     }
 
     #[test]
-    fn the_columns_of_the_list_fill_its_width() {
+    fn the_columns_of_the_list_stand_together() {
         for width in [190.0, 260.0, 386.0, 492.0, 780.0, 1440.0] {
             for of_many in [false, true] {
                 let columns = list_columns(width, of_many);
-                assert!((columns.iter().sum::<f32>() - width).abs() < 0.01);
+                let used = columns.iter().sum::<f32>();
+                assert!(used <= width + 0.01 && columns[0] <= NAME_MOST);
+                assert!(columns[0] == NAME_MOST || (used - width).abs() < 0.01);
                 assert!(columns[0] >= 128.0, "{width}: {columns:?}");
                 // One folder is open: its name in each row would say nothing.
                 assert!(of_many || columns[2] == 0.0);

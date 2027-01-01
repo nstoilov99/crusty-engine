@@ -314,8 +314,6 @@ pub struct ProfilerState {
     pub sort_column: SortColumn,
     /// Table sort direction
     pub sort_direction: SortDirection,
-    /// Show settings popup
-    pub show_settings: bool,
     /// Show info/help popup
     pub show_info: bool,
     /// Breadcrumb navigation path for zoom history
@@ -362,7 +360,6 @@ impl Default for ProfilerState {
             scroll_offset_y: 0.0,
             sort_column: SortColumn::default(),
             sort_direction: SortDirection::default(),
-            show_settings: false,
             show_info: false,
             breadcrumb_path: Vec::new(),
             cached_frame_stats: None,
