@@ -3588,7 +3588,7 @@ fn draw_and_interact(
             if let Some(start) = box_of(start) {
                 let tools = tools_h(&st);
                 let corner = zoom_corner(size, &st);
-                let view = opening_view(content, start, next, &boxes, size, tools);
+                let view = opening_view(content, start, &boxes, size, tools);
                 let view = with_whole_nodes(view, corner, size, start, next, &boxes);
                 state.opened = Some((view, size));
                 *frame_request = Some(view);

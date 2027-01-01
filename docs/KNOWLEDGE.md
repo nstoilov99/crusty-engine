@@ -1676,12 +1676,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   in `graph_editor_crusty.rs` define the scheme.
 - **A node is clicked on its header.** That is where a press selects and
   drags it. A node whose header lies under another node is out of view.
-- **A graph opens too small to read.** With no remembered view it is
-  framed to all of its nodes; below 35% zoom there are no pins in the tree
-  and no text on the canvas. Select a node and `Tap(key: KeyF)` to frame it
-  (the pointer must be over the canvas, which a click on the node ensures);
-  `Home` fits the whole graph again. The first frame after a tab opens
-  still has the unframed view: leave two frames.
+- **A large graph opens on its first event.** With no remembered view all of
+  it is shown where that fits at 60% zoom or more, else its first event near
+  the upper left at 80%, so a node further on is out of view. Select one and
+  `Tap(key: KeyF)` to frame it (the pointer must be over the canvas, which a
+  click on the node ensures); `Home` fits the whole graph. Below 35% zoom
+  there are no pins in the tree and no text on the canvas. The first frame
+  after a tab opens still has the unframed view: leave two frames.
 - **Keep the pointer off a node for a capture.** A hovered header shows a
   tooltip after a moment. `MoveTo` a toolbar button first.
 - **Undo follows the focused panel.** Ctrl+Z reaches a graph only when the

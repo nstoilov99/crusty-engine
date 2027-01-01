@@ -6650,63 +6650,51 @@ pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: 
 /// which are `tools` high, if that fits at a size where the names can be told apart. Else its first
 /// nodes at the smallest size at which all of their text can be read, near the top left: `start`,
 /// which it begins with, and as much as there is room for.
-/// Where a pane is so narrow that `next`, the node after the start, would be cut, both are as
-/// small as that needs.
 /// `nodes` are the boxes of all of them. ([`frame_view`] answers `Home`: always all.)
 pub fn opening_view(
     content: (Vec2, Vec2),
     start: (Vec2, Vec2),
-    next: Option<(Vec2, Vec2)>,
     nodes: &[(Vec2, Vec2)],
     viewport: Vec2,
     tools: f32,
 ) -> CanvasView {
     /// From the top and the left of the canvas to the first node, in pixels: below its tools.
     const MARGIN: f32 = 48.0;
-    /// And at each side of two that hardly fit.
+    /// And in a narrow canvas, as in a split, or around all of a graph.
     const LEAST_MARGIN: f32 = 24.0;
+    const NARROW: f32 = 640.0;
     /// Smaller, all of a graph is no overview any more.
     const LEAST_WHOLE: f32 = 0.6;
-    /// A canvas that is wider is no half of a split one: there the text counts more.
-    const NARROW: f32 = 640.0;
-    let fit = |(min, max): (Vec2, Vec2), margin: Vec2| {
-        let (size, room) = (max - min, viewport - margin * 2.0);
-        (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0))
-    };
-    let whole = fit(content, Vec2::new(LEAST_MARGIN, LEAST_MARGIN + tools * 0.5));
+    let (size, free) = (
+        content.1 - content.0,
+        viewport - Vec2::splat(2.0 * LEAST_MARGIN),
+    );
+    let whole = (free.x / size.x.max(1.0)).min((free.y - tools) / size.y.max(1.0));
     if whole >= LEAST_WHOLE {
         return below_tools(tools, viewport, |room| {
             centered_view(content.0, content.1, room, whole.min(1.0))
         });
     }
-    let next = next.filter(|_| viewport.x < NARROW);
-    let first = next.map_or(start, |next| {
-        let (min, max) = (Vec2::min, Vec2::max);
-        (min(start.0, next.0), max(start.1, next.1))
-    });
-    let zoom = fit(first, Vec2::splat(LEAST_MARGIN)).clamp(OPENING_LEAST_ZOOM, READABLE_ZOOM);
-    let margin = if zoom < READABLE_ZOOM {
-        LEAST_MARGIN
-    } else {
-        MARGIN
+    let zoom = READABLE_ZOOM;
+    let margin = match viewport.x < NARROW {
+        true => LEAST_MARGIN,
+        false => MARGIN,
     } / zoom;
     let seen = viewport * (1.0 / zoom);
-    // What is left of them is in view too, if there is room for both.
-    let left = match first.1.x - content.0.x + 2.0 * margin <= seen.x {
+    // What is left of it is in view too, if there is room for both.
+    let left = match start.1.x - content.0.x + 2.0 * margin <= seen.x {
         true => content.0.x - margin,
-        false => first.0.x - margin,
+        false => start.0.x - margin,
     };
     let beside = |node: &&(Vec2, Vec2)| node.1.x > left && node.0.x < left + seen.x;
     let top = nodes.iter().filter(beside).map(|node| node.0.y);
-    let top = top.fold(first.0.y, f32::min) - MARGIN / zoom;
+    let top = top.fold(start.0.y, f32::min) - MARGIN / zoom;
     // The start stays in view where what is beside it is higher than the canvas.
-    let (highest, lowest) = (start.0.y - MARGIN / zoom, first.1.y + margin - seen.y);
+    let (highest, lowest) = (start.0.y - MARGIN / zoom, start.1.y + margin - seen.y);
     let pan = Vec2::new(left, top.max(lowest).min(highest));
     CanvasView { pan, zoom }
 }
 
-/// The smallest zoom at which a graph opens, for two nodes in a narrow canvas.
-pub const OPENING_LEAST_ZOOM: f32 = 0.5;
 /// The smallest zoom at which the text of a node can be read: smaller, nodes are blocks with
 /// a name ([`super::graph_editor_crusty::ZoomLod`]).
 pub const READABLE_ZOOM: f32 = 0.8;
@@ -9192,7 +9180,7 @@ mod tests {
         let vp = Vec2::new(800.0, 600.0);
         for (width, height) in [(200.0, 100.0), (700.0, 400.0), (300.0, 500.0)] {
             let content = (Vec2::ZERO, Vec2::new(width, height));
-            let view = opening_view(content, content, None, &[content], vp, TOOLS);
+            let view = opening_view(content, content, &[content], vp, TOOLS);
             assert_eq!(view.zoom, 1.0);
             let (min, max) = (content.0 - view.pan, content.1 - view.pan);
             assert!(min.x >= 48.0 && max.x <= vp.x - 48.0, "{width}: {min:?}");
@@ -9206,7 +9194,7 @@ mod tests {
         let vp = Vec2::new(800.0, 600.0);
         for (width, least) in [(850.0, 0.8), (1200.0, 0.6)] {
             let content = (Vec2::ZERO, Vec2::new(width, 300.0));
-            let view = opening_view(content, content, None, &[content], vp, TOOLS);
+            let view = opening_view(content, content, &[content], vp, TOOLS);
             assert!((least..1.0).contains(&view.zoom), "{}", view.zoom);
             // In the middle.
             let left = -view.pan.x * view.zoom;
@@ -9250,7 +9238,7 @@ mod tests {
         let start = node(500.0, 1000.0);
         let open = |nodes: &[(Vec2, Vec2)]| {
             let content = (Vec2::new(500.0, 800.0), Vec2::new(6200.0, 5100.0));
-            let view = opening_view(content, start, Some(nodes[1]), nodes, vp, TOOLS);
+            let view = opening_view(content, start, nodes, vp, TOOLS);
             assert_eq!(view.zoom, READABLE_ZOOM);
             view.pan
         };
@@ -9268,23 +9256,16 @@ mod tests {
         assert!((start.1.y - pan.y) * READABLE_ZOOM <= vp.y, "{pan:?}");
     }
 
-    /// In a narrow canvas, as in a split, the first two nodes are whole.
+    /// In a narrow canvas, as in a split, the text can be read too, and less is free at the left.
     #[test]
-    fn the_first_two_nodes_are_not_cut() {
+    fn a_graph_in_a_split_opens_readable() {
         let vp = Vec2::new(350.0, 430.0);
         let node = |x: f32, w: f32| (Vec2::new(x, 0.0), Vec2::new(x + w, 100.0));
         let nodes = [node(0.0, 130.0), node(260.0, 220.0), node(900.0, 200.0)];
         let content = (Vec2::ZERO, Vec2::new(1100.0, 900.0));
-        let view = opening_view(content, nodes[0], Some(nodes[1]), &nodes, vp, TOOLS);
-        let on_screen = |x: f32| (x - view.pan.x) * view.zoom;
-        assert!(on_screen(0.0) >= 23.9 && on_screen(480.0) <= vp.x - 23.9);
-        assert!(view.zoom < READABLE_ZOOM, "{}", view.zoom);
-        // With more room the text stays large, also if the second one is cut.
-        let vp = Vec2::new(700.0, 430.0);
-        let nodes = [nodes[0], node(600.0, 220.0), nodes[2]];
-        let view = opening_view(content, nodes[0], Some(nodes[1]), &nodes, vp, TOOLS);
+        let view = opening_view(content, nodes[0], &nodes, vp, TOOLS);
         assert_eq!(view.zoom, READABLE_ZOOM);
-        assert!((on_screen_x(&view, 0.0) - 48.0).abs() < 0.01);
+        assert!((on_screen_x(&view, 0.0) - 24.0).abs() < 0.01);
     }
 
     /// What leads into the start is not cut: it is in view too where there is room for it.
@@ -9294,7 +9275,7 @@ mod tests {
         let node = |x: f32| (Vec2::new(x, 0.0), Vec2::new(x + 200.0, 100.0));
         let nodes = [node(-150.0), node(200.0), node(2000.0)];
         let content = (nodes[0].0, nodes[2].1);
-        let view = opening_view(content, nodes[1], None, &nodes, vp, TOOLS);
+        let view = opening_view(content, nodes[1], &nodes, vp, TOOLS);
         assert_eq!(view.zoom, READABLE_ZOOM);
         assert!((on_screen_x(&view, content.0.x) - 48.0).abs() < 0.01);
     }
@@ -10910,7 +10891,7 @@ mod rule_scope_tests {
         }
         // To the right it goes on.
         let right = (Vec2::new(700.0, 300.0), Vec2::new(900.0, 400.0));
-        assert_eq!(open(&[start, right]), open(&[start]));
+        assert_eq!(open(&[start, right])[0], open(&[start])[0]);
         // What comes after the start does not leave it.
         let after = with_whole_nodes(view, tools, size, start, Some(corner), &[start, corner]);
         let corner = (corner.0 - after.pan, corner.1 - after.pan);
