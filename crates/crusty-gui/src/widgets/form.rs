@@ -357,7 +357,8 @@ impl<'a> FormRow<'a> {
             Some((why, fix)) => (Some(why.as_str()), Some(fix.as_str())),
             None => (self.warning, self.fix),
         };
-        if text.is_some() && (self.blocking || is_typed) {
+        let blocks = self.blocking || is_typed;
+        if text.is_some() && blocks {
             // Yellow would be what is selected, and orange what has the keyboard.
             let edge = Rect::from_min_max(place.min, Pos2::new(used.max.x, place.max.y));
             error_edge(ui, edge);
@@ -365,14 +366,14 @@ impl<'a> FormRow<'a> {
         if let Some(text) = text {
             // The sign is below the field. Of several fields the one that is wrong has it, too.
             if let Some(wrong) = ui.ctx_mut().memory.field_of_row.take()
-                && !self.blocking
+                && !blocks
             {
                 warning_sign(ui, wrong);
             }
             let note = Note::new(text).warning().button(answer);
             let mut note = note.also(self.also_fix.filter(|_| !is_typed));
             note.destructive = self.destructive;
-            note.blocking = self.blocking || is_typed;
+            note.blocking = blocks;
             // As wide as the field, so that the button is near. A narrow one has no room for text.
             const ENOUGH: f32 = 240.0;
             let room = match place.width() >= ENOUGH {
