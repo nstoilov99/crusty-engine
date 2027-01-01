@@ -2,6 +2,7 @@
 //! the same row. Only an explicit confirmation may replace a file.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::Pos2;
@@ -13,6 +14,7 @@ use super::input_editors_crusty::Icons;
 use super::settings_rows::below;
 use crate::engine::assets::asset_source::free_file_name;
 use crate::engine::assets::import::Replacement;
+use crate::engine::utils::clock;
 
 #[derive(Default, Debug, Clone)]
 pub(crate) struct ReplacePrompt {
@@ -38,10 +40,18 @@ impl ReplacePrompt {
     }
 }
 
-/// A preview lasts for this dialog and these inputs. Replacement still reviews the
+/// What was seen on the disk counts for this long.
+pub(super) const CHECK_AGAIN: Duration = Duration::from_secs(1);
+
+pub(super) fn is_old(at: Instant) -> bool {
+    clock::elapsed(at) >= CHECK_AGAIN
+}
+
+/// A preview lasts for a moment and these inputs. Replacement still reviews the
 /// actual files, and importing a new file requires a free destination at write time.
 #[derive(Debug, Clone)]
 struct NamePreview {
+    at: Instant,
     folder: PathBuf,
     source: PathBuf,
     adopts: bool,
@@ -79,7 +89,10 @@ impl NameRow<'_> {
         };
         let preview = &mut self.replace.preview;
         if preview.as_ref().is_some_and(|last| {
-            last.folder != self.folder || last.source != self.source || last.adopts != self.adopts
+            last.folder != self.folder
+                || last.source != self.source
+                || last.adopts != self.adopts
+                || is_old(last.at)
         }) {
             *preview = None;
         }
@@ -108,6 +121,7 @@ impl NameRow<'_> {
             let problem = place.name_problem(&text, &ending);
             let is_taken = problem == Some(TAKEN);
             NamePreview {
+                at: clock::now(),
                 folder: self.folder.to_owned(),
                 source: self.source.to_owned(),
                 adopts: self.adopts,
@@ -334,11 +348,17 @@ mod tests {
         let other = preview(&root.join("other"), None);
         let back = preview(&root, None);
         let taken = preview(&root, Some("tree"));
+        std::fs::remove_file(root.join("tree.fbx")).unwrap();
+        let still = preview(&root, Some("tree"));
+        std::thread::sleep(CHECK_AGAIN);
+        let gone = preview(&root, Some("tree"));
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(first, Ok("tree.fbx".into()));
         assert_eq!(same, first);
         assert_eq!(other, first);
         assert_eq!(back, Ok("tree_1.fbx".into()));
         assert_eq!(taken, Err(TAKEN));
+        assert_eq!(still, taken);
+        assert_eq!(gone, first);
     }
 }

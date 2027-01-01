@@ -28,9 +28,12 @@ impl App {
     }
 
     pub(super) fn rename_in_open_scenes(&mut self) {
-        while let Some(rename) = self.editor.ui.settings.take_input_rename() {
+        let playing = self.play_mode() != PlayMode::Edit;
+        if let Some(rename) = self.editor.ui.settings.take_input_rename(playing) {
             self.rename_in_tabs(rename);
         }
+        let messages = self.editor.ui.settings.take_input_messages();
+        self.editor.console.messages.extend(messages);
     }
 
     fn rename_in_tabs(&mut self, rename: rust_engine::engine::editor::InputRename) {

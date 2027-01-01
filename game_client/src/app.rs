@@ -2719,13 +2719,11 @@ impl App {
             self.input_file_changed();
         }
         #[cfg(feature = "editor")]
-        if !changed_files.is_empty() {
-            self.editor
-                .scene
-                .asset_browser
-                .registry
-                .references_changed();
-        }
+        self.editor
+            .scene
+            .asset_browser
+            .registry
+            .files_changed(changed_files.iter().map(|path| path.as_ref()));
         #[cfg(feature = "editor")]
         self.table_files_changed(&changed_files);
         if prefabs_changed {

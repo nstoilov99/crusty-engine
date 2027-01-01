@@ -1,15 +1,19 @@
 //! The state of Project Settings ▸ Input, which `input_editors_crusty` draws.
 
 pub(super) mod scene;
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::{
     EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext, MappingContextEntry,
+    Renamed,
 };
 use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::value::InputValueType;
 pub use scene::InputRename;
 
+use super::console::LogMessage;
 use super::input_labels::{first_way, pretty_name, ways};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const CHANGED_OUTSIDE: &str = "Another program changed the file.";
 
@@ -30,17 +34,27 @@ pub struct InputPage {
     pub(super) search: String,
     pub(super) unbound_only: bool,
     pub(super) users: Option<scene::InputUsers>,
-    /// Repairs of saved settings are immediate. Other changes wait for a successful save.
-    pub(super) rename: Option<InputRename>,
-    pub(super) renames: Vec<scene::Rename>,
-    saved_renames: Vec<scene::Rename>,
-    saved_remaining: Vec<RemainingUse>,
+    /// Of one open scene, at once.
+    pub(super) repair: Option<InputRename>,
+    /// What a save has renamed, for all open scenes.
+    ready: Renamed,
+    /// Who is who: an action or a context keeps its number when it is renamed, and through
+    /// undo. What a save renames in the scenes is the difference to `saved_ids`.
+    ids: Ids,
+    /// By the names that scenes have.
+    saved_ids: Ids,
+    next_id: u32,
+    /// Those whose scenes the user wants to leave as they are.
+    keeps_scenes: BTreeSet<u32>,
+    /// The old names that the file has.
+    renamed: Renamed,
     targets: scene::Targets,
-    ready: std::collections::VecDeque<InputRename>,
+    /// What a save did to files that are not open.
+    messages: Vec<LogMessage>,
     pub(super) repaired: Option<(String, super::commands::State, String)>,
+    /// The scenes and prefabs that still have an old name.
     pub(super) remaining: Vec<RemainingUse>,
     pub(super) open_file: Option<String>,
-    refresh_uses: bool,
     pub(super) naming: Option<Naming>,
     pub(super) deleting: Option<Selected>,
     pub(super) renamed_to: Option<String>,
@@ -56,8 +70,10 @@ pub struct InputPage {
     heard_key: Option<KeyCode>,
 }
 
+pub(super) type Ids = BTreeMap<Selected, u32>;
+
 /// A scene or prefab that still refers to the previous name.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct RemainingUse {
     pub from: Selected,
     pub to: Selected,
@@ -105,7 +121,7 @@ pub(super) enum Named {
 pub struct InputLink(pub(super) Option<Selected>);
 
 /// An action or a context, by its name.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Selected {
     Action(String),
     Context(String),
@@ -149,16 +165,18 @@ impl InputPage {
             search: String::new(),
             unbound_only: false,
             users: None,
-            rename: None,
-            renames: Vec::new(),
-            saved_renames: Vec::new(),
-            saved_remaining: Vec::new(),
+            repair: None,
+            ready: Renamed::default(),
+            ids: Ids::new(),
+            saved_ids: Ids::new(),
+            next_id: 0,
+            keeps_scenes: BTreeSet::new(),
+            renamed: Renamed::default(),
             targets: Default::default(),
-            ready: Default::default(),
+            messages: Vec::new(),
             repaired: None,
             remaining: Vec::new(),
             open_file: None,
-            refresh_uses: false,
             naming: None,
             deleting: None,
             renamed_to: None,
@@ -176,12 +194,21 @@ impl InputPage {
     /// Takes over what the file says now. Edits that are not saved stay.
     pub(crate) fn file_changed(&mut self, file: Result<InputActionSet, String>) {
         match file {
-            Ok(set) => {
+            Ok(mut set) => {
                 self.broken = None;
+                self.renamed = std::mem::take(&mut set.renamed);
+                self.targets.look_again();
                 if set == self.saved {
                     return;
                 }
                 self.changed_outside = self.dirty();
+                for name in names_of(&set) {
+                    if !self.saved_ids.contains_key(&name) {
+                        let known = self.ids.get(&name).copied();
+                        let id = known.unwrap_or_else(|| self.new_id());
+                        self.saved_ids.insert(name, id);
+                    }
+                }
                 self.saved = set;
                 if !self.changed_outside {
                     self.revert();
@@ -262,33 +289,28 @@ impl InputPage {
         }
     }
 
+    /// What undo goes back to.
+    pub(super) fn step(&self) -> (InputActionSet, Ids) {
+        (self.edited.clone(), self.ids.clone())
+    }
+
     /// Follow the selected action or context through undo, redo and revert.
-    pub(super) fn restore(
-        &mut self,
-        input: InputActionSet,
-        renames: Vec<scene::Rename>,
-        remaining: Vec<RemainingUse>,
-    ) {
-        let same = scene::common(&self.renames, &renames);
-        let back = self.renames[same..].iter().rev().map(|r| (&r.to, &r.from));
-        let next = renames[same..].iter().map(|r| (&r.from, &r.to));
-        for (from, to) in back.chain(next) {
-            if self.selected.as_ref() == Some(from) {
-                self.selected = Some(to.clone());
-                self.reveal = true;
-            }
-        }
+    pub(super) fn restore(&mut self, (input, ids): (InputActionSet, Ids)) {
+        let id = self.selected.as_ref().and_then(|it| self.ids.get(it));
         self.edited = input;
-        self.renames = renames;
-        self.remaining = remaining;
+        let now = id.and_then(|id| {
+            ids.iter()
+                .find(|(name, it)| *it == id && self.contains(name))
+        });
+        if let Some((now, _)) = now.filter(|(now, _)| Some(*now) != self.selected.as_ref()) {
+            self.selected = Some(now.clone());
+            self.reveal = true;
+        }
+        self.ids = ids;
     }
 
     pub(crate) fn revert(&mut self) {
-        self.restore(
-            self.saved.clone(),
-            self.saved_renames.clone(),
-            self.saved_remaining.clone(),
-        );
+        self.restore((self.saved.clone(), self.saved_ids.clone()));
         self.changed_outside = false;
         self.stop_asking();
     }
@@ -296,14 +318,7 @@ impl InputPage {
     pub(crate) fn save(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.may_replace(input_file::load_or_new())?;
         if self.dirty() {
-            if self.renames == self.saved_renames {
-                input_file::save(&self.edited)?;
-            } else {
-                self.write_input(&crate::engine::assets::asset_source::AssetFiles::game())?;
-                self.saved_renames.clone_from(&self.renames);
-            }
-            self.saved_remaining.clone_from(&self.remaining);
-            self.saved = self.edited.clone();
+            self.write(&AssetFiles::game())?;
         }
         Ok(())
     }
@@ -394,60 +409,53 @@ impl InputPage {
 
     pub(super) fn rename_input(&mut self, from: Selected, naming: Naming) {
         let to = naming.saved_as();
-        let target = match from {
-            Selected::Action(_) => Selected::Action(to.clone()),
-            Selected::Context(_) => Selected::Context(to.clone()),
-        };
-        if from != target {
-            if let Some(users) = &self.users {
-                // After a revert or undo, the same source name can be renamed again.
-                // The new scan supersedes any previous list of its closed files.
-                self.remaining.retain(|usage| usage.from != from);
-                for usage in &mut self.remaining {
-                    if usage.to == from {
-                        usage.to = target.clone();
-                    }
-                }
-                for path in &users.other {
-                    if users.rename && !crate::engine::scene::is_prefab(path) {
-                        continue;
-                    }
-                    self.remaining.push(RemainingUse {
-                        from: from.clone(),
-                        to: target.clone(),
-                        path: path.clone(),
-                    });
-                }
-                if users.rename {
-                    // A second rename can have no direct uses yet.
-                    let follows = self.renames.iter().rev().find(|r| r.to == from);
-                    let paths: Vec<_> = users
-                        .paths
-                        .iter()
-                        .chain(&users.other)
-                        .filter(|path| !crate::engine::scene::is_prefab(path))
-                        .chain(follows.into_iter().flat_map(|r| &r.paths))
-                        .cloned()
-                        .collect();
-                    if !paths.is_empty() || !users.open.is_empty() || follows.is_some() {
-                        self.renames.push(scene::Rename {
-                            from,
-                            to: target,
-                            paths,
-                        });
-                    }
-                }
+        let (Selected::Action(old) | Selected::Context(old)) = &from;
+        if *old != to {
+            let id = self.id_of(&from);
+            if self.users.as_ref().is_some_and(|users| !users.rename) {
+                self.keeps_scenes.insert(id);
+            } else {
+                self.keeps_scenes.remove(&id);
             }
         }
         self.give_name(naming);
     }
 
+    fn new_id(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn id_of(&mut self, row: &Selected) -> u32 {
+        if let Some(id) = self.ids.get(row) {
+            return *id;
+        }
+        let id = self.new_id();
+        self.ids.insert(row.clone(), id);
+        id
+    }
+
     pub(super) fn give_name(&mut self, naming: Naming) {
         let name = naming.saved_as();
-        self.selected = Some(match naming.what {
+        let from = match &naming.what {
+            Named::Action(old) => Some(Selected::Action(old.clone())),
+            Named::Context(old) => Some(Selected::Context(old.clone())),
+            Named::NewAction | Named::NewContext => None,
+        };
+        let to = match &naming.what {
             Named::NewAction | Named::Action(_) => Selected::Action(name.clone()),
             Named::NewContext | Named::Context(_) => Selected::Context(name.clone()),
-        });
+        };
+        let id = match from {
+            Some(from) => {
+                let id = self.id_of(&from);
+                self.ids.remove(&from);
+                id
+            }
+            None => self.new_id(),
+        };
+        self.ids.insert(to.clone(), id);
+        self.selected = Some(to);
         self.search.clear();
         self.reveal = true;
         let set = &mut self.edited;
@@ -567,6 +575,13 @@ impl InputPage {
     }
 }
 
+/// Everything in the set that scenes can name.
+fn names_of(set: &InputActionSet) -> impl Iterator<Item = Selected> + '_ {
+    let actions = set.actions.keys().cloned().map(Selected::Action);
+    let contexts = set.contexts.iter().map(|it| it.name.clone());
+    actions.chain(contexts.map(Selected::Context))
+}
+
 impl Listening {
     /// `active` is all that is pressed or pushed on the gamepad now.
     pub fn hear_gamepad(&mut self, active: Vec<InputSource>) {
@@ -580,6 +595,7 @@ impl Listening {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::editor::settings_crusty::{ProjectPage, SettingsState};
     use crate::engine::input::trigger::InputTrigger;
 
     fn first() -> BindingAt {
@@ -663,95 +679,311 @@ mod tests {
         assert_eq!(context.saved_as(), "On-Foot");
     }
 
-    #[test]
-    fn rename_on_save() {
-        use crate::engine::assets::asset_source::AssetFiles;
-        use crate::engine::ecs::ComponentRegistry;
-        use crate::engine::scene::{EntityData, SceneFile};
-        use game_shared::components::PlayerInput;
-        use std::sync::Arc;
-        let root = std::env::temp_dir().join(format!("rename_input_{}", std::process::id()));
-        let files = AssetFiles::in_folder(root.join("content"));
-        let content = files.folder().unwrap();
-        std::fs::create_dir_all(content.join("scenes")).unwrap();
-        let registry = Arc::new(ComponentRegistry::engine());
-        let closed = "scenes/closed.scene";
-        let opened = "scenes/open.scene";
-        let scene = SceneFile {
-            name: "Test".into(),
-            entities: vec![EntityData::new("A").with(&PlayerInput::default())],
-            editor: Default::default(),
-        };
-        let original = scene.to_text(&registry);
-        for path in [closed, opened] {
-            std::fs::write(content.join(path), &original).unwrap();
-        }
-        let mut page = page();
-        page.targets.registry = Some(registry.clone());
-        page.targets.open.push(opened.into());
-        let rename = |page: &mut InputPage| {
-            page.users = Some(scene::InputUsers {
-                open: vec!["A".into()],
-                rename: true,
-                other: vec![closed.into()],
-                paths: vec![opened.into()],
-                ..Default::default()
-            });
-            page.rename_input(
-                Selected::Action("jump".into()),
-                naming(Named::Action("jump".into()), "Hop"),
+    const CLOSED: &str = "scenes/closed.scene";
+    const OPEN: &str = "scenes/open.scene";
+
+    fn action(name: &str) -> Selected {
+        Selected::Action(name.into())
+    }
+
+    /// A project on the disk with a page that knows its scenes, as `input_users` tells them.
+    struct Project {
+        files: AssetFiles,
+        components: std::sync::Arc<crate::engine::ecs::ComponentRegistry>,
+        assets: crate::engine::editor::asset_browser::AssetRegistry,
+        settings: SettingsState,
+        open: hecs::World,
+        root: std::path::PathBuf,
+    }
+
+    impl Project {
+        /// Two scenes in which the player jumps, one of them open.
+        fn new() -> Self {
+            use game_shared::components::PlayerInput;
+            let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            let content = root.join("content");
+            std::fs::create_dir_all(content.join("scenes")).unwrap();
+            crate::engine::assets::asset_source::init_filesystem_if_unset("content".into());
+            let mut settings = SettingsState::new(
+                Default::default(),
+                Default::default(),
+                Ok(InputActionSet::new()),
+                Default::default(),
             );
-        };
-        rename(&mut page);
-        assert!(page.rename.is_none() && page.ready.is_empty());
-        page.revert();
-        assert_eq!(files.read_bytes(closed).unwrap(), original.as_bytes());
-        assert!(page.ready.is_empty() && page.renames.is_empty());
-        rename(&mut page);
-        page.users = Some(scene::InputUsers {
-            rename: true,
-            ..Default::default()
-        });
-        page.rename_input(
-            Selected::Action("hop".into()),
-            naming(Named::Action("hop".into()), "Spring"),
-        );
-        assert!(page.ready.is_empty());
-        std::fs::write(content.join(closed), "broken").unwrap();
-        assert!(page.write_input(&files).is_err());
-        assert!(page.ready.is_empty() && !files.exists(input_file::INPUT_FILE));
-        std::fs::write(content.join(closed), &original).unwrap();
-        page.write_input(&files).unwrap();
-        assert_eq!(files.read_bytes(opened).unwrap(), original.as_bytes());
-        let saved =
-            SceneFile::parse(&registry, files.read_bytes(closed).unwrap(), &mut vec![]).unwrap();
-        assert_eq!(
-            saved.entities[0].get::<PlayerInput>().unwrap().jump_action,
-            "spring"
-        );
-        let set: InputActionSet = files.read_content(input_file::INPUT_FILE).unwrap();
-        assert!(set.actions.contains_key("spring"));
-        assert_eq!(page.ready.len(), 2);
-        std::fs::remove_dir_all(root).unwrap();
+            settings.input = page();
+            let mut open = hecs::World::new();
+            let id = crate::engine::ecs::components::EntityGuid::new();
+            open.spawn((id, PlayerInput::default()));
+            let mut project = Self {
+                files: AssetFiles::in_folder(&content),
+                components: std::sync::Arc::new(crate::engine::ecs::ComponentRegistry::engine()),
+                assets: crate::engine::editor::asset_browser::AssetRegistry::new(content),
+                settings,
+                open,
+                root,
+            };
+            let player = r#"(name: "A", components: [(type: "PlayerInput")])"#;
+            for path in [CLOSED, OPEN] {
+                project.put(path, player);
+            }
+            project
+        }
+
+        fn put(&mut self, path: &str, entity: &str) {
+            let text = format!(r#"(name: "Test", entities: [{entity}])"#);
+            self.put_text(path, &text);
+        }
+
+        fn put_text(&mut self, path: &str, text: &str) {
+            std::fs::write(self.files.folder().unwrap().join(path), text).unwrap();
+            self.assets.scan_directory();
+        }
+
+        fn remove(&mut self, path: &str) {
+            std::fs::remove_file(self.files.folder().unwrap().join(path)).unwrap();
+        }
+
+        fn text(&self, path: &str) -> String {
+            String::from_utf8(self.files.read_bytes(path).unwrap()).unwrap()
+        }
+
+        fn page(&mut self) -> &mut InputPage {
+            &mut self.settings.input
+        }
+
+        fn frame(&mut self, playing: bool) {
+            let open = [(OPEN, "Open", &self.open)].into_iter();
+            let (components, files) = (&self.components, &self.files);
+            (self.settings).input_users(components, files, &self.assets, open, playing);
+        }
+
+        /// As the user does it, with the box for the scenes as it comes or off.
+        fn rename(&mut self, old: &str, new: &str, in_scenes: bool) {
+            self.settings.open_project(ProjectPage::Input);
+            self.page().ask_for_name(Named::Action(old.into()));
+            self.frame(false);
+            self.page().users.as_mut().unwrap().rename &= in_scenes;
+            let mut naming = self.page().naming.take().unwrap();
+            naming.name = new.into();
+            self.page().rename_input(action(old), naming);
+        }
+
+        fn save(&mut self) {
+            self.frame(false);
+            let files = self.files.clone();
+            self.page().write(&files).unwrap();
+        }
+
+        /// The input file as the next start reads it.
+        fn start_again(&mut self) {
+            let set = self.files.read_content(input_file::INPUT_FILE);
+            self.settings.input = InputPage::new(set);
+            self.settings.open_project(ProjectPage::Input);
+            self.frame(false);
+        }
+
+        fn said(&mut self) -> Vec<String> {
+            let messages = self.settings.take_input_messages().into_iter();
+            messages.map(|it| it.text).collect()
+        }
+
+        /// Who still has an old name: the file, that name and the new one.
+        fn left(&mut self) -> Vec<(String, String, String)> {
+            self.frame(false);
+            let left = self.page().remaining.iter();
+            let name = |it: &Selected| it.name().to_string();
+            left.map(|it| (it.path.clone(), name(&it.from), name(&it.to)))
+                .collect()
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn left(path: &str, from: &str, to: &str) -> (String, String, String) {
+        (path.into(), from.into(), to.into())
     }
 
     #[test]
-    fn a_closed_reference_follows_the_renamed_action_without_editing_the_file() {
-        let mut page = page();
-        let action = |name: &str| Selected::Action(name.to_owned());
-        let path = "scenes/closed.scene";
-        page.users = Some(scene::InputUsers {
-            other: vec![path.into()],
-            ..Default::default()
-        });
-        page.rename_input(action("jump"), naming(Named::Action("jump".into()), "Hop"));
-        page.users = Some(scene::InputUsers::default());
-        page.rename_input(action("hop"), naming(Named::Action("hop".into()), "Spring"));
-        assert_eq!(page.remaining.len(), 1);
-        assert_eq!(page.remaining[0].from, action("jump"));
-        assert_eq!(page.remaining[0].to, action("spring"));
-        assert_eq!(page.remaining[0].path, path);
-        assert!(page.rename.is_none());
+    fn rename_on_save() {
+        let mut project = Project::new();
+        let original = project.text(CLOSED);
+        project.rename("jump", "Hop", true);
+        assert!(project.settings.take_input_rename(false).is_none());
+        project.page().revert();
+        project.rename("jump", "Hop", true);
+        project.rename("hop", "Spring", true);
+        assert_eq!(project.text(CLOSED), original, "only a save writes");
+        project.save();
+        assert_eq!(project.text(OPEN), original, "its tab has it");
+        assert!(project.text(CLOSED).contains(r#"jump_action: "spring""#));
+        assert_eq!(
+            project.said(),
+            [format!("Saved scene: {CLOSED} (renamed inputs)")]
+        );
+        let set: InputActionSet = project.files.read_content(input_file::INPUT_FILE).unwrap();
+        assert!(set.actions.contains_key("spring"));
+        let ready = project.settings.take_input_rename(false).unwrap();
+        assert_eq!(ready.names, Renamed::one(&action("jump"), "spring"));
+        assert!(project.settings.take_input_rename(false).is_none());
+    }
+
+    /// The names go round in a circle, and then back over the save.
+    #[test]
+    fn two_names_can_be_exchanged_and_undone_across_a_save() {
+        let mut project = Project::new();
+        let scene = |jump: &str, sprint: &str| {
+            format!(r#"jump_action: "{jump}", sprint_action: "{sprint}""#)
+        };
+        let player =
+            |names: &str| format!(r#"(name: "A", components: [(type: "PlayerInput", {names})])"#);
+        project.put(CLOSED, &player(&scene("jump", "dive")));
+        let before = project.page().step();
+        project.rename("jump", "Other", true);
+        project.rename("dive", "Jump", true);
+        project.rename("other", "Dive", true);
+        project.save();
+        let text = project.text(CLOSED);
+        assert!(text.contains(r#"jump_action: "dive""#), "{text}");
+        assert!(text.contains(r#"sprint_action: "jump""#), "{text}");
+        project.page().restore(before);
+        project.save();
+        let text = project.text(CLOSED);
+        assert!(!text.contains(r#"jump_action: "dive""#), "{text}");
+        assert!(text.contains(r#"sprint_action: "dive""#), "{text}");
+    }
+
+    #[test]
+    fn a_rename_survives_a_crash() {
+        let mut project = Project::new();
+        project.rename("jump", "Hop", true);
+        let copy = project.settings.input_text().unwrap();
+        project.settings.input = page();
+        project.settings.restore_input(&copy).unwrap();
+        project.save();
+        assert!(project.text(CLOSED).contains(r#"jump_action: "hop""#));
+    }
+
+    #[test]
+    fn a_rename_while_playing_reaches_all_scenes() {
+        let mut project = Project::new();
+        project.rename("jump", "Hop", true);
+        project.frame(true);
+        project.page().ask_for_name(Named::Action("hop".into()));
+        project.frame(true);
+        let users = project.page().users.as_ref().unwrap();
+        assert!(users.playing && users.other == [CLOSED], "by the old name");
+        let mut naming = project.page().naming.take().unwrap();
+        naming.name = "Spring".into();
+        project.page().rename_input(action("hop"), naming);
+        project.frame(true);
+        let files = project.files.clone();
+        project.page().write(&files).unwrap();
+        assert!(project.text(CLOSED).contains(r#"jump_action: "spring""#));
+        assert!(project.settings.take_input_rename(true).is_none());
+        project.frame(true);
+        assert!(project.page().remaining.is_empty(), "the tab only waits");
+        let ready = project.settings.take_input_rename(false).unwrap();
+        assert_eq!(ready.names, Renamed::one(&action("jump"), "spring"));
+    }
+
+    /// Its tab was closed without saving, or it came from somebody else.
+    #[test]
+    fn a_scene_with_an_old_name_is_offered_until_it_has_the_new_one() {
+        let mut project = Project::new();
+        project.rename("jump", "Hop", true);
+        project.save();
+        project.start_again();
+        assert_eq!(project.left(), [left(OPEN, "jump", "hop")]);
+        project.rename("hop", "Spring", true);
+        project.save();
+        project.start_again();
+        assert_eq!(project.left(), [left(OPEN, "jump", "spring")]);
+        for (_, player) in project
+            .open
+            .query_mut::<&mut game_shared::components::PlayerInput>()
+        {
+            player.jump_action = "spring".into();
+        }
+        project.settings.project_open = false;
+        project.frame(false);
+        project.settings.open_project(ProjectPage::Input);
+        assert!(project.left().is_empty());
+    }
+
+    #[test]
+    fn a_scene_that_the_user_leaves_alone_is_not_written() {
+        let mut project = Project::new();
+        let original = project.text(CLOSED);
+        project.rename("jump", "Hop", false);
+        project.save();
+        assert_eq!(project.text(CLOSED), original);
+        assert!(project.text(input_file::INPUT_FILE).contains(r#""hop""#));
+        assert!(project.settings.take_input_rename(false).is_none());
+        let both = [left(OPEN, "jump", "hop"), left(CLOSED, "jump", "hop")];
+        assert_eq!(project.left(), both);
+    }
+
+    #[test]
+    fn a_scene_that_is_gone_or_broken_does_not_block_the_save() {
+        let mut project = Project::new();
+        let original = project.text(CLOSED);
+        let other = "scenes/other.scene";
+        project.put_text(other, &original);
+        project.rename("jump", "Hop", true);
+        project.remove(CLOSED);
+        project.put_text(other, r#"broken "jump""#);
+        project.put_text("scenes/moved.scene", &original);
+        project.save();
+        assert!(!project.files.exists(CLOSED));
+        assert!(project
+            .text("scenes/moved.scene")
+            .contains(r#"jump_action: "hop""#));
+        let said = project.said();
+        assert!(said.iter().any(|it| it.contains(&format!("in {other}:"))));
+        // Once it is repaired, it is one that was left.
+        project.put_text(other, &original);
+        assert!(project.left().contains(&left(other, "jump", "hop")));
+    }
+
+    #[test]
+    fn an_instance_with_a_name_of_its_own_is_renamed() {
+        let mut project = Project::new();
+        let instance = |change: &str| {
+            format!(
+                r#"(name: "A", guid: Some("{}"), prefab: "p.prefab", overrides: [{change}])"#,
+                uuid::Uuid::nil()
+            )
+        };
+        for change in [
+            r#"Set(at: [], path: [Component("PlayerInput"), Field("jump_action")], value: "jump")"#,
+            r#"Add(at: [], path: [Component("PlayerInput")], value: (type: "PlayerInput", jump_action: "jump"))"#,
+        ] {
+            project.put(CLOSED, &instance(change));
+            project.settings.input = page();
+            project.rename("jump", "Hop", true);
+            project.save();
+            let text = project.text(CLOSED);
+            assert!(
+                text.contains(r#""hop""#) && !text.contains(r#""jump""#),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rename_there_and_back_does_nothing() {
+        let mut project = Project::new();
+        let original = project.text(CLOSED);
+        project.rename("jump", "Hop", true);
+        project.rename("hop", "Jump", true);
+        assert!(!project.page().dirty());
+        project.page().edited_mut().contexts[0].priority = 3;
+        assert!(project.page().renames().iter().all(Renamed::is_empty));
+        assert_eq!(project.text(CLOSED), original);
     }
 
     #[test]

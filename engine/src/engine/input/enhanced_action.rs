@@ -167,6 +167,22 @@ impl MappingContext {
     }
 }
 
+/// Old names of actions and contexts, each with the name that it has now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Renamed {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub actions: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub contexts: BTreeMap<String, String>,
+}
+
+impl Renamed {
+    pub fn is_empty(&self) -> bool {
+        self.actions.is_empty() && self.contexts.is_empty()
+    }
+}
+
 /// The complete input action configuration.
 ///
 /// Contains all action definitions and all available mapping contexts.
@@ -178,6 +194,9 @@ pub struct InputActionSet {
     pub actions: BTreeMap<String, InputActionDefinition>,
     #[serde(deserialize_with = "contexts")]
     pub contexts: Vec<MappingContext>,
+    /// For the editor: a scene that still has an old name can be brought up to date.
+    #[serde(default, skip_serializing_if = "Renamed::is_empty")]
+    pub renamed: Renamed,
 }
 
 // The next save would drop what is there twice, and what is misspelled.
@@ -238,6 +257,7 @@ impl InputActionSet {
         Self {
             actions: BTreeMap::new(),
             contexts: Vec::new(),
+            renamed: Renamed::default(),
         }
     }
 

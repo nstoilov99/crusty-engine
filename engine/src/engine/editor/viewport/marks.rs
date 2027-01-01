@@ -683,7 +683,6 @@ mod tests {
     fn many_lights_in_a_closed_group() {
         use crate::engine::ecs::hierarchy::Parent;
         use crate::engine::editor::document::Roots;
-        use std::time::Instant;
 
         let mut world = World::new();
         let root = world.spawn((Transform::default(),));
@@ -697,22 +696,11 @@ mod tests {
         world.spawn((ahead(1.0), NotInScene));
         let roots = Roots::new(vec![root]);
         let mut panel = HierarchyPanel::new();
-        let mut times = Vec::new();
-        for _ in 0..5 {
-            let start = Instant::now();
-            panel.build_visible_rows(SceneView::new(&world), &roots);
-            let rows = start.elapsed();
-            assert_eq!((panel.flat_rows.len(), panel.entities), (1, 4097));
-            let start = Instant::now();
-            let mut found = marks(&world, &camera(), &HashMap::new());
-            let gather = start.elapsed();
-            assert_eq!(found.len(), 4096);
-            let start = Instant::now();
-            fan_out(&mut found, Vec2::new(1600.0, 900.0));
-            let fan = start.elapsed();
-            assert!(found.iter().all(|it| it.at.is_finite()));
-            times.push((rows, gather, fan));
-        }
-        eprintln!("rows, marks, fan_out: {times:?}");
+        panel.build_visible_rows(SceneView::new(&world), &roots);
+        assert_eq!((panel.flat_rows.len(), panel.entities), (1, 4097));
+        let mut found = marks(&world, &camera(), &HashMap::new());
+        assert_eq!(found.len(), 4096);
+        fan_out(&mut found, Vec2::new(1600.0, 900.0));
+        assert!(found.iter().all(|it| it.at.is_finite()));
     }
 }

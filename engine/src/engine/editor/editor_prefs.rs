@@ -118,9 +118,6 @@ pub struct EditorPrefs {
 
     // Console
     pub console_max_lines: usize,
-    pub console_show_info: bool,
-    pub console_show_warning: bool,
-    pub console_show_error: bool,
 
     // Play (migrated from `CrustyDockLayout.play_settings`)
     pub play: PlaySettings,
@@ -161,9 +158,6 @@ impl Default for EditorPrefs {
             legacy_graph_zoom_max: 0.0,
             thumbnail_size: 96.0,
             console_max_lines: 2000,
-            console_show_info: true,
-            console_show_warning: true,
-            console_show_error: true,
             play: PlaySettings::default(),
             show_start_screen: true,
             recent_scenes: Vec::new(),

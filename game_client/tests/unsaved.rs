@@ -12,7 +12,7 @@ use common::{stderr, vulkan_support};
 use golden_image::{compare, read_png, Tolerance};
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::input::input_file::INPUT_FILE;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 const DUPLICATE_THE_DUCK: [&str; 3] = [
@@ -913,7 +913,7 @@ fn what_is_pressed_is_bound_and_works_in_play() {
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
     let file = content(&dir, INPUT_FILE);
-    assert!(file.contains("action_name: \"hop\"") && !file.contains("jump"));
+    assert!(file.contains("action_name: \"hop\"") && !file.contains("action_name: \"jump\""));
 }
 
 /// To show a number is no edit, also one that is not exact as an `f32`.
@@ -1364,6 +1364,86 @@ fn save_renames_inputs() {
             "{path}"
         );
     }
+}
+
+const RENAME_JUMP: [&str; 10] = [
+    OPEN_THE_PALETTE,
+    r#"Type("Input Settings")"#,
+    r#"Tap(key: Enter)"#,
+    r#"Click(widget: "Project Settings/categories/Input")"#,
+    r#"Click(widget: "Project Settings/actions/jump")"#,
+    r#"Tap(key: F2)"#,
+    r#"Tap(key: KeyA, with: [ControlLeft])"#,
+    r#"Type("hop")"#,
+    r#"Tap(key: Enter)"#,
+    r#"Click(widget: "Project Settings/close")"#,
+];
+
+/// The demo scene with a player in it, and a copy of it that is not open.
+fn project_with_players(name: &str) -> PathBuf {
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project(name, &[scene]);
+    let player = content(&dir, scene);
+    for copy in ["demo", "closed"] {
+        std::fs::write(dir.join(format!("content/scenes/{copy}.scene")), &player).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn exit_in_play_mode_saves_a_renamed_input() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project_with_players("unsaved-rename-play");
+    let save = [
+        "Tap(key: F5)",
+        "Tap(key: F8)",
+        EXIT[0],
+        EXIT[1],
+        r#"Click(widget: "Save Changes?/Save")"#,
+    ];
+    assert!(exited(&run(&dir, &[&RENAME_JUMP[..], &save].concat())));
+    for path in ["scenes/demo.scene", "scenes/closed.scene"] {
+        let text = content(&dir, path);
+        assert!(text.contains(r#"jump_action: "hop""#), "{path}");
+    }
+}
+
+/// The scene is left out of the exit list, so its file has the old name. The next start
+/// offers to bring it up to date.
+#[test]
+fn a_scene_that_exit_leaves_out_is_offered_the_new_name_later() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project_with_players("unsaved-rename-left");
+    let leave = [
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        r#"Type("Sun")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
+        r#"Tap(key: KeyD, with: [ControlLeft])"#,
+        EXIT[0],
+        EXIT[1],
+        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 2 of 2")"#,
+        r#"Click(widget: "Save Changes?/file 1")"#,
+        r#"Click(widget: "Save Changes?/Save")"#,
+    ];
+    assert!(exited(&run(&dir, &[&RENAME_JUMP[..], &leave].concat())));
+    let demo = "scenes/demo.scene";
+    assert!(!content(&dir, demo).contains("hop"));
+    assert!(content(&dir, "scenes/closed.scene").contains("hop"));
+
+    let update = [
+        &RENAME_JUMP[..4],
+        &[
+            r#"Click(widget: "Project Settings/actions/hop")"#,
+            r#"Click(widget: "Project Settings/action/Update in Demo")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        ],
+    ];
+    run(&dir, &update.concat());
+    assert!(content(&dir, demo).contains(r#"jump_action: "hop""#));
 }
 
 /// Somebody moves a body that falls: the way back, Stop and Keep are the same as for a light.

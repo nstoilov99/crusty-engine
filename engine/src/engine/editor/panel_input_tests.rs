@@ -286,17 +286,17 @@ fn undo_before_save() {
     });
     screen.key(Key::Enter, Modifiers::empty());
     assert!(screen.state.input.contains(&Selected::Action("hop".into())));
-    assert!(screen.state.take_input_rename().is_none());
+    assert!(screen.state.take_input_rename(false).is_none());
     screen.click("Project Settings/Undo");
     assert!(!screen.state.is_input_file_dirty());
-    assert!(screen.state.input.renames.is_empty());
+    assert!(!screen.state.input.contains(&Selected::Action("hop".into())));
     assert_eq!(
         screen.state.input.shown(),
         Some(Selected::Action("jump".into()))
     );
     screen.click("Project Settings/Redo");
-    assert_eq!(screen.state.input.renames.len(), 1);
+    assert!(screen.state.input.contains(&Selected::Action("hop".into())));
     screen.click("Project Settings/close");
     assert!(!screen.state.project_open);
-    assert!(screen.state.take_input_rename().is_none());
+    assert!(screen.state.take_input_rename(false).is_none());
 }

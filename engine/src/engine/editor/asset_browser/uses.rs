@@ -66,11 +66,14 @@ fn any_text(text: &str, path: &str, is_it: impl Fn(&str) -> bool + Copy) -> bool
     }
 }
 
-/// The files that can have another one in them.
-pub fn files_with_links(registry: &AssetRegistry) -> Vec<String> {
+/// The kinds of files that can have another one in them.
+pub(super) const WITH_LINKS: [AssetType; 7] = {
     use AssetType::*;
-    let kinds = [Scene, Prefab, Material, Graph, AnimGraph, Table, BlendSpace];
-    let files = kinds.into_iter().flat_map(|kind| registry.paths(kind));
+    [Scene, Prefab, Material, Graph, AnimGraph, Table, BlendSpace]
+};
+
+pub fn files_with_links(registry: &AssetRegistry) -> Vec<String> {
+    let files = WITH_LINKS.into_iter().flat_map(|kind| registry.paths(kind));
     files.collect()
 }
 

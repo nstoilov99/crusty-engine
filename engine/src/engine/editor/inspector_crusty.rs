@@ -1144,7 +1144,7 @@ fn render_components(
             help: Some(&shown.help_key),
             removable: true,
             why_kept: shown.targets.why_kept(key),
-            values: Some(values_menu(panel, ty, &values, &back)),
+            values: Some(values_menu(panel, shown, ty, &values, &back)),
         };
         let top = ui.cursor();
         open_if_asked(ui, panel, key, &title);
@@ -1266,14 +1266,24 @@ fn other_sections(
 }
 
 /// What the menu of the component `ty` can do with these values, one of each object.
-fn values_menu(panel: &InspectorPanel, ty: &Type, values: &[Value], back: &Back) -> ValuesMenu {
-    let default = ty.default_value();
+fn values_menu(
+    panel: &InspectorPanel,
+    shown: &Shown<'_>,
+    ty: &Type,
+    values: &[Value],
+    back: &Back,
+) -> ValuesMenu {
+    // A reset leaves each object what this build does not know of it.
+    let is_default = |(entity, value): (&Entity, &Value)| {
+        let mut default = ty.default_value();
+        KeptData::put_back(shown.scene.world(), *entity, &ty.key, &mut default);
+        *value == default
+    };
+    let mut each = shown.targets.entities.iter().zip(values);
     let is_copied = |(key, _): &(schema::Name, Value)| *key == ty.key;
     ValuesMenu::Edit {
         no_reset: match back {
-            Back::ToDefault if values.iter().all(|it| *it == default) => {
-                Some("All of it is as in a new one")
-            }
+            Back::ToDefault if each.all(is_default) => Some("All of it is as in a new one"),
             Back::ToDefault => None,
             _ => Some("It follows its prefab: the arrows of the rows lead back to that"),
         },
@@ -4859,6 +4869,15 @@ mod tests {
         let second = screen.show_with("other", &[("RigidBody", other)]);
         for entry in ["Reset to Defaults", "Paste Values"] {
             choose(&mut screen, entry);
+            if entry == "Reset to Defaults" {
+                screen.click("Rigid Body/menu");
+                screen.frame(vec![]);
+                let tree = screen.ctx.ui_tree().expect("recorded");
+                let path = "context/Rigid Body/Reset to Defaults";
+                let reset = tree.widgets.iter().find(|it| it.path == path).unwrap();
+                assert!(!reset.enabled, "there is nothing left to reset");
+                screen.key(Key::Escape);
+            }
             let body = screen.registry.get("RigidBody").unwrap();
             for (entity, value) in [(screen.entity, "1"), (second, "2")] {
                 let now = body.read(&screen.world, entity).unwrap();

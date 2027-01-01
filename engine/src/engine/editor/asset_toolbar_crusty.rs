@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -17,7 +18,7 @@ use super::asset_browser_crusty::{
     type_item, PictureSize, CREATE_ENTRIES,
 };
 use super::icons::{own_colors, paint_icon};
-use super::import_name::NameRow;
+use super::import_name::{is_old, NameRow};
 use super::path_field::{content_folder, Browse, PathField};
 use super::pick_list::line_text;
 use super::search_field::{search_field, SEARCH_H};
@@ -26,6 +27,7 @@ use crate::engine::assets::{
     asset_source::{folder_shown, CONTENT_NAME},
     AssetType,
 };
+use crate::engine::utils::clock;
 use crusty_gui::widgets::{ButtonBar, FormRow};
 
 /// Left and right of the rows.
@@ -644,8 +646,9 @@ fn import_folder(root: &Path, text: &str) -> Result<PathBuf, &'static str> {
 }
 
 /// Both warnings and the Import button use the same check, even on a frame
-/// where typing changes one of the paths.
+/// where typing changes one of the paths. It is made again after a moment: files come and go.
 pub(super) struct ImportCheck {
+    at: Instant,
     source: PathBuf,
     folder: String,
     folder_error: Option<&'static str>,
@@ -656,7 +659,7 @@ impl ImportCheck {
     fn check<'a>(last: &'a mut Option<Self>, root: &Path, path: &Path, folder: &str) -> &'a Self {
         if last
             .as_ref()
-            .is_some_and(|it| it.source != path || it.folder != folder)
+            .is_some_and(|it| it.source != path || it.folder != folder || is_old(it.at))
         {
             *last = None;
         }
@@ -668,6 +671,7 @@ impl ImportCheck {
                 Ok((relative, dest))
             });
             Self {
+                at: clock::now(),
                 source: path.to_owned(),
                 folder: folder.to_owned(),
                 folder_error,
@@ -851,6 +855,9 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert_eq!(check(&file, "a"), first);
         assert_eq!(check(&file, "Content"), Err("File not found"));
+        std::fs::write(&file, "").unwrap();
+        std::thread::sleep(crate::engine::editor::import_name::CHECK_AGAIN);
+        assert!(check(&file, "Content").is_ok(), "it has come");
         assert_eq!(check(&root, "Content"), Err("Choose a file, not a folder"));
         std::fs::remove_dir_all(&root).unwrap();
     }
