@@ -606,7 +606,8 @@ impl ReplacementUsers {
 
     fn show(&self, ui: &mut Ui, icons: &Icons) {
         if let Some(users) = self.names.as_ref().filter(|names| !names.is_empty()) {
-            super::asset_browser_crusty::used_by(ui, users, &self.pictures, icons);
+            ui.add_space(4.0);
+            super::asset_browser_crusty::user_list(ui, users, &self.pictures, icons);
         }
         if self.unreadable > 0 {
             Note::new(&format!(

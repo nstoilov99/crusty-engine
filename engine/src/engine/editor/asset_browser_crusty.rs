@@ -2404,10 +2404,6 @@ pub(super) fn used_by(
     pictures: &HashMap<String, &'static str>,
     icons: &HashMap<String, TextureId>,
 ) {
-    const USER_H: f32 = 24.0;
-    const PAD: f32 = 8.0;
-    let room = (ui.ctx().screen_rect().height() - 280.0) / USER_H;
-    let most = room.floor().clamp(1.0, 10.0);
     let entities = users
         .iter()
         .filter(|name| pictures.contains_key(*name))
@@ -2431,6 +2427,20 @@ pub(super) fn used_by(
         _ => format!("{file_count} and {entity_count} use this"),
     };
     SectionTitle::new(&title).show(ui);
+    user_list(ui, users, pictures, icons);
+}
+
+/// The replacement question has already counted the files, including open scenes.
+pub(super) fn user_list(
+    ui: &mut Ui,
+    users: &[String],
+    pictures: &HashMap<String, &'static str>,
+    icons: &HashMap<String, TextureId>,
+) {
+    const USER_H: f32 = 24.0;
+    const PAD: f32 = 8.0;
+    let room = (ui.ctx().screen_rect().height() - 280.0) / USER_H;
+    let most = room.floor().clamp(1.0, 10.0);
     let style = ui.style();
     let height = USER_H * (users.len() as f32).min(most);
     let slot = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, height));
@@ -2459,7 +2469,12 @@ pub(super) fn used_by(
             line_text(ui, end, row, kind_w + 1.0, kind, dim);
             let left = row.min.x + PAD + 24.0;
             let room = end - PAD - left;
-            name_text(ui, left, row, room, user, style.palette.text);
+            let shown = if pictures.contains_key(user) {
+                user.clone()
+            } else {
+                super::row_layout::cut_path(ui, user, style.fonts.body, room)
+            };
+            name_text(ui, left, row, room, &shown, style.palette.text);
             ui.record_named(Id::new(("user", user)), WidgetKind::Label, user, row);
             let is_cut = ui.painter().measure_text(user, style.fonts.body, None).x > room;
             if is_cut && ui.contains_pointer(row) {
