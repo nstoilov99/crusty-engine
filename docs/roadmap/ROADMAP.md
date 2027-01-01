@@ -871,6 +871,9 @@ setting. Image-based lighting from the sky and reflection probes land here too.
 - **A cell arriving:** the last frame without the cell against the one in which its probes are loaded, lit and fully shown, with everything else held still and a fixed exposure, in linear light. No frame between is farther off than 2% either. It holds for
   every crossing of the flight, and in the village for cells with houses in view, those too whose probes only get closer or wider.
 
+**Approved by the owner on 2027-01-01,** with this plan: what the sun's own shadow lets through a thin wall is written down and not held; of the three candidates only the expected one is built, and the others are worked out; ray
+tracing is built only if probes come too late without it; the exposure that adapts (M20.11).
+
 **What was found in the code** and shapes the tasks (checked 2027-01-01):
 - The lighting pass has one line for indirect light: a mix of two colours by the normal's height, times albedo and ambient occlusion. Metal gets it like paint does, and there is no
   indirect highlight (`lighting.frag`).
