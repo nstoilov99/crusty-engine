@@ -222,6 +222,14 @@ pub struct AssetBrowserPanel {
     pending_select: Option<(PathBuf, bool)>,
     /// The asset that the panel scrolls to when it is next drawn.
     pub(crate) scrolls_to: Option<AssetId>,
+    /// How many tiles are beside each other, as of the last frame: one in the list.
+    pub(crate) columns: usize,
+    /// The view that was drawn last.
+    pub(crate) shown_mode: ViewMode,
+    /// A key opened another folder: if nothing is chosen in it, that is its first one.
+    pub(crate) chooses_first: bool,
+    /// The search field: Down leads from it to what it found.
+    pub(crate) search_id: Option<crusty_gui::id::Id>,
 }
 
 impl AssetBrowserPanel {
@@ -258,6 +266,10 @@ impl AssetBrowserPanel {
             needs_rescan: false,
             pending_select: None,
             scrolls_to: None,
+            columns: 1,
+            shown_mode: ViewMode::Grid,
+            chooses_first: false,
+            search_id: None,
         }
     }
 

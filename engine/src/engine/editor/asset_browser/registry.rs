@@ -64,20 +64,35 @@ pub struct FolderNode {
     pub children: Vec<FolderNode>,
     /// Number of assets directly in this folder
     pub asset_count: usize,
-    /// All direct entries, including subfolders and files of other kinds.
-    pub item_count: usize,
+    /// Files right in it that are no assets.
+    pub other_count: usize,
     /// Number of assets including all subfolders
     pub total_asset_count: usize,
 }
 
 impl FolderNode {
+    /// What stands behind its name, wherever that is: the files that can be found in it and
+    /// below it. Nothing for none.
+    pub fn count(&self) -> Option<usize> {
+        Some(self.total_asset_count).filter(|count| *count > 0)
+    }
+
+    /// The folder at this path, which may be this one.
+    pub fn find(&self, path: &Path) -> Option<&Self> {
+        if self.path == path {
+            return Some(self);
+        }
+        let way = |it: &&Self| path.starts_with(&it.path);
+        self.children.iter().find(way)?.find(path)
+    }
+
     fn new(name: String, path: PathBuf) -> Self {
         Self {
             name,
             path,
             children: Vec::new(),
             asset_count: 0,
-            item_count: 0,
+            other_count: 0,
             total_asset_count: 0,
         }
     }
@@ -491,9 +506,9 @@ impl AssetRegistry {
         true
     }
 
-    /// Get all folders in the asset directory (including empty folders)
-    /// Count items during the same walk that finds the empty folders.
-    fn folder_sizes(&self) -> BTreeMap<PathBuf, usize> {
+    /// All folders in the asset directory, also empty ones, and how many files are right in
+    /// each that are no assets. One that begins with a dot is nobody's business.
+    fn other_files(&self) -> BTreeMap<PathBuf, usize> {
         // Known without asking the disk again, except for a link.
         fn is_folder(entry: &std::fs::DirEntry) -> bool {
             let kind = entry.file_type().ok().filter(|kind| !kind.is_symlink());
@@ -505,11 +520,13 @@ impl AssetRegistry {
             };
             let mut count = 0;
             for entry in entries.flatten() {
-                count += 1;
+                let name = entry.file_name();
+                let child = path.join(&name);
                 if is_folder(&entry) {
-                    let child = path.join(entry.file_name());
-                    let items = visit(root, &child, folders);
-                    folders.insert(child, items);
+                    let others = visit(root, &child, folders);
+                    folders.insert(child, others);
+                } else if AssetType::from_path(&child) == AssetType::Unknown {
+                    count += usize::from(!name.to_string_lossy().starts_with('.'));
                 }
             }
             count
@@ -539,8 +556,8 @@ impl AssetRegistry {
         }
 
         // Build tree structure
-        for (folder, items) in self.folder_sizes() {
-            self.insert_folder_node(&mut root, &folder, &folder_counts, items);
+        for (folder, others) in self.other_files() {
+            self.insert_folder_node(&mut root, &folder, &folder_counts, others);
         }
 
         // Calculate total counts
@@ -554,7 +571,7 @@ impl AssetRegistry {
         root: &mut FolderNode,
         folder: &Path,
         counts: &HashMap<PathBuf, usize>,
-        items: usize,
+        others: usize,
     ) {
         let components: Vec<_> = folder.components().collect();
         let mut current = root;
@@ -576,7 +593,7 @@ impl AssetRegistry {
                 current = &mut current.children[idx];
             }
         }
-        current.item_count = items;
+        current.other_count = others;
     }
 
     #[allow(clippy::only_used_in_recursion)]
@@ -679,6 +696,38 @@ mod tests {
         let two = PathBuf::from("a/two.scene");
         registry.register(AssetMetadata::new(two, AssetType::Scene, "two".into(), 1));
         assert_eq!(registry.folder_tree().total_asset_count, 2);
+        std::fs::remove_dir_all(root).expect("removed");
+    }
+
+    #[test]
+    fn a_folder_counts_what_its_opening_shows() {
+        let root = std::env::temp_dir().join(format!("crusty_counts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("baked/level")).expect("made");
+        std::fs::create_dir_all(root.join("scenes/old")).expect("made");
+        for file in [
+            "baked/level/0.cell",
+            "baked/level/1.cell",
+            "baked/level/.keep",
+            "scenes/one.scene",
+            "scenes/old/two.scene",
+        ] {
+            std::fs::write(root.join(file), "").expect("written");
+        }
+        let mut registry = AssetRegistry::new(root.clone());
+        let _ = registry.scan_directory();
+        let tree = registry.folder_tree();
+        let of = |path: &str| {
+            let it = tree.find(Path::new(path)).expect("a folder");
+            (it.count(), it.asset_count, it.other_count)
+        };
+        assert_eq!(of("scenes"), (Some(2), 1, 0));
+        assert_eq!(of("scenes/old"), (Some(1), 1, 0));
+        // No number that opens to nothing.
+        assert_eq!(of("baked"), (None, 0, 0));
+        assert_eq!(of("baked/level"), (None, 0, 2));
+        assert_eq!(of(""), (Some(2), 0, 0));
+        assert!(tree.find(Path::new("scenes/new")).is_none());
         std::fs::remove_dir_all(root).expect("removed");
     }
 
