@@ -774,20 +774,28 @@ fn help_below(ui: &mut Ui, help: &str) {
     ui.painter().text(at, last, font, color, Some(room));
 }
 
+fn why_no_old(was: Option<&WasHere>) -> Option<&'static str> {
+    match was {
+        Some(was) if was.old.is_some() => None,
+        Some(_) => Some("It was not the same in all of them"),
+        None => Some("Not changed since Play"),
+    }
+}
+
 /// The ways back of a row while the game runs, in the menu of a right-click on the row that began
-/// at `top`: to what was there before Play, `old`, and the `way` that it has without the game.
+/// at `top`: to what was there before Play, `was`, and the `way` that it has without the game.
 /// `words`: what the first one leads to. Both are always there, so that each has one place.
 fn ways_in_menu<'a>(
     ui: &mut Ui,
     id: Id,
     top: Pos2,
-    shown: &Value,
-    (words, old): (&str, Option<End<'a>>),
+    has_children: bool,
+    (words, was): (&str, Option<&'a WasHere>),
     way: Option<End<'a>>,
 ) -> Option<End<'a>> {
     let end = Pos2::new(ui.available().max.x, ui.cursor().y);
     let mut row = Rect::from_min_max(top, end);
-    if matches!(shown, Value::Struct(_) | Value::Choice(..)) {
+    if has_children {
         // What is in it has rows with menus of their own.
         row.max.y = row.min.y + FIELD_H;
     }
@@ -795,14 +803,11 @@ fn ways_in_menu<'a>(
     let opens = context_menu_opens(ui, row).map(|at| Pos2::new(at.x, row.max.y));
     let mut chosen = None;
     context_menu_at(ui, id.with("way back"), opens, |ui| {
-        let no_old = match words {
-            WAS_SEVERAL => "It was not the same in all of them",
-            _ => "Not changed since Play",
-        };
         let to_old = format!("Back to {words}");
-        let why = old.is_none().then_some(no_old);
-        if ui.menu_item_blocked(&to_old, None, why) {
-            chosen = old;
+        if ui.menu_item_blocked(&to_old, None, why_no_old(was)) {
+            chosen = was
+                .and_then(|it| it.old.as_ref())
+                .map(|old| End::Was(old.as_ref()));
         }
         let (to_default, no_way) = match way {
             Some(End::Prefab { .. }) => ("Reset to Prefab", None),
@@ -930,8 +935,12 @@ impl<'a> Rows<'a> {
                         &now
                     }
                 };
-                let old = (words, old.map(|old| End::Was(old.as_ref())));
-                let from_menu = ways_in_menu(ui, rows.id, top, shown, old, way_back);
+                let old = (words, was.as_ref());
+                // Vectors are stored as lists too, but have no child rows.
+                let has_children =
+                    matches!(shown, Value::Struct(_) | Value::Choice(..) | Value::Map(_))
+                        || matches!(inner_kind(&field.kind), Kind::List(_) | Kind::Array(..));
+                let from_menu = ways_in_menu(ui, rows.id, top, has_children, old, way_back);
                 chosen = chosen.or(from_menu);
             }
             if chosen.is_some() {
@@ -2907,5 +2916,55 @@ mod tests {
         }
         let now = screen.value.field("it").and_then(numbers).expect("there");
         assert!(now[0] != 0.0 && now[1] > 0.0 && now[2] == 0.0, "{now:?}");
+    }
+
+    #[test]
+    fn a_changed_axis_can_have_mixed_old_values() {
+        let changed = WasHere {
+            words: "X 4.0".into(),
+            axes: vec![(0, "4.0".into())],
+            old: None,
+        };
+        assert_eq!(
+            why_no_old(Some(&changed)),
+            Some("It was not the same in all of them")
+        );
+        assert_eq!(why_no_old(None), Some("Not changed since Play"));
+    }
+
+    #[test]
+    fn nested_fields_have_one_play_menu() {
+        let item = Type::new(
+            "Item",
+            vec![Field::new("power", Kind::F32, Value::F32(0.0))],
+        );
+        let mut value = item.default_value();
+        value.set("power", Value::F32(2.0));
+        let item = Box::new(Kind::Type(Arc::new(item)));
+        for (kind, items, path) in [
+            (
+                Kind::List(item.clone()),
+                Value::List(vec![value.clone()]),
+                "Items/1/Power",
+            ),
+            (
+                Kind::Map(item),
+                Value::Map([("a".into(), value)].into()),
+                "Items/a/Power",
+            ),
+        ] {
+            let (ty, value) = one("items", kind, items);
+            let Some(mut screen) = Screen::new(ty, value) else {
+                return;
+            };
+            screen.is_playing = true;
+            screen.press(path, MouseButton::Secondary);
+            let tree = screen.ctx.ui_tree().unwrap();
+            let menus = tree
+                .widgets
+                .iter()
+                .filter(|it| it.path.ends_with("context/Reset to Default"));
+            assert_eq!(menus.count(), 1, "{path}");
+        }
     }
 }
