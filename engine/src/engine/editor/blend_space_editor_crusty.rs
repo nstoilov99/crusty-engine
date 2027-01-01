@@ -29,15 +29,17 @@ use crusty_gui::style::Style;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, field_pair, quantity, splitter_color, Button, ComboBox,
-    DragValue, EmptyState, FormRow, Label, Note, Popup, ScrollArea, SectionTitle, SelectableValue,
-    TextEdit, Tooltip,
+    context_menu_at, context_menu_opens, field_pair, paint_chevron, quantity, splitter_color,
+    Button, ChevronDirection, ComboBox, DragValue, EmptyState, FormRow, Label, Note, Popup,
+    ScrollArea, SectionTitle, SelectableValue, TextEdit, Tooltip,
 };
 use node_graph_types::{parse_graph, GraphDoc, PinType};
 use std::collections::{BTreeSet, HashMap};
 
 use super::anim_preview_crusty::{skinned_preview_pane, PreviewPaneCtx};
-use super::blend_space_editor::{BlendSpaceEditorState, CanvasMenu, Field, FieldEvent, Fresh};
+use super::blend_space_editor::{
+    BlendSpaceEditorState, CanvasMenu, Field, FieldEvent, Fresh, SortBy,
+};
 use super::blend_space_preview::{DEFAULT_SPLIT, MIN_PANE};
 use super::theme::tokens::{asset_color, grid_major, grid_minor};
 use super::widgets::segmented_control_named;
@@ -63,6 +65,16 @@ const STRIP_LEAST: f32 = 78.0;
 const LINE_PANE: f32 = STRIP_H + MARGIN_T + MARGIN_B;
 /// The least length of the axes of a map: under that samples cannot be placed by hand.
 pub const MAP_MIN: f32 = 260.0;
+/// Inside the frame of the line or the map, before the least and after the most of an axis.
+pub const ROOM: f32 = 48.0;
+/// From the frame to the numbers of its steps.
+const LABEL_GAP: f32 = 6.0;
+/// Of the size of a number: what its line has above the digits. Taken off below the frame,
+/// so that the eye sees [`LABEL_GAP`] there as it does beside the frame.
+const LINE_LEAD: f32 = 0.25;
+/// Of the line, at each side of its frame: with [`ROOM`] the whole of a name has room under
+/// the first and under the last sample.
+const LINE_MARGIN: f32 = 20.0;
 const SAMPLE_R: f32 = 10.0;
 /// Half-size of a sample's hit box.
 const SAMPLE_HIT: f32 = 12.0;
@@ -81,6 +93,8 @@ const LIST_ARROW: f32 = 20.0;
 const NUMBER_LEAST: f32 = 64.0;
 /// The longest name of a clip on the canvas.
 const NAME_W: f32 = 132.0;
+/// A name that would be cut to less than this is left out: the list and the tooltip say it.
+const NAME_LEAST: f32 = 28.0;
 /// The table of samples under the picture and the map: its head and each row.
 const TABLE_ROW: f32 = 28.0;
 /// The dot with the number there, a number and the gap between fields.
@@ -110,7 +124,9 @@ fn map_hints<'a>(state: &BlendSpaceEditorState, deletes: &'a str) -> Vec<(&'a st
     if state.doc.samples.is_empty() {
         return hints;
     }
-    hints.insert(0, ("", "Drag on the map to preview"));
+    // What a press would do, before it: on a sample it moves that, elsewhere it previews.
+    hints.insert(0, ("", "Drag the map to preview"));
+    hints.insert(0, ("", "Drag a sample to move it"));
     if state.drag.is_some() {
         hints.push(("Shift", "Move freely"));
         hints.push(("Esc", "Put it back"));
@@ -219,7 +235,7 @@ pub fn blend_space_editor_panel(
             picture_pane(ui, &panes, panel_id, state, texture, fields.icons, &bar);
             splitter(ui, &panes, body, s, state);
             let chosen = state.selection;
-            canvas(ui, panes.plot, s, selection_outline, state);
+            let map = canvas(ui, panes.plot, s, selection_outline, state);
             if state.selection != chosen {
                 state.reveal = state.selection;
             }
@@ -230,7 +246,8 @@ pub fn blend_space_editor_panel(
                     sample_table(ui, table.table, s, state, fields)
                 });
             }
-            done_note(ui, bar.rest, &mut state.toast);
+            // In the map, where the samples moved: never over the rows of the list.
+            done_note(ui, map, &mut state.toast);
         },
         |ui, (state, fields)| {
             if let Some(problem) = state.problem() {
@@ -275,7 +292,8 @@ fn axes(
     let h = ui.style().metrics.control_height;
     let mut count = state.doc.axis_count;
     let help = "One value blends along a line, two values over a map";
-    axis_row(ui, "Axes", help)
+    // The part is "Axes" too: the row says what of them it sets.
+    axis_row(ui, "Number of axes", help)
         .name("Dimensions")
         .show(ui, |ui| {
             let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
@@ -580,10 +598,14 @@ fn number_heads(doc: &BlendSpaceDoc) -> Vec<String> {
     heads
 }
 
-/// The head of the table, which says what the columns are.
-fn table_head(ui: &mut Ui, head: Rect, columns: &Columns, doc: &BlendSpaceDoc) {
-    let secondary = ui.style().palette.text_secondary;
-    let heads = number_heads(doc);
+/// The head of the table, which says what the columns are. A click on a number puts the
+/// rows in its order: the arrow after the word says which way.
+fn table_head(ui: &mut Ui, head: Rect, columns: &Columns, state: &mut BlendSpaceEditorState) {
+    /// The arrow, and the gap before it.
+    const MARK: f32 = 14.0;
+    let st = ui.style();
+    let secondary = st.palette.text_secondary;
+    let heads = number_heads(&state.doc);
     let (x, width) = (head.min.x + columns.clip.0, columns.clip.1);
     line_text(ui, x, head, width, "Clip", secondary);
     for (at, (x, width)) in columns.numbers.iter().enumerate() {
@@ -591,8 +613,49 @@ fn table_head(ui: &mut Ui, head: Rect, columns: &Columns, doc: &BlendSpaceDoc) {
             Pos2::new(head.min.x + x, head.min.y),
             Vec2::new(*width, head.height()),
         );
-        name_text(ui, area.min.x, area, *width, &heads[at], secondary);
-        Tooltip::new(head_tip(doc, at)).show_for(ui, area);
+        let by = sort_of(at, heads.len());
+        let sorted = state.sort.filter(|(now, _)| *now == by);
+        let id = ui.alloc_id(("sort", at));
+        ui.name_next(&format!("sort by {}", heads[at]));
+        let response = ui.interact(id, area);
+        ui.record(id, WidgetKind::Column, &heads[at], area);
+        if response.hovered {
+            // The words keep their place: the ground goes 6 px beyond them.
+            let ground = Rect::from_min_max(area.min - Vec2::new(6.0, 0.0), area.max);
+            ui.painter().hovered_row(ground, st.rounding.small, &st);
+        }
+        let color = match sorted {
+            Some(_) => st.palette.text,
+            None => secondary,
+        };
+        let room = (*width - MARK).max(1.0);
+        let shown = ui
+            .painter()
+            .elide(&heads[at], st.fonts.body, room, Elide::Middle);
+        let words = ui.painter().measure_text(&shown, st.fonts.body, None).x;
+        name_text(ui, area.min.x, area, room, &heads[at], color);
+        if let Some((_, is_down)) = sorted {
+            let toward = match is_down {
+                true => ChevronDirection::Down,
+                false => ChevronDirection::Up,
+            };
+            let center = Pos2::new(area.min.x + words + 9.0, area.center().y);
+            paint_chevron(&mut ui.ctx_mut().paint, center, 3.5, 1.5, toward, color);
+        }
+        let tip = format!("{}\nClick to sort by it", head_tip(&state.doc, at));
+        Tooltip::new(tip).show_for(ui, area);
+        if response.clicked {
+            state.sort_by(by);
+        }
+    }
+}
+
+/// Which number the heading at this place of `count` is: the rate is the last one.
+fn sort_of(at: usize, count: usize) -> SortBy {
+    match (at + 1 == count, at) {
+        (true, _) => SortBy::Rate,
+        (false, 0) => SortBy::X,
+        (false, _) => SortBy::Y,
     }
 }
 
@@ -630,7 +693,8 @@ fn missing_note(ui: &mut Ui, room: Rect, state: &mut BlendSpaceEditorState) {
     ui.name_next("missing clips");
     let response = ui.interact(id, area);
     ui.record(id, WidgetKind::Button, &text, area);
-    if let Some(icon) = ui.ctx().icons.warning {
+    // It stops the save: the sign of the field that it is about.
+    if let Some(icon) = ui.ctx().icons.error {
         let center = Pos2::new(area.min.x + SIGN * 0.5, area.center().y);
         let place = ui.ctx().snap_square(center, SIGN);
         ui.painter().image(place, icon, Color::WHITE);
@@ -668,7 +732,11 @@ fn sample_rows(
     // A sample that was to be shown can be gone by now.
     state.reveal = state.reveal.filter(|i| *i < state.doc.samples.len());
     state.wants_clip = state.wants_clip.filter(|i| *i < state.doc.samples.len());
-    for i in 0..state.doc.samples.len() {
+    // In the order of the heading that was clicked. A row keeps the number of its sample,
+    // and its place while somebody drags a number or types one.
+    let input = &ui.ctx().input;
+    let holds = input.pointer_down || input.pointer_released || ui.ctx().text_was_focused();
+    for i in state.rows(holds) {
         ui.named(&(i + 1).to_string(), |ui| {
             sample_row(ui, state, fields, columns, i, &mut delete);
         });
@@ -700,7 +768,7 @@ fn sample_table(
         let columns = Columns::table(area.width(), state.doc.active_axes().len() + 1);
         let head = ui.allocate(Vec2::new(area.width(), row));
         ui.painter().rect_filled(head, 0.0, st.palette.header);
-        table_head(ui, head, &columns, &state.doc);
+        table_head(ui, head, &columns, state);
         let end = Rect::from_min_max(head.min, head.max - Vec2::new(TABLE_GAP, 0.0));
         add_sample(ui, state, end);
         // Over the clips, which it is about: after their heading.
@@ -1583,6 +1651,21 @@ pub fn plot_rect(doc: &BlendSpaceDoc, canvas: Rect, left: f32, s: f32) -> Rect {
     }
 }
 
+/// Where the values of the axes are in the frame `plot`: [`ROOM`] inside it at both ends, so
+/// that a sample at the least or the most has its circle, its name and its share in the
+/// frame, and not on its edge. A line has that along it only.
+pub fn value_rect(doc: &BlendSpaceDoc, plot: Rect) -> Rect {
+    // A small frame keeps three quarters of itself for the values: its samples are near
+    // one another as it is.
+    let room = |length: f32| ROOM.min(length / 8.0);
+    let x = room(plot.width());
+    let y = match doc.is_2d() {
+        true => room(plot.height()),
+        false => 0.0,
+    };
+    Rect::from_min_max(plot.min + Vec2::new(x, y), plot.max - Vec2::new(x, y))
+}
+
 fn norm(a: &BlendAxis, v: f32) -> f32 {
     let span = a.max - a.min;
     if span.abs() < 1e-6 {
@@ -1592,9 +1675,10 @@ fn norm(a: &BlendAxis, v: f32) -> f32 {
     }
 }
 
-/// Axis units → screen: min at the left/bottom edge of `plot`, max at the
-/// right/top. `y` is the strip's centreline for one axis.
+/// Axis units → screen: min at the left/bottom of the [`value_rect`] of the frame `plot`,
+/// max at its right/top. `y` is the strip's centreline for one axis.
 pub fn doc_to_screen(doc: &BlendSpaceDoc, plot: Rect, p: [f32; 2]) -> Pos2 {
+    let plot = value_rect(doc, plot);
     let y = if doc.is_2d() {
         plot.max.y - norm(&doc.axes[1], p[1]) * plot.height()
     } else {
@@ -1605,6 +1689,7 @@ pub fn doc_to_screen(doc: &BlendSpaceDoc, plot: Rect, p: [f32; 2]) -> Pos2 {
 
 /// Screen → axis units (unclamped). One-axis spaces report `y = 0`.
 pub fn screen_to_doc(doc: &BlendSpaceDoc, plot: Rect, p: Pos2) -> [f32; 2] {
+    let plot = value_rect(doc, plot);
     let ax = &doc.axes[0];
     let x = ax.min + ((p.x - plot.min.x) / plot.width().max(1e-3)) * (ax.max - ax.min);
     let y = if doc.is_2d() {
@@ -1617,23 +1702,19 @@ pub fn screen_to_doc(doc: &BlendSpaceDoc, plot: Rect, p: Pos2) -> [f32; 2] {
 }
 
 /// The line or the map beside the picture, with its samples and the value that is previewed.
-fn canvas(ui: &mut Ui, rect: Rect, s: f32, selection: Color, state: &mut BlendSpaceEditorState) {
+/// Returns where its frame is.
+fn canvas(
+    ui: &mut Ui,
+    rect: Rect,
+    s: f32,
+    selection: Color,
+    state: &mut BlendSpaceEditorState,
+) -> Rect {
     let st = ui.style();
-    let font = st.fonts.body;
     let two = state.doc.is_2d();
-    let (left, right) = if two {
-        (MARGIN_L * s, 0.0)
-    } else {
-        // Half of the name under the first and under the last sample has room.
-        let names = state.doc.samples.iter().map(sample_name);
-        let widest = names
-            .map(|name| ui.painter().measure_text(&name, font, None).x)
-            .fold(0.0_f32, f32::max)
-            .min(NAME_W);
-        let margin = (widest * 0.5 + 12.0 * s)
-            .max(24.0 * s)
-            .min(rect.width() * 0.25);
-        (margin, (margin - MARGIN_R * s).max(0.0))
+    let (left, right) = match two {
+        true => (MARGIN_L * s, 0.0),
+        false => (LINE_MARGIN * s, ((LINE_MARGIN - MARGIN_R) * s).max(0.0)),
     };
     let inset = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - right, rect.max.y));
     let plot = plot_rect(&state.doc, inset, left, s);
@@ -1652,7 +1733,7 @@ fn canvas(ui: &mut Ui, rect: Rect, s: f32, selection: Color, state: &mut BlendSp
             interact(ui, rect, plot, s, state);
             let y_labels = Rect::from_min_max(
                 Pos2::new((plot.min.x - left).max(rect.min.x), plot.min.y),
-                Pos2::new(plot.min.x - 16.0 * s, plot.max.y),
+                Pos2::new(plot.min.x - LABEL_GAP * s, plot.max.y),
             );
             let y_name = draw_frame_and_grid(ui, plot, y_labels, s, state, &st);
             if two {
@@ -1662,6 +1743,7 @@ fn canvas(ui: &mut Ui, rect: Rect, s: f32, selection: Color, state: &mut BlendSp
         },
     );
     canvas_menu(ui, state);
+    plot
 }
 
 /// Everything the pointer does on the canvas: primary presses on samples
@@ -1726,6 +1808,7 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
 
     // A live gesture owns the pointer: no hit test can steal it mid-drag.
     if state.drag.is_some() {
+        ui.ctx_mut().set_cursor_icon(CursorIcon::Move);
         if let Some(p) = pointer {
             let d = to_doc(&state.doc, p);
             state.drag_to(d, !shift);
@@ -1736,6 +1819,7 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
         return;
     }
     if state.preview_drag {
+        ui.ctx_mut().set_cursor_icon(CursorIcon::Crosshair);
         if let Some(p) = pointer {
             let d = to_doc(&state.doc, p + Vec2::new(0.0, state.marker_offset));
             state.set_preview(d);
@@ -1802,6 +1886,12 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
         if resp.hovered && pressed && !modal {
             press = Some(*i);
         }
+    }
+    // The pointer says what a press would do, before it.
+    if state.hovered.is_some() {
+        ui.ctx_mut().set_cursor_icon(CursorIcon::Move);
+    } else if has_samples && pointer.is_some_and(|p| plot.contains(p)) && on_plot.hovered {
+        ui.ctx_mut().set_cursor_icon(CursorIcon::Crosshair);
     }
     if let (Some(i), false) = (state.hovered, pointer_down) {
         let sm = &state.doc.samples[i];
@@ -1938,9 +2028,12 @@ fn draw_frame_and_grid(
     let mut p = ui.painter();
     p.rect_filled(frame, 0.0, bg);
 
+    // The steps are where the values are: the first and the last a little inside the frame.
+    let values = value_rect(doc, frame);
     let ax = &doc.axes[0];
-    for i in 1..ax.grid_divisions.clamp(1, 64) {
-        let x = frame.min.x + frame.width() * i as f32 / ax.grid_divisions as f32;
+    let count = ax.grid_divisions.clamp(1, 64);
+    for i in 0..=count {
+        let x = values.min.x + values.width() * i as f32 / count as f32;
         p.line_segment(
             Pos2::new(x, frame.min.y),
             Pos2::new(x, frame.max.y),
@@ -1950,8 +2043,9 @@ fn draw_frame_and_grid(
     }
     if doc.is_2d() {
         let ay = &doc.axes[1];
-        for j in 1..ay.grid_divisions.clamp(1, 64) {
-            let y = frame.min.y + frame.height() * j as f32 / ay.grid_divisions as f32;
+        let count = ay.grid_divisions.clamp(1, 64);
+        for j in 0..=count {
+            let y = values.min.y + values.height() * j as f32 / count as f32;
             p.line_segment(
                 Pos2::new(frame.min.x, y),
                 Pos2::new(frame.max.x, y),
@@ -1982,9 +2076,9 @@ fn draw_frame_and_grid(
             .trim_end_matches('.')
             .to_string()
     };
-    let below = frame.max.y + small * 0.4;
+    let below = frame.max.y + LABEL_GAP * s;
     let count = ax.grid_divisions.clamp(1, 64);
-    let skip = ((count as f32 * 42.0 / frame.width().max(1.0)).ceil() as u32).max(1);
+    let skip = ((count as f32 * 42.0 / values.width().max(1.0)).ceil() as u32).max(1);
     for i in 0..=count {
         if i != count && i % skip != 0 {
             continue;
@@ -1996,9 +2090,9 @@ fn draw_frame_and_grid(
         let f = i as f32 / count as f32;
         let label = fmt(ax.min + (ax.max - ax.min) * f);
         let width = p.measure_text_family(&label, small, None, mono).x;
-        let x = frame.min.x + frame.width() * f;
+        let x = values.min.x + values.width() * f;
         p.text_family(
-            Pos2::new(x - width * 0.5, below),
+            Pos2::new(x - width * 0.5, below - small * LINE_LEAD),
             &label,
             small,
             secondary,
@@ -2049,13 +2143,13 @@ fn draw_frame_and_grid(
     let ay = &doc.axes[1];
     // The values of the steps beside the edge, as under the X axis.
     let count = ay.grid_divisions.clamp(1, 64);
-    let skip = ((count as f32 * 26.0 / frame.height().max(1.0)).ceil() as u32).max(1);
+    let skip = ((count as f32 * 26.0 / values.height().max(1.0)).ceil() as u32).max(1);
     for j in 0..=count {
         if j != count && (j % skip != 0 || (count - j) < skip) {
             continue;
         }
         let f = j as f32 / count as f32;
-        let y = frame.max.y - frame.height() * f;
+        let y = values.max.y - values.height() * f;
         let label = fmt(ay.min + (ay.max - ay.min) * f);
         let size = p.measure_text_family(&label, small, None, mono);
         p.text_family(
@@ -2302,13 +2396,8 @@ fn draw_samples(
     let above = marker - Vec2::new(0.0, away + chip_size.y * 0.5);
     let after = marker + Vec2::new(beside, 0.0);
     let before = marker - Vec2::new(beside, 0.0);
-    let places = match over {
-        // Above a sample is how much of it plays, and under it its name: the value is
-        // beside it, or above all of that where a neighbour is near.
-        true => [after, before, above - Vec2::new(0.0, weight_h + 3.0 * s)],
-        false => [above, after, before],
-    }
-    .map(|place| kept_inside(Rect::from_center_size(place, chip_size), bounds));
+    let places = [above, after, before]
+        .map(|place| kept_inside(Rect::from_center_size(place, chip_size), bounds));
     let is_free = |chip: &Rect| {
         // The name of a sample is under its dot.
         let covers = |c: &Pos2| {
@@ -2324,12 +2413,17 @@ fn draw_samples(
         ) && !centers.iter().any(covers)
     };
     let chip = places.iter().copied().find(is_free).unwrap_or(places[0]);
-    let mut occupied = vec![
-        Rect::from_center_size(marker, Vec2::splat(2.0 * half + 2.0 * s)),
-        chip,
-    ];
+    let mut occupied = vec![Rect::from_center_size(
+        marker,
+        Vec2::splat(2.0 * half + 2.0 * s),
+    )];
     occupied.extend(y_name);
-    value.paint(ui, chip);
+    // On a sample the value is that of the sample, which its row and the bar say: no chip
+    // beside the name and the share.
+    if !over {
+        occupied.push(chip);
+        value.paint(ui, chip);
+    }
     let mut p = ui.painter();
 
     for (i, sm) in doc.samples.iter().enumerate() {
@@ -2356,21 +2450,32 @@ fn draw_samples(
         ),
     };
     for (i, sm) in doc.samples.iter().enumerate() {
-        let name = p.elide(&sample_name(sm), font, NAME_W, Elide::Middle);
+        // Always centred under its circle: cut to what has room there, and on a line to
+        // what the neighbours leave.
+        let c = centers[i];
+        let beside = 2.0 * (c.x - bounds.min.x).min(bounds.max.x - c.x);
+        let room = match two {
+            true => beside,
+            false => beside.min(name_room(&centers, i)),
+        };
+        if room < NAME_LEAST {
+            continue;
+        }
+        let name = p.elide(&sample_name(sm), font, room.min(NAME_W), Elide::Middle);
         let size = p.measure_text(&name, font, None);
         let color = match sm.clip.is_empty() {
             true => st.palette.text_secondary,
             false => st.palette.text,
         };
         // The sample that is previewed keeps its name: under the diamond around it.
-        let away = match is_under(&centers[i]) {
+        let away = match is_under(&c) {
             true => half + 4.0 * s,
             false => r + 5.0 * s,
         };
-        if let Some(area) = place_label(centers[i], away, size, bounds, &mut occupied) {
-            if is_under(&centers[i]) {
+        if let Some(area) = place_label(c, away, size, bounds, &mut occupied) {
+            if is_under(&c) {
                 // The line from the value to the axis does not go through the name.
-                p.rect_filled(area.expand(2.0), 0.0, st.palette.window);
+                p.rect_filled(area.expand(2.0), 0.0, st.palette.panel);
             }
             p.text(area.min, &name, font, color, None);
         }
@@ -2437,9 +2542,19 @@ fn draw_samples(
         );
     }
     match over {
-        true => p.polygon_stroke(&diamond_points(marker, half), 1.5 * s, white),
+        true => p.polygon_stroke(&diamond_points(marker, half), 2.0 * s, white),
         false => diamond(&mut p, marker, half, white),
     }
+}
+
+/// How wide the name under sample `i` of a line can be: to the middle between it and the
+/// nearest one at each side, less a gap.
+fn name_room(centers: &[Pos2], i: usize) -> f32 {
+    let others = centers.iter().enumerate().filter(|(at, _)| *at != i);
+    let nearest = others
+        .map(|(_, c)| (c.x - centers[i].x).abs())
+        .fold(f32::INFINITY, f32::min);
+    nearest - 8.0
 }
 
 /// The corners of a diamond around `at`: `half` is from its middle to a corner.
@@ -2571,7 +2686,13 @@ mod tests {
         let d = doc_2d();
         let p = plot();
         let w = doc_to_screen(&d, p, [3.0, 1.0]);
-        assert_eq!(w, Pos2::new(300.0, 50.0), "max y is the top edge");
+        // An eighth of the 300 that it is high: less than [`ROOM`].
+        let top = 50.0 + 37.5;
+        assert_eq!(
+            w,
+            Pos2::new(300.0, top),
+            "max y is at the top, inside the edge"
+        );
         let back = screen_to_doc(&d, p, w);
         assert!((back[0] - 3.0).abs() < 1e-5 && (back[1] - 1.0).abs() < 1e-5);
     }
@@ -2581,7 +2702,8 @@ mod tests {
         let mut d = doc_2d();
         d.axis_count = 1;
         let p = plot();
-        assert_eq!(doc_to_screen(&d, p, [6.0, 0.7]), Pos2::new(500.0, 200.0));
+        let end = 500.0 - ROOM;
+        assert_eq!(doc_to_screen(&d, p, [6.0, 0.7]), Pos2::new(end, 200.0));
         assert_eq!(screen_to_doc(&d, p, Pos2::new(500.0, 3.0))[1], 0.0);
     }
 
@@ -2597,21 +2719,42 @@ mod tests {
     }
 
     #[test]
-    fn mapping_fills_the_plot_rect_at_any_size() {
+    fn the_values_have_room_inside_the_plot_rect_at_any_size() {
         let d = doc_2d();
-        for size in [Vec2::new(400.0, 300.0), Vec2::new(1200.0, 90.0)] {
+        // A small one keeps three quarters of itself for the values.
+        for (size, room) in [
+            (Vec2::new(400.0, 384.0), Vec2::splat(ROOM)),
+            (Vec2::new(1200.0, 224.0), Vec2::new(ROOM, 28.0)),
+        ] {
             let p = Rect::from_min_size(Pos2::new(17.0, 23.0), size);
             assert_eq!(
                 doc_to_screen(&d, p, [0.0, -1.0]),
-                Pos2::new(p.min.x, p.max.y),
+                Pos2::new(p.min.x + room.x, p.max.y - room.y),
                 "min → left/bottom"
             );
             assert_eq!(
                 doc_to_screen(&d, p, [6.0, 1.0]),
-                Pos2::new(p.max.x, p.min.y),
+                Pos2::new(p.max.x - room.x, p.min.y + room.y),
                 "max → right/top"
             );
         }
+        // A line has it along it only: its samples are on the middle of the strip.
+        let mut line = d.clone();
+        line.axis_count = 1;
+        let p = plot();
+        assert_eq!(value_rect(&line, p).height(), p.height());
+        assert_eq!(value_rect(&line, p).width(), p.width() - 2.0 * ROOM);
+    }
+
+    #[test]
+    fn the_name_under_a_sample_of_a_line_ends_before_its_neighbours() {
+        let at = |x: f32| Pos2::new(x, 50.0);
+        let centers = [at(100.0), at(160.0), at(400.0)];
+        assert_eq!(name_room(&centers, 0), 52.0);
+        assert_eq!(name_room(&centers, 1), 52.0);
+        assert_eq!(name_room(&centers, 2), 232.0);
+        // One alone has all the room.
+        assert_eq!(name_room(&centers[..1], 0), f32::INFINITY);
     }
 
     #[test]
@@ -2770,6 +2913,12 @@ mod tests {
                 .collect()
         };
         assert_eq!(keys(map_hints(&state, "")), [""; 0]);
+        // What a press does is said before it: on a sample, and elsewhere.
+        let first: Vec<&str> = map_hints(&state, "").iter().map(|hint| hint.1).collect();
+        assert_eq!(
+            first[..2],
+            ["Drag a sample to move it", "Drag the map to preview"]
+        );
         assert_eq!(
             keys(map_hints(&state, "Delete sample 2")),
             ["Del Delete sample 2"]
