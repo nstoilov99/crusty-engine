@@ -280,3 +280,31 @@ fn twenty_thousand_names_are_searched_in_no_time() {
     println!("the slowest letter took {worst:?}");
     assert!(worst.as_millis() < 250, "{worst:?}");
 }
+
+#[test]
+fn prefabs_of_one_name_are_told_apart_by_their_folders() {
+    use crate::engine::assets::metadata::AssetMetadata;
+    let mut registry = AssetRegistry::new("no such folder".into());
+    for path in ["indoor/lamp.prefab", "outdoor/lamp.prefab", "Tree.prefab"] {
+        let name = path.rsplit(['/', '.']).nth(1).unwrap().to_string();
+        registry.register(AssetMetadata::new(path.into(), AssetType::Prefab, name, 1));
+    }
+    let mut palette = CommandPalette::default();
+    let all = additions(&registry, &hecs::World::new(), None);
+    palette.open(&ALL_WORDS, all, &[]);
+    let rows = |palette: &CommandPalette, name: &str| -> Vec<_> {
+        let rows = palette.rows().filter(|entry| entry.name == name);
+        let row = |it: &Entry| (it.widget.clone(), it.detail.clone(), it.has_namesake);
+        rows.map(row).collect()
+    };
+    let lamp = |folder: &str| {
+        let widget = format!("Add {folder}/lamp.prefab");
+        (widget, folder.to_string(), true)
+    };
+    let both = [lamp("indoor"), lamp("outdoor")];
+    assert_eq!(rows(&palette, "Add Lamp"), both);
+    let tree = ("Add Tree".to_string(), "Prefab".to_string(), false);
+    assert_eq!(rows(&palette, "Add Tree"), [tree]);
+    search(&mut palette, "add lamp outdoor");
+    assert_eq!(rows(&palette, "Add Lamp"), [lamp("outdoor")]);
+}

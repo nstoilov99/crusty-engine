@@ -21,6 +21,7 @@ use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::ecs::SceneView;
 use crate::engine::input::input_file::INPUT_FILE;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 /// Rows at most: more than a project of an ordinary size has, so that all of
 /// them can be scrolled through. Who does not see it there types one letter more.
@@ -63,6 +64,8 @@ pub struct Entry {
     pub(crate) keys: String,
     /// Why it cannot be done now.
     pub(crate) refused: Option<Cow<'static, str>>,
+    /// Another row has this name: what is beside it is there also under a heading.
+    pub(crate) has_namesake: bool,
     action: EditorAction,
     /// Its place among the recent ones.
     recent: usize,
@@ -155,6 +158,7 @@ impl Entry {
             icon: "",
             keys: String::new(),
             refused: None,
+            has_namesake: false,
             recent: usize::MAX,
             action,
         }
@@ -197,19 +201,37 @@ pub fn additions(
 ) -> Vec<Entry> {
     let all = new_entity::additions(assets, world).into_iter().map(|it| {
         let id = format!("add:{}", it.entity.label());
-        let detail = match &it.entity {
-            new_entity::NewEntity::Prefab(_) => "Prefab",
-            _ => "Hierarchy",
+        let (path, detail) = match &it.entity {
+            new_entity::NewEntity::Prefab(path) => (path.clone(), "Prefab"),
+            _ => (String::new(), "Hierarchy"),
         };
         let action = EditorAction::Menu(MenuAction::AddEntity(it.entity));
         let name = format!("Add {}", it.name);
         let entry = Entry::new(Kind::Command, id, name, detail.into(), action);
-        Entry {
+        let paths = path.to_lowercase();
+        let entry = Entry {
             group: "Add",
             refused: refused.or(it.blocked).map(Cow::from),
-            rest_key: format!("{} new create object entity", entry.rest_key),
+            rest_key: format!("{} new create object entity {paths}", entry.rest_key),
             ..entry
+        };
+        (entry, path)
+    });
+    let all: Vec<_> = all.collect();
+    let mut times: HashMap<String, usize> = HashMap::new();
+    for (entry, _) in &all {
+        *times.entry(entry.name_key.clone()).or_default() += 1;
+    }
+    // Two folders may each have a prefab of one name: the folder tells them apart.
+    let all = all.into_iter().map(|(mut entry, path)| {
+        if times[&entry.name_key] > 1 && !path.is_empty() {
+            entry.has_namesake = true;
+            entry.widget = format!("Add {path}");
+            if let Some((folder, _)) = path.rsplit_once('/') {
+                entry.detail = folder.to_string();
+            }
         }
+        entry
     });
     all.collect()
 }

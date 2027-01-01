@@ -126,7 +126,8 @@ pub fn command_palette_panel(
                     .auto_shrink(false)
                     .inset(0.0)
                     .spacing(0.0);
-                if opens || palette.query != query || out.nav_down || out.nav_up {
+                let goes = opens || palette.query != query || out.nav_down || out.nav_up;
+                if goes && palette.selected < count {
                     // With its heading, if it is the first below one.
                     let end = height(palette.selected + 1);
                     let has_heading = palette.heading(palette.selected).is_some();
@@ -288,7 +289,7 @@ fn entry_row(
         } else {
             0.0
         };
-    let detail = match is_grouped {
+    let detail = match is_grouped && !entry.has_namesake {
         true => "",
         false => entry.detail.as_str(),
     };
@@ -348,4 +349,30 @@ fn entry_row(
         }
     }
     pointer_released && is_active && hovered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::command_palette::{ALL_WORDS, ENTITY_WORDS, SCENE_WORDS};
+    use super::super::test_screen::TestScreen;
+    use super::*;
+
+    /// File > New Empty Scene, and then Edit > Find Entity.
+    #[test]
+    fn a_list_of_nothing_says_so() {
+        let Some(mut screen) = TestScreen::new(Vec2::new(900.0, 700.0)) else {
+            return;
+        };
+        for words in [&ALL_WORDS, &SCENE_WORDS, &ENTITY_WORDS] {
+            let mut palette = CommandPalette::default();
+            palette.open(words, Vec::new(), &[]);
+            for _ in 0..3 {
+                screen.frame(vec![], |ui| {
+                    let chosen = command_palette_panel(ui, &mut palette, &HashMap::new());
+                    assert!(chosen.is_none());
+                });
+            }
+            assert!(palette.is_open());
+        }
+    }
 }
