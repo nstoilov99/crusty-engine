@@ -14,6 +14,13 @@ pub mod account_table;
 pub mod account_type;
 pub mod active_cast_table;
 pub mod active_cast_type;
+pub mod admit_outbox_type;
+pub mod admit_player_reducer;
+pub mod admitted_type;
+pub mod arrival_table;
+pub mod arrival_type;
+pub mod ask_outbox_type;
+pub mod ask_transfer_reducer;
 pub mod border_table;
 pub mod border_type;
 pub mod cast_ability_reducer;
@@ -23,19 +30,28 @@ pub mod collision_cell_type;
 pub mod collision_set_type;
 pub mod config_table;
 pub mod config_type;
+pub mod connected_to_reducer;
+pub mod crossing_type;
 pub mod despawn_npc_reducer;
 pub mod dev_damage_reducer;
-pub mod dev_new_character_reducer;
 pub mod dev_teleport_reducer;
 pub mod enter_world_reducer;
 pub mod entity_allocator_type;
 pub mod entity_coarse_table;
 pub mod entity_coarse_type;
+pub mod fail_results_reducer;
+pub mod failing_results_type;
+pub mod handoff_log_type;
+pub mod happened_type;
 pub mod held_intent_type;
 pub mod input_sample_type;
+pub mod keeps_place_type;
 pub mod metrics_type;
 pub mod module_owner_type;
 pub mod move_timer_type;
+pub mod moved_to_table;
+pub mod moved_to_type;
+pub mod neighbour_state_type;
 pub mod npc_table;
 pub mod npc_type;
 pub mod own_player_table;
@@ -54,14 +70,20 @@ pub mod projectile_table;
 pub mod projectile_type;
 pub mod publish_abilities_reducer;
 pub mod put_collision_reducer;
+pub mod report_outbox_type;
 pub mod report_to_neighbour_reducer;
 pub mod run_parity_trace_reducer;
 pub mod seed_offline_players_reducer;
 pub mod set_build_id_reducer;
+pub mod set_player_limit_reducer;
 pub mod submit_inputs_reducer;
+pub mod take_over_reducer;
+pub mod taken_over_type;
 pub mod tick_timer_type;
 pub mod tombstone_table;
 pub mod tombstone_type;
+pub mod transit_table;
+pub mod transit_type;
 pub mod use_world_reducer;
 pub mod world_cell_type;
 pub mod zone_table;
@@ -75,6 +97,13 @@ pub use account_table::*;
 pub use account_type::Account;
 pub use active_cast_table::*;
 pub use active_cast_type::ActiveCast;
+pub use admit_outbox_type::AdmitOutbox;
+pub use admit_player_reducer::admit_player;
+pub use admitted_type::Admitted;
+pub use arrival_table::*;
+pub use arrival_type::Arrival;
+pub use ask_outbox_type::AskOutbox;
+pub use ask_transfer_reducer::ask_transfer;
 pub use border_table::*;
 pub use border_type::Border;
 pub use cast_ability_reducer::cast_ability;
@@ -84,19 +113,28 @@ pub use collision_cell_type::CollisionCell;
 pub use collision_set_type::CollisionSet;
 pub use config_table::*;
 pub use config_type::Config;
+pub use connected_to_reducer::connected_to;
+pub use crossing_type::Crossing;
 pub use despawn_npc_reducer::despawn_npc;
 pub use dev_damage_reducer::dev_damage;
-pub use dev_new_character_reducer::dev_new_character;
 pub use dev_teleport_reducer::dev_teleport;
 pub use enter_world_reducer::enter_world;
 pub use entity_allocator_type::EntityAllocator;
 pub use entity_coarse_table::*;
 pub use entity_coarse_type::EntityCoarse;
+pub use fail_results_reducer::fail_results;
+pub use failing_results_type::FailingResults;
+pub use handoff_log_type::HandoffLog;
+pub use happened_type::Happened;
 pub use held_intent_type::HeldIntent;
 pub use input_sample_type::InputSample;
+pub use keeps_place_type::KeepsPlace;
 pub use metrics_type::Metrics;
 pub use module_owner_type::ModuleOwner;
 pub use move_timer_type::MoveTimer;
+pub use moved_to_table::*;
+pub use moved_to_type::MovedTo;
+pub use neighbour_state_type::NeighbourState;
 pub use npc_table::*;
 pub use npc_type::Npc;
 pub use own_player_table::*;
@@ -115,14 +153,20 @@ pub use projectile_table::*;
 pub use projectile_type::Projectile;
 pub use publish_abilities_reducer::publish_abilities;
 pub use put_collision_reducer::put_collision;
+pub use report_outbox_type::ReportOutbox;
 pub use report_to_neighbour_reducer::report_to_neighbour;
 pub use run_parity_trace_reducer::run_parity_trace;
 pub use seed_offline_players_reducer::seed_offline_players;
 pub use set_build_id_reducer::set_build_id;
+pub use set_player_limit_reducer::set_player_limit;
 pub use submit_inputs_reducer::submit_inputs;
+pub use take_over_reducer::take_over;
+pub use taken_over_type::TakenOver;
 pub use tick_timer_type::TickTimer;
 pub use tombstone_table::*;
 pub use tombstone_type::Tombstone;
+pub use transit_table::*;
+pub use transit_type::Transit;
 pub use use_world_reducer::use_world;
 pub use world_cell_type::WorldCell;
 pub use zone_table::*;
@@ -136,9 +180,19 @@ pub use zone_type::Zone;
 /// to indicate which reducer caused the event.
 
 pub enum Reducer {
+    AdmitPlayer {
+        transfer: u64,
+        traveller: Vec<u8>,
+    },
+    AskTransfer {
+        transfer: u64,
+    },
     CastAbility {
         ability_id: u16,
         target_entity_id: u64,
+    },
+    ConnectedTo {
+        zones: Vec<u32>,
     },
     DespawnNpc {
         entity_id: u64,
@@ -147,13 +201,15 @@ pub enum Reducer {
         entity_id: u64,
         amount: f32,
     },
-    DevNewCharacter,
     DevTeleport {
         x: f32,
         y: f32,
         z: f32,
     },
     EnterWorld,
+    FailResults {
+        on: bool,
+    },
     Ping {
         nonce: u64,
     },
@@ -164,7 +220,9 @@ pub enum Reducer {
         bytes: Vec<u8>,
     },
     ReportToNeighbour {
-        players: u32,
+        room: u32,
+        oldest_open: u64,
+        world: u64,
     },
     RunParityTrace {
         trace_id: String,
@@ -174,7 +232,15 @@ pub enum Reducer {
         extent: f32,
     },
     SetBuildId,
+    SetPlayerLimit {
+        players: u32,
+    },
     SubmitInputs {
+        epoch: u32,
+        inputs: Vec<InputSample>,
+    },
+    TakeOver {
+        transfer: u64,
         epoch: u32,
         inputs: Vec<InputSample>,
     },
@@ -191,12 +257,15 @@ impl __sdk::InModule for Reducer {
 impl __sdk::Reducer for Reducer {
     fn reducer_name(&self) -> &'static str {
         match self {
+            Reducer::AdmitPlayer { .. } => "admit_player",
+            Reducer::AskTransfer { .. } => "ask_transfer",
             Reducer::CastAbility { .. } => "cast_ability",
+            Reducer::ConnectedTo { .. } => "connected_to",
             Reducer::DespawnNpc { .. } => "despawn_npc",
             Reducer::DevDamage { .. } => "dev_damage",
-            Reducer::DevNewCharacter => "dev_new_character",
             Reducer::DevTeleport { .. } => "dev_teleport",
             Reducer::EnterWorld => "enter_world",
+            Reducer::FailResults { .. } => "fail_results",
             Reducer::Ping { .. } => "ping",
             Reducer::PublishAbilities { .. } => "publish_abilities",
             Reducer::PutCollision { .. } => "put_collision",
@@ -204,7 +273,9 @@ impl __sdk::Reducer for Reducer {
             Reducer::RunParityTrace { .. } => "run_parity_trace",
             Reducer::SeedOfflinePlayers { .. } => "seed_offline_players",
             Reducer::SetBuildId => "set_build_id",
+            Reducer::SetPlayerLimit { .. } => "set_player_limit",
             Reducer::SubmitInputs { .. } => "submit_inputs",
+            Reducer::TakeOver { .. } => "take_over",
             Reducer::UseWorld { .. } => "use_world",
             _ => unreachable!(),
         }
@@ -212,6 +283,18 @@ impl __sdk::Reducer for Reducer {
     #[allow(clippy::clone_on_copy)]
     fn args_bsatn(&self) -> Result<Vec<u8>, __sats::bsatn::EncodeError> {
         match self {
+            Reducer::AdmitPlayer {
+                transfer,
+                traveller,
+            } => __sats::bsatn::to_vec(&admit_player_reducer::AdmitPlayerArgs {
+                transfer: transfer.clone(),
+                traveller: traveller.clone(),
+            }),
+            Reducer::AskTransfer { transfer } => {
+                __sats::bsatn::to_vec(&ask_transfer_reducer::AskTransferArgs {
+                    transfer: transfer.clone(),
+                })
+            }
             Reducer::CastAbility {
                 ability_id,
                 target_entity_id,
@@ -219,6 +302,11 @@ impl __sdk::Reducer for Reducer {
                 ability_id: ability_id.clone(),
                 target_entity_id: target_entity_id.clone(),
             }),
+            Reducer::ConnectedTo { zones } => {
+                __sats::bsatn::to_vec(&connected_to_reducer::ConnectedToArgs {
+                    zones: zones.clone(),
+                })
+            }
             Reducer::DespawnNpc { entity_id } => {
                 __sats::bsatn::to_vec(&despawn_npc_reducer::DespawnNpcArgs {
                     entity_id: entity_id.clone(),
@@ -230,9 +318,6 @@ impl __sdk::Reducer for Reducer {
                     amount: amount.clone(),
                 })
             }
-            Reducer::DevNewCharacter => {
-                __sats::bsatn::to_vec(&dev_new_character_reducer::DevNewCharacterArgs {})
-            }
             Reducer::DevTeleport { x, y, z } => {
                 __sats::bsatn::to_vec(&dev_teleport_reducer::DevTeleportArgs {
                     x: x.clone(),
@@ -241,6 +326,9 @@ impl __sdk::Reducer for Reducer {
                 })
             }
             Reducer::EnterWorld => __sats::bsatn::to_vec(&enter_world_reducer::EnterWorldArgs {}),
+            Reducer::FailResults { on } => {
+                __sats::bsatn::to_vec(&fail_results_reducer::FailResultsArgs { on: on.clone() })
+            }
             Reducer::Ping { nonce } => __sats::bsatn::to_vec(&ping_reducer::PingArgs {
                 nonce: nonce.clone(),
             }),
@@ -254,11 +342,15 @@ impl __sdk::Reducer for Reducer {
                     bytes: bytes.clone(),
                 })
             }
-            Reducer::ReportToNeighbour { players } => {
-                __sats::bsatn::to_vec(&report_to_neighbour_reducer::ReportToNeighbourArgs {
-                    players: players.clone(),
-                })
-            }
+            Reducer::ReportToNeighbour {
+                room,
+                oldest_open,
+                world,
+            } => __sats::bsatn::to_vec(&report_to_neighbour_reducer::ReportToNeighbourArgs {
+                room: room.clone(),
+                oldest_open: oldest_open.clone(),
+                world: world.clone(),
+            }),
             Reducer::RunParityTrace { trace_id } => {
                 __sats::bsatn::to_vec(&run_parity_trace_reducer::RunParityTraceArgs {
                     trace_id: trace_id.clone(),
@@ -271,12 +363,26 @@ impl __sdk::Reducer for Reducer {
                 })
             }
             Reducer::SetBuildId => __sats::bsatn::to_vec(&set_build_id_reducer::SetBuildIdArgs {}),
+            Reducer::SetPlayerLimit { players } => {
+                __sats::bsatn::to_vec(&set_player_limit_reducer::SetPlayerLimitArgs {
+                    players: players.clone(),
+                })
+            }
             Reducer::SubmitInputs { epoch, inputs } => {
                 __sats::bsatn::to_vec(&submit_inputs_reducer::SubmitInputsArgs {
                     epoch: epoch.clone(),
                     inputs: inputs.clone(),
                 })
             }
+            Reducer::TakeOver {
+                transfer,
+                epoch,
+                inputs,
+            } => __sats::bsatn::to_vec(&take_over_reducer::TakeOverArgs {
+                transfer: transfer.clone(),
+                epoch: epoch.clone(),
+                inputs: inputs.clone(),
+            }),
             Reducer::UseWorld { zones, collision } => {
                 __sats::bsatn::to_vec(&use_world_reducer::UseWorldArgs {
                     zones: zones.clone(),
@@ -296,10 +402,12 @@ pub struct DbUpdate {
     ability_cooldown: __sdk::TableUpdate<AbilityCooldown>,
     account: __sdk::TableUpdate<Account>,
     active_cast: __sdk::TableUpdate<ActiveCast>,
+    arrival: __sdk::TableUpdate<Arrival>,
     border: __sdk::TableUpdate<Border>,
     clock: __sdk::TableUpdate<Clock>,
     config: __sdk::TableUpdate<Config>,
     entity_coarse: __sdk::TableUpdate<EntityCoarse>,
+    moved_to: __sdk::TableUpdate<MovedTo>,
     npc: __sdk::TableUpdate<Npc>,
     own_player: __sdk::TableUpdate<OwnPlayer>,
     parity_result: __sdk::TableUpdate<ParityResult>,
@@ -308,6 +416,7 @@ pub struct DbUpdate {
     player_pos: __sdk::TableUpdate<PlayerPos>,
     projectile: __sdk::TableUpdate<Projectile>,
     tombstone: __sdk::TableUpdate<Tombstone>,
+    transit: __sdk::TableUpdate<Transit>,
     zone: __sdk::TableUpdate<Zone>,
 }
 
@@ -329,6 +438,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "active_cast" => db_update
                     .active_cast
                     .append(active_cast_table::parse_table_update(table_update)?),
+                "arrival" => db_update
+                    .arrival
+                    .append(arrival_table::parse_table_update(table_update)?),
                 "border" => db_update
                     .border
                     .append(border_table::parse_table_update(table_update)?),
@@ -341,6 +453,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "entity_coarse" => db_update
                     .entity_coarse
                     .append(entity_coarse_table::parse_table_update(table_update)?),
+                "moved_to" => db_update
+                    .moved_to
+                    .append(moved_to_table::parse_table_update(table_update)?),
                 "npc" => db_update
                     .npc
                     .append(npc_table::parse_table_update(table_update)?),
@@ -365,6 +480,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "tombstone" => db_update
                     .tombstone
                     .append(tombstone_table::parse_table_update(table_update)?),
+                "transit" => db_update
+                    .transit
+                    .append(transit_table::parse_table_update(table_update)?),
                 "zone" => db_update
                     .zone
                     .append(zone_table::parse_table_update(table_update)?),
@@ -406,6 +524,9 @@ impl __sdk::DbUpdate for DbUpdate {
         diff.active_cast = cache
             .apply_diff_to_table::<ActiveCast>("active_cast", &self.active_cast)
             .with_updates_by_pk(|row| &row.entity_id);
+        diff.arrival = cache
+            .apply_diff_to_table::<Arrival>("arrival", &self.arrival)
+            .with_updates_by_pk(|row| &row.entity_id);
         diff.border = cache
             .apply_diff_to_table::<Border>("border", &self.border)
             .with_updates_by_pk(|row| &row.zone_id);
@@ -418,6 +539,9 @@ impl __sdk::DbUpdate for DbUpdate {
         diff.entity_coarse = cache
             .apply_diff_to_table::<EntityCoarse>("entity_coarse", &self.entity_coarse)
             .with_updates_by_pk(|row| &row.entity_id);
+        diff.moved_to = cache
+            .apply_diff_to_table::<MovedTo>("moved_to", &self.moved_to)
+            .with_updates_by_pk(|row| &row.player);
         diff.npc = cache
             .apply_diff_to_table::<Npc>("npc", &self.npc)
             .with_updates_by_pk(|row| &row.entity_id);
@@ -442,6 +566,9 @@ impl __sdk::DbUpdate for DbUpdate {
         diff.tombstone = cache
             .apply_diff_to_table::<Tombstone>("tombstone", &self.tombstone)
             .with_updates_by_pk(|row| &row.entity_id);
+        diff.transit = cache
+            .apply_diff_to_table::<Transit>("transit", &self.transit)
+            .with_updates_by_pk(|row| &row.player);
         diff.zone = cache
             .apply_diff_to_table::<Zone>("zone", &self.zone)
             .with_updates_by_pk(|row| &row.zone_id);
@@ -464,6 +591,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "active_cast" => db_update
                     .active_cast
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "arrival" => db_update
+                    .arrival
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "border" => db_update
                     .border
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
@@ -475,6 +605,9 @@ impl __sdk::DbUpdate for DbUpdate {
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "entity_coarse" => db_update
                     .entity_coarse
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "moved_to" => db_update
+                    .moved_to
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "npc" => db_update
                     .npc
@@ -499,6 +632,9 @@ impl __sdk::DbUpdate for DbUpdate {
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "tombstone" => db_update
                     .tombstone
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "transit" => db_update
+                    .transit
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "zone" => db_update
                     .zone
@@ -528,6 +664,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "active_cast" => db_update
                     .active_cast
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "arrival" => db_update
+                    .arrival
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "border" => db_update
                     .border
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -539,6 +678,9 @@ impl __sdk::DbUpdate for DbUpdate {
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "entity_coarse" => db_update
                     .entity_coarse
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "moved_to" => db_update
+                    .moved_to
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "npc" => db_update
                     .npc
@@ -564,6 +706,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "tombstone" => db_update
                     .tombstone
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "transit" => db_update
+                    .transit
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "zone" => db_update
                     .zone
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -586,10 +731,12 @@ pub struct AppliedDiff<'r> {
     ability_cooldown: __sdk::TableAppliedDiff<'r, AbilityCooldown>,
     account: __sdk::TableAppliedDiff<'r, Account>,
     active_cast: __sdk::TableAppliedDiff<'r, ActiveCast>,
+    arrival: __sdk::TableAppliedDiff<'r, Arrival>,
     border: __sdk::TableAppliedDiff<'r, Border>,
     clock: __sdk::TableAppliedDiff<'r, Clock>,
     config: __sdk::TableAppliedDiff<'r, Config>,
     entity_coarse: __sdk::TableAppliedDiff<'r, EntityCoarse>,
+    moved_to: __sdk::TableAppliedDiff<'r, MovedTo>,
     npc: __sdk::TableAppliedDiff<'r, Npc>,
     own_player: __sdk::TableAppliedDiff<'r, OwnPlayer>,
     parity_result: __sdk::TableAppliedDiff<'r, ParityResult>,
@@ -598,6 +745,7 @@ pub struct AppliedDiff<'r> {
     player_pos: __sdk::TableAppliedDiff<'r, PlayerPos>,
     projectile: __sdk::TableAppliedDiff<'r, Projectile>,
     tombstone: __sdk::TableAppliedDiff<'r, Tombstone>,
+    transit: __sdk::TableAppliedDiff<'r, Transit>,
     zone: __sdk::TableAppliedDiff<'r, Zone>,
     __unused: std::marker::PhantomData<&'r ()>,
 }
@@ -620,6 +768,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         );
         callbacks.invoke_table_row_callbacks::<Account>("account", &self.account, event);
         callbacks.invoke_table_row_callbacks::<ActiveCast>("active_cast", &self.active_cast, event);
+        callbacks.invoke_table_row_callbacks::<Arrival>("arrival", &self.arrival, event);
         callbacks.invoke_table_row_callbacks::<Border>("border", &self.border, event);
         callbacks.invoke_table_row_callbacks::<Clock>("clock", &self.clock, event);
         callbacks.invoke_table_row_callbacks::<Config>("config", &self.config, event);
@@ -628,6 +777,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
             &self.entity_coarse,
             event,
         );
+        callbacks.invoke_table_row_callbacks::<MovedTo>("moved_to", &self.moved_to, event);
         callbacks.invoke_table_row_callbacks::<Npc>("npc", &self.npc, event);
         callbacks.invoke_table_row_callbacks::<OwnPlayer>("own_player", &self.own_player, event);
         callbacks.invoke_table_row_callbacks::<ParityResult>(
@@ -640,6 +790,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         callbacks.invoke_table_row_callbacks::<PlayerPos>("player_pos", &self.player_pos, event);
         callbacks.invoke_table_row_callbacks::<Projectile>("projectile", &self.projectile, event);
         callbacks.invoke_table_row_callbacks::<Tombstone>("tombstone", &self.tombstone, event);
+        callbacks.invoke_table_row_callbacks::<Transit>("transit", &self.transit, event);
         callbacks.invoke_table_row_callbacks::<Zone>("zone", &self.zone, event);
     }
 }
@@ -1369,10 +1520,12 @@ impl __sdk::SpacetimeModule for RemoteModule {
         ability_cooldown_table::register_table(client_cache);
         account_table::register_table(client_cache);
         active_cast_table::register_table(client_cache);
+        arrival_table::register_table(client_cache);
         border_table::register_table(client_cache);
         clock_table::register_table(client_cache);
         config_table::register_table(client_cache);
         entity_coarse_table::register_table(client_cache);
+        moved_to_table::register_table(client_cache);
         npc_table::register_table(client_cache);
         own_player_table::register_table(client_cache);
         parity_result_table::register_table(client_cache);
@@ -1381,6 +1534,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         player_pos_table::register_table(client_cache);
         projectile_table::register_table(client_cache);
         tombstone_table::register_table(client_cache);
+        transit_table::register_table(client_cache);
         zone_table::register_table(client_cache);
     }
     const ALL_TABLE_NAMES: &'static [&'static str] = &[
@@ -1388,10 +1542,12 @@ impl __sdk::SpacetimeModule for RemoteModule {
         "ability_cooldown",
         "account",
         "active_cast",
+        "arrival",
         "border",
         "clock",
         "config",
         "entity_coarse",
+        "moved_to",
         "npc",
         "own_player",
         "parity_result",
@@ -1400,6 +1556,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         "player_pos",
         "projectile",
         "tombstone",
+        "transit",
         "zone",
     ];
 }

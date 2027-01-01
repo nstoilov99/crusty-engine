@@ -31,6 +31,8 @@ layout(push_constant) uniform LightData {
 #include "frame_uniforms.glsl"
 #include "local_lights.glsl"
 #include "sky.glsl"
+#include "normals.glsl"
+#include "sky_light.glsl"
 #include "indirect_light.glsl"
 #define HEARTH_SET 4
 #include "hearth.glsl"
@@ -163,7 +165,7 @@ void main() {
         return;
     }
     vec3 relative_pos = relative_position(frag_uv, depth);
-    vec3 normal = texture(g_normal, frag_uv).rgb;
+    vec4 normals = texture(g_normal, frag_uv);
     vec4 albedo_rough = texture(g_albedo, frag_uv);
     vec3 albedo = albedo_rough.rgb;
     float roughness = albedo_rough.a;
@@ -171,7 +173,7 @@ void main() {
     float metallic = material.r;
     float ao = material.g;
 
-    vec3 N = normalize(normal);
+    vec3 N = unfolded(normals.xy);
     vec3 V = normalize(-relative_pos);
     vec3 L = normalize(-lights.directional_light_dir);
     vec3 radiance = lights.directional_light_color * lights.directional_light_intensity;
@@ -180,16 +182,17 @@ void main() {
     // The filter is most of this shader's work: not for what the sun does not light.
     bool shadowed = lights.shadow_enabled > 0.5 && material.b > 0.5 && Lo != vec3(0.0);
     float shadow = shadowed
-        ? sun_shadow(relative_pos, N, L, lights.shadow_normal_offset)
+        ? sun_shadow(relative_pos, unfolded(normals.zw), L, lights.shadow_normal_offset)
         : 1.0;
 
     float ssao = texture(ssao_map, frag_uv).r;
     vec3 indirect = indirect_light(N, lights.ambient_above, lights.ambient_below);
     if (HEARTH) {
-        vec4 found = hearth_at(relative_pos + frame.camera_position, N, -1);
+        vec4 found = hearth_at(relative_pos + frame.camera_position, unfolded(normals.zw), -1);
         indirect = mix(indirect, found.rgb, found.a);
     }
-    vec3 ambient = indirect * albedo * ao * ssao;
+    vec3 ambient = indirect_reflected(indirect, N, V, albedo, roughness, metallic,
+                                      lights.ambient_above, lights.ambient_below) * ao * ssao;
 
     // Emissive is added after shadow — it's a light source, not a shadow receiver.
     vec3 emissive = texture(g_emissive, frag_uv).rgb;

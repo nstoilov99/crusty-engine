@@ -1,6 +1,6 @@
 //! The links to the zones next to the one a client plays in, so that it sees over the
-//! border (contract § 9, ADR 0006 decision 5). They only look: whatever happens to one
-//! of them, the player's own session goes on.
+//! border (contract § 9, ADR 0006 decision 5), and is there already when its player gets
+//! there. They only look: whatever happens to one of them, the player's own session goes on.
 
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -38,6 +38,14 @@ impl World {
             zones,
             areas,
         })
+    }
+
+    /// Of a world of several zones, where the players of one can be.
+    pub fn area(&self, zone: u32) -> Option<Arc<Cells>> {
+        self.areas
+            .get(&zone)
+            .filter(|_| self.areas.len() > 1)
+            .cloned()
     }
 
     /// Whether players of `zone` can be within `radius` cells of the anchor.
@@ -105,8 +113,13 @@ impl Neighbour {
         }
     }
 
-    fn lost(&mut self) {
-        let again = Instant::now() + pause(self.failures, chance());
+    /// `soon` if the player is on the way there.
+    fn lost(&mut self, soon: bool) {
+        let pause = match soon {
+            true => SOON,
+            false => pause(self.failures, chance()),
+        };
+        let again = Instant::now() + pause;
         self.state = State::Waiting(again);
         self.failures += 1;
         if self.used {
@@ -115,10 +128,11 @@ impl Neighbour {
         self.used = false;
     }
 
-    /// Whether it stays.
+    /// Whether it stays. `soon`: see [`Self::lost`].
     fn step(
         &mut self,
         zone_id: u32,
+        soon: bool,
         world: &World,
         anchor: IVec2,
         opener: &Opener,
@@ -134,6 +148,9 @@ impl Neighbour {
         }
         match &mut self.state {
             State::Waiting(until) => {
+                if soon {
+                    *until = (*until).min(Instant::now() + SOON);
+                }
                 if Instant::now() >= *until {
                     match open(zone_id, world, opener) {
                         Ok(answer) => {
@@ -143,7 +160,7 @@ impl Neighbour {
                             }
                         }
                         Err(why) => {
-                            self.lost();
+                            self.lost(soon);
                             tell(out, NeighbourEvent::Lost(why));
                         }
                     }
@@ -170,7 +187,7 @@ impl Neighbour {
                         }
                     }
                     Err(why) => {
-                        self.lost();
+                        self.lost(soon);
                         tell(out, NeighbourEvent::Lost(why));
                     }
                 }
@@ -193,13 +210,11 @@ impl Neighbour {
                     ended.get_or_insert_with(|| "it did not answer in time".to_string());
                 }
                 if let Some(why) = ended {
-                    self.lost();
+                    self.lost(soon);
                     tell(out, NeighbourEvent::Lost(why));
                     return true;
                 }
-                if link.connected() {
-                    link.subscribe_base();
-                }
+                link.subscribe_base();
                 if link.base_applied() {
                     link.ping(|| true);
                     let samples = link.clock_samples();
@@ -210,12 +225,14 @@ impl Neighbour {
                 if *same_world {
                     let interest = Interest {
                         anchor,
-                        cells: Some(world.areas[&zone_id].clone()),
-                        cooldowns_of: None,
+                        cells: world.area(zone_id),
                     };
                     link.ask_for(interest);
+                    if let Some((p, _)) = link.own_rows() {
+                        link.ask_for_cooldowns(p.entity_id);
+                    }
                 }
-                let used = *same_world && link.sees();
+                let used = *same_world && link.sees() && link.own_applied();
                 // One of another world may become one of this at any time, and waits.
                 if used || (link.base_applied() && !*same_world) {
                     *deadline = None;
@@ -241,6 +258,9 @@ impl Neighbour {
         true
     }
 }
+
+/// Between two tries to get to the zone that the player is on the way to.
+const SOON: Duration = Duration::from_millis(200);
 
 /// How long to wait after that many failures: 1, 2, 4 and then 8 s, a quarter more or
 /// less, so that not everybody comes back to a zone in the same moment.
@@ -283,12 +303,54 @@ impl Neighbours {
         }
     }
 
-    /// Those whose rows count.
-    pub fn used(&self) -> impl Iterator<Item = &Link> {
-        self.links.values().filter_map(|n| match &n.state {
-            State::Open { link, .. } if n.used => Some(&**link),
+    /// Those whose rows count, by their zones.
+    fn open(&self) -> impl Iterator<Item = (u32, &Link)> {
+        self.links.iter().filter_map(|(zone, n)| match &n.state {
+            State::Open { link, .. } if n.used => Some((*zone, &**link)),
             _ => None,
         })
+    }
+
+    pub fn used(&self) -> impl Iterator<Item = &Link> {
+        self.open().map(|(_, link)| link)
+    }
+
+    /// The zones that the player could go to, as far as the client is concerned.
+    pub fn zones(&self) -> Vec<u32> {
+        self.open().map(|(zone, _)| zone).collect()
+    }
+
+    /// The one that has the client's own player after the most handoffs, if those are more
+    /// than `handoffs`.
+    pub fn with_player(&self, handoffs: Option<u32>) -> Option<u32> {
+        let players = self.open().filter_map(|(zone, link)| {
+            let (p, _) = link.own_rows()?;
+            Some((p.handoffs, zone))
+        });
+        let (newest, zone) = players.max()?;
+        (Some(newest) > handoffs).then_some(zone)
+    }
+
+    /// The player goes from `own` to `zone`: each takes the other's place. Everything that the
+    /// links ask for stays as it is.
+    pub fn change_places(&mut self, zone: u32, own: &mut Link) {
+        let (Some(left), Some(neighbour)) = (own.zone_id(), self.links.remove(&zone)) else {
+            return;
+        };
+        if let State::Open { link, .. } = neighbour.state {
+            let state = State::Open {
+                link: Box::new(std::mem::replace(own, *link)),
+                same_world: true,
+                deadline: None,
+            };
+            let mut neighbour = Neighbour::new();
+            (neighbour.state, neighbour.used) = (state, true);
+            self.links.insert(left, neighbour);
+        }
+    }
+
+    pub fn area(&self, zone: u32) -> Option<Arc<Cells>> {
+        self.world.as_ref()?.area(zone)
     }
 
     /// Whether what they show has changed since the last time.
@@ -301,16 +363,26 @@ impl Neighbours {
     }
 
     /// Opens and closes what the place asks for, and takes in what has arrived.
-    /// Evidence of deaths goes to `out`, samples wait until the snapshot is made.
-    pub fn pump(&mut self, playing: u32, anchor: IVec2, opener: &Opener, out: &mut Vec<NetEvent>) {
+    /// Evidence of deaths goes to `out`, samples wait until the snapshot is made. `going_to` is
+    /// where the player is on the way to.
+    pub fn pump(
+        &mut self,
+        playing: u32,
+        going_to: Option<u32>,
+        anchor: IVec2,
+        opener: &Opener,
+        out: &mut Vec<NetEvent>,
+    ) {
         let Some(world) = &self.world else {
             return;
         };
         for zone in world.areas.keys().filter(|zone| **zone != playing) {
             match self.links.get_mut(zone) {
                 // One cell more, so that nobody who paces opens and closes it.
-                Some(neighbour) => neighbour.wanted = world.near(*zone, anchor, 2),
-                None if world.near(*zone, anchor, 1) => {
+                Some(neighbour) => {
+                    neighbour.wanted = going_to == Some(*zone) || world.near(*zone, anchor, 2);
+                }
+                None if going_to == Some(*zone) || world.near(*zone, anchor, 1) => {
                     self.links.insert(*zone, Neighbour::new());
                 }
                 None => {}
@@ -318,7 +390,8 @@ impl Neighbours {
         }
         self.links.retain(|zone, neighbour| {
             let used = neighbour.used;
-            let keep = neighbour.step(*zone, world, anchor, opener, out);
+            let soon = going_to == Some(*zone);
+            let keep = neighbour.step(*zone, soon, world, anchor, opener, out);
             self.changed |= used != (keep && neighbour.used);
             keep
         });
@@ -365,6 +438,7 @@ mod tests {
                 zone_id: Some(0),
                 database: Identity::ZERO,
                 abilities_hash: 0,
+                player_limit: 0,
             },
             zones: Vec::new(),
             areas: areas.collect(),

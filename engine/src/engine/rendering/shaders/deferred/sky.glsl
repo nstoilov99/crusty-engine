@@ -23,6 +23,8 @@ layout(set = FRAME_SET, binding = SKY_BINDING) uniform Sky {
     float fog_base;       // a height in the world
     vec3 ozone_absorbs;
     float fog_falloff;     // the metres over which it thins to 1/e, from the base up
+    vec3 extra;           // what surfaces get more than the sky has, so that one sees at night
+    vec3 ground;          // what sunny ground sends up, from below the horizon
 } sky_frame;
 
 // The sky by direction: across, how far around from the sun, half the way; up, from the

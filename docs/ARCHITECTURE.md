@@ -151,7 +151,7 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    │   ├── still_depth (anti-aliased, with grid, outline or debug lines): the meshes' depth
    │   │   once more without the jitter, which those three read
    │   ├── light_clusters (with point or spot lights): writes which lights reach what
-   │   ├── sky (with a `Sky`): writes the sky's colour by direction
+   │   ├── sky (with a `Sky`): writes the sky's colour by direction, and its light on surfaces
    │   ├── lighting: reads gbuffer, light clusters and sky, writes the HDR picture
    │   ├── composite: reads the HDR picture, writes target
    │   │   (or debug_view: reads gbuffer, writes target)
@@ -1296,7 +1296,7 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   sunlight that is left at each height, and of what light that was scattered more than once
   adds there. Making them takes about 10 ms, only when the sky's `air` or `haze` changes.
   `Atmosphere::color` is the colour towards a direction, `light` that of an hour: the sun,
-  and the light from everywhere else for what faces up and what faces down.
+  and the light from everywhere else for what faces up and what faces down, and its mean.
 - **The sun goes around one axis,** `SunPath::axis`. The shadow maps have it as their up,
   so they do not flip when the sun passes overhead (`shadow::cascades_around`). It fades to
   nothing at the horizon, and then casts no shadow.
@@ -1304,8 +1304,17 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   `sun_disc(towards)` the sun itself, to add to it. The compute pass `sky`
   (`deferred/sky_pass.rs`) works it out for 128×128 directions each frame, from the tables
   of the `Atmosphere`; the lighting pass reads that where nothing is drawn, and for
-  the fog. Reflections are to read the same function. The shader has the formula of
+  the fog. The shader has the formula of
   `Atmosphere::color` once more, and a test on a device holds the two against each other.
+- **The sky lights what is drawn** (`sky_light.glsl`, since M20.4). The second step of the pass
+  `sky` adds up, for 24×32 directions, what a white surface that faces there sends back, and what
+  surfaces of five values of roughness mirror from there. Below the horizon comes `SkyLight::below`, the
+  light of sunny ground, and on top of the sky `SkyLight::extra`, which is too little to see by day. `indirect_reflected`
+  (`indirect_light.glsl`) makes of it what a surface sends to the eye, with the surface model of
+  the sun; how much is mirrored is a formula, `mirrored_share`. Metal has nothing but what it mirrors. A
+  scene without a `Sky` has its two colours instead, for both. Particles take the mean of all
+  directions, `SkyLight::all`. Nothing hides the sky yet but ambient occlusion: indoors, metal
+  shows it too, until the probes of M20.6.
 - **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
   it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
   height; the sum along the ray is a formula, which a test holds against small steps. The
@@ -2146,7 +2155,8 @@ tests/visual/<track>.ron ──► scenario::load_all ──► one build per fe
 |---|---|---|
 | Command runner | `tools/xtask` (`cargo xtask`, alias in `.cargo/config.toml`) | One Rust program for Linux and Windows; each command is a module. It depends on no engine crate, so it builds in seconds. |
 | Local server | `xtask::spacetime`, `xtask::world` (the databases of one world); `cargo xtask host`, `cargo xtask publish-data`, `cargo xtask zones-check`, `cargo xtask idc-check` | Starts SpacetimeDB with data, signing keys and CLI config in a directory of its own, publishes, calls, queries, stops. The public key that the server hands out tells it from any other on the port. `host` leaves the server running for clients, with one database or with `--zones` one for each zone of the world manifest (`game_shared::zones`); `publish-data` gives a running world only its abilities. `zones-check` hosts four, runs `game_client_net/tests/zones.rs`, kills the server, hosts them again and runs `tests/seams.rs`; `idc-check` runs `server/idc_check` (two modules, one calling the other) on a free port, in a temporary directory, and stops it. |
-| Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). `seam-<bots>` and `seams-<bots>`, which are not part of the gate, host the zones of the world manifest instead, one database each, and share the offline players out. Their bots play in the first two or four, and ticks and round trips are told for each zone, ages and links for the worst border. |
+| Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). `seam-<bots>` and `seams-<bots>`, which are not part of the gate, host the zones of the world manifest instead, one database each, and share the offline players out. Their bots play in the first two or four, and ticks and round trips are told for each zone, ages and links for the worst border. In `seams` they also cross, and the handoffs are timed and audited. |
+| Handoff check | `xtask::handoff_check`, `xtask::handoffs`, `net_bots`' `crowd`; `cargo xtask handoff-check` | 50 players cross a border together while the server is killed, 20 times, and go back and forth while a zone gets another build. After each fault the logs (`handoff_log`) and the rows of all zones have to fit: every transfer ended as one of the two, every player is there once. `server-gate seams-<bots>` runs the same audit at its end |
 | Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, `golden_of`, another scenario to compare with, `similar_to`, one whose golden it must look like by a least structural similarity, as a whole and, if it says so, at the edges, `trail`, the place where a thing has been and nothing of it may be left, `writes`, the files that the run writes in a copy of the project, `project`, another project that the scene is of, and `server`, what the database of a local game server has to answer afterwards. Those with a server run only with `verify --server`, which `server-gate` begins with, because CI has no SpacetimeDB. |
 | Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
 | Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
@@ -2329,6 +2339,35 @@ others, for bolts, and for the cast bar of a target. The HUD has a clock for eac
 
 **Casts.** A cast at somebody in another zone is not sent until M17.6: their number may be somebody else's in one's own zone.
 
+## Handing a Player Over (M17.4)
+
+`server/game_module/src/handoff.rs` has the server's side, `game_shared/src/border.rs` the walls, and `client.rs` and
+`neighbours.rs` in `game_client_net` the client's. Why it is so is in ADR 0006, decisions 1 to 6; who may do what, in the identity
+contract, §§ 4.5, 5 and 6.
+
+```
+      old zone                          new zone                       client
+ move_tick: 4 m outside
+   transit row, no session
+   admit_outbox ───── admit_player ──> all rows, `handoffs` + 1
+                                       admitted, arrival ────────────> the row with the most handoffs
+   on_admit_result <───── result ─────                                 is in the new zone: links swap
+     committed: rows go, moved_to                       <── take_over ─ with the inputs without an answer
+     refused: transit goes, arrival    ──────────────────────────────> take_over in the old zone
+```
+
+| Part | Notes |
+|---|---|
+| `Place` (`game_shared`) | Where a position is for one zone: own cells, margin, whose cell. `hold` keeps a horizontal move behind a wall, `crossing` says to which zone it leads. `motion::step_within` asks it inside the step; a world of one zone has no `Place` |
+| `border`, `neighbour_state`, `report_outbox` | Each second a zone tells its neighbours for how many players it has room, and its oldest open transfer. Silent for 2 s, full, or of another world: closed |
+| `crossing` | Which neighbours the player's client is connected to (`connected_to`). To others the border is closed for them |
+| `transit` and `go_offline` | Whoever is let go is not in `held_intent`, so no loop about players meets them, and a restart does not list them again |
+| `Traveller` | Goes as bytes with a version, so a new field changes neither the call nor the outbox. A zone that does not know the version refuses, and the player stays |
+| `ask_outbox` | For a `transit` row without a call, because the reducer for its result failed. Only the answer "unknown transfer" rolls back |
+| `handoff_log` | What happened to each transfer, in both zones, for the audit. Kept for an hour of ticks |
+| `src/neighbour/` | Generated: the module's bindings to another copy of itself |
+| `NetEvent::ZoneChanged` | The client plays in another zone now. The game finds its player's new row by the actor, in the next snapshot |
+
 ## Streamed Worlds and Terrain (M16.8)
 
 A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. ADR 0007 has the reasons.
@@ -2411,7 +2450,7 @@ Hearth, the indirect light of M20, is held against a path tracer on the CPU. Not
 | The tracer | `crates/light_trace` | `Tree` over triangles with a colour each; `direct`, `indirect` and `reference` for points and a `Light` (a sky, a sun, lamps); `points`, spread evenly over what is not covered |
 | What light meets | `engine/src/engine/world/still.rs` | `read(files, scene, cells)`: visible meshes without bones on entities with `StaticCollision` or a static body; of the cells the ground with its paint, and the props |
 | A surface's colour | `read_material`, and `mean` in a cooked texture | The mean of the texture times the material's factor, and none of it where it is metal |
-| The sky | `Atmosphere::onto_surfaces` | What a surface gets from a direction; over all directions it comes to `ambient_above` and `ambient_below` |
+| The sky | `Atmosphere::onto_surfaces` | What a surface gets from a direction; the same as `from_around` in `sky_light.glsl` |
 | What the frame says | `deferred/light_at_points.comp` with `deferred_renderer/tests/points.rs` | Calls the lighting pass's own `sun_shadow` and `indirect_light` at points, and gives floats |
 | The comparison | `deferred_renderer/tests/light.rs` | The scenes `closed_rooms`, `window_room` and `houses` at the five hours of the gate |
 | The village | `tools/big_world/src/village.rs` | 1,053 houses as entities in the middle 9 × 9 cells, for the times and the memory |

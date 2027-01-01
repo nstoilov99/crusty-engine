@@ -17,6 +17,8 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::at;
+use crate::handoff_check::HANDOFF_MS;
+use crate::handoffs::{Zones, percentile, settled, times};
 use crate::process::{stop, wait};
 use crate::project::{build_tool, root, target_dir, write_json};
 use crate::spacetime::{Server, check_cli};
@@ -516,9 +518,75 @@ fn prediction(window: &Window) -> [Line; 3] {
     ]
 }
 
+/// What `seams` has of the players who were handed over, in the window.
+struct Handoffs {
+    /// To the first input in the new zone, in microseconds.
+    times: Vec<i64>,
+    rolled_back: usize,
+    /// What does not fit in the logs and rows of all zones.
+    wrong: Vec<String>,
+}
+
+impl Handoffs {
+    fn read(
+        server: &Server,
+        databases: &[&str],
+        from: Duration,
+        to: Duration,
+    ) -> Result<Self, String> {
+        let ask = server.asker()?;
+        settled(&ask, databases)?;
+        let zones = Zones::read(&ask, databases)?;
+        let (mut transfers, _) = zones.transfers();
+        let window = from.as_micros() as i64..to.as_micros() as i64;
+        transfers.retain(|_, transfer| window.contains(&transfer.let_go));
+        let ended = transfers.values().filter_map(|transfer| transfer.ended);
+        Ok(Self {
+            times: times(&transfers, |transfer| {
+                transfer.first_input.filter(|_| transfer.admitted.is_some())
+            }),
+            rolled_back: ended.filter(|(_, gone)| !gone).count(),
+            wrong: zones.audit(&zones.who_played()),
+        })
+    }
+
+    fn lines(&self, scenario: &Scenario) -> Vec<Line> {
+        let count = self.times.len() as f64;
+        // A bot walks for about 40 s from one turn to the next.
+        let least = f64::from(scenario.bots) * scenario.minutes as f64 / 2.0;
+        let of = |part| percentile(self.times.clone(), part);
+        let wrong = self.wrong.first().cloned().unwrap_or_default();
+        vec![
+            held("players handed over", Some(count), "", Bar::AtLeast(least)),
+            measured("handoff to the first input, p50", of(0.5), "ms"),
+            held(
+                "handoff to the first input, p95",
+                of(0.95),
+                "ms",
+                Bar::AtMost(HANDOFF_MS),
+            ),
+            measured("handoff to the first input, longest", of(1.0), "ms"),
+            shown("handoffs rolled back", self.rolled_back),
+            Line {
+                value: format!("{} {wrong}", self.wrong.len())
+                    .trim_end()
+                    .to_string(),
+                ..held(
+                    "players missing or twice",
+                    Some(self.wrong.len() as f64),
+                    "",
+                    Bar::AtMost(0.0),
+                )
+            },
+        ]
+    }
+}
+
 /// Everything about one run of one scenario.
 struct Measured {
     report: Report,
+    /// Of `seams`.
+    handoffs: Option<Handoffs>,
     /// Of the first zone, or the only one.
     ticks: Ticks,
     /// Of each zone that had any, by its number.
@@ -730,6 +798,15 @@ fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
             let ms = worst(scenario, &main.opened, percentile(part), f64::max);
             lines.push(measured(&what, ms, "ms"));
         }
+    }
+    if scenario.kind == Kind::Seams {
+        // Without them nothing was measured, which fails.
+        let none = Handoffs {
+            times: Vec::new(),
+            rolled_back: 0,
+            wrong: vec!["the logs were not read".into()],
+        };
+        lines.extend(run.handoffs.as_ref().unwrap_or(&none).lines(scenario));
     }
     let lost = Some(run.report.neighbours_lost as f64);
     lines.push(held("links lost", lost, "", Bar::AtMost(0.0)));
@@ -991,6 +1068,9 @@ fn measure(
         let players = offline / zones + u32::from(number < offline % zones);
         let seed = [players.to_string(), extent.clone()];
         run.server.call(name, "seed_offline_players", &seed)?;
+        // All bots log in at the start zone, and the scenario says how many there are.
+        let limit = [scenario.bots.to_string()];
+        run.server.call(name, "set_player_limit", &limit)?;
     }
     // The bots of one zone after another, by the zones' numbers.
     let modules: Vec<_> = databases.iter().map(|d| d.name.as_str()).collect();
@@ -1081,8 +1161,13 @@ fn measure(
     let first = ticks.values().next().ok_or("no zone has a tick")?;
     let measured = length.min(window.1.at.saturating_sub(from));
     let whole = |ticks: &Vec<Tick>| Ticks::of(ticks, from, measured);
+    let names: Vec<&str> = databases.iter().map(|d| d.name.as_str()).collect();
+    let handoffs = (scenario.kind == Kind::Seams && stopped.is_none())
+        .then(|| Handoffs::read(&run.server, &names, from, to))
+        .transpose()?;
     Ok(Measured {
         report,
+        handoffs,
         ticks: whole(first),
         zones: ticks.iter().map(|(id, of)| (*id, whole(of))).collect(),
         recovery_ticks: recovery.map(|from| Ticks::of(first, from, RECOVERY)),
@@ -1396,6 +1481,11 @@ mod tests {
         };
         Measured {
             report,
+            handoffs: Some(Handoffs {
+                times: vec![500_000; 125],
+                rolled_back: 3,
+                wrong: Vec::new(),
+            }),
             ticks: ticks(),
             zones: BTreeMap::new(),
             recovery_ticks: Some(ticks()),
@@ -1425,7 +1515,7 @@ mod tests {
     #[test]
     fn every_bar_fails_beyond_its_limit() {
         type Change = fn(&mut Measured);
-        let cases: [(&str, &str, Change); 27] = [
+        let cases: [(&str, &str, Change); 30] = [
             ("uniform-250", "ticks, worst minute", |run| {
                 run.ticks.rates[0] = 19.49;
             }),
@@ -1516,6 +1606,16 @@ mod tests {
             }),
             ("seams-250", "links closed, over the rarest border", |run| {
                 run.report.main.closed.remove(&2);
+            }),
+            ("seams-250", "players handed over", |run| {
+                run.handoffs.as_mut().expect("read").times.truncate(124);
+            }),
+            ("seams-250", "handoff to the first input, p95", |run| {
+                run.handoffs.as_mut().expect("read").times.fill(500_100);
+            }),
+            ("seams-250", "players missing or twice", |run| {
+                let wrong = vec!["a is in 2 zones".into()];
+                run.handoffs.as_mut().expect("read").wrong = wrong;
             }),
             ("seams-250", "links lost", |run| {
                 run.report.neighbours_lost = 1;

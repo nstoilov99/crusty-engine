@@ -255,6 +255,14 @@ impl Server {
         command
     }
 
+    /// A module that is built already, whatever it does to the clients.
+    pub fn publish_file(&self, module: &Path, database: &str) -> Result<(), String> {
+        let mut command = self.on_server("publish");
+        command.arg("--bin-path").arg(module);
+        command.args(["--break-clients", "--yes", "--", database]);
+        self.run(command, CALL_TIMEOUT).map(drop)
+    }
+
     /// With everything in it.
     pub fn delete(&self, database: &str) -> Result<(), String> {
         let mut command = self.on_server("delete");
@@ -274,6 +282,20 @@ impl Server {
         command.args(["--format", "json", "--", database, query]);
         let text = self.run(command, CALL_TIMEOUT)?;
         rows(&text, query)
+    }
+
+    /// For queries in quick succession: [`Server::rows`] starts a program for each.
+    pub fn asker(&self) -> Result<Asker, String> {
+        Ok(Asker {
+            port: self.port,
+            login: login(self.cli())?,
+        })
+    }
+
+    /// The server's own log since its last start.
+    pub fn log(&self) -> Result<String, String> {
+        let log = self.dir.join("server.log");
+        fs::read_to_string(&log).map_err(at(&log))
     }
 
     /// Writes the bindings that `<project>/spacetime.json` lists for a
@@ -314,6 +336,35 @@ impl Server {
             "spacetime {}: {outcome}\n{stdout}{stderr}",
             args.join(" ")
         ))
+    }
+}
+
+/// Asks the server itself, as its owner.
+pub struct Asker {
+    port: u16,
+    login: String,
+}
+
+impl Asker {
+    pub fn rows(&self, database: &str, query: &str) -> Result<Vec<serde_json::Value>, String> {
+        let ask = || -> std::io::Result<String> {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port))?;
+            stream.set_read_timeout(Some(CALL_TIMEOUT))?;
+            // In this version of HTTP the answer comes in one piece and ends the connection.
+            write!(
+                stream,
+                "POST /v1/database/{database}/sql HTTP/1.0\r\nHost: localhost\r\n\
+                 Authorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{query}",
+                self.login,
+                query.len()
+            )?;
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer)?;
+            Ok(answer)
+        };
+        let answer = ask().map_err(|e| format!("'{query}': {e}"))?;
+        let (_, body) = answer.split_once("\r\n\r\n").unwrap_or_default();
+        rows(body, query)
     }
 }
 

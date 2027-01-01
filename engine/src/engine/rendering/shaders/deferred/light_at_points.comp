@@ -26,6 +26,8 @@ layout(set = 0, binding = 1) writeonly buffer Shades {
 #define FRAME_BINDING 0
 #include "frame_uniforms.glsl"
 #include "sun_shadow.glsl"
+#include "sky.glsl"
+#include "sky_light.glsl"
 #include "indirect_light.glsl"
 #define HEARTH_SET 3
 #include "hearth.glsl"
