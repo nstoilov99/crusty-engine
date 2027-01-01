@@ -170,8 +170,12 @@ fn work_of_each_kind_comes_back_after_a_crash() {
     assert_eq!(places, expected);
 
     // It crashes again before anything is saved.
-    let unsaved = r#"AssertWidget(widget: "status/unsaved", text: "9 unsaved")"#;
-    run(&dir, &[RESTORE, unsaved]);
+    // Project Settings and Input each have a file and count separately.
+    let unsaved = format!(
+        r#"AssertWidget(widget: "status/unsaved", text: "{} unsaved")"#,
+        expected.len()
+    );
+    run(&dir, &[RESTORE, &unsaved]);
     assert!(originals(&dir) == before, "a file of the project changed");
     for (place, text) in copies(&dir) {
         assert_eq!(first[&place], text, "{place}");

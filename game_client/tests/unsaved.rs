@@ -1203,3 +1203,109 @@ fn the_settings_window_saves_values_that_the_game_uses() {
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+#[test]
+fn putting_a_project_checkbox_back_by_hand_clears_the_unsaved_marks() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-put-back", &[]);
+    let toggle = r#"Click(widget: "Project Settings/Connect at the start")"#;
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "menu/Edit")"#,
+            r#"Click(widget: "menu/Edit/Project Settings…")"#,
+            r#"Click(widget: "Project Settings/categories/Networking")"#,
+            toggle,
+            r#"AssertWidget(widget: "Project Settings/Connect at the start/reset")"#,
+            r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            toggle,
+            r#"AssertWidget(widget: "Project Settings/Connect at the start/reset", exists: false)"#,
+            r#"AssertWidget(widget: "Project Settings/Save", enabled: false)"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
+        ],
+    );
+}
+
+#[test]
+fn exit_saves_only_the_checked_files() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-select", &[]);
+    let edits = [
+        r#"Click(widget: "menu/Edit")"#,
+        r#"Click(widget: "menu/Edit/Project Settings…")"#,
+        r#"Click(widget: "Project Settings/categories/Networking")"#,
+        r#"Click(widget: "Project Settings/Connect at the start")"#,
+        r#"Tap(key: Escape)"#,
+    ];
+    let choose = [
+        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 2")"#,
+        r#"Click(widget: "Save Changes?/file 1")"#,
+        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 1")"#,
+        r#"Click(widget: "Save Changes?/Save")"#,
+    ];
+    let steps = [&DUPLICATE_THE_DUCK[..], &edits, &EXIT, &choose].concat();
+    assert!(exited(&run(&dir, &steps)));
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 1);
+    assert!(dir.join("project.ron").exists());
+}
+
+/// The same action in two scene tabs has two separate undo histories. A third
+/// copy on disk must not change, even on Save All.
+#[test]
+fn rename_there_too_only_edits_open_scenes_with_one_undo_each() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("unsaved-rename-open", &[scene]);
+    let original = content(&dir, scene);
+    for copy in ["demo", "closed"] {
+        std::fs::write(dir.join(format!("content/scenes/{copy}.scene")), &original).unwrap();
+    }
+    let undo = r#"Tap(key: KeyZ, with: [ControlLeft])"#;
+    let redo = r#"Tap(key: KeyZ, with: [ControlLeft, ShiftLeft])"#;
+    let two = r#"AssertWidget(widget: "status/unsaved", text: "2 unsaved")"#;
+    let three = r#"AssertWidget(widget: "status/unsaved", text: "3 unsaved")"#;
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Type("locomotion_demo")"#,
+            r#"DoubleClick(widget: "dock/assets/items/scenes|locomotion_demo.scene")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+            OPEN_THE_PALETTE,
+            r#"Type("Input Settings")"#,
+            r#"Tap(key: Enter)"#,
+            r#"Click(widget: "Project Settings/categories/Input")"#,
+            r#"Click(widget: "Project Settings/actions/jump")"#,
+            r#"Tap(key: F2)"#,
+            r#"AssertWidget(widget: "Project Settings/action/Rename there too", checked: true)"#,
+            r#"Tap(key: KeyA, with: [ControlLeft])"#,
+            r#"Type("spring")"#,
+            r#"Tap(key: Enter)"#,
+            r#"Click(widget: "Project Settings/close")"#,
+            three,
+            undo,
+            two,
+            redo,
+            three,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            undo,
+            two,
+            redo,
+            three,
+            r#"Click(widget: "status/unsaved")"#,
+            r#"Click(widget: "status/unsaved/Save All")"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
+        ],
+    );
+    for open in [scene, "scenes/demo.scene"] {
+        assert!(content(&dir, open).contains("jump_action: \"spring\""));
+    }
+    assert_eq!(content(&dir, "scenes/closed.scene"), original);
+}
