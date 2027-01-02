@@ -85,6 +85,17 @@ fn create_default_scene(world: &mut World) {
     ));
 }
 
+/// The file of a scene: its own, or that of the main scene by its old name.
+pub fn scene_file(scene_relative: &str) -> Option<&str> {
+    const LEGACY: &str = "scenes/main.scene.ron";
+    use rust_engine::assets::asset_source::exists;
+    let has_legacy = || scene_relative == "scenes/main.scene" && exists(LEGACY);
+    match exists(scene_relative) {
+        true => Some(scene_relative),
+        false => has_legacy().then_some(LEGACY),
+    }
+}
+
 /// Load the scene, or create a default one and give `None` if there is no such
 /// file.
 pub fn load_or_create_scene(
@@ -92,19 +103,14 @@ pub fn load_or_create_scene(
     world: &mut World,
     scene_relative: &str,
 ) -> Result<Option<LoadedScene>, Box<dyn std::error::Error>> {
-    if rust_engine::assets::asset_source::exists(scene_relative) {
-        load_scene(registry, world, scene_relative).map(Some)
-    } else if scene_relative == "scenes/main.scene"
-        && rust_engine::assets::asset_source::exists("scenes/main.scene.ron")
-    {
-        log::warn!(
-            "Loading legacy 'scenes/main.scene.ron' — rename via tools/migrate_asset_extensions"
-        );
-        load_scene(registry, world, "scenes/main.scene.ron").map(Some)
-    } else {
+    let Some(file) = scene_file(scene_relative) else {
         create_default_scene(world);
-        Ok(None)
+        return Ok(None);
+    };
+    if file != scene_relative {
+        log::warn!("Loading legacy '{file}' — rename via tools/migrate_asset_extensions");
     }
+    load_scene(registry, world, file).map(Some)
 }
 
 /// Configuration for spawning a physics test object

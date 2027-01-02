@@ -21,14 +21,14 @@ use crate::engine::rendering::rendering_3d::read_material;
 use crate::engine::scene::{read_scene_with, scene_serializer::spawn_scene};
 use crate::engine::world::StreamedGround;
 use game_shared::collision::heights::{corners, SPACING, SQUARES, TRIANGLES};
-use game_shared::paint::{Paint, PaintList, Texel, LAYERS};
+use game_shared::paint::{Paint, Texel, LAYERS};
 use game_shared::props::{self, Prop, PropKind};
 use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_grid::chunk_coord;
 use game_shared::world_manifest::WorldManifest;
 use glam::{IVec2, Mat4, Vec3, Vec4};
 use light_trace::Triangle;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::sync::Arc;
 
@@ -45,31 +45,118 @@ pub struct Still {
 }
 
 /// All of a scene's file that stands still. Of the world that it streams, if it has one, the
-/// ground and the props of these cells.
-pub fn read(files: &AssetFiles, scene: &str, cells: &[IVec2]) -> Result<Still, String> {
+/// ground and, if they are wanted, the props of these cells.
+pub fn read(
+    files: &AssetFiles,
+    scene: &str,
+    cells: &[IVec2],
+    has_props: bool,
+) -> Result<Still, String> {
     let scene = clean(scene);
-    // The scene, its ground and its paint are to be of one save. An editor that saves waits for
-    // all of this, so what runs beside one has to let go before it works out the colours.
-    let _saves = files.finish_saves().map_err(|e| e.to_string())?;
+    // The scene, its ground and its paint are to be of one save, and an editor that saves waits
+    // for this.
+    let saves = files.finish_saves().map_err(|e| e.to_string())?;
     let file = files.read_bytes(&scene).map_err(|e| e.to_string())?;
     let registry = ComponentRegistry::engine();
     let file = read_scene_with(&registry, file, &scene, &mut |path| files.read_bytes(path))?;
     let mut surfaces = Surfaces::new(files);
     surfaces.still.missing.extend(file.missing.iter().cloned());
+    let streamed = match streamed_by(files, &scene).filter(|_| !cells.is_empty()) {
+        Some(path) => {
+            let missing = &mut surfaces.still.missing;
+            Some(Streamed::read(
+                files, &scene, &path, cells, has_props, missing,
+            )?)
+        }
+        None => None,
+    };
+    // What is left, models and textures, no save of a world writes. It takes the longest.
+    drop(saves);
+
     let mut world = hecs::World::new();
     spawn_scene(&registry, &mut world, file);
     surfaces.add_entities(&world);
     surfaces.still.of_entities = surfaces.still.triangles.len();
-
-    let manifest = world_manifest_rel(&scene).filter(|path| files.exists(path));
-    if let Some(path) = manifest.filter(|_| !cells.is_empty()) {
-        let manifest: WorldManifest = files.read_content(&path)?;
-        manifest.check(&scene)?;
-        let name = scene_name(&scene).unwrap_or_default();
-        let paint = read_list(files, &name, &manifest)?;
-        surfaces.add_cells(&manifest, paint.as_ref(), cells);
+    if let Some(streamed) = streamed {
+        surfaces.add_cells(&streamed, cells);
     }
     Ok(surfaces.still)
+}
+
+/// The manifest of the world that a scene streams, if it has one.
+pub fn streamed_by(files: &AssetFiles, scene: &str) -> Option<String> {
+    world_manifest_rel(scene).filter(|path| files.exists(path))
+}
+
+/// What the files of a streamed world say of some of its cells.
+struct Streamed {
+    terrain: Terrain,
+    /// With the materials of its layers.
+    paint: Option<(Paint, Vec<String>)>,
+    props: Vec<Prop>,
+    kinds: Vec<PropKind>,
+}
+
+impl Streamed {
+    fn read(
+        files: &AssetFiles,
+        scene: &str,
+        manifest: &str,
+        cells: &[IVec2],
+        has_props: bool,
+        missing: &mut BTreeSet<String>,
+    ) -> Result<Self, String> {
+        let world: WorldManifest = files.read_content(manifest)?;
+        world.check(scene)?;
+        let name = scene_name(scene).unwrap_or_default();
+        let paint = read_list(files, &name, &world)?;
+
+        let sectors: BTreeSet<[i32; 2]> = cells.iter().map(|it| sector_of(*it).into()).collect();
+        let near = world.sectors.iter();
+        let near: Vec<_> = near.filter(|it| sectors.contains(&it.coord)).collect();
+        let read = |path: &str| files.read_bytes(path).map_err(|e| format!("'{path}': {e}"));
+
+        let entries: Vec<_> = near.iter().map(|it| (*it).clone()).collect();
+        let (terrain, unread) = Terrain::read(&entries, read);
+        missing.extend(unread);
+        let paint = paint.map(|list| {
+            let mut paint = Paint::new(near.iter().map(|it| it.coord.into()));
+            for sector in list.sectors.iter().filter(|it| sectors.contains(&it.coord)) {
+                let weights = read(&sector.weights);
+                match weights.and_then(|file| list.weights(sector, &file)) {
+                    Ok(weights) => {
+                        paint.insert(sector.coord.into(), weights);
+                    }
+                    Err(e) => {
+                        paint.set_unread(sector.coord.into());
+                        missing.insert(e);
+                    }
+                }
+            }
+            let materials = list.materials.into_iter().map(|it| it.material);
+            (paint, materials.collect())
+        });
+        let cells: HashSet<IVec2> = cells.iter().copied().collect();
+        let mut props = Vec::new();
+        let lists = near.iter().filter_map(|it| it.props.as_ref());
+        for list in lists.chain(&world.large_props).filter(|_| has_props) {
+            match read(&list.path).and_then(|file| props::read(&file, &list.counts)) {
+                Ok(all) => {
+                    let all = all.into_iter();
+                    props.extend(all.filter(|it| cells.contains(&chunk_coord(it.place))));
+                }
+                Err(e) => {
+                    missing.insert(format!("'{}': {e}", list.path));
+                }
+            }
+        }
+        Ok(Self {
+            terrain,
+            paint,
+            props,
+            kinds: world.prop_kinds,
+        })
+    }
 }
 
 /// Whether light takes this entity for something that never moves.
@@ -203,55 +290,20 @@ impl<'a> Surfaces<'a> {
         self.still.triangles.extend(triangles);
     }
 
-    fn add_cells(&mut self, world: &WorldManifest, paint: Option<&PaintList>, cells: &[IVec2]) {
-        let sectors: BTreeSet<[i32; 2]> = cells.iter().map(|it| sector_of(*it).into()).collect();
-        let near = world.sectors.iter();
-        let near: Vec<_> = near.filter(|it| sectors.contains(&it.coord)).collect();
-        let files = self.files;
-        let read = |path: &str| files.read_bytes(path).map_err(|e| format!("'{path}': {e}"));
-
-        let entries: Vec<_> = near.iter().map(|it| (*it).clone()).collect();
-        let (terrain, missing) = Terrain::read(&entries, read);
-        self.still.missing.extend(missing);
-        let painted = paint.map(|list| {
-            let mut paint = Paint::new(near.iter().map(|it| it.coord.into()));
-            for sector in list.sectors.iter().filter(|it| sectors.contains(&it.coord)) {
-                let weights = read(&sector.weights);
-                match weights.and_then(|file| list.weights(sector, &file)) {
-                    Ok(weights) => {
-                        paint.insert(sector.coord.into(), weights);
-                    }
-                    Err(e) => {
-                        paint.set_unread(sector.coord.into());
-                        self.still.missing.insert(e);
-                    }
-                }
-            }
+    fn add_cells(&mut self, world: &Streamed, cells: &[IVec2]) {
+        let painted = world.paint.as_ref().map(|(paint, materials)| {
             let mut layers = [Vec4::ZERO; LAYERS];
-            for (layer, it) in layers.iter_mut().zip(&list.materials) {
-                *layer = self.surface(Some(&it.material));
+            for (layer, material) in layers.iter_mut().zip(materials) {
+                *layer = self.surface(Some(material));
             }
             (paint, layers)
         });
         for cell in cells {
-            self.add_ground(&terrain, *cell, painted.as_ref());
+            self.add_ground(&world.terrain, *cell, painted.as_ref());
         }
         self.still.of_ground = self.still.triangles.len() - self.still.of_entities;
-
-        let lists = near.iter().filter_map(|it| it.props.as_ref());
-        for list in lists.chain(&world.large_props) {
-            let read = read(&list.path).and_then(|file| props::read(&file, &list.counts));
-            match read {
-                Ok(props) => {
-                    let near = props.iter();
-                    for prop in near.filter(|it| cells.contains(&chunk_coord(it.place))) {
-                        self.add_prop(prop, &world.prop_kinds);
-                    }
-                }
-                Err(e) => {
-                    self.still.missing.insert(format!("'{}': {e}", list.path));
-                }
-            }
+        for prop in &world.props {
+            self.add_prop(prop, &world.kinds);
         }
     }
 
@@ -279,7 +331,7 @@ impl<'a> Surfaces<'a> {
         &mut self,
         terrain: &Terrain,
         cell: IVec2,
-        paint: Option<&(Paint, [Vec4; LAYERS])>,
+        paint: Option<&(&Paint, [Vec4; LAYERS])>,
     ) {
         let sector = terrain.sector(sector_of(cell));
         let Some(material) = sector.map(|it| it.material().to_string()) else {
@@ -611,6 +663,45 @@ mod tests {
                 assert!(out.dot(from_middle) > 0.0, "{scale}: {triangle:?}");
             }
         }
+    }
+
+    /// The colours of a large world take seconds, and the editor gives up after ten.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_save_need_not_wait_for_the_colors() {
+        use crate::engine::utils::save_together::Saving;
+        let folder = Folder::new("save");
+        let scene = |material: &str| {
+            format!(
+                r#"(version: "1.0", name: "", entities: [(name: "", guid: None, components: [
+                    (type: "Transform", position: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0),
+                     scale: (1.0, 1.0, 1.0)),
+                    (type: "MeshRenderer", mesh_path: "__primitive__/Cube",
+                     material_paths: ["{material}"]),
+                    (type: "StaticCollision"),
+                ])])"#
+            )
+        };
+        folder.write("a.scene", scene("slow.material"));
+        folder.material("ready", [0.0, 1.0, 0.0], 0.0, ["", ""]);
+        let content = folder.0.join("content");
+        // A file that whoever opens it waits for, until the other side is there.
+        let slow = content.join("slow.material");
+        let made = std::process::Command::new("mkfifo").arg(&slow).status();
+        assert!(made.expect("it runs").success());
+        let files = folder.files();
+        let still = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| read(&files, "a.scene", &[], true));
+            let mut pipe = std::fs::File::create(&slow).expect("the reader is at it");
+            drop(Saving::start(&content).expect("nobody reads what it writes"));
+            let material = std::fs::read(content.join("ready.material")).expect("there");
+            std::io::Write::write_all(&mut pipe, &material).expect("written");
+            drop(pipe);
+            reader.join().expect("no panic").expect("readable")
+        });
+        assert_eq!(still.missing, BTreeSet::new());
+        assert_eq!(still.triangles.len(), 12);
+        assert!(still.triangles.iter().all(|it| it.color == Vec3::Y));
     }
 
     #[test]

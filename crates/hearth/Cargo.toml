@@ -6,6 +6,4 @@ edition = "2021"
 [dependencies]
 glam = { workspace = true }
 light_trace = { path = "../light_trace" }
-
-[dev-dependencies]
 rayon = { workspace = true }

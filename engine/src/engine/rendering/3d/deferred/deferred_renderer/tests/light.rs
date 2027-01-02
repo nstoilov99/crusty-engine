@@ -51,7 +51,7 @@ impl Scene {
         let file = read_scene_with(&registry, file, path, read).expect("readable");
         let mut world = hecs::World::new();
         spawn_scene(&registry, &mut world, file);
-        let still = still::read(&files, path, &[]).expect("readable");
+        let still = still::read(&files, path, &[], true).expect("readable");
         assert!(still.missing.is_empty(), "{:?}", still.missing);
         let sky = sky::sky(&world).expect("a sky");
         let sun = lights::sun(&world).expect("a sun");
@@ -106,6 +106,17 @@ impl Scene {
         hour: f32,
         from: Vec3,
     ) {
+        self.draw_towards(stage, meshes, hour, [from, from + Vec3::X]);
+    }
+
+    /// From a place to another one.
+    pub fn draw_towards(
+        &self,
+        stage: &mut Stage,
+        meshes: &BTreeMap<String, GpuMesh>,
+        hour: f32,
+        [from, to]: [Vec3; 2],
+    ) {
         let (sky, light) = self.sky_at(hour);
         let sun = lights::sun(&self.world).expect("a sun");
         stage.light.directional_light_dir = (-light.path.to_sun).into();
@@ -126,7 +137,7 @@ impl Scene {
             })
             .collect();
         let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
-        camera.look_at(from, from + Vec3::X);
+        camera.look_at(from, to);
         stage.draw(&camera.view(), &things);
     }
 }

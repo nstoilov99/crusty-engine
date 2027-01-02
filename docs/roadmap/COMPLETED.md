@@ -6747,7 +6747,7 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 
 **Deferred ledger**
 
-- **Metal and gloss indoors show the sky** until M20.6 knows what hides it.
+- ✅ **Metal and gloss indoors show the sky.** Since M20.6 the probes say how much of it gets there.
 - **It costs 0.26 ms on the RTX 5080,** with M20.3: 0.017 for the table and 0.25 in the lighting pass (measured with M20.2; 0.15 was planned). The owner accepted it for now (2027-01-01). M20.6 makes the table pictures that the GPU filters; until the baseline is taken anew with M20.7, `bench --check` reports the lighting pass as slower.
 - **At night metal is brighter than the sky it mirrors,** as all surfaces get extra light at night. It goes with the nights themselves, if the owner wants other ones.
 
@@ -6785,7 +6785,47 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 - **Something closed that floats without any ground below,** as a platform in space, has its own top as the ground. Its sides and its bottom have no probes, and the sky's light as before.
 - **Over flat ground there are two layers of probes and not three,** as in the spike that the numbers are from: the third is at the ground or under it. The plan's text said three above. One more would give the flight 40,400.
 - **A scene without a streamed world of more than some 400 cells** has more probes than the pool, even 4 m apart. There the farthest cells get none, and the sky's light as before. The plan said "never none", which holds for every streamed world.
-- **`still::read` still keeps the editor's save waiting** until it has read everything (from M20.1). Only tests call it. For M20.6, which calls it first.
+- ✅ **`still::read` keeps the editor's save waiting** until it has read everything (from M20.1). Since M20.6 only for the scene, the heights, the paint and the lists of props.
+
+### M20.6 Light from the probes
+**Status:** ✅ **Complete** (2027-01-02), in [#231](https://github.com/nstoilov99/crusty-engine/pull/231), [#235](https://github.com/nstoilov99/crusty-engine/pull/235) and [#236](https://github.com/nstoilov99/crusty-engine/pull/236). CRU-269. One limit waits for the owner's word: the step in the bright patch, under Acceptance.
+
+**Goal:** the picture has the sky's light as far as it gets there, and none behind a wall.
+
+**What there is now:** the standalone game works out its probes as a scene starts, and has their light in its first picture. A closed room is black under the sky alone, a room with a window is lit through it. Indoors it is darker than before in the day too: the sun's bounce comes with M20.7.
+The sky's light is pictures that the GPU filters, which took 0.19 ms off the RTX 5080's frame. `indirect_light` in a quality preset turns the probes off, `--no-indirect-light` does so in a headless game, and the debug view `indirect` (key 1) shows what arrives.
+
+**Decisions**
+
+- **The pool is fixed, 165 MB,** and there only while a frame has probes. Each frame has the whole list of its cells, and the pass finds what changed since the last frame that the GPU got. So a lost frame needs no care elsewhere.
+- **The 64 directions stand in rings of four** and not on the spike's spiral. On that, the same room was 2% too dark to 86% too bright by which way its window faced.
+- **A probe sees what lies up to 2 cm behind the plane that it met,** and not 10. Walls under 7 cm let light in.
+- **Where the eight probes of a cube count as hidden, the capture says what that means.** It marks the cubes in which its exact rays find nothing shut off from the probes, and leaves out what is inside something. There the least hidden probe has the word, anywhere else there is no light. Without it a third of a stair was black (`a_stair_has_no_dark_spots`).
+- **A capture at the start, beside the meshes and the textures.** The village takes 4.9 s on the build server, and two of those are for the 3.8 million triangles around it. One thread has a cell in 1.7, 0.35 and 0.09 s, at the limits of M20.5. M20.8 makes it a part of loading a cell.
+- **The editor has none yet** (M20.10), so it is brighter indoors than the game.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| The closed rooms under the sky alone | 0 at every point at all five hours, with probes 1 m and 2 m apart and the edge between both in the room. And no lit pixel in the view of it from four places in each room |
+| The room with a window under an even sky | 65% of its points within 25%, and the sum 7% too dark |
+| No step over 10 cm larger than twice the reference's or 1% of the mean | Missed in the bright patch of the room with a window, where a step is 2.8 times the reference's with probes 1 m apart. Holds everywhere else |
+| With the setting off, the pictures from before | Proven by `verify` with the setting off in every scenario: no picture and no counter changed. And by `another_size_and_probes_that_are_gone_change_no_picture`, and by `reference_ssao`, which keeps its picture without the probes |
+| A lost frame, a place used again, another window size | The same bits as without them, in tests |
+
+**Deferred ledger**
+
+- **A wall at 45° to the axes** makes a room with a window 60 to 90% too bright under the sky alone. More directions would help, and the pool has no room for them. It goes with M22.
+- **Walls of 2 to 5 cm** have single spots of light at their corners, up to 1% of the points.
+- **Something that is sunk into a ground of one plane,** as an entity and not as terrain or a closed box, can have a black patch beside it. Under such a plane it is not clear what is inside.
+- **A cellar right under the top of a ground that is a closed box** and no terrain counts as inside that box, and can get light from above. A narrow hall with walls of two sheets at the same place can, too.
+- **A narrow hall that reaches less than 10 cm into the next cube** of 2 m can get light there, as no place that is checked lies in that strip: 9 of some 1,500 halls in a count.
+- **Cubes of 4 m are checked at places spread over them only.** A narrow hall that has just such probes around it can get light from outside.
+- **Large rocks** are props and have only the probes that are 4 m apart. Where one leans over the ground, all eight can be in it or in the ground, and then it is black there.
+- **A cell whose neighbour found no room in the pool** ends with a hard edge, and all new cells are copied in one frame. Both are in M20.8's scope.
+- **A particle looks its light up once for each of its four corners,** as it is done where they are placed. The time is measured with M20.7.
+- **The time of the relighting and of reading the probes** is not measured on the RTX 5080 yet. M20.7 does.
 
 ---
 

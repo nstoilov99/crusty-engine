@@ -69,6 +69,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--supersample",
     NO_ANTI_ALIASING,
     RENDER_SCALE,
+    NO_INDIRECT_LIGHT,
     "--hour",
     "--day-minutes",
     "--offset",
@@ -81,6 +82,8 @@ const AUTOSAVE: &str = "--autosave";
 const NO_ANTI_ALIASING: &str = "--no-anti-aliasing";
 /// In percent, whatever the preset says. Of the editor's view too.
 const RENDER_SCALE: &str = "--render-scale";
+/// Whatever the preset says.
+const NO_INDIRECT_LIGHT: &str = "--no-indirect-light";
 const SAMPLE_TABLES: &str = "--sample-tables";
 
 /// Flags the editor build refuses: its frame is the editor's, not the game's.
@@ -99,6 +102,7 @@ const STANDALONE_ONLY: &[&str] = &[
     "--bench-lights",
     "--every-light",
     "--supersample",
+    NO_INDIRECT_LIGHT,
     "--hour",
     "--day-minutes",
 ];
@@ -164,6 +168,9 @@ pub struct HeadlessOptions {
     pub no_anti_aliasing: bool,
     /// `--render-scale`: `OffscreenConfig::render_scale_percent`.
     pub render_scale_percent: Option<u32>,
+    /// `--no-indirect-light`: `PostProcessingSettings::indirect_light` is off.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub no_indirect_light: bool,
     /// `--hour`: what the scene's `Sky` starts with.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub hour: Option<f32>,
@@ -398,6 +405,7 @@ impl HeadlessOptions {
             supersample,
             no_anti_aliasing: is_given(args, NO_ANTI_ALIASING),
             render_scale_percent,
+            no_indirect_light: is_given(args, NO_INDIRECT_LIGHT),
             hour,
             day_minutes,
             offset,

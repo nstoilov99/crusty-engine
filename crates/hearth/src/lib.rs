@@ -15,7 +15,7 @@ mod scene;
 mod tree;
 
 pub use capture::{directions, nearest, Probes, Seen, DIRECTIONS, FAR, NEAREST, SKY};
-pub use places::{Apart, Block, Sites, BLOCK, RECORD};
+pub use places::{Apart, Block, Open, Sites, BLOCK, RECORD};
 pub use pool::{share_out, Packed};
 pub use scene::{cell_of, Hit, Kind, Near, Part, Scene, CELL};
 

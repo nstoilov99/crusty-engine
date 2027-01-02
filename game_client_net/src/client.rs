@@ -246,6 +246,9 @@ pub struct SpacetimeNetClient {
     /// fails — without it a dead host leaves the client in `Connecting`
     /// forever (no elapsed-time check anywhere else in `poll`).
     handshake_deadline: Option<Instant>,
+    /// When the game polled last. While it loads its world it does not, and the server is not to
+    /// blame for that time.
+    polled: Instant,
 }
 
 impl SpacetimeNetClient {
@@ -286,6 +289,7 @@ impl SpacetimeNetClient {
             expected_collision_hash: None,
             expected_build_id: None,
             handshake_deadline: None,
+            polled: Instant::now(),
         }
     }
 
@@ -737,7 +741,8 @@ impl SpacetimeNetClient {
             Err(why) => return self.cannot_connect(why),
         };
         self.state = ConnectionState::Connecting;
-        self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
+        self.polled = Instant::now();
+        self.handshake_deadline = Some(self.polled + HANDSHAKE_TIMEOUT);
         let addr = addr.clone();
         self.opening = Some(Opening {
             addr,
@@ -1199,7 +1204,11 @@ impl NetClient for SpacetimeNetClient {
         out.append(&mut self.pending);
 
         // M9.6: every state before `InWorld` waits for the server, which may never answer.
-        if self.handshake_deadline.is_some_and(|d| Instant::now() > d) {
+        let now = Instant::now();
+        let away = now - std::mem::replace(&mut self.polled, now);
+        let away = away.saturating_sub(Duration::from_secs(1));
+        self.handshake_deadline = self.handshake_deadline.map(|it| it + away);
+        if self.handshake_deadline.is_some_and(|d| now > d) {
             self.fail(out, DisconnectReason::NoAnswer);
             return;
         }
@@ -1481,6 +1490,12 @@ mod tests {
         assert_eq!(events, []);
         let limit = client.handshake_deadline.expect("there is a limit");
         assert!(limit - started <= HANDSHAKE_TIMEOUT + Duration::from_secs(1));
+
+        // A game that loads its world asks nobody meanwhile.
+        let long_ago = |seconds| Instant::now() - Duration::from_secs(seconds);
+        (client.polled, client.handshake_deadline) = (long_ago(20), Some(long_ago(5)));
+        client.poll(&mut events);
+        assert_eq!(client.connection_state(), ConnectionState::Connecting);
 
         client.handshake_deadline = Some(started);
         client.poll(&mut events);

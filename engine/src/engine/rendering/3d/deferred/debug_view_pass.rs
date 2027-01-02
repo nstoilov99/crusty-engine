@@ -39,6 +39,8 @@ pub enum DebugView {
     Cascades = 7,
     /// How many point and spot lights reach each part of the view.
     Lights = 8,
+    /// What comes to each point from everywhere else than the sun and the lamps.
+    Indirect = 9,
 }
 
 impl DebugView {
@@ -46,7 +48,7 @@ impl DebugView {
     /// editor shows, in the order of the numbers
     /// (`tests::all_is_in_the_order_of_the_numbers`). The palette and the key
     /// table come from this list.
-    pub const ALL: [(Self, &'static str, &'static str); 9] = [
+    pub const ALL: [(Self, &'static str, &'static str); 10] = [
         (Self::None, "none", "None"),
         (Self::Normal, "normal", "Normal"),
         (Self::Albedo, "albedo", "Albedo"),
@@ -56,7 +58,24 @@ impl DebugView {
         (Self::Occlusion, "occlusion", "Ambient Occlusion"),
         (Self::Cascades, "cascades", "Shadow Cascades"),
         (Self::Lights, "lights", "Lights per Cluster"),
+        (Self::Indirect, "indirect", "Indirect Light"),
     ];
+
+    /// The digit that shows it in the viewport. 1 came last.
+    pub const fn key(self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::Normal => 2,
+            Self::Albedo => 3,
+            Self::Material => 4,
+            Self::Depth => 5,
+            Self::Velocity => 6,
+            Self::Occlusion => 7,
+            Self::Cascades => 8,
+            Self::Lights => 9,
+            Self::Indirect => 1,
+        }
+    }
 }
 
 impl std::str::FromStr for DebugView {
