@@ -73,9 +73,15 @@ impl Place {
 
     /// Whether another zone has a place so near, along each axis.
     pub fn near_border(&self, at: Vec3, within: f32) -> bool {
-        near_cells(chunk_coord(at)).any(|cell| {
-            self.others.contains_key(&cell.into()) && axis_distance(cell, at.truncate()) <= within
-        })
+        !self.near(at, within).is_empty()
+    }
+
+    /// Which zones have a place so near, along each axis. It sees no further than a cell.
+    pub fn near(&self, at: Vec3, within: f32) -> BTreeSet<u32> {
+        near_cells(chunk_coord(at))
+            .filter(|cell| axis_distance(*cell, at.truncate()) <= within)
+            .filter_map(|cell| self.others.get(&cell.into()).copied())
+            .collect()
     }
 
     /// Where somebody who went from `from` to `to` in one step gets. `open` says whether the
@@ -222,6 +228,11 @@ mod tests {
         assert!(place.near_border(at(10.0, 100.0), 10.0));
         assert!(!place.near_border(at(10.1, 100.0), 10.0));
         assert!(place.near_border(at(-7.0, 100.0), 10.0));
+        let near = |x, y| Vec::from_iter(place.near(at(x, y), 20.0));
+        assert_eq!(near(19.0, 100.0), [1]);
+        assert_eq!(near(19.0, 19.0), [1, 2, 3]);
+        assert_eq!(near(-30.0, 21.0), [1]);
+        assert_eq!(near(21.0, 21.0), []);
     }
 
     #[test]

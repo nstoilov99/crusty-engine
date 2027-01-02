@@ -2456,8 +2456,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **The client tests of a zone's limit restore it in a drop guard** (`Alone` in `crossing.rs`). One that fails would otherwise leave a full zone behind, and all after it fail too.
 - **A zone knows of no connection of a player who just came,** and closes its borders to them. So `take_over` brings the list that `connected_to` brings otherwise,
   or whoever runs on around a corner hits a wall that their client does not see.
-- **Measure how far a prediction was off with `AckCheck::off()`, never with `error` alone.** If an input comes late, the server makes a step without one. That answer
-  is off the record, and `error` is then the way to the newest state: 1.8 m with a server 450 ms away, of which the player sees 0.2 m.
+- **Measure how far a prediction was off with `AckCheck::off()`.** If an input comes late, the server makes a step without one. That answer is for no open input, so there
+  is no `error`: the way from it to the newest state was 1.8 m with a server 450 ms away, of which the player sees 0.2 m.
 
 ## Inter-database Call Gotchas (M17)
 

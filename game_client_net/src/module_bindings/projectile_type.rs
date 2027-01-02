@@ -7,9 +7,7 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub struct Projectile {
-    pub entity_id: u64,
-    pub caster_entity_id: u64,
-    pub ability_id: u16,
+    pub attack: u64,
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -17,8 +15,7 @@ pub struct Projectile {
     pub vy: f32,
     pub vz: f32,
     pub cell_id: u64,
-    pub spawned_at_micros: i64,
-    pub last_update_micros: i64,
+    pub at_micros: i64,
 }
 
 impl __sdk::InModule for Projectile {
@@ -29,9 +26,7 @@ impl __sdk::InModule for Projectile {
 ///
 /// Provides typed access to columns for query building.
 pub struct ProjectileCols {
-    pub entity_id: __sdk::__query_builder::Col<Projectile, u64>,
-    pub caster_entity_id: __sdk::__query_builder::Col<Projectile, u64>,
-    pub ability_id: __sdk::__query_builder::Col<Projectile, u16>,
+    pub attack: __sdk::__query_builder::Col<Projectile, u64>,
     pub x: __sdk::__query_builder::Col<Projectile, f32>,
     pub y: __sdk::__query_builder::Col<Projectile, f32>,
     pub z: __sdk::__query_builder::Col<Projectile, f32>,
@@ -39,17 +34,14 @@ pub struct ProjectileCols {
     pub vy: __sdk::__query_builder::Col<Projectile, f32>,
     pub vz: __sdk::__query_builder::Col<Projectile, f32>,
     pub cell_id: __sdk::__query_builder::Col<Projectile, u64>,
-    pub spawned_at_micros: __sdk::__query_builder::Col<Projectile, i64>,
-    pub last_update_micros: __sdk::__query_builder::Col<Projectile, i64>,
+    pub at_micros: __sdk::__query_builder::Col<Projectile, i64>,
 }
 
 impl __sdk::__query_builder::HasCols for Projectile {
     type Cols = ProjectileCols;
     fn cols(table_name: &'static str) -> Self::Cols {
         ProjectileCols {
-            entity_id: __sdk::__query_builder::Col::new(table_name, "entity_id"),
-            caster_entity_id: __sdk::__query_builder::Col::new(table_name, "caster_entity_id"),
-            ability_id: __sdk::__query_builder::Col::new(table_name, "ability_id"),
+            attack: __sdk::__query_builder::Col::new(table_name, "attack"),
             x: __sdk::__query_builder::Col::new(table_name, "x"),
             y: __sdk::__query_builder::Col::new(table_name, "y"),
             z: __sdk::__query_builder::Col::new(table_name, "z"),
@@ -57,8 +49,7 @@ impl __sdk::__query_builder::HasCols for Projectile {
             vy: __sdk::__query_builder::Col::new(table_name, "vy"),
             vz: __sdk::__query_builder::Col::new(table_name, "vz"),
             cell_id: __sdk::__query_builder::Col::new(table_name, "cell_id"),
-            spawned_at_micros: __sdk::__query_builder::Col::new(table_name, "spawned_at_micros"),
-            last_update_micros: __sdk::__query_builder::Col::new(table_name, "last_update_micros"),
+            at_micros: __sdk::__query_builder::Col::new(table_name, "at_micros"),
         }
     }
 }
@@ -67,16 +58,16 @@ impl __sdk::__query_builder::HasCols for Projectile {
 ///
 /// Provides typed access to indexed columns for query building.
 pub struct ProjectileIxCols {
+    pub attack: __sdk::__query_builder::IxCol<Projectile, u64>,
     pub cell_id: __sdk::__query_builder::IxCol<Projectile, u64>,
-    pub entity_id: __sdk::__query_builder::IxCol<Projectile, u64>,
 }
 
 impl __sdk::__query_builder::HasIxCols for Projectile {
     type IxCols = ProjectileIxCols;
     fn ix_cols(table_name: &'static str) -> Self::IxCols {
         ProjectileIxCols {
+            attack: __sdk::__query_builder::IxCol::new(table_name, "attack"),
             cell_id: __sdk::__query_builder::IxCol::new(table_name, "cell_id"),
-            entity_id: __sdk::__query_builder::IxCol::new(table_name, "entity_id"),
         }
     }
 }

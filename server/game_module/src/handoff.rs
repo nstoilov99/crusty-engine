@@ -14,12 +14,13 @@ use glam::Vec3;
 use spacetimedb::spacetimedb_lib::bsatn;
 use spacetimedb::{reducer, table, ConnectionId, Identity, ReducerContext, SpacetimeType, Table};
 
+use crate::across::TravellingHit;
 use crate::neighbour;
 use crate::*;
 
 /// The form of a [`Traveller`]. A zone that does not know it refuses, and then the player
 /// stays where they are.
-const TRAVELLER: u8 = 1;
+const TRAVELLER: u8 = 2;
 /// A call that is older is refused: nobody is moved long after the fact.
 const OLDEST_CALL_MICROS: i64 = 2_000_000;
 /// How long a neighbour may be silent before the border to it closes.
@@ -62,6 +63,9 @@ pub struct Transit {
 pub struct MovedTo {
     #[primary_key]
     player: Identity,
+    /// What an attack at them knows.
+    #[index(btree)]
+    character_id: u64,
     zone_id: u32,
 }
 
@@ -270,6 +274,7 @@ struct Traveller {
     mana_max: f32,
     gcd_until_micros: i64,
     cooldowns: Vec<TravellingCooldown>,
+    hits: Vec<TravellingHit>,
 }
 
 #[derive(SpacetimeType)]
@@ -320,7 +325,37 @@ pub fn in_transit(ctx: &ReducerContext, player: Identity) -> bool {
     ctx.db.transit().player().find(player).is_some()
 }
 
-fn world(ctx: &ReducerContext) -> u64 {
+/// Where this zone has let them go to, and when, while it does not know how that ended.
+pub fn way_of(ctx: &ReducerContext, player: Identity) -> Option<(u32, i64)> {
+    let transit = ctx.db.transit().player().find(player)?;
+    Some((transit.to_zone, transit.started_at_micros))
+}
+
+/// Where somebody went from here who is not here any more.
+pub fn moved_to_zone(ctx: &ReducerContext, character_id: u64) -> Option<u32> {
+    let table = ctx.db.moved_to();
+    let mut moved = table.character_id().filter(character_id);
+    moved.next().map(|moved| moved.zone_id)
+}
+
+/// Whether this is a neighbour that answers.
+pub fn answers(ctx: &ReducerContext, zone_id: u32) -> bool {
+    let border = ctx.db.border().zone_id().find(zone_id);
+    border.is_some_and(|border| border.state != BorderState::Silent)
+}
+
+/// Whether their client is still on its way here.
+pub fn is_arriving(ctx: &ReducerContext, entity_id: u64) -> bool {
+    ctx.db.arrival().entity_id().find(entity_id).is_some()
+}
+
+pub fn arriving(ctx: &ReducerContext) -> Vec<u64> {
+    (ctx.db.arrival().iter())
+        .map(|arrival| arrival.entity_id)
+        .collect()
+}
+
+pub fn world(ctx: &ReducerContext) -> u64 {
     let config = ctx.db.config().id().find(0);
     config.map_or(0, |config| config.collision_manifest_hash)
 }
@@ -408,9 +443,14 @@ impl Borders {
     pub fn now(ctx: &ReducerContext) -> Option<Self> {
         let here = this_zone(ctx)?.zone_id;
         let (zones, borders) = (ctx.db.zone(), ctx.db.border());
-        let open = borders.iter().filter(|border| border.state == BorderState::Open);
+        let open = borders
+            .iter()
+            .filter(|border| border.state == BorderState::Open);
         Some(Self {
-            place: Arc::new(Place::new(here, zones.iter().map(|z| (z.zone_id, z.places())))?),
+            place: Arc::new(Place::new(
+                here,
+                zones.iter().map(|z| (z.zone_id, z.places())),
+            )?),
             open: open.map(|border| border.zone_id).collect(),
         })
     }
@@ -538,7 +578,7 @@ fn set_neighbour_state(ctx: &ReducerContext, state: NeighbourState) {
 /// Part of `tick`.
 pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
     lapse(ctx, now);
-    let second = tick % TICKS_PER_SEC == 0;
+    let second = tick.is_multiple_of(TICKS_PER_SEC);
     let world = world(ctx);
     let room = second.then(|| room(ctx));
     let places = here.places();
@@ -580,6 +620,7 @@ pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
     if second {
         ask_for_lost_results(ctx);
         forget(ctx, tick, now);
+        across::forget(ctx, now);
     }
 }
 
@@ -663,6 +704,7 @@ pub fn let_go(ctx: &ReducerContext, mut p: Player, own: OwnPlayer, to: &Zone, no
                 ready_at_micros: c.ready_at_micros,
             })
             .collect(),
+        hits: across::hits_of(ctx, p.character_id),
     };
     let mut bytes = vec![TRAVELLER];
     bytes.extend(bsatn::to_vec(&traveller).expect("plain numbers and a text"));
@@ -741,7 +783,7 @@ pub fn admit_player(ctx: &ReducerContext, transfer: u64, traveller: Vec<u8>) -> 
         generation: t.generation,
         owner_identity: t.player,
         character_id: t.character_id,
-        // Nobody steps or hits them before their client is here.
+        // Nobody steps them before their client is here.
         session: None,
         hp: t.hp,
         hp_max: t.hp_max,
@@ -782,6 +824,8 @@ pub fn admit_player(ctx: &ReducerContext, transfer: u64, traveller: Vec<u8>) -> 
     ctx.db.admitted().insert(Admitted { transfer });
     may_take_over(ctx, entity_id, t.player, transfer, now);
     log(ctx, Happened::Admitted, t.player, transfer);
+    across::bring_hits(ctx, t.character_id, t.hits);
+    across::catch_up(ctx, entity_id, t.sent_at_micros, now);
     Ok(())
 }
 
@@ -848,6 +892,11 @@ fn commit(ctx: &ReducerContext, transfer: u64) {
     ctx.db.transit().player().delete(player);
     if let Some(p) = ctx.db.player().owner_identity().find(player) {
         let id = p.entity_id;
+        ctx.db.moved_to().insert(MovedTo {
+            player,
+            character_id: p.character_id,
+            zone_id: transit.to_zone,
+        });
         // No tombstone: nobody died (contract § 3.1).
         ctx.db.player().entity_id().delete(id);
         ctx.db.player_pos().entity_id().delete(id);
@@ -857,10 +906,6 @@ fn commit(ctx: &ReducerContext, transfer: u64) {
         ctx.db.crossing().entity_id().delete(id);
     }
     ctx.db.account().identity().delete(player);
-    ctx.db.moved_to().insert(MovedTo {
-        player,
-        zone_id: transit.to_zone,
-    });
     log(ctx, Happened::Committed, player, transfer);
 }
 
@@ -884,6 +929,7 @@ fn roll_back(ctx: &ReducerContext, transfer: u64) {
         crossing.not_before_micros = now + OFFER_AGAIN_MICROS;
     });
     may_take_over(ctx, p.entity_id, player, transfer, now);
+    across::catch_up(ctx, p.entity_id, transit.started_at_micros, now);
 }
 
 fn may_take_over(ctx: &ReducerContext, entity_id: u64, player: Identity, transfer: u64, now: i64) {

@@ -13,7 +13,7 @@ use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::combat::SLOTS;
 use game_shared::motion::MotionConfig;
-use game_shared::net::protocol::{ActorRef, ClientInput, ModuleAddr, NetId};
+use game_shared::net::protocol::{ActorRef, ClientInput, ModuleAddr, Target};
 use game_shared::net::schema::WORLD_COLLISION;
 #[cfg(feature = "asset-disk")]
 use game_shared::net::schema::WORLD_SCENE;
@@ -46,8 +46,8 @@ pub struct NetSession {
     last_ack: Option<(u32, u32)>,
     /// Facing carried across idle frames (yaw only changes while moving).
     yaw: f32,
-    /// Rendered projectile spheres by their server row (M7 D4).
-    projectiles: HashMap<NetId, hecs::Entity>,
+    /// Rendered projectile spheres by the attack (M7 D4).
+    projectiles: HashMap<u64, hecs::Entity>,
     /// Client-side target selection (M7 D6): sent per cast, never stored
     /// server-side. Cleared when the proxy leaves scope or dies.
     target: Option<ActorRef>,
@@ -306,8 +306,9 @@ impl NetSession {
             let abilities = self.client.abilities();
             if let Some((def, _)) = abilities.as_ref().and_then(|all| all.in_slot(slot)) {
                 let target = self.target.filter(|_| def.kind.hostile_targeted());
-                let row = target.and_then(|target| self.replication.row(target));
-                self.client.cast_ability(def.id.0, row);
+                let row = target.and_then(|who| Some((who, self.replication.row(who)?)));
+                let target = row.map(|(who, row)| Target::of_row(who.id, row));
+                self.client.cast_ability(def.id.0, target);
             }
         }
     }
@@ -320,7 +321,7 @@ impl NetSession {
         let gravity = MotionConfig::default().gravity;
         let views = self.client.projectiles();
         for v in &views {
-            let clock = self.client.clock(v.row.zone_id);
+            let clock = self.client.clock(v.zone_id);
             let server_now = clock.and_then(|clock| clock.server_time_us(local_time_us()));
             // Unsynced clock: dt 0 renders at the last server step.
             let dt = (server_now.unwrap_or(0).saturating_sub(v.server_time_us) as f32
@@ -331,7 +332,7 @@ impl NetSession {
                 v.pos[1] + v.vel[1] * dt,
                 v.pos[2] + v.vel[2] * dt - 0.5 * gravity * dt * dt,
             );
-            match self.projectiles.get(&v.row) {
+            match self.projectiles.get(&v.attack) {
                 Some(&e) => {
                     if let Ok(mut t) = world.get::<&mut Transform>(e) {
                         t.position = pos;
@@ -345,14 +346,14 @@ impl NetSession {
                             mesh_path: PRIMITIVE_SPHERE.to_string(),
                             ..Default::default()
                         },
-                        Name::new(format!("Net Projectile {}", v.row.entity_id)),
+                        Name::new(format!("Net Projectile {:x}", v.attack)),
                     ));
-                    self.projectiles.insert(v.row, e);
+                    self.projectiles.insert(v.attack, e);
                 }
             }
         }
-        self.projectiles.retain(|row, e| {
-            let live = views.iter().any(|v| v.row == *row);
+        self.projectiles.retain(|attack, e| {
+            let live = views.iter().any(|v| v.attack == *attack);
             if !live {
                 let _ = world.despawn(*e);
             }
@@ -493,7 +494,7 @@ fn end_notice(why: &DisconnectReason, offline: bool) -> String {
         DisconnectReason::ConnectionLost(_) if offline => "There is no connection to the server.",
         DisconnectReason::ConnectionLost(_) => "The connection to the server was lost.",
         DisconnectReason::NoAnswer => "The server does not answer.",
-        DisconnectReason::WorldFull => "This part of the world is full.",
+        DisconnectReason::ZoneFull => "This part of the world is full.",
         DisconnectReason::EntryRefused(_) => "You cannot join right now.",
         DisconnectReason::SessionReplaced => {
             "You were signed out, because you joined from somewhere else."

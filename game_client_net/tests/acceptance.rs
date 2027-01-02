@@ -158,8 +158,11 @@ impl Bot {
 
     /// At somebody in sight.
     fn cast(&mut self, ability_id: u16, target: u64) {
-        let row = self.entity(target).expect("the target in sight").row;
-        self.client.cast_ability(ability_id, Some(row));
+        let target = self
+            .entity(target)
+            .expect("the target in sight")
+            .as_target();
+        self.client.cast_ability(ability_id, Some(target));
     }
 
     /// Teleports via the dev reducer and waits until the own row lands.

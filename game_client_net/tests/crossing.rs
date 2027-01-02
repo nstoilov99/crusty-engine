@@ -391,16 +391,18 @@ fn through_a_zone_without_a_stop() {
             sprint: true,
             ..STAND
         };
-        let over = -HANDOFF_AT_M - 0.3;
+        // The server may make a step without an input: one more must not take them past the
+        // corner, nor two fewer leave them before the line.
+        let over = -HANDOFF_AT_M - 0.6;
         // Close to the next one, which they reach before an answer is back.
-        player.until("at the corner", sprint(0.0, -1.0), |p| p.place()[1] < 0.5);
+        player.until("at the corner", sprint(0.0, -1.0), |p| p.place()[1] < 0.75);
         player.until("over the first", sprint(-1.0, 0.0), |p| p.place()[0] < over);
         player.until("over both", sprint(0.0, -1.0), |p| p.zone() == 3);
         player.goes_on(AFTER.as_secs_f32(), sprint(0.0, -1.0));
         player.stands_where_they_think(of);
         player.noticed_nothing(of, 2);
     };
-    near_and_far("through", go, [5.0, 0.5], &[1, 2, 3]);
+    near_and_far("through", go, [5.0, 0.9], &[1, 2, 3]);
 }
 
 /// The row of somebody in what an observer has, and whether it is a full one. It is of the

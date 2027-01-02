@@ -333,6 +333,22 @@ pub fn percentile(mut micros: Vec<i64>, part: f64) -> Option<f64> {
     nearest_rank(&micros, part).map(|micros| micros as f64 / 1e3)
 }
 
+/// The variants of an enum of the server's `handoff.rs`, in the order that gives them their
+/// numbers in a query.
+#[cfg(test)]
+pub fn server_variants(of: &str) -> Vec<&'static str> {
+    let server = include_str!("../../../server/game_module/src/handoff.rs");
+    let (_, after) = server
+        .split_once(&format!("pub enum {of} {{"))
+        .expect("there");
+    let (names, _) = after.split_once('}').expect("it ends");
+    let names = names.lines().map(str::trim);
+    names
+        .filter(|line| !line.is_empty() && !line.starts_with("///"))
+        .map(|line| line.trim_end_matches(','))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::Happened::*;
@@ -341,14 +357,7 @@ mod tests {
     /// The log has only a number for it.
     #[test]
     fn what_happened_is_read_in_the_order_of_the_server() {
-        let server = include_str!("../../../server/game_module/src/handoff.rs");
-        let (_, after) = server.split_once("pub enum Happened {").expect("there");
-        let (names, _) = after.split_once('}').expect("it ends");
-        let names = names.lines().map(str::trim);
-        let names: Vec<_> = names
-            .filter(|line| !line.is_empty() && !line.starts_with("///"))
-            .map(|line| line.trim_end_matches(','))
-            .collect();
+        let names = server_variants("Happened");
         assert_eq!(names, Happened::ALL.map(|what| format!("{what:?}")));
     }
 

@@ -4,12 +4,14 @@
 #![allow(unused, clippy::all)]
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
+use super::target_type::Target;
+
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub struct ActiveCast {
     pub entity_id: u64,
     pub ability_id: u16,
-    pub target_entity_id: u64,
+    pub target: Option<Target>,
     pub cell_id: u64,
     pub start_micros: i64,
     pub finish_micros: i64,
@@ -25,7 +27,7 @@ impl __sdk::InModule for ActiveCast {
 pub struct ActiveCastCols {
     pub entity_id: __sdk::__query_builder::Col<ActiveCast, u64>,
     pub ability_id: __sdk::__query_builder::Col<ActiveCast, u16>,
-    pub target_entity_id: __sdk::__query_builder::Col<ActiveCast, u64>,
+    pub target: __sdk::__query_builder::Col<ActiveCast, Option<Target>>,
     pub cell_id: __sdk::__query_builder::Col<ActiveCast, u64>,
     pub start_micros: __sdk::__query_builder::Col<ActiveCast, i64>,
     pub finish_micros: __sdk::__query_builder::Col<ActiveCast, i64>,
@@ -37,7 +39,7 @@ impl __sdk::__query_builder::HasCols for ActiveCast {
         ActiveCastCols {
             entity_id: __sdk::__query_builder::Col::new(table_name, "entity_id"),
             ability_id: __sdk::__query_builder::Col::new(table_name, "ability_id"),
-            target_entity_id: __sdk::__query_builder::Col::new(table_name, "target_entity_id"),
+            target: __sdk::__query_builder::Col::new(table_name, "target"),
             cell_id: __sdk::__query_builder::Col::new(table_name, "cell_id"),
             start_micros: __sdk::__query_builder::Col::new(table_name, "start_micros"),
             finish_micros: __sdk::__query_builder::Col::new(table_name, "finish_micros"),

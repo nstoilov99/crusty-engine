@@ -12,6 +12,7 @@ pub mod module_bindings;
 mod client;
 mod clock;
 pub mod fill_world;
+mod flights;
 mod link;
 mod neighbours;
 pub mod prediction;

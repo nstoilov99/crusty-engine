@@ -25,6 +25,18 @@ struct Known {
     forgotten: Option<Instant>,
 }
 
+impl Known {
+    fn shown((handoffs, seen): (u32, Seen), world: &mut WorldSnapshot) -> Self {
+        add(seen, world);
+        Self {
+            handoffs,
+            shown: Some(seen),
+            gone: None,
+            forgotten: None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Sight {
     players: HashMap<ActorId, Known>,
@@ -58,10 +70,12 @@ impl Sight {
         }
         self.gives_up = None;
         self.players.retain(|actor, known| {
-            if here.get(actor).is_some_and(|best| best.0 >= known.handoffs) {
+            let best = here.remove(actor);
+            if let Some(best) = best.filter(|best| best.0 >= known.handoffs) {
+                *known = Known::shown(best, world);
                 return true;
             }
-            let has_old = here.remove(actor).is_some();
+            let has_old = best.is_some();
             let gone = *known.gone.get_or_insert(now);
             let until = gone + WAIT;
             known.shown = known.shown.filter(|seen| now < until && comes_back(seen));
@@ -73,15 +87,8 @@ impl Sight {
             known.forgotten = known.forgotten.filter(|_| !has_old);
             has_old || now < *known.forgotten.get_or_insert(now) + FORGET
         });
-        for (actor, (handoffs, seen)) in here {
-            add(seen, world);
-            let known = Known {
-                handoffs,
-                shown: Some(seen),
-                gone: None,
-                forgotten: None,
-            };
-            self.players.insert(actor, known);
+        for (actor, best) in here {
+            self.players.insert(actor, Known::shown(best, world));
         }
     }
 }
