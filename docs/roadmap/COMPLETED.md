@@ -6116,7 +6116,11 @@ A re-check of the fixes (7 of 10) found five small things, all fixed: the larges
 | 100 bots who fight: hits in both directions, at most one call a tick and neighbour, the uniform bars in both zones | LOAD |
 | By hand in the game | **Not run** |
 
-REVIEWS
+**Reviews:** two independent ones, of correctness (5, 6 and 7 of 10 in three rounds) and of design (6.5, then 7.5). The first round found that an attack could get to the next zone before the player did and was lost there, that somebody who ran towards
+a late Nova was missed, that a bolt could skip whoever stood nearest, and that a zone which had stood still let old bolts hit a new life. The second found that a late copy could hit somebody 8 m before the one who was hit, and that several refused
+handoffs in a row led farther than 17 m outside, where a wall is now. The last one found that word from another zone could bring back a bolt that was too old. All of that is fixed, most of it with a live test that fails without the fix.
+The design review gave the server's part its files and the order between them. Not taken up: an answer for each bolt before it does damage, which would end double hits for good, but delay every hit near a border.
+
 **Deferred ledger**
 
 - **A bolt can hit two people of two zones** who stand within two ticks of flight along its way (3 m for a Firebolt), until both zones know of the first hit. With late calls between the zones they can stand farther apart.

@@ -427,7 +427,8 @@ fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
     // The fastest one does not go past somebody who is near.
     game.stand([40.0, 40.0, 2.0], [40.0, 35.0, 2.0]);
     game.publish(&with(&old, "firebolt", |it| {
-        it.projectile_speed_mps = 200.0
+        // Faster than it is cast anew.
+        (it.projectile_speed_mps, it.cast_secs) = (200.0, 0.6);
     }));
     game.cast_until_hit(FIREBOLT.0);
     assert_eq!(game.hp(), hp - 5.0);
