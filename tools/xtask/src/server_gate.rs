@@ -676,9 +676,11 @@ fn alone(machine: &Machine) -> Line {
 fn load(scenario: &Scenario, run: &Measured) -> Line {
     let full = 20.0 * f64::from(scenario.bots) * run.machine.seconds();
     let part = 100.0 * run.report.main.inputs_due as f64 / full;
-    // Churn is away for 1 to 3 s after every 10 to 20 s, and the dead for 5 s.
+    // Churn is away for 1 to 3 s after every 10 to 20 s. Who fights is dead for 5 s now and then,
+    // and stands still for a seventh of the time, to cast.
     let least = match scenario.kind {
-        Kind::Churn | Kind::Fight => 75.0,
+        Kind::Churn => 75.0,
+        Kind::Fight => 70.0,
         _ => 90.0,
     };
     let what = "inputs of all bots";

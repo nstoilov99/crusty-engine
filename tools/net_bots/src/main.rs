@@ -77,8 +77,13 @@ const ARM: (f32, f32) = (16.0, 210.0);
 /// side would stay in the other zone.
 const ROW: (f32, f32) = (0.8, 24.0);
 const BEHIND: f32 = 8.0;
-/// Near enough to its place to stand.
-const STANDS: f32 = 0.3;
+/// Nobody stands still in a fight, and a client that does sends nothing: so far to either side.
+const SIDESTEP: f32 = 1.0;
+/// But for a Firebolt, which a step would end: from so long before its cast, until after it.
+const STOPS: Duration = Duration::from_millis(300);
+const CASTS: Duration = Duration::from_millis(1800);
+/// What a bot of `fight` casts, in turn. The mana comes back as fast as these cost it.
+const ROUND: [u16; 3] = [STRIKE, FIREBOLT, NOVA];
 
 /// On which side of the origin the zones of the greybox lie.
 fn side(zone: usize) -> [f32; 2] {
@@ -304,6 +309,7 @@ struct Bot {
     next_input: Option<Instant>,
     next_cast: Instant,
     casts: usize,
+    stands_until: Instant,
     next_sample: Instant,
     /// Another player who is alive.
     target: Option<Target>,
@@ -389,6 +395,7 @@ impl Bot {
             next_input: None,
             next_cast: stagger(Duration::from_secs(6)),
             casts: number as usize,
+            stands_until: now,
             next_sample: stagger(SAMPLE_INTERVAL),
             target: None,
             connected: true,
@@ -447,17 +454,19 @@ impl Bot {
         }
         let ready = match args.scenario {
             Scenario::Seam | Scenario::Seams => false,
-            Scenario::Fight => self.target.is_some() && self.to(self.home) < STANDS,
+            Scenario::Fight => self.target.is_some() && self.to(self.home) < 2.0 * SIDESTEP,
             _ => true,
         };
         if now >= self.next_cast && self.alive && ready {
             let ability = match (args.scenario, self.target) {
-                // The mana comes back as fast as these cost it.
-                (Scenario::Fight, _) => [STRIKE, FIREBOLT, NOVA][self.casts % 3],
+                (Scenario::Fight, _) => ROUND[self.casts % 3],
                 (_, Some(_)) => STRIKE,
                 (_, None) => NOVA,
             };
             self.casts += 1;
+            if ability == FIREBOLT {
+                self.stands_until = now + CASTS;
+            }
             self.next_cast = match args.scenario {
                 Scenario::Fight => now + self.rng.seconds(4.5, 5.5),
                 _ => now + self.rng.seconds(3.0, 6.0),
@@ -488,12 +497,14 @@ impl Bot {
         let yaw = dir[1].atan2(dir[0]);
         self.prediction
             .update(MOVE_DT, dir, yaw, sprint, false, &mut self.outgoing);
+        // Who stands still has nothing to say.
+        let due = (!self.outgoing.is_empty()).then_some(due);
         for input in self.outgoing.drain(..) {
             self.seq = input.seq;
             self.client.send_input(&input);
         }
         self.client.set_interest_hint([self.pos[0], self.pos[1]]);
-        Some(due)
+        due
     }
 
     fn poll(&mut self, windows: &mut Windows) {
@@ -733,10 +744,15 @@ impl Bot {
             }
             self.heading = to_place[1].atan2(to_place[0]);
         } else if args.scenario == Scenario::Fight {
-            if self.to(place) < STANDS {
+            let stops = ROUND[self.casts % 3] == FIREBOLT && now + STOPS >= self.next_cast;
+            if self.to(place) < 2.0 * SIDESTEP && (stops || now < self.stands_until) {
                 return ([0.0, 0.0], false);
             }
-            self.heading = to_place[1].atan2(to_place[0]);
+            let side = if self.outward { SIDESTEP } else { -SIDESTEP };
+            if self.to([place[0], place[1] + side]) < SIDESTEP / 2.0 {
+                self.outward = !self.outward;
+            }
+            self.heading = (to_place[1] + side).atan2(to_place[0]);
         } else if args.scenario == Scenario::Thrash {
             if to_place[0].abs() > PACE {
                 self.heading = 0f32.atan2(to_place[0]);

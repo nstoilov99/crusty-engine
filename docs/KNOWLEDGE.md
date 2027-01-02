@@ -2478,7 +2478,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **Nobody walks more than 17 m outside their zone** (`border::OUTSIDE_M`, a wall in `Place::hold`), also where the border is open. Whom a Nova can reach and the largest range count on it.
 - **The range of an ability is refused above 47 m** by `check-tables` and by the server.
 - **`fight-100` of `server-gate` is not part of the gate,** and is run by name. It gives the abilities a tenth of their damage, or a Nova among 100
-  people would leave nobody standing.
+  people would leave nobody standing. Its bots step from side to side, since a client that stands still sends no input and the load would be less than it looks. They stand to cast a Firebolt: a step ends a cast.
 
 ## Inter-database Call Gotchas (M17)
 

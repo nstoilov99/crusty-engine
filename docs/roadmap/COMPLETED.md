@@ -6113,7 +6113,7 @@ A re-check of the fixes (7 of 10) found five small things, all fixed: the larges
 | Nobody is hit twice, with players who cross while a Nova is under way | ✅ Live, the same. Control: without the hits that travel along the Nova takes 30 and not 15 |
 | One death and one new life, and an attack that arrives after it does nothing | ✅ Live, the same |
 | Two zones with other numbers, and a publish before the bolt hits | ✅ Live, the same: the numbers of the first zone in both |
-| 100 bots who fight: hits in both directions, at most one call a tick and neighbour, the uniform bars in both zones | LOAD |
+| 100 bots who fight: hits in both directions, at most one call a tick and neighbour, the uniform bars in both zones | ✅ `cargo xtask server-gate --runs 1 --minutes 3 fight-100`, 2027-01-02, with nothing else on the machine: in the worst minute of each zone at least 141 Strikes, 82 Firebolts and 2074 Nova hits from beyond, never a second call to a zone in one tick, 20 ticks a second, `move_tick` p95 0.9 ms and at most 1.5 ms, a round trip of 4 ms. Nobody missing or twice |
 | By hand in the game | **Not run** |
 
 **Reviews:** two independent ones, of correctness (5, 6 and 7 of 10 in three rounds) and of design (6.5, then 7.5). The first round found that an attack could get to the next zone before the player did and was lost there, that somebody who ran towards
