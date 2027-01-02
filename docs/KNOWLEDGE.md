@@ -39,6 +39,9 @@ After that a position means the same thing everywhere.
   default aim axis of a look-at chain (`IK_AXIS_DEFAULT`). An aim axis that a graph
   from before CRU-97 names itself has to be turned by hand: `(x, y, z)` becomes
   `(-z, x, y)`.
+- **Kira's axes are glTF's, right-handed.** `audio::engine` mirrors every place and
+  rotation that it hands to Kira. Turning only the listener cannot do it: then left
+  and right are swapped, or front and back.
 
 ### Old `.mesh` and `.anim` Files
 

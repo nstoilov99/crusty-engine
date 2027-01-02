@@ -3,8 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::engine::math::exact_rot;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use kira::sound::static_sound::StaticSoundHandle;
 use kira::sound::PlaybackState;
 use kira::track::SpatialTrackHandle;
@@ -12,7 +11,7 @@ use kira::Tween;
 use std::time::Duration;
 
 use super::components::{AudioBus, AudioEmitter, AudioListener};
-use super::engine::AudioEngine;
+use super::engine::{move_sound, AudioEngine};
 use crate::engine::assets::asset_source::content_key;
 use crate::engine::assets::AssetManager;
 use crate::engine::camera::active_camera;
@@ -91,26 +90,6 @@ impl AudioSystem {
             .after(system_names::TRANSFORM_PROPAGATION)
     }
 
-    /// Extract listener position/forward/up from a Transform.
-    fn extract_listener_transform(
-        transform: &Transform,
-        pos: &mut [f32; 3],
-        fwd: &mut [f32; 3],
-        up: &mut [f32; 3],
-    ) {
-        *pos = [
-            transform.position.x,
-            transform.position.y,
-            transform.position.z,
-        ];
-        let rot_mat = exact_rot::quat_to_mat3(transform.rotation);
-        // In Z-up: forward = +Y, up = +Z (engine convention)
-        let f = rot_mat * Vec3::Y;
-        let u = rot_mat * Vec3::Z;
-        *fwd = [f.x, f.y, f.z];
-        *up = [u.x, u.y, u.z];
-    }
-
     /// Stop and remove playback state for a given entity key.
     fn stop_entity(&mut self, key: u64) {
         if let Some(mut state) = self.playback.remove(&key) {
@@ -157,10 +136,7 @@ impl System for AudioSystem {
         // ── Phase 2: Update listener ──
         // Priority: explicit AudioListener > active Camera (like Unreal)
         {
-            let mut listener_pos = [0.0f32; 3];
-            let mut listener_fwd = [0.0, 0.0, -1.0f32];
-            let mut listener_up = [0.0, 0.0, 1.0f32];
-            let mut found = false;
+            let mut heard_from: Option<(Vec3, Quat)> = None;
 
             // 1. Check for explicit AudioListener components
             let mut listener_count = 0u32;
@@ -175,32 +151,20 @@ impl System for AudioSystem {
                     log::warn!("Multiple active AudioListeners found — using the first one");
                     break;
                 }
-                Self::extract_listener_transform(
-                    transform,
-                    &mut listener_pos,
-                    &mut listener_fwd,
-                    &mut listener_up,
-                );
-                found = true;
+                heard_from = Some((transform.position, transform.rotation));
             }
 
             // 2. Fallback: use the active Camera (like Unreal's default behavior)
-            if !found {
+            if heard_from.is_none() {
                 let camera = active_camera(world);
                 if let Some(transform) = camera.and_then(|c| world.get::<&Transform>(c).ok()) {
-                    Self::extract_listener_transform(
-                        &transform,
-                        &mut listener_pos,
-                        &mut listener_fwd,
-                        &mut listener_up,
-                    );
-                    found = true;
+                    heard_from = Some((transform.position, transform.rotation));
                 }
             }
 
-            if found {
+            if let Some((position, rotation)) = heard_from {
                 if let Some(engine) = resources.get_mut::<AudioEngine>() {
-                    engine.update_listener(listener_pos, listener_fwd, listener_up);
+                    engine.update_listener(position, rotation);
                 }
             }
         }
@@ -242,7 +206,7 @@ impl System for AudioSystem {
             auto_play: bool,
             spatial: bool,
             max_distance: f32,
-            position: [f32; 3],
+            position: Vec3,
         }
 
         let mut snapshots: Vec<EmitterSnapshot> = Vec::new();
@@ -252,8 +216,8 @@ impl System for AudioSystem {
 
             let position = world
                 .get::<&Transform>(entity)
-                .map(|t| [t.position.x, t.position.y, t.position.z])
-                .unwrap_or([0.0, 0.0, 0.0]);
+                .map(|t| t.position)
+                .unwrap_or(Vec3::ZERO);
 
             snapshots.push(EmitterSnapshot {
                 key,
@@ -385,14 +349,7 @@ impl System for AudioSystem {
 
                 // Update spatial track position
                 if let Some(ref mut spatial) = state.spatial_track {
-                    spatial.set_position(
-                        mint::Vector3 {
-                            x: snap.position[0],
-                            y: snap.position[1],
-                            z: snap.position[2],
-                        },
-                        tween,
-                    );
+                    move_sound(spatial, snap.position, tween);
                 }
 
                 // Update loop region if changed
