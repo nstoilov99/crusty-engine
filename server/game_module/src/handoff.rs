@@ -14,7 +14,7 @@ use glam::Vec3;
 use spacetimedb::spacetimedb_lib::bsatn;
 use spacetimedb::{reducer, table, ConnectionId, Identity, ReducerContext, SpacetimeType, Table};
 
-use crate::across::TravellingHit;
+use crate::hits::TravellingHit;
 use crate::neighbour;
 use crate::*;
 
@@ -22,7 +22,7 @@ use crate::*;
 /// stays where they are.
 const TRAVELLER: u8 = 2;
 /// A call that is older is refused: nobody is moved long after the fact.
-const OLDEST_CALL_MICROS: i64 = 2_000_000;
+pub const OLDEST_CALL_MICROS: i64 = 2_000_000;
 /// How long a neighbour may be silent before the border to it closes.
 const SILENT_MICROS: i64 = 2_000_000;
 /// How long a player waits for their client in the zone that has them.
@@ -288,9 +288,14 @@ struct TravellingCooldown {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/// A number that no other zone gives. Of a zone below 65536, see § 1.1 of the contract.
+pub fn number_of_zone(zone_id: u32, n: u64) -> u64 {
+    u64::from(zone_id) << 48 | n
+}
+
 /// The `n`th transfer that a zone starts. Numbers of one zone follow each other.
 fn transfer_id(from_zone: u32, n: u64) -> u64 {
-    u64::from(from_zone) << 48 | n
+    number_of_zone(from_zone, n)
 }
 
 fn from_zone(transfer: u64) -> u32 {
@@ -325,10 +330,21 @@ pub fn in_transit(ctx: &ReducerContext, player: Identity) -> bool {
     ctx.db.transit().player().find(player).is_some()
 }
 
-/// Where this zone has let them go to, and when, while it does not know how that ended.
-pub fn way_of(ctx: &ReducerContext, player: Identity) -> Option<(u32, i64)> {
+/// Somebody whom this zone has let go, as far as it knows.
+pub enum InTransit {
+    /// The call to the next zone has not run, or its result is not back.
+    Called,
+    /// The call has run, and its result got lost.
+    To(u32),
+}
+
+pub fn in_transit_to(ctx: &ReducerContext, player: Identity) -> Option<InTransit> {
     let transit = ctx.db.transit().player().find(player)?;
-    Some((transit.to_zone, transit.started_at_micros))
+    let calls = ctx.db.admit_outbox().transfer().filter(transit.transfer);
+    Some(match calls.count() {
+        0 => InTransit::To(transit.to_zone),
+        _ => InTransit::Called,
+    })
 }
 
 /// Where somebody went from here who is not here any more.
@@ -620,7 +636,7 @@ pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
     if second {
         ask_for_lost_results(ctx);
         forget(ctx, tick, now);
-        across::forget(ctx, now);
+        hits::forget(ctx, now);
     }
 }
 
@@ -704,7 +720,7 @@ pub fn let_go(ctx: &ReducerContext, mut p: Player, own: OwnPlayer, to: &Zone, no
                 ready_at_micros: c.ready_at_micros,
             })
             .collect(),
-        hits: across::hits_of(ctx, p.character_id),
+        hits: hits::done_with(ctx, p.character_id, now),
     };
     let mut bytes = vec![TRAVELLER];
     bytes.extend(bsatn::to_vec(&traveller).expect("plain numbers and a text"));
@@ -824,8 +840,8 @@ pub fn admit_player(ctx: &ReducerContext, transfer: u64, traveller: Vec<u8>) -> 
     ctx.db.admitted().insert(Admitted { transfer });
     may_take_over(ctx, entity_id, t.player, transfer, now);
     log(ctx, Happened::Admitted, t.player, transfer);
-    across::bring_hits(ctx, t.character_id, t.hits);
-    across::catch_up(ctx, entity_id, t.sent_at_micros, now);
+    hits::bring_hits(ctx, t.character_id, t.hits);
+    hits::catch_up(ctx, entity_id, t.sent_at_micros, now);
     Ok(())
 }
 
@@ -929,7 +945,7 @@ fn roll_back(ctx: &ReducerContext, transfer: u64) {
         crossing.not_before_micros = now + OFFER_AGAIN_MICROS;
     });
     may_take_over(ctx, p.entity_id, player, transfer, now);
-    across::catch_up(ctx, p.entity_id, transit.started_at_micros, now);
+    hits::catch_up(ctx, p.entity_id, transit.started_at_micros, now);
 }
 
 fn may_take_over(ctx: &ReducerContext, entity_id: u64, player: Identity, transfer: u64, now: i64) {

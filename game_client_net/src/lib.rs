@@ -19,7 +19,6 @@ pub mod prediction;
 mod sight;
 
 pub use client::{
-    local_time_us, ActiveCastView, Closed, Cooldown, OnlinePlayer, OwnCombat, ProjectileView,
-    SpacetimeNetClient,
+    local_time_us, ActiveCastView, Closed, Cooldown, OwnCombat, ProjectileView, SpacetimeNetClient,
 };
 pub use clock::NetClock;

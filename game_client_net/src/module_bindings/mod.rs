@@ -44,6 +44,7 @@ pub mod despawn_npc_reducer;
 pub mod dev_damage_reducer;
 pub mod dev_fail_results_reducer;
 pub mod dev_hold_attacks_reducer;
+pub mod dev_teleport_npc_reducer;
 pub mod dev_teleport_reducer;
 pub mod enter_world_reducer;
 pub mod entity_allocator_type;
@@ -51,6 +52,7 @@ pub mod entity_coarse_table;
 pub mod entity_coarse_type;
 pub mod failing_results_type;
 pub mod flight_type;
+pub mod for_zone_type;
 pub mod handoff_log_type;
 pub mod happened_type;
 pub mod held_attacks_type;
@@ -101,6 +103,7 @@ pub mod tombstone_type;
 pub mod transit_table;
 pub mod transit_type;
 pub mod use_world_reducer;
+pub mod waiting_type;
 pub mod world_cell_type;
 pub mod zone_table;
 pub mod zone_type;
@@ -143,6 +146,7 @@ pub use despawn_npc_reducer::despawn_npc;
 pub use dev_damage_reducer::dev_damage;
 pub use dev_fail_results_reducer::dev_fail_results;
 pub use dev_hold_attacks_reducer::dev_hold_attacks;
+pub use dev_teleport_npc_reducer::dev_teleport_npc;
 pub use dev_teleport_reducer::dev_teleport;
 pub use enter_world_reducer::enter_world;
 pub use entity_allocator_type::EntityAllocator;
@@ -150,6 +154,7 @@ pub use entity_coarse_table::*;
 pub use entity_coarse_type::EntityCoarse;
 pub use failing_results_type::FailingResults;
 pub use flight_type::Flight;
+pub use for_zone_type::ForZone;
 pub use handoff_log_type::HandoffLog;
 pub use happened_type::Happened;
 pub use held_attacks_type::HeldAttacks;
@@ -200,6 +205,7 @@ pub use tombstone_type::Tombstone;
 pub use transit_table::*;
 pub use transit_type::Transit;
 pub use use_world_reducer::use_world;
+pub use waiting_type::Waiting;
 pub use world_cell_type::WorldCell;
 pub use zone_table::*;
 pub use zone_type::Zone;
@@ -247,6 +253,11 @@ pub enum Reducer {
         x: f32,
         y: f32,
         z: f32,
+    },
+    DevTeleportNpc {
+        entity_id: u64,
+        x: f32,
+        y: f32,
     },
     EnterWorld,
     Ping {
@@ -307,6 +318,7 @@ impl __sdk::Reducer for Reducer {
             Reducer::DevFailResults { .. } => "dev_fail_results",
             Reducer::DevHoldAttacks { .. } => "dev_hold_attacks",
             Reducer::DevTeleport { .. } => "dev_teleport",
+            Reducer::DevTeleportNpc { .. } => "dev_teleport_npc",
             Reducer::EnterWorld => "enter_world",
             Reducer::Ping { .. } => "ping",
             Reducer::PublishAbilities { .. } => "publish_abilities",
@@ -380,6 +392,13 @@ impl __sdk::Reducer for Reducer {
                     x: x.clone(),
                     y: y.clone(),
                     z: z.clone(),
+                })
+            }
+            Reducer::DevTeleportNpc { entity_id, x, y } => {
+                __sats::bsatn::to_vec(&dev_teleport_npc_reducer::DevTeleportNpcArgs {
+                    entity_id: entity_id.clone(),
+                    x: x.clone(),
+                    y: y.clone(),
                 })
             }
             Reducer::EnterWorld => __sats::bsatn::to_vec(&enter_world_reducer::EnterWorldArgs {}),

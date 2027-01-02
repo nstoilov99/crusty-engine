@@ -8,6 +8,7 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 #[sats(crate = __lib)]
 pub struct AttackCounts {
     pub id: u32,
+    pub ticks: u64,
     pub calls: u64,
     pub sent: u64,
     pub strikes: u64,
@@ -28,6 +29,7 @@ impl __sdk::InModule for AttackCounts {
 /// Provides typed access to columns for query building.
 pub struct AttackCountsCols {
     pub id: __sdk::__query_builder::Col<AttackCounts, u32>,
+    pub ticks: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub calls: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub sent: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub strikes: __sdk::__query_builder::Col<AttackCounts, u64>,
@@ -44,6 +46,7 @@ impl __sdk::__query_builder::HasCols for AttackCounts {
     fn cols(table_name: &'static str) -> Self::Cols {
         AttackCountsCols {
             id: __sdk::__query_builder::Col::new(table_name, "id"),
+            ticks: __sdk::__query_builder::Col::new(table_name, "ticks"),
             calls: __sdk::__query_builder::Col::new(table_name, "calls"),
             sent: __sdk::__query_builder::Col::new(table_name, "sent"),
             strikes: __sdk::__query_builder::Col::new(table_name, "strikes"),

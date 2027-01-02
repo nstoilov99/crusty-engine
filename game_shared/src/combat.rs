@@ -122,8 +122,8 @@ pub struct Ability {
     pub mana_cost: f32,
     /// How far away the target can be; the radius for `NovaAoe`; 0 for `Heal`. The server
     /// goes through all cells in this distance. At most what a zone can judge of an attack at
-    /// somebody in it: it has the ground 64 m around, and they may be 12 m outside.
-    #[schema(range(0.0..=52.0), unit = "m")]
+    /// somebody in it: it has the ground 64 m around, and they may be 17 m outside.
+    #[schema(range(0.0..=47.0), unit = "m")]
     pub range_m: f32,
     /// The damage, or what `Heal` gives back.
     #[schema(range(0.0..))]
@@ -414,10 +414,13 @@ mod tests {
     fn the_slowest_and_the_fastest_projectile_hit_a_target() {
         use crate::collision::ChunkStore;
         use crate::motion::broadphase::Broadphase;
-        use crate::motion::combat::{fly, HitKind, Projectile, SweepOutcome};
+        use crate::motion::combat::{fly_steps, HitKind, Projectile, SweepOutcome};
         let cfg = MotionConfig::default();
         let (caster, target) = (1, 2);
-        for range in 2..=52 {
+        // The largest range of the schema: what a zone has of the ground beyond its border.
+        let most = crate::world_grid::CHUNK_SIZE - crate::border::OUTSIDE_M;
+        assert_eq!(most, 47.0);
+        for range in 2..=most as u32 {
             let range = range as f32;
             for speed in [slowest_projectile(range), 200.0] {
                 let eye = Vec3::Z * EYE_OFFSET_M;
@@ -430,7 +433,7 @@ mod tests {
                 };
                 let store = ChunkStore::new();
                 let steps = 1..=PROJECTILE_STEPS;
-                let hit = match fly(&cfg, &store, &targets, Some(caster), bolt, steps) {
+                let hit = match fly_steps(&cfg, &store, &targets, Some(caster), bolt, steps).1 {
                     SweepOutcome::Hit(hit) => hit,
                     SweepOutcome::Flying(at) => panic!("{range} m, {speed} m/s: at {at:?}"),
                 };

@@ -34,7 +34,9 @@ use std::time::Duration;
 
 mod across;
 mod attacks;
+mod flights;
 mod handoff;
+mod hits;
 mod neighbour;
 
 /// The server's part of the Claw scripts in `content/scripts` (`build.rs`).
@@ -1289,6 +1291,23 @@ pub fn despawn_npc(ctx: &ReducerContext, entity_id: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// For tests. It walks home from there.
+#[reducer]
+pub fn dev_teleport_npc(
+    ctx: &ReducerContext,
+    entity_id: u64,
+    x: f32,
+    y: f32,
+) -> Result<(), String> {
+    require_owner(ctx)?;
+    let npc = ctx.db.npc().entity_id().find(entity_id);
+    let mut npc = npc.ok_or("no such npc")?;
+    (npc.x, npc.y) = (x, y);
+    npc.cell_id = cell_id_from_position(x, y);
+    ctx.db.npc().entity_id().update(npc);
+    Ok(())
+}
+
 fn remove_npc(ctx: &ReducerContext, npc: &Npc) {
     upsert_tombstone(ctx, npc.entity_id, npc.generation, now_micros(ctx));
     ctx.db.npc().entity_id().delete(npc.entity_id);
@@ -1592,7 +1611,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     let mut inputs: Vec<PendingInput> = ctx.db.pending_input().iter().collect();
     inputs.sort_by_key(|i| (i.entity_id, i.seq));
     let online: Vec<HeldIntent> = ctx.db.held_intent().iter().collect();
-    let is_needed = !online.is_empty() || attacks::anything_flies(ctx);
+    let is_needed = !online.is_empty() || flights::anything_flies(ctx);
     let borders = is_needed.then(|| Borders::now(ctx)).flatten();
     let waits_for_inputs = handoff::waits_for_inputs(ctx);
     let mut players_stepped = 0u64;

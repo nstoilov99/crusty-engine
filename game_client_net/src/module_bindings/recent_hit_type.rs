@@ -43,7 +43,6 @@ impl __sdk::__query_builder::HasCols for RecentHit {
 ///
 /// Provides typed access to indexed columns for query building.
 pub struct RecentHitIxCols {
-    pub attack: __sdk::__query_builder::IxCol<RecentHit, u64>,
     pub character_id: __sdk::__query_builder::IxCol<RecentHit, u64>,
     pub id: __sdk::__query_builder::IxCol<RecentHit, u64>,
 }
@@ -52,7 +51,6 @@ impl __sdk::__query_builder::HasIxCols for RecentHit {
     type IxCols = RecentHitIxCols;
     fn ix_cols(table_name: &'static str) -> Self::IxCols {
         RecentHitIxCols {
-            attack: __sdk::__query_builder::IxCol::new(table_name, "attack"),
             character_id: __sdk::__query_builder::IxCol::new(table_name, "character_id"),
             id: __sdk::__query_builder::IxCol::new(table_name, "id"),
         }

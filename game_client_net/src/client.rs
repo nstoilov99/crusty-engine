@@ -84,18 +84,6 @@ struct Opening {
     answer: Receiver<Result<Link, String>>,
 }
 
-/// See [`SpacetimeNetClient::online_players`].
-#[derive(Debug, Clone, Copy)]
-pub struct OnlinePlayer {
-    pub row: NetId,
-    /// The same in every zone that has a row of them.
-    pub actor: ActorId,
-    pub alive: bool,
-    pub pos: [f32; 3],
-    /// When the server last moved this player.
-    pub server_time_us: u64,
-}
-
 /// Own combat state polled per frame by the HUD (M7 D6) — no events;
 /// the HUD re-reads everything each frame anyway. Times are server micros.
 #[derive(Debug, Clone, Default)]
@@ -570,8 +558,8 @@ impl SpacetimeNetClient {
         }
     }
 
-    /// In-flight projectiles from the client cache (cell-scoped sub), each once. The
-    /// renderer extrapolates from the last server step (M7 D4) — polled per
+    /// In-flight projectiles from the client cache (cell-scoped sub), each once: it
+    /// remembers which zones had a row of one (`flights.rs`). The renderer extrapolates from the last server step (M7 D4) — polled per
     /// frame, no events.
     pub fn projectiles(&mut self) -> Vec<ProjectileView> {
         let mut rows = Vec::new();
@@ -592,7 +580,7 @@ impl SpacetimeNetClient {
 
     /// The other players in full detail who are logged in, the dead included,
     /// for the load harness.
-    pub fn online_players(&self) -> Vec<OnlinePlayer> {
+    pub fn online_players(&self) -> Vec<EntityState> {
         let me = self.actor();
         let of = |link: &Link| -> Vec<_> {
             let Some(zone_id) = link.zone_id() else {
@@ -603,16 +591,7 @@ impl SpacetimeNetClient {
                 .into_iter()
                 .filter(|(p, _)| p.session.is_some());
             online
-                .map(|(p, pos)| {
-                    let state = player_state(zone_id, &p, &pos);
-                    OnlinePlayer {
-                        row: state.row,
-                        actor: state.actor,
-                        alive: state.alive,
-                        pos: state.pos,
-                        server_time_us: state.server_time_us,
-                    }
-                })
+                .map(|(p, pos)| player_state(zone_id, &p, &pos))
                 .filter(|p| Some(p.actor) != me)
                 .collect()
         };

@@ -14,6 +14,9 @@ use crate::zones::area;
 pub const HANDOFF_AT_M: f32 = 4.0;
 /// A closed border is a wall here.
 pub const CLOSED_AT_M: f32 = 3.0;
+/// Somebody whose handoff was rolled back can be so far outside their zone: where they were let
+/// go, and the 40 inputs that their client brings then, at a sprint.
+pub const OUTSIDE_M: f32 = 17.0;
 /// The wall before the end of the collision that a zone has: wider than a player, who
 /// would stand over nothing.
 pub const EDGE_M: f32 = 1.0;

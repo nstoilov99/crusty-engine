@@ -34,11 +34,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use game_client_net::prediction::Prediction;
-use game_client_net::{OnlinePlayer, SpacetimeNetClient};
+use game_client_net::SpacetimeNetClient;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::MOVE_DT;
-use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, Target};
+use game_shared::net::protocol::{ActorId, ClientInput, EntityState, ModuleAddr, Target};
 use game_shared::net::schema::WORLD_COLLISION;
 use game_shared::net::traits::{DisconnectReason, NeighbourEvent, NetClient, NetEvent};
 
@@ -264,7 +264,7 @@ impl Rng {
 type Known = Mutex<HashMap<ActorId, u32>>;
 
 /// How old the state of a player is.
-fn age(unix: u64, p: &OnlinePlayer) -> Duration {
+fn age(unix: u64, p: &EntityState) -> Duration {
     Duration::from_micros(unix.saturating_sub(p.server_time_us))
 }
 

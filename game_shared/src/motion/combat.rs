@@ -114,23 +114,24 @@ pub enum SweepOutcome {
 const PASSES_CASTER_STEPS: u32 = 2;
 
 /// Takes a projectile through these of its steps, which count from 1 at the launch, or to the
-/// first hit.
-pub fn fly(
+/// first hit. Returns the step that it hit in, or the last one.
+pub fn fly_steps(
     cfg: &MotionConfig,
     store: &ChunkStore,
     targets: &Broadphase,
     caster: Option<u64>,
     mut at: Projectile,
     steps: std::ops::RangeInclusive<u32>,
-) -> SweepOutcome {
+) -> (u32, SweepOutcome) {
+    let last = *steps.end();
     for step in steps {
         let passed = caster.filter(|_| step <= PASSES_CASTER_STEPS);
         match projectile_step(cfg, store, targets, passed, at, cfg.gravity, MOVE_DT) {
             SweepOutcome::Flying(next) => at = next,
-            hit => return hit,
+            hit => return (step, hit),
         }
     }
-    SweepOutcome::Flying(at)
+    (last, SweepOutcome::Flying(at))
 }
 
 /// One fixed-step projectile advance (the server's movement tick, 50 ms):

@@ -20,6 +20,7 @@ pub struct Flight {
     pub vy: f32,
     pub vz: f32,
     pub launched_at_micros: i64,
+    pub told_at_micros: i64,
     pub shared_with: Vec<u32>,
     pub over: Option<Over>,
 }
@@ -42,6 +43,7 @@ pub struct FlightCols {
     pub vy: __sdk::__query_builder::Col<Flight, f32>,
     pub vz: __sdk::__query_builder::Col<Flight, f32>,
     pub launched_at_micros: __sdk::__query_builder::Col<Flight, i64>,
+    pub told_at_micros: __sdk::__query_builder::Col<Flight, i64>,
     pub shared_with: __sdk::__query_builder::Col<Flight, Vec<u32>>,
     pub over: __sdk::__query_builder::Col<Flight, Option<Over>>,
 }
@@ -60,6 +62,7 @@ impl __sdk::__query_builder::HasCols for Flight {
             vy: __sdk::__query_builder::Col::new(table_name, "vy"),
             vz: __sdk::__query_builder::Col::new(table_name, "vz"),
             launched_at_micros: __sdk::__query_builder::Col::new(table_name, "launched_at_micros"),
+            told_at_micros: __sdk::__query_builder::Col::new(table_name, "told_at_micros"),
             shared_with: __sdk::__query_builder::Col::new(table_name, "shared_with"),
             over: __sdk::__query_builder::Col::new(table_name, "over"),
         }

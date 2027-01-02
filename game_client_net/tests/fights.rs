@@ -13,11 +13,12 @@ use common::{
     actor, alone, border_is, character, database, env, go, is_in, limit, log_in, lose_results,
     owner, plays, publisher, rows, Player, Raw,
 };
-use game_client_net::module_bindings::{attacks_from_neighbour, dev_hold_attacks};
+use game_client_net::module_bindings::{
+    attacks_from_neighbour, dev_hold_attacks, dev_teleport_npc,
+};
 use game_shared::combat::{Abilities, Ability, AbilityId, FIREBOLT, GCD_SECS, NOVA, STRIKE};
 use game_shared::net::protocol::{ActorId, EntityState, Target};
 use game_shared::table::Table;
-use glam::Vec3;
 
 /// On flat ground, so far from each other that no Nova reaches the next.
 const ROWS: [f32; 4] = [122.0, 139.0, 156.0, 173.0];
@@ -239,6 +240,14 @@ fn as_if_there_were_no_border() {
         duel.cast(FIREBOLT);
         assert!(duel.watch(0.9) > 5, "nobody saw it");
         duel.lost(25.0, "a firebolt");
+
+        go(&mut duel.b, [a + side * 27.0, y]);
+        duel.wait("seen there", |duel| {
+            (duel.seen()).is_some_and(|b| (b.pos[0] - a - side * 27.0).abs() < 0.05)
+        });
+        duel.cast(FIREBOLT);
+        assert_eq!(duel.watch(0.9), 0, "a firebolt from too far away flies");
+        duel.lost(0.0, "a firebolt from too far away");
     });
 }
 
@@ -259,44 +268,44 @@ fn a_wall_between_them() {
     duel.lost(15.0, "a nova through the wall");
 }
 
-/// The NPCs of zone 2 walk about some 50 m behind the border.
+/// The NPCs of zone 2 are at home some 50 m behind the border.
 #[test]
 #[ignore = "cargo xtask zones-check"]
 fn an_npc_over_the_border() {
     let _alone = start();
     numbers(0..4, |rows| {
         let bolt = rows.get_mut("firebolt").expect("there");
-        (bolt.range_m, bolt.projectile_speed_mps) = (52.0, 200.0);
+        bolt.projectile_speed_mps = 200.0;
     });
     let mut a = log_in(0, "npc");
     go(&mut a, [90.0, 5.0]);
     border_is(&mut a, 2, true);
-    go(&mut a, [90.0, -3.0]);
-    let npcs = |p: &Player| -> Vec<EntityState> {
-        let world = p.world.as_ref().expect("a snapshot");
-        let npcs = world.entities.iter().filter(|e| {
-            let is_npc = matches!(e.actor, ActorId::Npc { zone_id: 2, .. });
-            is_npc && e.alive
-        });
-        npcs.copied().collect()
+    go(&mut a, [90.0, 3.0]);
+    let npc = rows(&database(2), "SELECT entity_id FROM npc WHERE alive = true");
+    let entity_id = npc[0][0].as_u64().expect("a number");
+    let who = ActorId::Npc {
+        zone_id: 2,
+        entity_id,
     };
-    let from = Vec3::from(a.pos.expect("somewhere"));
-    let reaches = |npc: &EntityState| from.distance(npc.pos.into()) < 51.0;
-    a.wait("an npc in reach", |p| npcs(p).iter().any(reaches));
-    for _ in 0..20 {
-        let before = npcs(&a);
-        if let Some(npc) = before.iter().find(|npc| reaches(npc)) {
-            a.client.cast_ability(FIREBOLT.0, Some(npc.as_target()));
-            a.rest(1.1);
-            let now = npcs(&a);
-            let now = now.iter().find(|n| n.actor == npc.actor);
-            // It walks on, so one may miss.
-            if now.is_none_or(|now| now.hp != npc.hp) {
-                assert_eq!(now.map_or(0.0, |now| now.hp), npc.hp - 25.0);
-                return;
-            }
+    let seen = |p: &Player| {
+        let world = p.world.as_ref().expect("a snapshot");
+        world.entities.iter().find(|e| e.actor == who).copied()
+    };
+    for _ in 0..5 {
+        let moved = call!(owner(2), dev_teleport_npc_then, entity_id, 90.0, -12.0);
+        assert_eq!(moved, Ok(()));
+        a.wait("the npc is near", |p| {
+            seen(p).is_some_and(|npc| npc.pos[1] > -14.0)
+        });
+        let before = seen(&a).expect("near");
+        (a.client).cast_ability(FIREBOLT.0, Some(before.as_target()));
+        a.rest(1.1);
+        let hp = seen(&a).map_or(0.0, |npc| npc.hp);
+        // It walks on, so one may miss.
+        if hp != before.hp {
+            assert_eq!(hp, before.hp - 25.0);
+            return;
         }
-        a.rest(0.1);
     }
     panic!("never hit");
 }
@@ -416,6 +425,49 @@ fn at_the_corner_and_back() {
         duel.b_steps_to(at);
         duel.rest(1.1);
     }
+    // Into the zone across while the bolt flies.
+    for step in 0..6 {
+        duel.b_steps_to([4.5, 4.5]);
+        duel.wait("back", |duel| is_in(&duel.b, 0));
+        for zone in [1, 2, 3] {
+            border_is(&mut duel.b, zone, true);
+        }
+        duel.b_steps_to([-3.5, -3.5]);
+        duel.wait("in sight", |duel| {
+            duel.seen().is_some_and(|b| (b.pos[0] + 3.5).abs() < 0.05)
+        });
+        duel.cast(FIREBOLT);
+        duel.watch(0.15 + step as f32 * 0.05);
+        duel.b_steps_to([-4.5, -4.5]);
+        duel.watch(0.6);
+        duel.lost(25.0, &format!("into the zone across, step {step}"));
+        assert!(is_in(&duel.b, 3));
+    }
+}
+
+/// Somebody of the other zone stands between the two, and a bolt so fast that it gets to both
+/// in its first step.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn who_stands_in_the_way() {
+    let _alone = start();
+    numbers(0..2, |rows| {
+        rows.get_mut("firebolt")
+            .expect("there")
+            .projectile_speed_mps = 200.0;
+    });
+    let y = ROWS[1];
+    let mut duel = Duel::new("way", [2.0, y], [-5.0, y]);
+    let mut behind = log_in(0, "way-behind");
+    go(&mut behind, [5.0, y]);
+    behind.client.dev_teleport([-3.0, y, STANDING_Z]);
+    behind.rest(0.3);
+    duel.b_steps_to([-0.5, y]);
+    duel.rest(0.3);
+    assert!(is_in(&duel.b, 1) && is_in(&behind, 0));
+    let at = behind.world.as_ref().and_then(|w| w.own_state()).copied();
+    duel.cast_at(FIREBOLT, at.expect("in the world").as_target());
+    duel.lost(25.0, "the one in between");
 }
 
 /// What the attacker started flies on when they are in another zone themselves.
@@ -506,8 +558,9 @@ fn a_kill_over_the_border() {
         duel.rest(1.05);
     }
     duel.wait("dead", |duel| duel.seen().is_some_and(|b| !b.alive));
-    // At the body: it gets there before the new life begins, and does nothing.
+    assert!(duel.b.client.own_combat().is_some_and(|own| own.hp == 0.0));
     duel.cast(FIREBOLT);
+    assert_eq!(duel.watch(0.9), 0, "a bolt flies at a body");
     duel.wait("alive again", |duel| duel.hp() == 100.0);
     let new = duel.b.world.as_ref().and_then(|w| w.own_state()).copied();
     let new = new.expect("in the world");
@@ -533,7 +586,7 @@ fn two_zones_with_other_numbers() {
                 row.amount = by;
             }
             let bolt = rows.get_mut("firebolt").expect("there");
-            (bolt.range_m, bolt.projectile_speed_mps) = (50.0, 50.0);
+            (bolt.range_m, bolt.projectile_speed_mps) = (47.0, 50.0);
         }
     };
     numbers(0..1, all(7.0));
@@ -553,7 +606,7 @@ fn two_zones_with_other_numbers() {
     // At somebody in zone 0, who steps aside, and behind them stands somebody in zone 1. It
     // takes a second, and the last half second zone 1 has it too.
     let y = ROWS[2];
-    let mut duel = Duel::new("numbers-air", [50.0, y], [-1.5, y]);
+    let mut duel = Duel::new("numbers-air", [47.0, y], [-1.5, y]);
     let mut decoy = log_in(0, "numbers-decoy");
     for (after, hp) in [(0.1, 9.0), (0.8, 7.0)] {
         numbers(0..1, all(7.0));
@@ -594,9 +647,23 @@ fn the_old_zone_does_not_know_yet() {
         duel.rest(0.8);
         duel.lost(25.0, &format!("bolt {n}"));
     }
+    // They die and live again there, and the old zone still has the row of the old life.
+    let hurt = duel.b.world.as_ref().and_then(|w| w.own_state());
+    let id = hurt.expect("in the world").row.entity_id;
+    duel.b.client.dev_damage(id, 100.0);
+    duel.wait("dead", |duel| duel.hp() == 0.0);
+    duel.wait("alive again", |duel| duel.hp() == 100.0);
+    go(&mut duel.b, [-5.0, y]);
+    duel.wait("in sight", |duel| {
+        (duel.seen()).is_some_and(|b| b.alive && b.row.generation == as_seen.who.generation + 1)
+    });
+    duel.cast(FIREBOLT);
+    duel.lost(25.0, "the new life");
     lose_results(0, false);
     duel.rest(1.5);
     duel.cast_at(FIREBOLT, as_seen);
+    duel.lost(0.0, "the old life");
+    duel.cast(FIREBOLT);
     duel.lost(25.0, "after it has heard");
 }
 
@@ -607,6 +674,12 @@ fn a_handoff_that_is_refused() {
     let _alone = start();
     let y = ROWS[1];
     let mut duel = Duel::new("refused", [1.0, y], [20.0, y]);
+    // `Happened::RolledBack` is the sixth.
+    let rolled_back = || {
+        let log = rows(&database(0), "SELECT what FROM handoff_log");
+        log.iter().filter(|row| row[0][0] == 5).count()
+    };
+    let before = rolled_back();
     for step in 0..4 {
         limit(1, 250);
         duel.b_at([-3.5, y], 1);
@@ -618,6 +691,7 @@ fn a_handoff_that_is_refused() {
         duel.lost(15.0, &format!("step {step}"));
         assert!(is_in(&duel.b, 0));
     }
+    assert!(rolled_back() > before, "no handoff began");
     limit(1, 250);
 }
 
@@ -639,7 +713,25 @@ fn attacks_that_come_late() {
             duel.lost(hp, &format!("{ability:?} after {late} s"));
         }
     }
-    // The end of a bolt that has hit somebody in zone 1 does not get back.
+    // Zone 1 hears of a Nova when somebody has left it for zone 0, which cast it.
+    go(&mut duel.a, [1.0, y]);
+    duel.b_steps_to([3.5, y]);
+    duel.wait("in sight", |duel| {
+        duel.seen().is_some_and(|b| (b.pos[0] - 3.5).abs() < 0.05)
+    });
+    border_is(&mut duel.b, 0, true);
+    assert!(is_in(&duel.b, 1));
+    hold(0, true);
+    duel.nova();
+    duel.rest(0.15);
+    duel.b_steps_to([4.5, y]);
+    duel.rest(0.25);
+    hold(0, false);
+    duel.lost(15.0, "a nova that they ran to");
+    assert!(is_in(&duel.b, 0));
+    go(&mut duel.b, [-1.0, y]);
+    // The end of a bolt that has hit somebody in zone 1 does not get back. The copy in zone 0
+    // flies on, and through them.
     hold(1, true);
     go(&mut duel.a, [10.0, y]);
     duel.cast(FIREBOLT);

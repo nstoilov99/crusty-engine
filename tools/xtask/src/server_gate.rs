@@ -594,83 +594,41 @@ impl Handoffs {
     }
 }
 
-/// What a zone has counted, in the order of [`Attacks::COLUMNS`]. `AttackCounts` of
-/// `server/game_module/src/across.rs` explains it.
+/// What a zone has counted. `AttackCounts` of `server/game_module/src/hits.rs` explains it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Attacks {
-    calls: u64,
-    sent: u64,
-    strikes: u64,
-    bolts: u64,
-    novas: u64,
-    refused: u64,
-    late: u64,
-    lost: u64,
-    twice: u64,
-}
+struct Attacks([u64; Self::COLUMNS.len()]);
 
 impl Attacks {
-    const COLUMNS: &str = "calls, sent, strikes, bolts, novas, refused, late, lost, twice";
-
-    fn of(
-        [
-            calls,
-            sent,
-            strikes,
-            bolts,
-            novas,
-            refused,
-            late,
-            lost,
-            twice,
-        ]: [u64; 9],
-    ) -> Self {
-        Self {
-            calls,
-            sent,
-            strikes,
-            bolts,
-            novas,
-            refused,
-            late,
-            lost,
-            twice,
-        }
-    }
-
-    fn numbers(&self) -> [u64; 9] {
-        [
-            self.calls,
-            self.sent,
-            self.strikes,
-            self.bolts,
-            self.novas,
-            self.refused,
-            self.late,
-            self.lost,
-            self.twice,
-        ]
-    }
+    const COLUMNS: [&str; 10] = [
+        "ticks", "calls", "sent", "strikes", "bolts", "novas", "refused", "late", "lost", "twice",
+    ];
 
     fn since(&self, before: &Self) -> Self {
-        let (now, before) = (self.numbers(), before.numbers());
-        Self::of(std::array::from_fn(|i| now[i] - before[i]))
+        Self(std::array::from_fn(|i| self.0[i] - before.0[i]))
+    }
+
+    fn column(what: &str) -> usize {
+        let column = Self::COLUMNS.iter().position(|column| *column == what);
+        column.expect("one of the columns")
+    }
+
+    fn get(&self, what: &str) -> u64 {
+        self.0[Self::column(what)]
     }
 
     /// Of these zones, now.
     fn read(ask: &Asker, databases: &[&str]) -> Result<Vec<Self>, String> {
-        let query = format!("SELECT {} FROM attack_counts", Self::COLUMNS);
+        let query = format!("SELECT {} FROM attack_counts", Self::COLUMNS.join(", "));
         let of = |database: &&str| {
             let rows = ask.rows(database, &query)?;
             // There is none before the first attack.
             let Some(row) = rows.first() else {
                 return Ok(Self::default());
             };
-            let numbers: Option<Vec<u64>> = (0..9).map(|i| row[i].as_u64()).collect();
+            let numbers = (0..Self::COLUMNS.len()).map(|i| row[i].as_u64());
+            let numbers: Option<Vec<u64>> = numbers.collect();
             let numbers = numbers.and_then(|numbers| numbers.try_into().ok());
-            Ok(Self::of(
-                numbers.ok_or_else(|| format!("'{query}' answered {row}"))?,
-            ))
+            (numbers.map(Self)).ok_or_else(|| format!("'{query}' answered {row}"))
         };
         databases.iter().map(of).collect()
     }
@@ -931,6 +889,8 @@ fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
 /// `fight`: what got over the border.
 fn fights(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     let mut lines = Vec::new();
+    // Each bot casts each of the three four times a minute if it lives.
+    let enough = f64::from(scenario.bots) / 2.0;
     // Each minute of each zone.
     let minutes = |zone: usize| {
         let pairs = run.attacks.windows(2);
@@ -941,30 +901,24 @@ fn fights(scenario: &Scenario, run: &Measured) -> Vec<Line> {
         let all: Vec<Attacks> = minutes(zone).collect();
         // A run that was stopped has fewer.
         let whole = all.len() as u64 == scenario.minutes;
-        let least = |n: fn(&Attacks) -> u64| {
-            let least = all.iter().map(n).min().filter(|_| whole);
-            least.map(|least| least as f64)
-        };
-        let hits: [(_, fn(&Attacks) -> u64); 3] = [
-            ("strikes", |n| n.strikes),
-            ("bolts", |n| n.bolts),
-            ("Novas", |n| n.novas),
-        ];
-        for (what, n) in hits {
-            let what = format!("{what} from beyond, worst minute");
-            lines.push(held(&of(&what), least(n), "", Bar::AtLeast(1.0)));
+        for what in ["strikes", "bolts", "novas"] {
+            let least = all.iter().map(|n| n.get(what)).min().filter(|_| whole);
+            let least = least.map(|least| least as f64);
+            let what = of(&format!("{what} from beyond, worst minute"));
+            lines.push(held(&what, least, "", Bar::AtLeast(enough)));
         }
-        let sum = |n: fn(&Attacks) -> u64| all.iter().map(n).sum::<u64>();
-        let ticks = run.zones.get(&(zone as u32)).map(|ticks| ticks.ms.len());
-        let calls = ticks.filter(|ticks| *ticks > 0 && whole);
-        let calls = calls.map(|ticks| sum(|n| n.calls) as f64 / ticks as f64);
-        lines.push(held(&of("calls for a tick"), calls, "", Bar::AtMost(1.0)));
+        let sum = |what| all.iter().map(|n| n.get(what)).sum::<u64>();
+        // Each zone of this scenario has one neighbour to tell.
+        let (ticks, calls) = (sum("ticks"), sum("calls"));
+        let calls = (whole && ticks > 0).then(|| calls as f64 / ticks as f64);
+        let what = of("calls in a tick with any");
+        lines.push(held(&what, calls, "", Bar::AtMost(1.0)));
         for (what, n) in [
-            ("attacks sent", sum(|n| n.sent)),
-            ("attacks refused", sum(|n| n.refused)),
-            ("attacks too late", sum(|n| n.late)),
-            ("attacks at somebody who is gone", sum(|n| n.lost)),
-            ("hits of somebody who was hit", sum(|n| n.twice)),
+            ("attacks sent", sum("sent")),
+            ("attacks refused", sum("refused")),
+            ("attacks too late", sum("late")),
+            ("attacks at somebody who is gone", sum("lost")),
+            ("hits that were not the first", sum("twice")),
         ] {
             lines.push(shown(&of(what), n));
         }
@@ -1696,9 +1650,9 @@ mod tests {
                 rolled_back: 3,
                 wrong: Vec::new(),
             }),
-            // As many calls as ticks, and one hit of each kind.
-            attacks: [[5; 9], [1175, 90, 6, 6, 6, 5, 5, 5, 5]]
-                .map(|counts| vec![Attacks::of(counts); 2])
+            // One call in each tick, and a hit of each kind for each bot.
+            attacks: [[5; 10], [1005, 1005, 90, 55, 55, 55, 5, 5, 5, 5]]
+                .map(|counts| vec![Attacks(counts); 2])
                 .to_vec(),
             ticks: ticks(),
             zones: BTreeMap::from([0, 1].map(|zone| (zone, ticks()))),
@@ -1857,20 +1811,20 @@ mod tests {
             (
                 "fight-100",
                 "zone 0: strikes from beyond, worst minute",
-                |run| run.attacks[1][0].strikes = 5,
+                |run| run.attacks[1][0].0[Attacks::column("strikes")] = 54,
             ),
             (
                 "fight-100",
                 "zone 1: bolts from beyond, worst minute",
-                |run| run.attacks[1][1].bolts = 5,
+                |run| run.attacks[1][1].0[Attacks::column("bolts")] = 54,
             ),
             (
                 "fight-100",
-                "zone 1: Novas from beyond, worst minute",
-                |run| run.attacks[1][1].novas = 5,
+                "zone 1: novas from beyond, worst minute",
+                |run| run.attacks[1][1].0[Attacks::column("novas")] = 54,
             ),
-            ("fight-100", "zone 0: calls for a tick", |run| {
-                run.attacks[1][0].calls = 1176;
+            ("fight-100", "zone 0: calls in a tick with any", |run| {
+                run.attacks[1][0].0[Attacks::column("calls")] = 1006;
             }),
             ("fight-100", "players missing or twice", |run| {
                 run.handoffs = None;

@@ -26,14 +26,19 @@ impl Flights {
         for (attack, rows) in flights {
             let zones = self.0.entry(attack).or_default();
             zones.extend(rows.iter().map(|row| row.zone_id));
-            let of_owner = |row: &&ProjectileView| owner(row.pos) == Some(row.zone_id);
-            let newest = |row: &&ProjectileView| row.server_time_us;
-            let has = |zone| rows.iter().any(|row| row.zone_id == zone);
-            let row = rows.iter().filter(of_owner).max_by_key(newest).or_else(|| {
-                let row = rows.iter().max_by_key(newest)?;
-                let is_over = |zone| zones.contains(&zone) && !has(zone);
-                (!owner(row.pos).is_some_and(is_over)).then_some(row)
+            let Some(newest) = rows.iter().max_by_key(|row| row.server_time_us) else {
+                continue;
+            };
+            // At a border two copies may each be over the ground of their own zone.
+            let at_home = rows
+                .iter()
+                .filter(|row| owner(row.pos) == Some(row.zone_id));
+            let at_home = at_home.max_by_key(|row| row.server_time_us);
+            // Its zone had a row, and has none any more.
+            let is_over = owner(newest.pos).is_some_and(|zone| {
+                zones.contains(&zone) && rows.iter().all(|row| row.zone_id != zone)
             });
+            let row = at_home.or((!is_over).then_some(newest));
             shown.extend(row);
         }
         shown

@@ -4,14 +4,13 @@
 #![allow(unused, clippy::all)]
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
-use super::attack_type::Attack;
+use super::waiting_type::Waiting;
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub struct Queued {
     pub id: u64,
-    pub to_zone: Option<u32>,
-    pub attack: Attack,
+    pub what: Waiting,
 }
 
 impl __sdk::InModule for Queued {
@@ -23,8 +22,7 @@ impl __sdk::InModule for Queued {
 /// Provides typed access to columns for query building.
 pub struct QueuedCols {
     pub id: __sdk::__query_builder::Col<Queued, u64>,
-    pub to_zone: __sdk::__query_builder::Col<Queued, Option<u32>>,
-    pub attack: __sdk::__query_builder::Col<Queued, Attack>,
+    pub what: __sdk::__query_builder::Col<Queued, Waiting>,
 }
 
 impl __sdk::__query_builder::HasCols for Queued {
@@ -32,8 +30,7 @@ impl __sdk::__query_builder::HasCols for Queued {
     fn cols(table_name: &'static str) -> Self::Cols {
         QueuedCols {
             id: __sdk::__query_builder::Col::new(table_name, "id"),
-            to_zone: __sdk::__query_builder::Col::new(table_name, "to_zone"),
-            attack: __sdk::__query_builder::Col::new(table_name, "attack"),
+            what: __sdk::__query_builder::Col::new(table_name, "what"),
         }
     }
 }
