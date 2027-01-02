@@ -247,6 +247,28 @@ impl Tree {
         self.leaves.iter().flat_map(FourTriangles::each)
     }
 
+    /// Tells of the triangles in the boxes that are less than `reach` from a place, on each axis.
+    pub fn close(&self, at: Vec3, reach: f32, found: impl Fn([Vec3; 3])) {
+        self.boxes.any_close(at, reach, &|leaf| {
+            self.leaves[leaf as usize]
+                .each()
+                .into_iter()
+                .for_each(&found);
+            false
+        });
+    }
+
+    /// Whether the box around a triangle reaches into the cube that goes this far from a place.
+    pub fn is_in_cube(&self, at: Vec3, reach: f32) -> bool {
+        let (min, max) = (at - reach, at + reach);
+        let is_in = |[a, b, c]: [Vec3; 3]| {
+            a.min(b).min(c).cmple(max).all() && a.max(b).max(c).cmpge(min).all()
+        };
+        self.boxes.any_close(at, reach, &|leaf| {
+            self.leaves[leaf as usize].each().into_iter().any(is_in)
+        })
+    }
+
     /// Whether a triangle is no farther from a place than this.
     pub fn is_close(&self, at: Vec3, reach: f32) -> bool {
         self.boxes.any_close(at, reach, &|leaf| {

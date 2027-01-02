@@ -1161,8 +1161,13 @@ impl DeferredRenderer {
                 HearthPass::new(&self.device, &self.allocator, sets, frame)
             });
             let pass = pass.transpose()?;
-            self.lighting_frame_sets =
-                self.frame_set.sets(sets, &self.lighting_pass.layout(), 3)?;
+            let of = |layout: &_, index| self.frame_set.sets(sets, layout, index);
+            let lighting = of(&self.lighting_pass.layout(), 3)?;
+            let debug_view = of(&self.debug_view_pass.layout(), 1)?;
+            let plankton = of(self.plankton_system.render_layout(), 2)?;
+            self.lighting_frame_sets = lighting;
+            self.debug_view_frame_sets = debug_view;
+            self.plankton_frame_sets = plankton;
             // Only now: without these sets the next frame begins here again.
             self.hearth_pass = pass;
         }
@@ -1195,7 +1200,7 @@ impl DeferredRenderer {
     /// Whoever submits the command buffer keeps `materials` until the GPU is
     /// done: the buffer does not hold the textures. The same goes for `meshes`.
     /// `probes` are the cells that have their light from Hearth, the nearest first; without any
-    /// list the sky's light is everywhere.
+    /// list, or with `indirect_light` off in the settings, the sky's light is everywhere.
     /// With `every_light` a pixel goes through all of `local_lights` rather than those of
     /// its cluster: to compare with.
     ///
@@ -1290,8 +1295,11 @@ impl DeferredRenderer {
             )?;
         }
 
-        // A debug view has no sky that they could be lit with. They stay as they are meanwhile.
-        let hearth_work = match debug_view == DebugView::None {
+        // Another debug view has no sky that they could be lit with. They stay as they are
+        // meanwhile.
+        let shows_light = matches!(debug_view, DebugView::None | DebugView::Indirect);
+        let probes = probes.filter(|_| settings.indirect_light);
+        let hearth_work = match shows_light {
             true => self.prepare_probes(probes, sample)?,
             false => {
                 if let Some(hearth) = &mut self.hearth_pass {
@@ -1426,7 +1434,7 @@ impl DeferredRenderer {
         // The depth that the grid, the outline and the lines read, as they bind it.
         let over_depth = still_depth.map_or(&this.scene_depth_set, |still| &still.set);
 
-        let has_sky = sky.is_some() && debug_view == DebugView::None;
+        let has_sky = sky.is_some() && shows_light;
 
         let mut graph = RenderGraph::new();
         {
@@ -1672,6 +1680,9 @@ impl DeferredRenderer {
                         if has_sky {
                             b.read(sky_res);
                         }
+                        if hearth.is_some() {
+                            b.read(hearth_res);
+                        }
                         b.modify(hdr_res);
                     },
                     move |ctx| {
@@ -1679,6 +1690,9 @@ impl DeferredRenderer {
                         ctx.mark_read(gbuffer_depth);
                         if has_sky {
                             ctx.mark_read(sky_res);
+                        }
+                        if hearth.is_some() {
+                            ctx.mark_read(hearth_res);
                         }
                         // Blends over existing HDR content: read + write = modify.
                         ctx.mark_read(hdr_res);
@@ -1792,6 +1806,12 @@ impl DeferredRenderer {
                         if has_clusters {
                             b.read(light_clusters_res);
                         }
+                        if has_sky {
+                            b.read(sky_res);
+                        }
+                        if hearth.is_some() {
+                            b.read(hearth_res);
+                        }
                         b.write(target_res);
                     },
                     move |ctx| {
@@ -1804,12 +1824,19 @@ impl DeferredRenderer {
                         if has_clusters {
                             ctx.mark_read(light_clusters_res);
                         }
+                        if has_sky {
+                            ctx.mark_read(sky_res);
+                        }
+                        if hearth.is_some() {
+                            ctx.mark_read(hearth_res);
+                        }
                         ctx.mark_write(target_res);
                         this.record_debug_view_pass(
                             ctx.builder,
                             target_fb_ref,
                             debug_view,
                             camera,
+                            light,
                             slot,
                         )
                     },
@@ -2283,6 +2310,7 @@ impl DeferredRenderer {
         target_framebuffer: &Arc<Framebuffer>,
         view: DebugView,
         camera: &CameraView,
+        light: &SceneLight,
         slot: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("debug_view_pass");
@@ -2326,7 +2354,9 @@ impl DeferredRenderer {
                 debug_view_fs::DebugViewParams {
                     view: view as u32,
                     near: camera.near,
-                    far: camera.far,
+                    far: camera.far.into(),
+                    ambient_above: light.ambient_above.into(),
+                    ambient_below: light.ambient_below,
                 },
             )?;
         unsafe {
@@ -2925,6 +2955,9 @@ pub struct PostProcessingSettings {
     /// The scene is drawn at so many percent of the picture's size each way, and the resolve
     /// makes the rest of the pixels. Without anti-aliasing it is 100.
     pub render_scale_percent: u32,
+    /// Light comes around corners and into rooms only as far as it gets there, for a frame that
+    /// has probes. Without it the sky's light is the same everywhere.
+    pub indirect_light: bool,
     pub bloom_enabled: bool,
     pub bloom_intensity: f32,
     pub bloom_threshold: f32,
@@ -2947,6 +2980,7 @@ impl Default for PostProcessingSettings {
         Self {
             anti_aliasing: true,
             render_scale_percent: 100,
+            indirect_light: true,
             bloom_enabled: true,
             bloom_intensity: 0.04,
             bloom_threshold: 1.0,
@@ -3783,6 +3817,8 @@ mod tests {
             [thing(floor, wide), thing(a_box, box_at(y))]
         };
         stage.settings.exposure_mode = ExposureMode::Auto;
+        stage.light.ambient_above = [1.0; 3];
+        stage.light.ambient_below = [1.0; 3];
         let views = DebugView::ALL.map(|(view, _, _)| view);
         let pictures = views.map(|view| {
             stage.debug_view = view;
@@ -3817,6 +3853,10 @@ mod tests {
         let front_pixel = on_screen(&eye, box_at(0.2), Vec3::X * -0.5);
         let sky = Vec2::new(4.0, 4.0);
 
+        // The same light from everywhere, and as a colour half of the scale.
+        for pixel in [floor_pixel, top_pixel, front_pixel] {
+            near("light", DebugView::Indirect, pixel, [187.5; 3]);
+        }
         near(
             "the floor",
             DebugView::Normal,

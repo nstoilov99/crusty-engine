@@ -4,7 +4,7 @@ use rust_engine::engine::input::action::KeyCode;
 use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::InputManager;
 
-/// The keys of [`DebugView::ALL`], in its order. 1 is left out.
+/// The keys of [`DebugView::ALL`], in its order.
 const DEBUG_VIEW_KEYS: [KeyCode; DebugView::ALL.len()] = [
     KeyCode::Digit0,
     KeyCode::Digit2,
@@ -15,6 +15,7 @@ const DEBUG_VIEW_KEYS: [KeyCode; DebugView::ALL.len()] = [
     KeyCode::Digit7,
     KeyCode::Digit8,
     KeyCode::Digit9,
+    KeyCode::Digit1,
 ];
 
 /// Handle debug view toggles ([`DEBUG_VIEW_KEYS`])

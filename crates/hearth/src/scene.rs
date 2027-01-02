@@ -1,8 +1,12 @@
 //! What stands still around some cells, in parts that come and go with them.
 
+use crate::capture::OFF;
+use crate::places::between;
 use crate::tree::{Boxes, Item, Ray, Tree};
 use crate::{Triangle, BLOCK, FAR};
-use glam::{IVec2, Vec2, Vec3};
+use glam::{IVec2, IVec3, Vec2, Vec3};
+use rayon::prelude::*;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -42,8 +46,7 @@ pub struct Part {
 
 impl Part {
     pub fn new(cell: IVec2, kind: Kind, triangles: &[Triangle]) -> Self {
-        let places: Vec<_> = triangles.iter().map(|it| it.corners).collect();
-        Self::with(cell, kind, triangles.iter().zip(closed(&places)))
+        Self::with(cell, kind, triangles.iter().zip(closed(triangles)))
     }
 
     fn reaches(&self, min: Vec2, max: Vec2) -> bool {
@@ -85,7 +88,7 @@ const CLOSED: u32 = 1 << 24;
 /// have an edge which no other one has in the other direction, until there are none. Then those
 /// go that have an edge which more have in their direction than in the other, the last ones
 /// first: a surface that is there twice counts once.
-fn closed(triangles: &[[Vec3; 3]]) -> Vec<bool> {
+fn closed(triangles: &[Triangle]) -> Vec<bool> {
     let mut numbers = HashMap::new();
     let mut number = |at: Vec3| {
         // There are two zeros.
@@ -95,8 +98,8 @@ fn closed(triangles: &[[Vec3; 3]]) -> Vec<bool> {
     };
     let edges_of: Vec<[[u32; 2]; 3]> = triangles
         .iter()
-        .map(|corners| {
-            let [a, b, c] = corners.map(&mut number);
+        .map(|it| {
+            let [a, b, c] = it.corners.map(&mut number);
             [[a, b], [b, c], [c, a]]
         })
         .collect();
@@ -206,22 +209,19 @@ impl Scene {
         Self { parts }
     }
 
-    /// Sorts triangles into parts by where their middles are.
+    /// Sorts triangles into parts by where their middles are. By all threads.
     pub fn of(all: [(Kind, &[Triangle]); 3]) -> Self {
-        let mut parts = Vec::new();
-        for (kind, triangles) in all {
-            let places: Vec<_> = triangles.iter().map(|it| it.corners).collect();
+        let parts = all.into_par_iter().flat_map(|(kind, triangles)| {
             let mut cells: BTreeMap<[i32; 2], Vec<(&Triangle, bool)>> = BTreeMap::new();
-            for it in triangles.iter().zip(closed(&places)) {
+            for it in triangles.iter().zip(closed(triangles)) {
                 let cell = cell_of(it.0.corners.iter().sum::<Vec3>() / 3.0);
                 cells.entry(cell.to_array()).or_default().push(it);
             }
-            let of_kind = cells.into_iter();
-            parts.extend(of_kind.map(|(cell, triangles)| {
+            cells.into_par_iter().map(move |(cell, triangles)| {
                 Arc::new(Part::with(cell.into(), kind, triangles.into_iter()))
-            }));
-        }
-        Self::new(parts)
+            })
+        });
+        Self::new(parts.collect())
     }
 
     /// The cells that something is in or has its probes in. A scene without a streamed world has
@@ -314,6 +314,11 @@ impl Near {
     /// The first triangle on the way, up to this distance. Of several at the [`SAME`] place the
     /// one that comes first in the lists.
     pub fn first_hit(&self, from: Vec3, along: Vec3, until: f32) -> Option<Hit> {
+        self.first_of(from, along, until).map(|it| it.0)
+    }
+
+    /// The same, and whether no other one is at its place.
+    fn first_of(&self, from: Vec3, along: Vec3, until: f32) -> Option<(Hit, bool)> {
         let mut first: Option<Hit> = None;
         let mut is_alone = true;
         self.walk(from, along, until, |hit| {
@@ -331,7 +336,7 @@ impl Near {
                 same
             });
         }
-        first
+        first.map(|it| (it, is_alone))
     }
 
     /// Whether anything is on the way, up to this distance.
@@ -374,6 +379,143 @@ impl Near {
             around > 0
         });
         inside.count() >= 2
+    }
+
+    /// Whether nothing in a cube is shut off from these corners: each place there that is in
+    /// nothing is seen from one of them, or from another place there that is.
+    pub(crate) fn is_open(&self, from: Vec3, size: f32, corners: &[Vec3]) -> bool {
+        // No ray leaves the cube by more than its places do.
+        let (middle, reach) = (self.corner + from + size / 2.0, size * 0.53);
+        if corners.is_empty() {
+            return false;
+        }
+        // The land alone shuts nothing off.
+        let has_walls = |i: u32| {
+            let part = &self.parts[i as usize].1;
+            part.kind != Kind::Ground && part.tree.is_in_cube(middle, reach)
+        };
+        if !self.boxes.any_close(middle, reach, &has_walls) {
+            return true;
+        }
+        // The smallest cubes are near the camera, and around what has the most corners. Their
+        // places go a little beyond the cube. None is at a round number, as walls are.
+        let side = if size < 2.0 { 4 } else { 3 };
+        let place = |i: i32| {
+            let at = IVec3::new(i % side, i / side % side, i / (side * side)).as_vec3() + 0.5;
+            let off_walls = Vec3::new(0.0031, 0.0043, 0.0037);
+            from + (at / side as f32 * 1.4 - 0.2 + off_walls) * size
+        };
+        let sees = |at: Vec3, to: Vec3| {
+            let way = to - at;
+            let length = way.length();
+            !self.is_hit(at, way / length, length)
+        };
+        let probes = corners;
+        let mut corners = corners.to_vec();
+        let mut places: Vec<_> = (0..side.pow(3)).map(place).collect();
+        // Probes 4 m apart do not tell one side of a wall from the other.
+        if size < 4.0 {
+            places.extend(self.beside_surfaces(from, size));
+        }
+        let (mut seen, mut left): (Vec<_>, Vec<_>) = places.into_iter().partition(|at| {
+            let found = corners.iter().position(|it| {
+                let way = *it - *at;
+                let length = way.length();
+                let along = way / length;
+                // Under the land or in something a ray meets a back, and then no light is missing
+                // here, nor where nothing is between. One that is not alone may belong to an edge
+                // that the ray touches.
+                let hit = self.first_of(*at, along, length);
+                hit.is_none_or(|(it, is_alone)| {
+                    let is_closed = || is_alone && self.looks(it)[1] & CLOSED != 0;
+                    !it.front && (self.kind(it) == Kind::Ground || is_closed())
+                })
+            });
+            // Mostly the one that saw the place before sees this one, too.
+            if let Some(i) = found {
+                corners.swap(0, i);
+            }
+            found.is_some()
+        });
+        // One that is right at a surface is on neither side of it.
+        let is_at_surface = |at: &Vec3| self.is_close(*at, 1e-3);
+        left.retain(|at| !is_at_surface(at));
+        while !left.is_empty() {
+            if seen.is_empty() {
+                // No light is missing in something, nor anywhere that is open to there.
+                (seen, left) = left.into_iter().partition(|at| {
+                    probes.iter().all(|it| self.is_behind(*at, *it)) || self.is_inside(*at)
+                });
+                if seen.is_empty() {
+                    return left.is_empty();
+                }
+            }
+            (seen, left) = left
+                .into_iter()
+                .partition(|at| seen.iter().any(|it| sees(*at, *it) && !is_at_surface(it)));
+        }
+        true
+    }
+
+    /// Whether the first surface from a place to another one shows its back. Where several are at
+    /// the [`SAME`] place, as the bottom of a box and the ground that it stands on, one is enough.
+    fn is_behind(&self, at: Vec3, to: Vec3) -> bool {
+        let way = to - at;
+        let (length, along) = (way.length(), way.normalize());
+        let Some(first) = self.first_hit(at, along, length) else {
+            return false;
+        };
+        let until = (first.distance + SAME).min(length);
+        let mut is_behind = false;
+        self.walk(at, along, until, |it| {
+            is_behind |= !it.front;
+            until
+        });
+        is_behind
+    }
+
+    /// Places in a cube from where surfaces ask for their light, of each triangle some. A narrow
+    /// room that reaches into the cube is between all others. Only of what is built: nothing else
+    /// has rooms with probes of their own, and there are millions of stones.
+    fn beside_surfaces(&self, from: Vec3, size: f32) -> Vec<Vec3> {
+        let places = RefCell::new(Vec::<(Vec3, Vec3)>::new());
+        let middle = self.corner + from + size / 2.0;
+        // To the corners of the cube, and as far off as surfaces ask.
+        let reach = size / 2.0 + OFF;
+        self.boxes.any_close(middle, reach, &|i| {
+            let part = &self.parts[i as usize].1;
+            if part.kind == Kind::Built {
+                part.tree.close(middle, reach, |corners| {
+                    let [a, b, c] = corners.map(|it| it - self.corner);
+                    let off = (c - a).cross(b - a).normalize_or_zero() * OFF;
+                    let [a, b, c] = [a, b, c].map(|it| it + off);
+                    let (low, high) = (a.min(b).min(c), a.max(b).max(c));
+                    if low.cmpgt(from + size).any() || high.cmplt(from).any() {
+                        return;
+                    }
+                    let whole = [a, b, c].to_vec();
+                    let inside = |shape: Vec<Vec3>, axis| between(&shape, axis, from[axis], size);
+                    let shape = (0..3).fold(whole, inside);
+                    if !shape.is_empty() {
+                        let middle = shape.iter().sum::<Vec3>() / shape.len() as f32;
+                        let corners = shape.iter().map(|it| it.lerp(middle, 0.1));
+                        let mut places = places.borrow_mut();
+                        for at in std::iter::once(middle).chain(corners) {
+                            // One beside it that faces the same way is enough. One that does
+                            // not can be on the other side of a wall.
+                            let is_same = |(it, facing): &(Vec3, Vec3)| {
+                                it.distance(at) < size / 4.0 && facing.dot(off) > 0.9 * OFF * OFF
+                            };
+                            if !places.iter().any(is_same) {
+                                places.push((at, off));
+                            }
+                        }
+                    }
+                });
+            }
+            false
+        });
+        places.into_inner().into_iter().map(|it| it.0).collect()
     }
 
     /// Whether something is no farther from a place than this.

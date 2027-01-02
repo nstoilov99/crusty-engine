@@ -105,6 +105,16 @@ bool hearth_is_filled(uint record, ivec3 place, int size) {
     return (wide >> (size == 2 ? hearth_half_bit(place) : 8u) & 1u) != 0;
 }
 
+// Whether nothing in the cube of this size is shut off from its corners.
+bool hearth_is_open(uint record, ivec3 place, int size) {
+    if (size == 1) {
+        uint bit = hearth_bit(place);
+        return (hearth.words[record + 10 + (bit >> 5)] >> (bit & 31u) & 1u) != 0;
+    }
+    uint wide = hearth.words[record + 7] >> 18;
+    return (wide >> (size == 2 ? hearth_half_bit(place) : 8u) & 1u) != 0;
+}
+
 // 1 where all eight cubes of this size around a place have them. Of the smallest ones it is half
 // of that where the places beside it are not inside, as the light changes most from those to the
 // next: it has two metres for it.
@@ -133,13 +143,15 @@ int hearth_find(uint record, ivec3 place) {
     return int(hearth.words[record] + before);
 }
 
-// Whether a probe sees a place, `way` from it: none is that lies so far behind the plane of one
-// of the three things that the probe met nearest to that direction.
-bool hearth_sees(uint probe, vec3 way, float behind) {
+// How much a probe counts for a place, `way` from it: all where the place lies at most `behind`
+// the plane of each of the three things that the probe met nearest to that direction, and hardly
+// where it is farther behind one.
+float hearth_sees(uint probe, vec3 way, float behind) {
     // At the probe itself there is no direction.
     if (dot(way, way) < 1e-8) {
-        return true;
+        return 1.0;
     }
+    float most = behind;
     ivec2 at = min(ivec2((folded(way) * 0.5 + 0.5) * float(HEARTH_NEAREST)), HEARTH_NEAREST - 1);
     uint three = hearth.nearest[at.y * HEARTH_NEAREST + at.x];
     for (int i = 0; i < 3; ++i) {
@@ -149,11 +161,11 @@ bool hearth_sees(uint probe, vec3 way, float behind) {
             continue;
         }
         vec3 met = hearth.directions[direction].xyz * hearth_distance(seen);
-        if (dot(hearth_normal(seen), way - met) <= -behind) {
-            return false;
-        }
+        most = max(most, dot(hearth_normal(seen), met - way));
     }
-    return true;
+    float less = behind / most;
+    less *= less;
+    return most > behind ? less * less * less * 1e-3 : 1.0;
 }
 
 // Who asks: the normal of the surface, off which the probes are looked for, and the functions in
@@ -204,17 +216,22 @@ const float HEARTH_OFF = 0.03;
 // probes of this size, from 0 beside one to 1.
 Arrives hearth_around(ivec3 cell, vec3 at, int size, Asks asks, int seen_by, out float inside) {
     vec3 cube = floor(at / float(size));
-    vec3 within = at / float(size) - cube;
+    // Right at a corner that alone sees it, its share would be none.
+    vec3 within = clamp(at / float(size) - cube, 1e-4, 1.0 - 1e-4);
     float behind = size == 4 ? 0.5 : 0.02;
     Arrives sum = Arrives(vec3(0.0), vec3(0.0), 0.0);
     float weights = 0.0;
     inside = 0.0;
+    bool is_open = false;
     for (int i = 0; i < 8; ++i) {
         ivec3 corner = ivec3(i & 1, i >> 1 & 1, i >> 2);
         ivec3 place = (ivec3(cube) + corner) * size;
         uint record = hearth_record(cell + place);
         if (record == 0) {
             continue;
+        }
+        if (i == 0) {
+            is_open = hearth_is_open(record, place, size);
         }
         vec3 shares = mix(1.0 - within, within, vec3(corner));
         float share = shares.x * shares.y * shares.z;
@@ -223,11 +240,15 @@ Arrives hearth_around(ivec3 cell, vec3 at, int size, Asks asks, int seen_by, out
         float facing = 0.5 - 0.5 * dot(normalize(way + vec3(1e-6)), asks.normal);
         float weight = share * (facing * facing + 0.05);
         int probe = hearth_find(record, place);
-        if (weight < 1e-5 || probe < 0) {
+        // The one probe of a room can be at the other end of the cube.
+        if (weight <= 0.0 || probe < 0) {
             continue;
         }
-        bool sees = seen_by < 0 ? hearth_sees(uint(probe), way, behind) : (seen_by >> i & 1) != 0;
-        if (sees) {
+        // Small things, such as a stair, are finer than what a probe can tell apart. Where the
+        // capture found nothing hidden from all eight, the one that is hidden least has the word.
+        float sees = seen_by < 0 ? hearth_sees(uint(probe), way, behind) : float(seen_by >> i & 1);
+        weight *= is_open || sees == 1.0 ? sees : 0.0;
+        if (weight > 0.0) {
             Arrives it = hearth_from(uint(probe), asks, HEARTH_OFF - dot(way, asks.normal));
             sum.on_white += it.on_white * weight;
             sum.ahead += it.ahead * weight;
@@ -235,8 +256,8 @@ Arrives hearth_around(ivec3 cell, vec3 at, int size, Asks asks, int seen_by, out
             weights += weight;
         }
     }
-    // Where none sees the place there is no light.
-    float scale = weights > 1e-4 ? 1.0 / weights : 0.0;
+    // Without a probe there is no light.
+    float scale = weights > 0.0 ? 1.0 / weights : 0.0;
     return Arrives(sum.on_white * scale, sum.ahead * scale, sum.sky * scale);
 }
 

@@ -16,7 +16,7 @@ const STEPS: f32 = 65_534.0;
 /// About so many places in the piece of all directions that one stands for, for the sun.
 const PARTS: usize = 8;
 /// So far off a surface is the place that probes are looked for around.
-const OFF: f32 = 0.03;
+pub(crate) const OFF: f32 = 0.03;
 /// Spread evenly.
 pub fn directions() -> &'static [Vec3; DIRECTIONS] {
     static DIRECTIONS_: LazyLock<[Vec3; DIRECTIONS]> =

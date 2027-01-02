@@ -36,7 +36,8 @@ pub struct PlanktonRenderPushConstants {
     pub camera_right: [f32; 4], // .xyz = right, .w = 0
     pub screen_down: [f32; 4],  // .xyz = down on the screen, .w = soft_fade_distance
     pub emitter: [f32; 4],      // .xyz = from the camera, .w = 0
-    pub light: [f32; 4],        // .rgb = what the colour is multiplied by, .w = 0
+    pub light: [f32; 4], // .rgb = what the colour is multiplied by, .w = 1 if `outside` is too
+    pub outside: [f32; 4], // .rgb = the light where nothing is around, .w = 0
 }
 
 unsafe impl bytemuck::Pod for PlanktonRenderPushConstants {}

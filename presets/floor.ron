@@ -5,6 +5,7 @@
     post_processing: (
         anti_aliasing: true,
         render_scale_percent: 100,
+        indirect_light: true,
         bloom_enabled: true,
         bloom_intensity: 0.04,
         bloom_threshold: 1.0,

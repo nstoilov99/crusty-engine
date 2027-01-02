@@ -5,7 +5,8 @@ use crate::still_tests::Folder;
 use crate::village;
 use glam::{DVec3, IVec2, Vec2, Vec3};
 use hearth::{
-    cell_of, directions, share_out, Apart, Hit, Kind, Probes, Scene, Sites, DIRECTIONS, FAR, SKY,
+    cell_of, directions, share_out, Apart, Hit, Kind, Packed, Probes, Scene, Sites, DIRECTIONS,
+    FAR, SKY,
 };
 use light_trace::{Tree, Triangle};
 use rayon::prelude::*;
@@ -18,7 +19,7 @@ use std::time::Instant;
 /// The pool of ADR 0009.
 const POOL: usize = 262_144;
 /// Its tables and records, as `hearth_pass.rs` has them.
-const WORDS: usize = 1 << 21;
+const WORDS: usize = 5 << 19;
 /// Where the camera of the bench starts is in this cell, near enough.
 const CAMERA: Vec2 = Vec2::new(8.0, 8.0);
 
@@ -334,8 +335,10 @@ fn the_worlds_have_room_in_the_pool() {
             .par_iter()
             .map(|it| (*it, sites_of(&scene, *it, Apart::of(*it, CAMERA))));
         let sites: HashMap<IVec2, Sites> = sites.collect();
-        let pack =
-            |(cell, it): (&IVec2, &Sites)| it.pack(|beside| sites.get(&(*cell + beside))).len();
+        let pack = |(cell, it): (&IVec2, &Sites)| {
+            it.pack(&scene.around(*cell), |beside| sites.get(&(*cell + beside)))
+                .len()
+        };
         let words: usize = sites.par_iter().map(pack).sum();
         println!("{name}: {all} probes, {words} words");
         assert!(all <= most && words <= WORDS / 2, "{name}: {all} {words}");
@@ -348,6 +351,24 @@ fn the_worlds_have_room_in_the_pool() {
             }
         }
     }
+}
+
+/// What the game does before its first picture, until probes come and go with their cells.
+#[test]
+fn the_village_has_light_from_the_start() {
+    let change = Change {
+        village: true,
+        ..Default::default()
+    };
+    let folder = Folder::new(village::LEAST_CELLS, change, "hearth_start");
+    let started = Instant::now();
+    let found = folder.probes(CAMERA.extend(2.0));
+    let count: usize = found.cells.iter().map(|it| it.places.len()).sum();
+    println!("{count} probes after {:.1?}", started.elapsed());
+    assert!(found.missing.is_empty(), "{:?}", found.missing);
+    assert_eq!(found.cells.len(), 49);
+    assert_eq!(found.cells[0].cell, IVec2::ZERO);
+    assert!((200_000..=POOL).contains(&count), "{count}");
 }
 
 #[test]
@@ -402,14 +423,16 @@ fn a_cell_is_ready_in_time() {
         probes.sun(&near, to_sun, false);
         let one = step();
         let all = |cell: IVec2| cells.iter().find(|it| it.0 == cell).map(|it| &it.1);
-        probes.seen_by(&near, all);
+        let by = probes.seen_by(&near, all);
         let seen_by = step();
+        Packed::new(&probes, &near, &by, all);
+        let packed = step();
         probes.sun(&near, to_sun, true);
         let all = step();
-        let shows = places + capture + one + seen_by;
+        let shows = places + capture + one + seen_by + packed;
         println!(
             "{name} {apart:?}: {} probes; places {places:.3} s, capture {capture:.3}, the sun \
-             {one:.3}, seen by {seen_by:.3}: {shows:.3}; the sun at all places {all:.3}",
+             {one:.3}, seen by {seen_by:.3}, packed {packed:.3}: {shows:.3}; the sun at all places {all:.3}",
             probes.seen.len(),
         );
         assert!(shows <= most && all <= 2.0 * most);

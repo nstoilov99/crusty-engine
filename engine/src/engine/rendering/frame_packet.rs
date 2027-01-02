@@ -14,10 +14,14 @@ use crate::engine::rendering::rendering_3d::{
     CullCheck, DebugView, DrawnMesh, DrawnSky, FramePaint, FrameProps, LocalLight, MaterialTable,
     Outline, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
 };
+use hearth::Packed;
 use std::sync::Arc;
 use vulkano::descriptor_set::layout::DescriptorSetLayout;
 #[cfg(feature = "editor")]
 use vulkano::image::view::ImageView;
+
+/// What Hearth's probes see in some cells, one after another.
+pub type ProbeCells = Arc<[Arc<Packed>]>;
 
 /// The render mode determines which code path the render thread uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +113,9 @@ pub struct FramePacket {
     /// Every pixel goes through all of them, not only through those of its cluster. Slow:
     /// what the clusters are compared with.
     pub every_light: bool,
+    /// The cells whose light comes from probes, the nearest first. `None` is a scene without
+    /// any, which has the sky's light everywhere.
+    pub probes: Option<ProbeCells>,
     pub camera: CameraView,
     pub shot: Shot,
     wireframe: bool,
@@ -291,6 +298,7 @@ impl FramePacket {
             sky: None,
             local_lights: Vec::new(),
             every_light: false,
+            probes: None,
             camera,
             shot: Shot::default(),
             wireframe: false,
@@ -349,6 +357,7 @@ impl FramePacket {
             sky: None,
             local_lights: Vec::new(),
             every_light: false,
+            probes: None,
             camera,
             shot: Shot::default(),
             wireframe: false,

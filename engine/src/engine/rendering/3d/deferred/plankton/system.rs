@@ -271,15 +271,16 @@ impl PlanktonSystem {
             self.simulate_pass.dispatch(builder, guid, sim_push)?;
 
             // Queue render draw for the graph execute phase
+            let (sun, outside) = light_on_a_particle(light, sky);
             let render_push = PlanktonRenderPushConstants {
                 camera_right: camera_right.extend(0.0).into(),
                 screen_down: screen_down.extend(emitter.visual.soft_fade_distance).into(),
                 emitter: (position - camera.position).extend(0.0).into(),
-                light: if emitter.visual.lit {
-                    light_on_a_particle(light, sky).extend(0.0).into()
-                } else {
-                    [1.0; 4]
+                light: match emitter.visual.lit {
+                    true => sun.extend(1.0).into(),
+                    false => [1.0, 1.0, 1.0, 0.0],
                 },
+                outside: outside.extend(0.0).into(),
             };
             self.pending_draws.push((guid, capacity, render_push));
 
@@ -376,12 +377,13 @@ fn noise_origin(emitter: Vec3, forces: &ForceParameters, elapsed: f64) -> Vec3 {
 
 /// The light that a rough white surface facing the sun sends to the eye (`lighting.frag`):
 /// a particle has no side of its own, so it takes the sun fully and of the other light the
-/// mean of all directions. No shadow falls on it.
-fn light_on_a_particle(light: &SceneLight, sky: Option<&DrawnSky>) -> Vec3 {
+/// mean of all directions, which is the second and only for where nothing is around. No shadow
+/// falls on it.
+fn light_on_a_particle(light: &SceneLight, sky: Option<&DrawnSky>) -> (Vec3, Vec3) {
     let sun = Vec3::from(light.directional_light_color) * light.directional_light_intensity;
     let two_colors = Vec3::from(light.ambient_above) + Vec3::from(light.ambient_below);
     let ambient = sky.map_or(two_colors / 2.0, |sky| sky.light.all);
-    sun / std::f32::consts::PI + ambient
+    (sun / std::f32::consts::PI, ambient)
 }
 
 impl super::super::pass::DeferredPass for PlanktonSystem {

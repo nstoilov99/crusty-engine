@@ -4,7 +4,6 @@
 
 use super::{game_setup, render_loop, world_setup};
 use rust_engine::assets::asset_source;
-#[cfg(feature = "asset-disk")]
 use rust_engine::assets::asset_source::AssetFiles;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
@@ -23,13 +22,13 @@ use rust_engine::engine::input::input_file;
 use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::physics::{PhysicsSettings, PhysicsWorld};
 use rust_engine::engine::plugins::ProjectPlugins;
-use rust_engine::engine::rendering::frame_packet::FramePacket;
+use rust_engine::engine::rendering::frame_packet::{FramePacket, ProbeCells};
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
 use rust_engine::engine::world::ground::Piece;
 use rust_engine::engine::world::{
-    detail, flight, Part, StreamedGround, StreamingCtx, WorldStreamer,
+    detail, flight, probes, Part, StreamedGround, StreamingCtx, WorldStreamer,
 };
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::collections::HashSet;
@@ -102,6 +101,8 @@ pub struct StandaloneApp {
     /// What was wrong with the materials in the last frame.
     material_errors: Vec<String>,
     outdoor_light: render_loop::OutdoorLight,
+    /// `FramePacket::probes` of the scene.
+    probes: Option<ProbeCells>,
     local_lights: render_loop::LocalLightGather,
     /// M4 runtime streaming (net play on the greybox world); inert for
     /// manifest-less scenes.
@@ -367,9 +368,10 @@ impl StandaloneApp {
         world_streamer.whole_ground = headless.is_some_and(|o| o.whole_ground);
         world_streamer.no_props = headless.is_some_and(|o| o.no_props);
         let preset = headless.and_then(|options| options.preset.as_ref());
-        let (post_processing, shadows) = preset
+        let (mut post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
             .unwrap_or_default();
+        post_processing.indirect_light &= !headless.is_some_and(|o| o.no_indirect_light);
         let camera_path = match headless.and_then(|o| Some((o.camera_path.as_ref()?, o.dt))) {
             Some((file, dt)) => Some((crate::camera_path::CameraPath::load(file)?, dt)),
             None => None,
@@ -413,6 +415,7 @@ impl StandaloneApp {
             failed_meshes: HashSet::new(),
             material_errors: Vec::new(),
             outdoor_light: Default::default(),
+            probes: None,
             local_lights: Default::default(),
             world_ready: false,
             stress_anim: bench_flags.stress_anim,
@@ -537,8 +540,32 @@ impl StandaloneApp {
         // The first frame streams and animates around it before it draws.
         self.place_camera();
 
+        // Beside the meshes and the textures, and before the first picture.
+        let scene = game_setup::scene_file(scene_relative)
+            .filter(|_| scene_loaded && self.post_processing.indirect_light);
+        let (camera, offset) = (self.renderer.camera_3d.position, self.offset);
+        let has_props = !self.world_streamer.no_props;
+        let capture = scene.map(|scene| {
+            let scene = scene.to_string();
+            std::thread::spawn(move || {
+                probes::of_scene(&AssetFiles::game(), &scene, camera, offset, has_props)
+            })
+        });
         self.resolve_meshes();
         self.resolve_materials();
+        self.probes = None;
+        match capture.map(|it| it.join()) {
+            Some(Ok(Ok(captured))) => {
+                for missing in &captured.missing {
+                    println!("standalone: indirect light: could not read {missing}");
+                }
+                self.probes = (!captured.cells.is_empty()).then_some(captured.cells);
+            }
+            Some(Ok(Err(e))) => println!("standalone: no indirect light: {e}"),
+            // It has said why.
+            Some(Err(_)) => println!("standalone: no indirect light"),
+            None => {}
+        }
         self.world_ready = true;
         Ok(())
     }
@@ -981,6 +1008,7 @@ impl StandaloneApp {
         );
         packet.shot = shot;
         packet.sky = sky;
+        packet.probes = self.probes.clone();
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         packet.paint = paint;

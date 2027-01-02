@@ -1,6 +1,6 @@
 //! What the GPU gets of a cell, and which cells get fewer probes when there is no room for all.
 
-use crate::{Apart, Probes, Seen, Sites, BLOCK, CELL, DIRECTIONS};
+use crate::{Apart, Near, Probes, Seen, Sites, BLOCK, CELL, DIRECTIONS};
 use glam::{IVec2, IVec3, Vec2};
 
 /// A cell's probes as `hearth.glsl` reads them. Another one is made when anything in it changes:
@@ -24,6 +24,7 @@ impl Packed {
     /// `all` gives the places of a cell's probes, and has those that `seen_by` was made with.
     pub fn new<'a>(
         probes: &'a Probes,
+        near: &Near,
         seen_by: &[[u8; DIRECTIONS]],
         all: impl Fn(IVec2) -> Option<&'a Sites>,
     ) -> Self {
@@ -38,7 +39,7 @@ impl Packed {
             cell: probes.cell,
             lowest,
             layers,
-            words: probes.sites.pack(|beside| all(probes.cell + beside)),
+            words: probes.sites.pack(near, |beside| all(probes.cell + beside)),
             places: probes.sites.places().to_vec(),
             seen,
         }

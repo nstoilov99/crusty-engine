@@ -1,6 +1,7 @@
 //! The light from the probes: against the reference, and after all that can happen to a pool.
 
-use super::light::{mean, points_in_room, room, Scene};
+use super::light::{mean, points_in_room, room, Scene, HOURS};
+use super::particles::emitter;
 use super::points::{Probe, Shade};
 use super::{DebugView, Stage, SIZE};
 use crate::engine::camera::Camera3D;
@@ -9,7 +10,7 @@ use crate::engine::rendering::rendering_3d::GpuMesh;
 use crate::engine::world::probes::{capture, scene_of};
 use glam::{DVec3, IVec2, Quat, Vec3};
 use hearth::{directions, Apart, Kind, Packed};
-use light_trace::{luminance, Light, Point, Triangle};
+use light_trace::{luminance, Light, Point, Tree, Triangle};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -100,12 +101,41 @@ fn a_closed_room_has_no_light() {
     }));
     for (name, apart) in DENSITIES {
         stage.probes = Some(captured(&scene, apart));
-        for hour in [7.0, 12.0] {
+        for hour in HOURS {
             scene.draw(&mut stage, &meshes, hour, CAMERA);
             for shade in probe.shades(&stage, &points) {
                 let most = shade.indirect.max(shade.mirrored).max_element();
                 assert!(most < 1e-4, "{name} at {hour}: {shade:?}");
             }
+        }
+    }
+}
+
+/// Nor does the view of it show any, from four places in each room.
+#[test]
+fn no_pixel_of_a_closed_room_has_light() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let scene = Scene::read("scenes/closed_rooms.scene");
+    let meshes = scene.meshes(&stage);
+    let probes = captured(&scene, |_| Apart::One);
+    stage.debug_view = DebugView::Indirect;
+    for (number, hour) in (0..3).flat_map(|it| HOURS.map(|hour| (it, hour))) {
+        let (corner, size) = room(number);
+        for i in 0..4 {
+            let near = Vec3::new((i % 2) as f32, (i / 2) as f32, 0.5) * 0.8 + 0.1;
+            let [from, to] = [near, 1.0 - near].map(|it| corner + size * it);
+            let mut lit = |probes| {
+                stage.probes = probes;
+                scene.draw_towards(&mut stage, &meshes, hour, [from, to]);
+                let picture = stage.picture().into_iter();
+                picture.filter(|it| it[..3] != [0; 3]).count()
+            };
+            let what = format!("{number} at {hour} from {from}");
+            // Without probes all of it has the sky's light.
+            assert!(hour != 12.0 || lit(None) > 1000, "{what}");
+            assert_eq!(lit(Some(probes.clone())), 0, "{what}");
         }
     }
 }
@@ -250,6 +280,75 @@ fn the_sky_reaches_houses_as_the_reference_says() {
         // Only far from the camera, and there 94% are. M20.7 holds the gate, with the sun.
         let least = if name == "4 m" { 0.93 } else { 0.95 };
         assert!(sum.abs() < 0.1 && close > least, "{name}");
+    }
+}
+
+/// Its steps are smaller than what a probe can tell apart.
+#[test]
+fn a_stair_has_no_dark_spots() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let probe = Probe::new(&stage);
+    stage.light.ambient_above = [1.0; 3];
+    stage.light.ambient_below = [1.0; 3];
+    const STEPS: usize = 8;
+    // Where the two triangles of the ground meet differs, too: its top is at the height of the
+    // steps' bottoms.
+    for (high, turn, under) in [
+        (0.25f32, 0f32, 32.0),
+        (0.25, 0.0, 0.0),
+        (0.25, 20.0, 32.0),
+        (0.15, 0.0, 0.0),
+        (0.15, 45.0, 32.0),
+    ] {
+        let ground = (Vec3::new(under, under, -0.5), Vec3::new(200.0, 200.0, 0.5));
+        let ground = box_of(ground.0, ground.1, Quat::IDENTITY);
+        let (middle, deep, wide) = (Vec3::new(30.3, 30.3, 0.0), 0.4, 1.5);
+        let turned = Quat::from_rotation_z(turn.to_radians());
+        // Each step is a box that stands on the ground.
+        let step = |i: usize| {
+            let half = Vec3::new(deep / 2.0, wide, high * (i + 1) as f32 / 2.0);
+            let at = Vec3::new(deep * (i as f32 + 0.5), 0.0, half.z);
+            box_of(middle + turned * at, half, turned)
+        };
+        let built: Vec<_> = (0..STEPS).flat_map(step).collect();
+        let on_step = |i: usize| {
+            let (step, across, up) = (i / 200 % STEPS, i % 40, i / 40 % 5);
+            let y = (across as f32 / 19.5 - 1.0) * (wide - 0.02);
+            let part = up as f32 / 4.0 * 0.9 + 0.05;
+            let (at, normal) = match i / 200 < STEPS {
+                true => (Vec3::new(0.0, y, part * high), -Vec3::X),
+                false => (Vec3::new(part * deep, y, high), Vec3::Z),
+            };
+            let at = at + Vec3::new(deep, 0.0, high) * step as f32;
+            Point {
+                position: middle + turned * at,
+                normal: turned * normal,
+            }
+        };
+        let points: Vec<_> = (0..2 * 200 * STEPS).map(on_step).collect();
+        let tree = Tree::new(built.iter().chain(&ground).copied().collect());
+        let light = Light {
+            sky: &|_| Vec3::ONE,
+            sun: None,
+            lamps: &[],
+        };
+        let right = tree.reference(&light, &points, 0.05, 1 << 16).indirect;
+        let (built, ground) = ((Kind::Built, &built[..]), (Kind::Ground, &ground[..]));
+        let scene = hearth::Scene::of([built, ground, (Kind::Prop, &[])]);
+        for apart in [Apart::One, Apart::Two] {
+            let cells = (0..9).map(|i| (IVec2::new(i % 3, i / 3) - 1, apart));
+            stage.probes = Some(capture(&scene, &cells.collect::<Vec<_>>()));
+            stage.draw(&Camera3D::new(1.0, 1.0).view(), &[]);
+            let shades = probe.shades(&stage, &points);
+            let what = format!("steps of {high} m, {turn} degrees, {under}, {apart:?}");
+            let [sum, close] = compare(&what, &shades, &right);
+            let dark = shades.iter().zip(&right);
+            let dark = dark.filter(|(it, right)| luminance(it.indirect) < luminance(**right) * 0.5);
+            assert_eq!(dark.count(), 0, "{what}");
+            assert!(sum.abs() < 0.1 && close > 0.88, "{what}");
+        }
     }
 }
 
@@ -521,6 +620,57 @@ fn another_size_and_probes_that_are_gone_change_no_picture() {
         street.draw(9.0);
     }
     assert!(street.stage.picture() == without);
+
+    // Nor do they with the setting off.
+    street.stage.probes = Some(wide.clone());
+    street.stage.settings.indirect_light = false;
+    for _ in 0..3 {
+        street.draw(9.0);
+    }
+    assert!(street.stage.picture() == without);
+}
+
+/// A lit particle takes the light of the place that it is at, and so does the debug view.
+#[test]
+fn particles_and_the_debug_view_have_the_light_of_the_probes() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let scene = Scene::read("scenes/closed_rooms.scene");
+    let meshes = scene.meshes(&stage);
+    let probes = captured(&scene, |_| Apart::One);
+    // The sky alone.
+    stage.light.directional_light_intensity = 0.0;
+    let middle = (SIZE[1] / 2 * SIZE[0] + SIZE[0] / 2) as usize;
+    let (corner, size) = room(0);
+    let inside = corner + size * Vec3::new(0.2, 0.5, 0.5);
+    for (from, is_inside) in [(inside, true), (Vec3::new(0.0, 0.0, 150.0), false)] {
+        let [with, without] = [Some(probes.clone()), None].map(|probes| {
+            // Each time another one, whose first particle this is.
+            let mut lit = emitter(from + Vec3::X * 2.0);
+            lit.entity_guid = uuid::Uuid::from_u128(stage.frame.into());
+            lit.visual.lit = true;
+            stage.emitters = vec![lit];
+            stage.probes = probes;
+            scene.draw(&mut stage, &meshes, 12.0, from);
+            let particle = stage.hdr()[middle];
+            stage.debug_view = DebugView::Indirect;
+            scene.draw(&mut stage, &meshes, 12.0, from);
+            stage.debug_view = DebugView::None;
+            (particle, stage.picture()[middle])
+        });
+        println!("{with:?}, and without probes {without:?}");
+        assert!(without.0.min_element() > 0.05);
+        match is_inside {
+            true => {
+                assert!(with.0.max_element() < 1e-4);
+                assert_eq!(with.1[..3], [0; 3]);
+                assert!(without.1[1] > 20);
+            }
+            // Above all of them it is the sky's.
+            false => assert_eq!(with.0, without.0),
+        }
+    }
 }
 
 /// Where nothing stands before the sky, it is what the ground gets and mirrors.

@@ -36,7 +36,7 @@ const TURN: u32 = PROBES / 16;
 /// After so many the light of new probes stands.
 const ROUNDS: usize = 16;
 /// For the tables and records of the blocks.
-const WORDS: u32 = 1 << 21;
+const WORDS: u32 = 5 << 19;
 
 /// `HEARTH_CELLS` and `HEARTH_LIGHT` of the shader, and how many words a probe's place and what
 /// it sees have.
@@ -459,7 +459,7 @@ mod tests {
         assert!(light.contains(&format!("const uint NO_PROBE = {NO_PROBE:#x}u;")));
         // The shader takes these apart by their bits.
         assert_eq!([CELL, hearth::BLOCK, GRID], [64, 4, 64]);
-        assert_eq!(RECORD, 10);
+        assert_eq!(RECORD, 12);
     }
 
     /// `words` and `probes` of each are all it takes.

@@ -149,9 +149,9 @@ fn add_heights([a, b, c]: [Vec3; 3], mut add: impl FnMut(usize, f32, f32, bool))
     let last = last.min(IVec2::splat(CELL + BEYOND - 1));
     for y in first.y..=last.y {
         // What is left of it between two lines, then between two others.
-        let row = between(&[a, b, c], 1, y as f32);
+        let row = between(&[a, b, c], 1, y as f32, 1.0);
         for x in first.x..=last.x {
-            let piece = between(&row, 0, x as f32);
+            let piece = between(&row, 0, x as f32, 1.0);
             let at = IVec2::new(x, y);
             let corner = at.as_vec2().extend(0.0);
             let low = piece.iter().fold(Vec3::MAX, |low, it| low.min(*it)) - corner;
@@ -167,8 +167,8 @@ fn add_heights([a, b, c]: [Vec3; 3], mut add: impl FnMut(usize, f32, f32, bool))
     }
 }
 
-/// The part of a flat shape that is from here to a metre on along an axis.
-fn between(shape: &[Vec3], axis: usize, from: f32) -> Vec<Vec3> {
+/// The part of a flat shape that is from here to so much on along an axis.
+pub(crate) fn between(shape: &[Vec3], axis: usize, from: f32, size: f32) -> Vec<Vec3> {
     let cut = |shape: &[Vec3], inside: &dyn Fn(Vec3) -> f32| {
         let mut left = Vec::with_capacity(shape.len() + 1);
         for (i, at) in shape.iter().enumerate() {
@@ -184,7 +184,7 @@ fn between(shape: &[Vec3], axis: usize, from: f32) -> Vec<Vec3> {
         left
     };
     let low = cut(shape, &|it| it[axis] - from);
-    cut(&low, &|it| from + 1.0 - it[axis])
+    cut(&low, &|it| from + size - it[axis])
 }
 
 /// 4 × 4 × 4 places.
@@ -222,9 +222,10 @@ fn half_bit(within: IVec3) -> u32 {
 
 /// How a [`Block`] is packed: the number of its first probe, its places, its cubes of 1 m and
 /// which corners are inside these, all in two halves each. Then its cubes of 2 m in 8 bits, that
-/// of 4 m in one, and the corners inside them in as many. Last, in two halves again, which corners
-/// have only such around them that are inside cubes of 1 m, too.
-pub const RECORD: usize = 10;
+/// of 4 m in one, the corners inside them in as many, and which of them are open in as many again.
+/// Last, in two halves each, which corners have only such around them that are inside cubes of 1 m,
+/// too, and which cubes of 1 m are open: no place in one is shut off from its probes.
+pub const RECORD: usize = 12;
 
 /// The places of a cell's probes, measured from its corner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -329,7 +330,7 @@ impl Sites {
     }
 
     /// Whether the cube of this size that a place is in has its probes.
-    fn is_filled(&self, at: IVec3, size: Apart) -> bool {
+    pub(crate) fn is_filled(&self, at: IVec3, size: Apart) -> bool {
         self.block(at).is_some_and(|(block, within)| match size {
             Apart::One => block.one >> bit(within) & 1 == 1,
             Apart::Two => block.two >> half_bit(within) & 1 == 1,
@@ -356,15 +357,30 @@ impl Sites {
 
     /// For each block where its record is, from the start of these words on, or 0, and then the
     /// records ([`RECORD`]). `beside` gives the places of the cells around.
-    pub fn pack<'a>(&'a self, beside: impl Fn(IVec2) -> Option<&'a Sites>) -> Vec<u32> {
-        let is_covered = |at: IVec3, size: Apart| {
+    pub fn pack<'a>(
+        &'a self,
+        near: &Near,
+        beside: impl Fn(IVec2) -> Option<&'a Sites>,
+    ) -> Vec<u32> {
+        let of_cell = |at: IVec3| {
             let cell = at.truncate().div_euclid(IVec2::splat(CELL));
-            let at = at - (cell * CELL).extend(0);
-            let sites = if cell == IVec2::ZERO {
-                Some(self)
-            } else {
-                beside(cell)
+            let sites = match cell == IVec2::ZERO {
+                true => Some(self),
+                false => beside(cell),
             };
+            (sites, at - (cell * CELL).extend(0))
+        };
+        let is_open = |at: IVec3, size: Apart| {
+            let corners = (0..8).map(|i| at + IVec3::new(i & 1, i >> 1 & 1, i >> 2) * size as i32);
+            let is_there = |it: &IVec3| {
+                let (sites, at) = of_cell(*it);
+                sites.is_some_and(|sites| sites.find(at).is_some())
+            };
+            let corners: Vec<_> = corners.filter(is_there).map(|it| it.as_vec3()).collect();
+            near.is_open(at.as_vec3(), size as i32 as f32, &corners)
+        };
+        let is_covered = |at: IVec3, size: Apart| {
+            let (sites, at) = of_cell(at);
             sites.is_some_and(|it| it.is_covered(at, size))
         };
         // Whether all eight cubes around a corner have their probes.
@@ -400,14 +416,28 @@ impl Sites {
             if block.is_none() && one == 0 && wide == 0 {
                 continue;
             }
+            let (mut open, mut wide_open) = (0u64, 0u32);
+            for place in 0..BLOCK.pow(3) {
+                let within = IVec3::new(place % BLOCK, place / BLOCK % BLOCK, place / BLOCK.pow(2));
+                let here = at * BLOCK + within;
+                let is = |size| self.is_filled(here, size) && is_open(here, size);
+                open |= u64::from(is(Apart::One)) << place;
+                if within % 2 == IVec3::ZERO {
+                    wide_open |= u32::from(is(Apart::Two)) << half_bit(within);
+                }
+                if within == IVec3::ZERO {
+                    wide_open |= u32::from(is(Apart::Four)) << 8;
+                }
+            }
             words[i as usize] = words.len() as u32;
             let halves = |it: u64| [it as u32, (it >> 32) as u32];
             let of = |part: fn(&Block) -> u64| halves(block.map_or(0, part));
             words.push(block.map_or(0, |it| it.first));
             words.extend([of(|it| it.places), of(|it| it.one), halves(one)].concat());
             let cubes = of(|it| u64::from(it.two) | u64::from(it.four) << 8)[0];
-            words.push(cubes | wide << 9);
+            words.push(cubes | wide << 9 | wide_open << 18);
             words.extend(halves(deep));
+            words.extend(halves(open));
         }
         words
     }

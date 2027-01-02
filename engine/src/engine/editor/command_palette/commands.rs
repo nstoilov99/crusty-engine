@@ -38,7 +38,7 @@ impl Keys {
 }
 
 /// The keys of [`DebugView::ALL`] in the viewport, in its order.
-const VIEW_KEYS: [&str; DebugView::ALL.len()] = ["0", "2", "3", "4", "5", "6", "7", "8", "9"];
+const VIEW_KEYS: [&str; DebugView::ALL.len()] = ["0", "2", "3", "4", "5", "6", "7", "8", "9", "1"];
 
 /// In the order that they are listed in before anybody types: the menus from left to right, then
 /// what has its place elsewhere. Those of one group are one after the other.

@@ -3,10 +3,10 @@
 use crate::project::{files, Change, SCENE};
 use crate::props::{in_cell, is_large, mesh_path, KINDS};
 use crate::{height, village};
-use glam::{IVec2, IVec3, Vec3};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use light_trace::Triangle;
 use rust_engine::engine::assets::asset_source::AssetFiles;
-use rust_engine::engine::world::still;
+use rust_engine::engine::world::{probes, still};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -29,6 +29,11 @@ impl Folder {
         let still = still::read(&files, SCENE, cells).expect("readable");
         assert!(still.missing.is_empty(), "{:?}", still.missing);
         still
+    }
+
+    pub fn probes(&self, camera: Vec3) -> probes::Captured {
+        let files = AssetFiles::in_folder(self.0.join("content"));
+        probes::of_scene(&files, SCENE, camera, Vec2::ZERO, true).expect("readable")
     }
 
     fn still(&self, cells: &[IVec2]) -> Vec<Triangle> {

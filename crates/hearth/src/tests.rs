@@ -799,7 +799,7 @@ fn a_packed_cell_says_the_same_as_its_places() {
         .map(|it| (it, Sites::new(&scene.around(it), Apart::One)))
         .collect();
     let sites = &all[&IVec2::ZERO];
-    let words = sites.pack(|it| all.get(&it));
+    let words = sites.pack(&scene.around(IVec2::ZERO), |it| all.get(&it));
     let (lowest, layers) = sites.heights();
     let side = CELL / BLOCK;
     let filled = |at: IVec3, size: i32| {
@@ -851,6 +851,164 @@ fn a_packed_cell_says_the_same_as_its_places() {
         inside[1] += i32::from(is_deep);
     }
     assert!(inside[1] > 1000 && inside[0] > inside[1], "{inside:?}");
+}
+
+/// A cube is open unless it has a place that is shut off from its probes.
+#[test]
+fn a_room_in_a_cube_shuts_it() {
+    let solid = |from: [f32; 3], to: [f32; 3]| box_of(from, to, Quat::IDENTITY, Vec3::ONE);
+    let ground = solid([-200.0, -200.0, -9.0], [200.0, 200.0, 0.1]);
+    let corners = (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2).as_vec3());
+    let corners: Vec<_> = corners.map(|it| it + Vec3::new(20.0, 20.0, 1.0)).collect();
+    let is_open = |built: &[Triangle]| {
+        let near = scene_of(built, &ground).around(IVec2::ZERO);
+        near.is_open(corners[0], 1.0, &corners)
+    };
+    let (from, to) = ([20.2, 20.2, 1.2], [20.8, 20.8, 1.8]);
+    let block = solid(from, to);
+    assert!(is_open(&[]) && is_open(&block));
+    // Its walls are seen from both sides.
+    let room = [block, solid([20.25, 20.25, 1.25], [20.75, 20.75, 1.75])];
+    let [outside, inside] = room;
+    let turned = inside.into_iter().map(|mut it| {
+        it.corners.swap(1, 2);
+        it
+    });
+    let room: Vec<_> = outside.into_iter().chain(turned).collect();
+    assert!(!is_open(&room));
+    // One that is between all places that are spread over the cube.
+    let hall = |inside: [[f32; 3]; 2]| {
+        let [low, high] = inside.map(Vec3::from);
+        let walls = solid((low - 0.2).into(), (high + 0.2).into());
+        let inside = solid(low.into(), high.into()).into_iter().map(|mut it| {
+            it.corners.swap(1, 2);
+            it
+        });
+        walls.into_iter().chain(inside).collect::<Vec<_>>()
+    };
+    let hall = hall([[20.12, 10.0, 0.5], [20.95, 30.0, 3.0]]);
+    let near = scene_of(&hall, &ground).around(IVec2::ZERO);
+    let corners_of = |at: Vec3, size: f32| {
+        let all = (0..8).map(|i| at + IVec3::new(i & 1, i >> 1 & 1, i >> 2).as_vec3() * size);
+        let free = all.filter(|it| !near.is_inside(*it));
+        free.collect::<Vec<_>>()
+    };
+    let at = Vec3::new(20.0, 20.0, 2.0);
+    assert!(!near.is_open(at, 2.0, &corners_of(at, 2.0)));
+    // And none of its probes sees the lower half of a notch, which another place there does.
+    let notch = [
+        solid([20.0, 20.0, 1.0], [20.35, 21.0, 1.6]),
+        solid([20.65, 20.0, 1.0], [21.0, 21.0, 1.6]),
+    ];
+    assert!(is_open(&notch.concat()));
+}
+
+/// Of slabs, so that a ray to a probe can go along the edge of one.
+#[test]
+fn a_narrow_hall_shuts_its_cubes() {
+    let solid = |from: [f32; 3], to: [f32; 3]| box_of(from, to, Quat::IDENTITY, Vec3::ONE);
+    let ground = solid([-200.0, -200.0, -9.0], [200.0, 200.0, -0.1]);
+    // Anywhere, and with walls where the places in a cube are.
+    let halls = (0..40).flat_map(|i| {
+        let from = 30.013 + (i / 4) as f32 * 0.25;
+        let on_metres = 30.0 + i as f32 * 0.05;
+        let wide = [0.35, 0.6, 0.83, 0.5][i % 4];
+        [(from, from + wide), (on_metres, on_metres + wide)]
+    });
+    for ((from, to), size) in halls.flat_map(|it| [(it, 1), (it, 2)]) {
+        let walls = [
+            solid([from - 0.2, 7.8, -0.2], [to + 0.2, 52.2, 0.0]),
+            solid([from - 0.2, 7.8, 2.5], [to + 0.2, 52.2, 2.7]),
+            solid([from - 0.2, 7.8, 0.0], [from, 52.2, 2.5]),
+            solid([to, 7.8, 0.0], [to + 0.2, 52.2, 2.5]),
+            solid([from, 7.8, 0.0], [to, 8.0, 2.5]),
+            solid([from, 52.0, 0.0], [to, 52.2, 2.5]),
+        ];
+        let near = scene_of(&walls.concat(), &ground).around(IVec2::ZERO);
+        let apart = if size == 1 { Apart::One } else { Apart::Two };
+        let sites = Sites::new(&near, apart);
+        let first = from as i32 / size * size;
+        // None of its probes is in the hall.
+        if first as f32 > from || to > (first + size) as f32 {
+            continue;
+        }
+        for at in (8..11).flat_map(|i| [IVec3::new(first, i * 2, 0), IVec3::new(first, i * 2, 2)]) {
+            let corners = (0..8).map(|i| at + IVec3::new(i & 1, i >> 1 & 1, i >> 2) * size);
+            let corners = corners.filter(|it| sites.find(*it).is_some());
+            let corners: Vec<_> = corners.map(|it| it.as_vec3()).collect();
+            let is_open = near.is_open(at.as_vec3(), size as f32, &corners);
+            assert!(!is_open, "{from} to {to}, {size} m from {at}");
+        }
+    }
+}
+
+/// What has no bottom, stands right on the ground or reaches into something else hides nothing.
+#[test]
+fn what_is_in_something_shuts_no_cube() {
+    let solid = |from: [f32; 3], to: [f32; 3]| box_of(from, to, Quat::IDENTITY, Vec3::ONE);
+    let without_bottoms = |all: &[Triangle]| -> Vec<Triangle> {
+        let is_bottom = |it: &&Triangle| it.corners.iter().all(|it| it.z == 0.0);
+        all.iter().filter(|it| !is_bottom(it)).copied().collect()
+    };
+    let step = |i: i32| {
+        let at = 30.3 + i as f32 * 0.4;
+        solid([at, 28.8, 0.0], [at + 0.4, 31.8, 0.25 * (i + 1) as f32])
+    };
+    let stair: Vec<_> = (0..8).flat_map(step).collect();
+    // A board that goes 2 cm into the wall beside the stair.
+    let wall = solid([29.0, 31.8, 0.0], [34.0, 32.1, 4.0]);
+    let board = solid([30.0, 31.75, 2.5], [33.0, 31.82, 2.6]);
+    let board = [&stair[..], &wall, &board].concat();
+    let far = 200.0;
+    let plane = [
+        [[-far, -far], [-far, far], [far, -far]],
+        [[far, far], [far, -far], [-far, far]],
+    ];
+    let plane = plane.map(|it| Triangle {
+        corners: it.map(|[x, y]| Vec3::new(x, y, 0.0)),
+        color: Vec3::ONE,
+    });
+    let rock = box_of([30.3, 29.2, 0.1], [33.1, 32.1, 3.3], turned(0.3), Vec3::ONE);
+    for (what, built, high) in [
+        ("a stair", stair.clone(), 0.0),
+        ("without bottoms", without_bottoms(&stair), 0.0),
+        ("with a board", board, 0.0),
+        ("a rock in the ground", rock, 0.6),
+    ] {
+        let plane = plane.map(|mut it| {
+            it.corners = it.corners.map(|it| it + Vec3::Z * high);
+            it
+        });
+        // One that is an entity, too. What is sunk into it is only known to be if it is closed.
+        let on_entity = match high > 0.0 {
+            true => [&built[..], &solid([-far, -far, -9.0], [far, far, high])].concat(),
+            false => [&built[..], &plane].concat(),
+        };
+        for scene in [scene_of(&built, &plane), scene_of(&on_entity, &[])] {
+            let near = scene.around(IVec2::ZERO);
+            for apart in [Apart::One, Apart::Two] {
+                let sites = Sites::new(&near, apart);
+                let size = apart as i32;
+                let places = (0..512).map(|i| IVec3::new(i % 8, i / 8 % 8, i / 64));
+                let places = places.map(|it| it * size + IVec3::new(28, 28, -2));
+                let mut cubes = 0;
+                for from in places.filter(|it| sites.is_filled(*it, apart)) {
+                    let corners = (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2));
+                    let corners = corners.map(|it| from + it * size);
+                    let corners = corners.filter(|it| sites.find(*it).is_some());
+                    let corners: Vec<_> = corners.map(|it| it.as_vec3()).collect();
+                    let is_open = near.is_open(from.as_vec3(), size as f32, &corners);
+                    // One that is all in it has none.
+                    assert!(
+                        is_open || corners.is_empty(),
+                        "{what}: {size} m from {from}"
+                    );
+                    cubes += 1;
+                }
+                assert!(cubes > 20, "{what}: {cubes}");
+            }
+        }
+    }
 }
 
 #[test]

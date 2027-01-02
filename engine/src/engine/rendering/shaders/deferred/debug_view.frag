@@ -15,6 +15,8 @@ layout(push_constant) uniform DebugViewParams {
     uint view;  // `DebugView` as a number
     float near;
     float far;
+    vec3 ambient_above;     // as in `lighting.frag`
+    vec3 ambient_below;
 } params;
 
 layout(location = 0) out vec4 out_color;
@@ -24,7 +26,10 @@ layout(location = 0) out vec4 out_color;
 #include "frame_uniforms.glsl"
 #include "shadow_cascades.glsl"
 #include "local_lights.glsl"
+#include "sky.glsl"
 #include "normals.glsl"
+#include "sky_light.glsl"
+#include "indirect_light.glsl"
 
 // `DebugView`'s numbers. With another one here a view shows the wrong thing, and the test
 // `a_debug_view_shows_the_values_of_the_scene` fails.
@@ -36,6 +41,7 @@ const uint VIEW_VELOCITY = 5u;
 const uint VIEW_OCCLUSION = 6u;
 const uint VIEW_CASCADES = 7u;
 const uint VIEW_LIGHTS = 8u;
+const uint VIEW_INDIRECT = 9u;
 
 const vec3 CASCADE_COLORS[SHADOW_CASCADES] = vec3[](
     vec3(0.8, 0.2, 0.2), vec3(0.2, 0.7, 0.2), vec3(0.2, 0.4, 0.9), vec3(0.8, 0.7, 0.2));
@@ -67,6 +73,20 @@ vec3 lights_color(float depth) {
     float at = min(float(lights) / 16.0, 4.0);
     int from = min(int(at), 3);
     return mix(COLORS[from], COLORS[from + 1], at - float(from));
+}
+
+// What a white surface at a pixel sends to the eye of all light but the sun's and the lamps': in
+// its color, and 1 in the middle between black and white.
+vec3 indirect_color(float depth) {
+    vec3 relative_pos = relative_position(frag_uv, depth);
+    vec4 normals = texture(g_normal, frag_uv);
+    vec3 N = unfolded(normals.xy);
+    ivec3 cell = hearth_cell(frame.camera_position + relative_pos);
+    vec3 light = indirect_light(frame.has_probes != 0, cell,
+                                (frame.camera_position - vec3(cell)) + relative_pos,
+                                unfolded(normals.zw), N, N, 1.0, params.ambient_above,
+                                params.ambient_below).on_white;
+    return light / (1.0 + light);
 }
 
 // The target encodes what it gets as sRGB. This undoes it: the byte in the
@@ -119,6 +139,10 @@ void main() {
         break;
     case VIEW_LIGHTS:
         color = srgb_to_linear(lights_color(depth));
+        break;
+    case VIEW_INDIRECT:
+        // A colour too.
+        color = depth > 0.0 ? indirect_color(depth) : vec3(0.0);
         break;
     }
     // What the surface views show where there is no surface.

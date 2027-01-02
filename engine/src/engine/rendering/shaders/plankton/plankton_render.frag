@@ -12,7 +12,8 @@ layout(push_constant) uniform RenderParams {
     vec4 camera_right;          // .xyz = camera right vector, .w unused
     vec4 screen_down;           // .xyz = down on the screen, .w = soft_fade_distance
     vec4 emitter;               // .xyz = from the camera, .w unused
-    vec4 light;                 // .rgb = what the colour is multiplied by, .w unused
+    vec4 light;                 // .rgb = what the colour is multiplied by, .w = 1 if the next one is too
+    vec4 outside;               // .rgb = the light where nothing is around, .w unused
 } params;
 
 layout(location = 0) in vec4 frag_color;
