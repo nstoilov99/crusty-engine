@@ -6072,6 +6072,7 @@ and `benchmarks/baseline-5080.json` holds them.
 test, 0.00 m since `take_over` names the connected zones. And that whoever logged out just behind a cell's edge could be gone for those who look from far.
 The second found that text for developers reached the player, and that the notices did not say what now. Not taken up: to send the walls as an event, since three callers can keep one rule, and a hold time for the
 border's notice, since nobody can stand still where it begins without walking there on purpose.
+A re-check of the fixes (7 of 10) found five small things, all fixed: the largest was that a zone did not hear of a neighbour that the client lost while that zone took it over.
 
 **Deferred ledger**
 
