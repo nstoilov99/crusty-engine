@@ -159,6 +159,10 @@ Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, b
   the sun or a lamp: the sky's, and what other surfaces send on.
 - **What stands still**: everything drawn that never moves, as triangles with
   a colour each. It is what indirect light meets. It is not the collision.
+- **Probe**: a place in the world that knows how much light arrives there from
+  every side. What it sees is captured once; its light changes all the time.
+- **What is built**: an entity that stands still and is more than a metre higher
+  than the ground. Probes stand closer around it. Ground and props are not built.
 - **Reference**: the light that the path tracer on the CPU finds, which
   Hearth is compared with.
 

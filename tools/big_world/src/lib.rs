@@ -6,6 +6,8 @@
 
 #[cfg(test)]
 mod count;
+#[cfg(test)]
+mod hearth_tests;
 pub mod height;
 mod paint;
 pub mod project;
