@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use game_shared::border::{Closed, Walls};
+use game_shared::border::Walls;
 use game_shared::combat::{self, Abilities, Ability, AbilityId, NO_ABILITIES};
 use game_shared::net::local::local_port;
 use game_shared::net::protocol::{
@@ -418,7 +418,7 @@ impl SpacetimeNetClient {
             Some(BorderState::Full) => Closed::Full,
             // On the way to another zone the walls stay, and it may have opened since.
             Some(BorderState::Open) if self.neighbours.zones().contains(&zone) => return None,
-            _ => Closed::Silent,
+            Some(BorderState::Open | BorderState::Silent) | None => Closed::Silent,
         };
         Some((zone, why))
     }
@@ -808,6 +808,15 @@ impl SpacetimeNetClient {
         self.state = ConnectionState::Disconnected;
     }
 
+    /// Ends the session, or the login, from this side.
+    pub fn leave(&mut self, why: DisconnectReason) {
+        if self.own.is_none() && self.opening.is_none() {
+            return;
+        }
+        self.teardown();
+        self.pending.push(NetEvent::Disconnected(why));
+    }
+
     fn fail(&mut self, out: &mut Vec<NetEvent>, reason: DisconnectReason) {
         out.push(NetEvent::Disconnected(reason));
         self.teardown();
@@ -1132,6 +1141,15 @@ impl SpacetimeNetClient {
     }
 }
 
+/// Why a border is closed, for the player who stands at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// There is no room for them beyond it.
+    Full,
+    /// That zone does not answer, or not this client.
+    Silent,
+}
+
 impl Default for SpacetimeNetClient {
     fn default() -> Self {
         Self::new()
@@ -1155,12 +1173,7 @@ impl NetClient for SpacetimeNetClient {
     }
 
     fn disconnect(&mut self) {
-        if self.own.is_none() && self.opening.is_none() {
-            return;
-        }
-        self.teardown();
-        self.pending
-            .push(NetEvent::Disconnected(DisconnectReason::UserRequested));
+        self.leave(DisconnectReason::UserRequested);
     }
 
     fn connection_state(&self) -> ConnectionState {

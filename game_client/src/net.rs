@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 #[cfg(all(not(feature = "editor"), feature = "hud"))]
-use {game_shared::border::Closed, std::time::Duration};
+use {game_client_net::Closed, std::time::Duration};
 
 pub struct NetSession {
     client: SpacetimeNetClient,
@@ -431,8 +431,9 @@ impl NetSession {
     /// This game does not have the world that the server announced, and goes on offline.
     #[cfg(not(feature = "editor"))]
     pub fn refuse_world(&mut self) {
-        self.world_scene = None;
-        self.client.disconnect();
+        if let Some(scene) = self.world_scene.take() {
+            self.client.leave(DisconnectReason::WorldMissing { scene });
+        }
     }
 
     #[cfg(feature = "editor")]
@@ -497,13 +498,11 @@ fn end_notice(why: &DisconnectReason, offline: bool) -> String {
         DisconnectReason::SessionReplaced => {
             "You were signed out, because you joined from somewhere else."
         }
-        // See `NetSession::refuse_world`: nothing else in the game does that.
-        DisconnectReason::UserRequested => {
-            "This game does not have the world of the server. Look for an update."
-        }
+        DisconnectReason::UserRequested => "You left the server.",
         DisconnectReason::VersionMismatch { .. }
         | DisconnectReason::CollisionMismatch { .. }
-        | DisconnectReason::WorldMismatch { .. } => {
+        | DisconnectReason::WorldMismatch { .. }
+        | DisconnectReason::WorldMissing { .. } => {
             "This version of the game does not match the server. Look for an update."
         }
     };

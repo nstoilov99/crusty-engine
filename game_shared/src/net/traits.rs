@@ -31,6 +31,8 @@ pub enum DisconnectReason {
     CollisionMismatch { server: u64, client: u64 },
     /// The database is of another world than the login that was used (contract §4.1).
     WorldMismatch { server: String, client: String },
+    /// This game does not have the scene that the server's world is. No retry.
+    WorldMissing { scene: String },
     /// The zone that the player would be in has no room.
     WorldFull,
     /// The server did not let the player in, and says why.
@@ -60,6 +62,9 @@ impl std::fmt::Display for DisconnectReason {
                 f,
                 "this is a database of the world '{server}', not of '{client}'"
             ),
+            Self::WorldMissing { scene } => {
+                write!(f, "this game does not have the server's world '{scene}'")
+            }
             Self::WorldFull => f.write_str(WORLD_IS_FULL),
             Self::EntryRefused(why) => write!(f, "the server refused: {why}"),
             Self::SessionReplaced => f.write_str("the same player joined from somewhere else"),

@@ -113,15 +113,6 @@ impl Place {
     }
 }
 
-/// Why a border is closed, for the player who stands at it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Closed {
-    /// There is no room for them beyond it.
-    Full,
-    /// That zone does not answer, or not this client.
-    Silent,
-}
-
 /// A zone's borders as they are for one player.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Walls {
