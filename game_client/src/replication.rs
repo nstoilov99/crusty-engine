@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::anim_bridge::CharacterRig;
 use crate::interp::InterpBuffer;
+use crate::systems::character_movement::yaw_of;
 use game_shared::components::NetProxy;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{
@@ -404,8 +405,7 @@ impl Replication {
     fn pose(&self, world: &World, actor: ActorId) -> Option<([f32; 3], f32)> {
         let entity = self.index.get(actor)?;
         let t = world.get::<&Transform>(entity).ok()?;
-        let yaw = 2.0 * t.rotation.z.atan2(t.rotation.w);
-        Some((t.position.to_array(), yaw))
+        Some((t.position.to_array(), yaw_of(&t.rotation)))
     }
 
     /// The index shows this row of an actor from now on. Whether it did already.

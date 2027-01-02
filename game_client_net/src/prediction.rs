@@ -45,9 +45,15 @@ pub struct AckCheck {
 }
 
 impl AckCheck {
-    /// The position error: whichever of the two is more.
+    /// The position error: whichever of the two is more. Off the record `error` is no such
+    /// thing. It is the way from an old answer to the newest state, which grows with the
+    /// delay.
     pub fn off(&self) -> f32 {
-        self.error.max(self.jump.unwrap_or(0.0))
+        let jump = self.jump.unwrap_or(0.0);
+        match self.on_record {
+            true => self.error.max(jump),
+            false => jump,
+        }
     }
 }
 
@@ -389,6 +395,33 @@ mod tests {
         // The answer to input 2 once more, of which nothing is known by now.
         let again = ack(&mut prediction, 2, &states[1], 0.5).unwrap();
         assert!(!again.on_record);
+    }
+
+    /// An input came late, and the server made that step without one.
+    #[test]
+    fn a_late_input_is_off_by_one_step_however_far_the_server_is() {
+        for under_way in [2, 10] {
+            let mut prediction = Prediction::new(greybox());
+            let start = MotionState {
+                pos: Vec3::new(10.0, 10.0, 30.0),
+                vel: Vec3::ZERO,
+                yaw: 0.0,
+                grounded: false,
+                ground_ref: None,
+            };
+            ack(&mut prediction, 0, &start, 0.0);
+            let states = walk(&mut prediction, 60);
+            ack(&mut prediction, 60, &states[59], 0.0);
+            let states = walk(&mut prediction, under_way);
+            let check = ack(&mut prediction, 60, &states[0], 0.0).unwrap();
+            let step = PLAYER_SPEED_MPS * MOVE_DT;
+            assert!(!check.on_record);
+            assert!(
+                (check.error - step * (under_way - 1) as f32).abs() < 0.01,
+                "{check:?}"
+            );
+            assert!((check.off() - step).abs() < 0.01, "{check:?}");
+        }
     }
 
     /// Of zone 0, with zone 1 beyond x = 0.

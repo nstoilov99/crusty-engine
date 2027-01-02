@@ -537,6 +537,8 @@ fn a_border_that_closes_on_the_way() {
     let _alone = Alone::now();
     let mut player = Player::at("returns", Duration::ZERO, [3.0, 30.0], &[1]);
     let epoch = player.epoch;
+    // One more if the last run left them in zone 1.
+    let before = player.client.take_over_count();
     let under_way = || rows(&database(0), "SELECT transfer FROM transit").len();
     // The zone is full at once, and zone 0 learns of it within a second. Mostly that is long
     // enough for the last step over the line.
@@ -548,7 +550,8 @@ fn a_border_that_closes_on_the_way() {
             ..STAND
         };
         player.until("before the strip", back, |p| p.place()[0] > -2.0);
-        player.until("at the line", WALK, |p| p.place()[0] < -HANDOFF_AT_M + 0.3);
+        // Whoever stops makes up to one more step.
+        player.until("at the line", WALK, |p| p.place()[0] < -HANDOFF_AT_M + 0.5);
         player.goes_on(0.5, STAND);
         lose_results(0, true);
         limit(1, 0);
@@ -565,7 +568,13 @@ fn a_border_that_closes_on_the_way() {
     player.until("closed", STAND, |p| !p.client.crosses_to(1));
     lose_results(0, false);
     player.goes_on(3.0, WALK);
-    assert_eq!(under_way(), 0);
+    // Mostly it is over after a second. A call to another zone waits for the disk, which can
+    // take seconds while something else writes a lot.
+    let started = Instant::now();
+    while under_way() != 0 {
+        assert!(started.elapsed().as_secs() < 10, "nobody asks how it ended");
+        player.goes_on(0.5, WALK);
+    }
     player.stands_where_they_think("returns");
     let [x, ..] = player.place();
     assert!(
@@ -575,7 +584,7 @@ fn a_border_that_closes_on_the_way() {
     assert_eq!((player.zone(), player.epoch), (0, epoch));
     assert!(player.zones.is_empty(), "{:?}", player.zones);
     assert_eq!(
-        player.client.take_over_count(),
+        player.client.take_over_count() - before,
         1,
         "only zone 0, after that"
     );
