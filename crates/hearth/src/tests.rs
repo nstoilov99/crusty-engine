@@ -841,8 +841,8 @@ fn a_packed_cell_says_the_same_as_its_places() {
         assert!(is_inside || !is_deep, "{at}");
         let reach = if is_deep { 2 } else { i32::from(is_inside) };
         for i in 0..8 * reach.pow(3) {
-            let width = 2 * reach;
-            let there = at + IVec3::new(i % width, i / width % width, i / width.pow(2)) - reach;
+            let across = 2 * reach;
+            let there = at + IVec3::new(i % across, i / across % across, i / across.pow(2)) - reach;
             let beside = |up: i32| filled(there + IVec3::Z * up, 1);
             let is_covered = beside(0) || (1..64).any(beside) && !(-64..0).any(beside);
             assert!(is_covered, "{at} {there}");
