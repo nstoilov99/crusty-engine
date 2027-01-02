@@ -228,6 +228,26 @@ impl CurveEdit {
         }
     }
 
+    /// The track whose keys it changes. `None` for an edit of a track itself, whose
+    /// description names it, and for one of several tracks.
+    fn track(&self) -> Option<usize> {
+        match self {
+            CurveEdit::AddKey { track, .. }
+            | CurveEdit::RemoveKey { track, .. }
+            | CurveEdit::MoveKey { track, .. }
+            | CurveEdit::SetInterp { track, .. }
+            | CurveEdit::SetTangent { track, .. } => Some(*track),
+            CurveEdit::AddTrack { .. }
+            | CurveEdit::RemoveTrack { .. }
+            | CurveEdit::RenameTrack { .. } => None,
+            CurveEdit::Batch { edits, .. } => {
+                let first = edits.first()?.track()?;
+                let is_one = edits.iter().all(|edit| edit.track() == Some(first));
+                is_one.then_some(first)
+            }
+        }
+    }
+
     /// Verb-object, matching the Edit menu's undo labels (M10).
     pub fn description(&self) -> String {
         match self {
@@ -390,6 +410,21 @@ impl TangentMode {
     }
 }
 
+/// `cur` with `slope` on `side`. Linked handles turn together: only a broken key has two.
+fn with_slope(cur: Tangent, side: ArmSide, slope: f32) -> Tangent {
+    match (cur, side) {
+        (Tangent::Break { out_tan, .. }, ArmSide::In) => Tangent::Break {
+            in_tan: slope,
+            out_tan,
+        },
+        (Tangent::Break { in_tan, .. }, ArmSide::Out) => Tangent::Break {
+            in_tan,
+            out_tan: slope,
+        },
+        _ => Tangent::User { tangent: slope },
+    }
+}
+
 /// The tangent a key takes when `mode` is applied to it **now**.
 ///
 /// The explicit modes are seeded from the slope the key already has, which is
@@ -408,26 +443,6 @@ pub fn tangent_for_mode(track: &Track, index: usize, mode: TangentMode) -> Tange
             in_tan: track.in_tangent(index),
             out_tan: track.out_tangent(index),
         },
-    }
-}
-
-/// Key shape — mode is the glyph, colour stays the track's, selection is the
-/// ring. Derived here so the painter has no policy in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyGlyph {
-    /// Auto, and the two explicit modes (their arms carry the distinction).
-    Circle,
-    /// Flat — a level hold.
-    Square,
-    /// Linear — a mechanical ramp.
-    Diamond,
-}
-
-pub fn key_glyph(t: &Tangent) -> KeyGlyph {
-    match TangentMode::of(t) {
-        TangentMode::Flat => KeyGlyph::Square,
-        TangentMode::Linear => KeyGlyph::Diamond,
-        _ => KeyGlyph::Circle,
     }
 }
 
@@ -471,12 +486,48 @@ impl FooterState {
     }
 }
 
-/// Which footer field the keyboard is in. Held across frames so the panel
-/// knows when it may overwrite a buffer with the selection's own numbers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FooterField {
-    Time,
-    Value,
+/// A single choice describes both the outgoing segment and any handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Smooth,
+    Flat,
+    Linear,
+    Step,
+    Free,
+    Straighten,
+}
+
+impl Shape {
+    pub const ALL: [Self; 6] = [
+        Self::Smooth,
+        Self::Flat,
+        Self::Linear,
+        Self::Step,
+        Self::Free,
+        Self::Straighten,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Smooth => "Smooth",
+            Self::Flat => "Flat",
+            Self::Linear => "Linear",
+            Self::Step => "Step",
+            Self::Free => "Free",
+            Self::Straighten => "Straight Handles",
+        }
+    }
+    pub fn of(interp: Interp, tangent: TangentMode) -> Self {
+        match interp {
+            Interp::Linear => Self::Linear,
+            Interp::Constant => Self::Step,
+            Interp::Cubic => match tangent {
+                TangentMode::Auto => Self::Smooth,
+                TangentMode::Flat => Self::Flat,
+                TangentMode::Linear => Self::Straighten,
+                TangentMode::User | TangentMode::Break => Self::Free,
+            },
+        }
+    }
 }
 
 /// Does key `index` touch a cubic segment? The honest predicate for "do
@@ -537,6 +588,8 @@ pub fn snap_to(v: f32, step: f32) -> f32 {
 pub struct CurveEditorState {
     /// Content-relative path — the tab key and the resolver key.
     pub path: String,
+    /// Of the file as it was read or written last, in bytes.
+    pub file_size: u64,
     pub doc: CurveDoc,
     /// Plot pan/zoom. World units are pixels at zoom 1: x = seconds ×
     /// [`PX_PER_SECOND`], y = −value × [`PX_PER_UNIT`] (screen y grows down,
@@ -567,8 +620,6 @@ pub struct CurveEditorState {
     /// so a list of three rows is not outweighed by the way to make a fourth.
     pub new_track: String,
     pub adding_track: bool,
-    /// A delete that needs confirming because the track has keys.
-    pub confirm_delete: Option<usize>,
     pub dirty: bool,
     pub stack: CurveEditStack,
     /// When this editor last wrote the file — the hot-reload echo guard, same
@@ -582,17 +633,21 @@ pub struct CurveEditorState {
     /// Fit the *selected track* rather than the whole document.
     pub frame_track_only: bool,
     pub snap: SnapSettings,
-    /// Footer field buffers. The panel refreshes them from the selection on
-    /// every frame the field is *not* being typed into — which is what
-    /// `field_focus` (last frame's answer) is for.
-    pub field_t: String,
-    pub field_v: String,
-    pub field_focus: Option<FooterField>,
+    pub time_step: f32,
+    pub value_step: f32,
+    pub saved: CurveDoc,
+    /// The keys that lie on the selected one in the plot, with it, as the plot last drew
+    /// them: Tab goes through these. Empty where it lies alone.
+    pub pile: Vec<KeyRef>,
+    pub colors: std::collections::HashMap<String, crusty_gui::math::Color>,
+    pub scrubbing: bool,
     /// Where the key context menu was opened, in screen pixels. `Some` for as
     /// long as it is open, so it survives the frames after the click.
     pub menu_anchor: Option<(f32, f32)>,
-    /// Preview cursor, in seconds. Never played back — GS-5b ships no
-    /// transport; this is the "what does the runtime say at this time" probe.
+    /// Local preview only. Playback must never enter the document history.
+    pub playing: bool,
+    pub looping: bool,
+    last_tick: Option<Instant>,
     pub playhead: f32,
     pub playhead_drag: bool,
     /// View state, by slug so it survives reordering, and deliberately **not**
@@ -621,12 +676,16 @@ impl CurveEditorState {
         let text = std::fs::read_to_string(abs_path)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
         let doc = parse_curve(&text).map_err(|e| e.to_string())?;
-        Ok(Self::from_doc(doc, content_rel))
+        let mut state = Self::from_doc(doc, content_rel);
+        state.file_size = text.len() as u64;
+        Ok(state)
     }
 
     pub fn from_doc(doc: CurveDoc, content_rel: &str) -> Self {
         Self {
             path: content_rel.to_string(),
+            file_size: 0,
+            saved: doc.clone(),
             doc,
             view: CanvasView::default(),
             value_px: PX_PER_UNIT,
@@ -638,7 +697,6 @@ impl CurveEditorState {
             rename: None,
             new_track: String::new(),
             adding_track: false,
-            confirm_delete: None,
             dirty: false,
             stack: CurveEditStack::new(),
             last_saved_at: None,
@@ -646,10 +704,15 @@ impl CurveEditorState {
             frame_pending: true,
             frame_track_only: false,
             snap: SnapSettings::default(),
-            field_t: String::new(),
-            field_v: String::new(),
-            field_focus: None,
+            time_step: SNAP_TIME,
+            value_step: SNAP_VALUE,
+            pile: Vec::new(),
+            colors: Default::default(),
+            scrubbing: false,
             menu_anchor: None,
+            playing: false,
+            looping: true,
+            last_tick: None,
             playhead: 0.0,
             playhead_drag: false,
             hidden: HashSet::new(),
@@ -688,7 +751,9 @@ impl CurveEditorState {
         let text = serialize_curve(&self.doc).map_err(|e| e.to_string())?;
         crate::engine::utils::atomic_file::atomic_write(abs_path, &text)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
+        self.file_size = text.len() as u64;
         self.stack.mark_saved();
+        self.saved.clone_from(&self.doc);
         self.dirty = false;
         self.last_saved_at = Some(crate::engine::utils::clock::now());
         Ok(())
@@ -710,16 +775,51 @@ impl CurveEditorState {
         if edits.is_empty() {
             return;
         }
-        self.commit(CurveEdit::Batch {
-            label: label.into(),
-            edits,
-        });
+        let label = label.into();
+        if self.scrubbing {
+            if let Some(CurveEdit::Batch {
+                label: previous,
+                edits: prior,
+            }) = self.stack.last_unsaved()
+            {
+                if *previous == label {
+                    for edit in edits {
+                        if let CurveEdit::MoveKey {
+                            track, index, to, ..
+                        } = &edit
+                        {
+                            let previous = prior.iter_mut().find(|e| {
+                                matches!(e, CurveEdit::MoveKey { track: t, index: i, .. }
+                                    if track == t && index == i)
+                            });
+                            if let Some(CurveEdit::MoveKey { to: last, .. }) = previous {
+                                *last = *to;
+                                continue;
+                            }
+                        }
+                        prior.push(edit);
+                    }
+                    return;
+                }
+            }
+        }
+        self.commit(CurveEdit::Batch { label, edits });
+    }
+
+    /// What an undo or a redo says: the edit, and before it the track whose keys it
+    /// changed. "Set Value" alone does not say where to look.
+    fn told(&self, done: &str, track: Option<usize>, edit: &str) -> String {
+        match track.and_then(|i| self.doc.tracks.get(i)) {
+            Some(track) => format!("{done}: {} \u{b7} {edit}", track.label),
+            None => format!("{done}: {edit}"),
+        }
     }
 
     pub fn undo(&mut self) {
         self.cancel_gestures();
+        let track = self.stack.next_undo().and_then(CurveEdit::track);
         if let Some(d) = self.stack.undo(&mut self.doc) {
-            self.toast(format!("Undo {d}"));
+            self.toast(self.told("Undone", track, &d));
         }
         self.clamp_selection();
         self.dirty = self.stack.is_dirty();
@@ -727,8 +827,9 @@ impl CurveEditorState {
 
     pub fn redo(&mut self) {
         self.cancel_gestures();
+        let track = self.stack.next_redo().and_then(CurveEdit::track);
         if let Some(d) = self.stack.redo(&mut self.doc) {
-            self.toast(format!("Redo {d}"));
+            self.toast(self.told("Redone", track, &d));
         }
         self.clamp_selection();
         self.dirty = self.stack.is_dirty();
@@ -753,7 +854,6 @@ impl CurveEditorState {
         }
         self.marquee = None;
         self.rename = None;
-        self.confirm_delete = None;
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
@@ -785,6 +885,59 @@ impl CurveEditorState {
     /// -key caller (tooltip, tests, the host's Edit menu) asks for.
     pub fn selected_key(&self) -> Option<KeyRef> {
         self.selection.first().map(|i| (self.selected_track, *i))
+    }
+
+    /// Goes to the next of the keys that lie on one another, or with `back` to the one
+    /// before: after the last one comes the first. If none of them is selected, to that of
+    /// the selected track, which is the one that is seen.
+    pub fn cycle_pile(&mut self, mut pile: Vec<KeyRef>, back: bool) {
+        pile.sort_unstable();
+        let count = pile.len();
+        let selected = self.selected_key();
+        let next = match pile.iter().position(|key| Some(*key) == selected) {
+            _ if count == 0 => return,
+            Some(at) if back => (at + count - 1) % count,
+            Some(at) => (at + 1) % count,
+            None => {
+                let seen = pile
+                    .iter()
+                    .position(|(track, _)| *track == self.selected_track);
+                seen.unwrap_or(0)
+            }
+        };
+        let (track, index) = pile[next];
+        self.selected_track = track;
+        self.select_only(index);
+    }
+
+    /// The key of `track` that goes with the selected one: on it in the plot, or at its
+    /// time. Its own where the selected key is of `track`. None while several are selected.
+    pub fn twin_key(&self, track: usize) -> Option<usize> {
+        let &[index] = self.selection.as_slice() else {
+            return None;
+        };
+        if track == self.selected_track {
+            return Some(index);
+        }
+        let time = self.doc.tracks.get(self.selected_track)?.keys.get(index)?.t;
+        let on_it = self.pile.iter().find(|(of, _)| *of == track);
+        let keys = &self.doc.tracks.get(track)?.keys;
+        let at_its_time = || {
+            keys.iter()
+                .position(|key| (key.t - time).abs() < MIN_KEY_GAP)
+        };
+        on_it.map(|(_, index)| *index).or_else(at_its_time)
+    }
+
+    /// A click on a track in the list: the keys go to it from now on. Where it has a key
+    /// with the selected one, that key is selected: so two at one place are told apart.
+    pub fn choose_track(&mut self, track: usize) {
+        let twin = self.twin_key(track);
+        self.selected_track = track;
+        match twin {
+            Some(index) => self.select_only(index),
+            None => self.clear_selection(),
+        }
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -930,6 +1083,39 @@ impl CurveEditorState {
         Some(index)
     }
 
+    /// The track that "Add Key" of the bar writes to: the selected one, which is the only
+    /// one where there is one, or the first.
+    pub fn key_track(&self) -> Option<usize> {
+        let count = self.doc.tracks.len();
+        (count > 0).then_some(match self.selected_track < count {
+            true => self.selected_track,
+            false => 0,
+        })
+    }
+
+    /// "Add Key" of the bar: a key on `track` at the playhead, with the value that the curve
+    /// has there. Where the track has a key already that one is selected, so that the
+    /// button always does something; with `second` another is put on it, and the curve
+    /// steps. Returns whether a key was added.
+    pub fn add_key_at_playhead(&mut self, track: usize, second: bool) -> bool {
+        let Some(tr) = self.doc.tracks.get(track) else {
+            return false;
+        };
+        let at = self.playhead;
+        let taken = tr.keys.iter().position(|key| key.t == at);
+        let value = tr.sample(at);
+        self.playing = false;
+        match taken.filter(|_| !second) {
+            Some(index) if self.editable(track) => {
+                self.selected_track = track;
+                self.select_only(index);
+                false
+            }
+            Some(_) => false,
+            None => self.add_key(track, at, value).is_some(),
+        }
+    }
+
     /// Delete every selected key — one undo entry, whatever the count.
     ///
     /// Removals are built **high index first** so each one is valid as it is
@@ -967,6 +1153,110 @@ impl CurveEditorState {
         };
         self.commit_batch(label, edits);
         self.selection.clear();
+    }
+
+    pub fn shape(&self) -> Option<Shape> {
+        let track = self.doc.tracks.get(self.selected_track)?;
+        let mut shapes = self
+            .selection
+            .iter()
+            .filter_map(|i| track.keys.get(*i))
+            .map(|k| Shape::of(k.interp, TangentMode::of(&k.tangent)));
+        let first = shapes.next()?;
+        shapes.all(|s| s == first).then_some(first)
+    }
+
+    pub fn set_shape(&mut self, shape: Shape) {
+        let track = self.selected_track;
+        if self.selection.is_empty() || !self.editable(track) {
+            return;
+        }
+        let tr = &self.doc.tracks[track];
+        let mut edits = Vec::new();
+        for &index in &self.selection {
+            let Some(&from) = tr.keys.get(index) else {
+                continue;
+            };
+            let mut to = from;
+            to.interp = match shape {
+                Shape::Linear => Interp::Linear,
+                Shape::Step => Interp::Constant,
+                _ => Interp::Cubic,
+            };
+            to.tangent = match shape {
+                Shape::Smooth => Tangent::Auto,
+                Shape::Flat => Tangent::Flat,
+                Shape::Straighten => Tangent::Linear,
+                Shape::Free if !TangentMode::of(&from.tangent).has_arms() => {
+                    tangent_for_mode(tr, index, TangentMode::User)
+                }
+                _ => from.tangent,
+            };
+            if from != to {
+                edits.push(CurveEdit::MoveKey {
+                    track,
+                    index,
+                    from,
+                    to,
+                });
+            }
+        }
+        for edit in &edits {
+            edit.apply(&mut self.doc);
+        }
+        self.commit_batch(format!("Set shape to {}", shape.label()), edits);
+    }
+
+    /// Only an edit recorded by this drag may be extended by its next movement.
+    pub(super) fn scrub(&mut self, held: bool, edit: impl FnOnce(&mut Self)) {
+        let before = self.stack.undo_len();
+        edit(self);
+        self.scrubbing = held && (self.scrubbing || self.stack.undo_len() > before);
+    }
+
+    /// Retime every track together. Explicit slopes are in units per second.
+    pub fn retime(&mut self, length: f32) {
+        let original = self.doc.duration();
+        if original <= 0.0
+            || length < MIN_KEY_GAP
+            || !length.is_finite()
+            || length == original
+            || (0..self.doc.tracks.len()).any(|i| self.is_locked(i))
+        {
+            return;
+        }
+        let scale = length / original;
+        let mut edits = Vec::new();
+        for (track, tr) in self.doc.tracks.iter().enumerate() {
+            for (index, &from) in tr.keys.iter().enumerate() {
+                let mut to = from;
+                to.t = if from.t == original {
+                    length
+                } else {
+                    from.t * scale
+                };
+                match &mut to.tangent {
+                    Tangent::User { tangent } => *tangent /= scale,
+                    Tangent::Break { in_tan, out_tan } => {
+                        *in_tan /= scale;
+                        *out_tan /= scale;
+                    }
+                    _ => {}
+                }
+                if from != to {
+                    edits.push(CurveEdit::MoveKey {
+                        track,
+                        index,
+                        from,
+                        to,
+                    });
+                }
+            }
+        }
+        for edit in &edits {
+            edit.apply(&mut self.doc);
+        }
+        self.commit_batch("Change length", edits);
     }
 
     /// Apply an interpolation mode to the whole selection — one entry.
@@ -1169,10 +1459,10 @@ impl CurveEditorState {
         let mut want_t = anchor_from.t + (t - d.grab.0);
         let mut want_v = anchor_from.value + (value - d.grab.1);
         if snap.time {
-            want_t = snap_to(want_t, SNAP_TIME);
+            want_t = snap_to(want_t, self.time_step);
         }
         if snap.value {
-            want_v = snap_to(want_v, SNAP_VALUE);
+            want_v = snap_to(want_v, self.value_step);
         }
         let dv = want_v - anchor_from.value;
         let mut dt = want_t - anchor_from.t;
@@ -1292,20 +1582,48 @@ impl CurveEditorState {
         else {
             return;
         };
-        let next = match cur {
-            Tangent::Break { in_tan, out_tan } => match a.side {
-                ArmSide::In => Tangent::Break {
-                    in_tan: slope,
-                    out_tan,
-                },
-                ArmSide::Out => Tangent::Break {
-                    in_tan,
-                    out_tan: slope,
-                },
-            },
-            _ => Tangent::User { tangent: slope },
+        self.write_tangent(a.track, a.index, with_slope(cur, a.side, slope));
+    }
+
+    /// The slope of the one selected key, from its field. A drag over the field is one entry
+    /// in the history, as a drag of the handle is.
+    pub fn set_slope(&mut self, side: ArmSide, slope: f32) {
+        let track = self.selected_track;
+        let &[index] = self.selection.as_slice() else {
+            return;
         };
-        self.write_tangent(a.track, a.index, next);
+        if !self.editable(track) {
+            return;
+        }
+        let Some(from) = self.doc.tracks.get(track).and_then(|t| t.keys.get(index)) else {
+            return;
+        };
+        let from = from.tangent;
+        let to = with_slope(from, side, slope);
+        if to == from {
+            return;
+        }
+        self.write_tangent(track, index, to);
+        if self.scrubbing {
+            if let Some(CurveEdit::SetTangent {
+                track: t,
+                index: i,
+                to: last,
+                ..
+            }) = self.stack.last_unsaved()
+            {
+                if (*t, *i) == (track, index) {
+                    *last = to;
+                    return;
+                }
+            }
+        }
+        self.commit(CurveEdit::SetTangent {
+            track,
+            index,
+            from,
+            to,
+        });
     }
 
     /// Finish the arm gesture: one "Edit Tangent" entry, or nothing if the arm
@@ -1402,10 +1720,36 @@ impl CurveEditorState {
             .collect()
     }
 
+    pub fn tick_preview(&mut self, now: Instant) {
+        let last = self.last_tick.replace(now);
+        if !self.playing {
+            return;
+        }
+        let length = self.doc.duration();
+        // Coming back to a hidden tab must not skip the whole curve.
+        let dt = last.map_or(0.0, |t| {
+            now.saturating_duration_since(t).as_secs_f32().min(0.1)
+        });
+        self.playhead += dt;
+        if self.playhead >= length {
+            if self.looping && length > 0.0 {
+                self.playhead %= length;
+            } else {
+                self.playhead = length;
+                self.playing = false;
+            }
+        }
+    }
+
     /// Move the preview cursor. Never negative, and snapping applies — the
     /// playhead is read against the same grid as the keys.
     pub fn set_playhead(&mut self, t: f32, snap: SnapSettings) {
-        let t = if snap.time { snap_to(t, SNAP_TIME) } else { t };
+        self.playing = false;
+        let t = if snap.time {
+            snap_to(t, self.time_step)
+        } else {
+            t
+        };
         self.playhead = t.max(0.0);
     }
 
@@ -1533,6 +1877,109 @@ mod tests {
         CurveEditorState::from_doc(doc(), "curves/test.curve")
     }
 
+    #[test]
+    fn a_click_on_a_track_takes_its_key_that_is_with_the_selected_one() {
+        let mut d = doc();
+        let mut lean = Track::new("lean", "Lean");
+        lean.keys = d.tracks[0].keys[1..].to_vec();
+        d.tracks.push(lean);
+        let mut s = CurveEditorState::from_doc(d, "curves/test.curve");
+        // Both have a key at 1 s: the second of Height, the first of Lean.
+        s.select_only(1);
+        assert_eq!(s.twin_key(1), Some(0));
+        s.choose_track(1);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        // The track that has the key keeps it.
+        s.choose_track(1);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        s.choose_track(0);
+        assert_eq!(s.selected_key(), Some((0, 1)));
+        // Lean has no key at 0 s: the track is chosen, and no key.
+        s.select_only(0);
+        s.choose_track(1);
+        assert_eq!((s.selected_track, s.selected_key()), (1, None));
+        // One that lies on the selected key in the plot is its twin at any time.
+        s.select_only(0);
+        s.pile = vec![(1, 0), (0, 2)];
+        assert_eq!(s.twin_key(0), Some(2));
+        // Several keys are of one track: another one has none of them.
+        s.selection = vec![0, 1];
+        s.choose_track(0);
+        assert_eq!((s.selected_track, s.selected_key()), (0, None));
+    }
+
+    #[test]
+    fn tab_goes_around_the_keys_that_lie_on_one_another() {
+        let mut d = doc();
+        let mut lean = Track::new("lean", "Lean");
+        lean.keys = d.tracks[0].keys.clone();
+        d.tracks.push(lean);
+        let mut s = CurveEditorState::from_doc(d, "curves/test.curve");
+        let pile = vec![(1, 0), (0, 0)];
+        // None of them is selected: that of the selected track first.
+        s.selected_track = 1;
+        s.select_only(2);
+        s.cycle_pile(pile.clone(), false);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        s.cycle_pile(pile.clone(), false);
+        assert_eq!(s.selected_key(), Some((0, 0)));
+        s.cycle_pile(pile.clone(), false);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        s.cycle_pile(pile.clone(), true);
+        assert_eq!(s.selected_key(), Some((0, 0)));
+        s.cycle_pile(pile, true);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        s.cycle_pile(Vec::new(), false);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+    }
+
+    #[test]
+    fn playback_loops_or_holds_the_end_and_scrubbing_pauses() {
+        let mut s = state();
+        let now = Instant::now();
+        s.playing = true;
+        s.playhead = 1.99;
+        s.tick_preview(now);
+        s.tick_preview(now + std::time::Duration::from_millis(30));
+        assert!((s.playhead - 0.02).abs() < 1e-5);
+        s.looping = false;
+        s.playhead = 1.99;
+        s.tick_preview(now + std::time::Duration::from_millis(60));
+        assert_eq!(s.playhead, 2.0);
+        assert!(!s.playing);
+        s.playing = true;
+        s.set_playhead(0.2, SnapSettings::default());
+        assert!(!s.playing);
+        assert!(!s.dirty);
+    }
+
+    #[test]
+    fn one_shape_change_is_one_undo_even_when_both_parts_change() {
+        let mut s = state();
+        s.select_only(1);
+        s.set_shape(Shape::Flat);
+        assert_eq!(s.shape(), Some(Shape::Flat));
+        assert_eq!(s.doc.tracks[0].keys[1].interp, Interp::Cubic);
+        s.undo();
+        assert_eq!(s.doc, doc());
+    }
+
+    #[test]
+    fn resizing_time_preserves_the_shape_and_explicit_slopes() {
+        let mut s = cubic_state();
+        s.doc.tracks[0].keys[1].tangent = Tangent::User { tangent: 3.0 };
+        let before = s.doc.clone();
+        s.retime(s.doc.duration() * 2.0);
+        for i in 0..30 {
+            let time = i as f32 / 10.0;
+            assert!(
+                (s.doc.tracks[0].sample(time * 2.0) - before.tracks[0].sample(time)).abs() < 0.0001
+            );
+        }
+        s.undo();
+        assert_eq!(s.doc, before);
+    }
+
     /// A four-key cubic track, for the tangent tests.
     fn cubic_state() -> CurveEditorState {
         let mut d = CurveDoc::default();
@@ -1568,6 +2015,29 @@ mod tests {
     }
 
     #[test]
+    fn add_key_of_the_bar_selects_a_key_that_is_there_and_adds_one_elsewhere() {
+        let mut s = state();
+        assert_eq!(s.key_track(), Some(0), "the only track");
+        s.playhead = 1.0;
+        assert!(!s.add_key_at_playhead(0, false));
+        assert_eq!(s.selected_key(), Some((0, 1)));
+        assert_eq!(s.doc.tracks[0].keys.len(), 3, "nothing was added");
+        assert!(!s.dirty);
+        // With Shift a second key is put on the first: the curve steps there.
+        assert!(s.add_key_at_playhead(0, true));
+        assert_eq!(s.doc.tracks[0].keys.len(), 4);
+        // Between two keys the new one has the value of the curve.
+        s.playhead = 0.5;
+        assert!(s.add_key_at_playhead(0, false));
+        let key = s.doc.tracks[0].keys[1];
+        assert_eq!((key.t, key.value), (0.5, 5.0));
+        // No track: nothing to write to.
+        s.doc.tracks.clear();
+        assert_eq!(s.key_track(), None);
+        assert!(!s.add_key_at_playhead(0, false));
+    }
+
+    #[test]
     fn add_key_lands_sorted_and_inherits_the_split_segment() {
         let mut s = state();
         s.doc.tracks[0].keys[0].interp = Interp::Cubic;
@@ -1581,6 +2051,26 @@ mod tests {
             "splitting cubic stays cubic"
         );
         assert!(s.dirty);
+    }
+
+    #[test]
+    fn chosen_snap_steps_apply_to_scrubbing_and_dragging() {
+        let mut s = state();
+        s.time_step = 0.25;
+        s.value_step = 0.5;
+        let snap = SnapSettings {
+            time: true,
+            value: true,
+        };
+        s.set_playhead(1.34, snap);
+        assert_eq!(s.playhead, 1.25);
+        s.begin_drag(0, 1, (1.0, 10.0));
+        s.drag_to(1.34, 10.33, snap);
+        s.end_drag();
+        let k = &s.doc.tracks[0].keys[1];
+        assert_eq!((k.t, k.value), (1.25, 10.5));
+        s.undo();
+        assert_eq!(s.doc, doc());
     }
 
     #[test]
@@ -2014,6 +2504,34 @@ mod tests {
         s.end_arm_drag();
     }
 
+    #[test]
+    fn a_slope_from_its_field_is_one_entry_for_a_whole_drag() {
+        let mut s = cubic_state();
+        s.doc.tracks[0].keys[1].tangent = Tangent::Break {
+            in_tan: 1.0,
+            out_tan: 2.0,
+        };
+        s.select_only(1);
+        s.scrubbing = true;
+        s.set_slope(ArmSide::In, 3.0);
+        s.set_slope(ArmSide::In, 4.0);
+        s.scrubbing = false;
+        let broken = Tangent::Break {
+            in_tan: 4.0,
+            out_tan: 2.0,
+        };
+        assert_eq!(s.doc.tracks[0].keys[1].tangent, broken);
+        assert_eq!(s.stack.undo_len(), 1);
+        s.undo();
+        assert_eq!(
+            s.doc.tracks[0].keys[1].tangent,
+            Tangent::Break {
+                in_tan: 1.0,
+                out_tan: 2.0
+            }
+        );
+    }
+
     /// An arm gesture abandoned with Esc leaves the document byte-identical —
     /// including undoing the promotion it did on the way in.
     #[test]
@@ -2072,21 +2590,9 @@ mod tests {
         assert_eq!(s.stack.undo_description().as_deref(), Some("Straighten"));
     }
 
-    /// Glyph is mode; the two arm modes share the circle because their arms
-    /// carry the distinction.
     #[test]
-    fn glyphs_encode_the_mode() {
-        assert_eq!(key_glyph(&Tangent::Auto), KeyGlyph::Circle);
-        assert_eq!(key_glyph(&Tangent::User { tangent: 1.0 }), KeyGlyph::Circle);
-        assert_eq!(
-            key_glyph(&Tangent::Break {
-                in_tan: 0.0,
-                out_tan: 0.0
-            }),
-            KeyGlyph::Circle
-        );
-        assert_eq!(key_glyph(&Tangent::Flat), KeyGlyph::Square);
-        assert_eq!(key_glyph(&Tangent::Linear), KeyGlyph::Diamond);
+    fn only_explicit_slopes_have_arms() {
+        assert!(!TangentMode::Flat.has_arms() && !TangentMode::Linear.has_arms());
         assert!(TangentMode::User.has_arms() && TangentMode::Break.has_arms());
         assert!(!TangentMode::Auto.has_arms());
     }
@@ -2155,6 +2661,25 @@ mod tests {
         );
         s.undo();
         assert_eq!(s.doc.tracks[0].keys[0].t, 0.0);
+    }
+
+    #[test]
+    fn an_undo_says_which_track_it_changed() {
+        let mut s = state();
+        let label = s.doc.tracks[0].label.clone();
+        let told = |s: &CurveEditorState| s.toast.as_ref().map(|(text, _)| text.clone());
+        s.set_selection(vec![0]);
+        s.set_selection_value(0.5);
+        s.undo();
+        let undone = format!("Undone: {label} \u{b7} Set Value");
+        assert_eq!(told(&s), Some(undone));
+        s.redo();
+        let redone = format!("Redone: {label} \u{b7} Set Value");
+        assert_eq!(told(&s), Some(redone));
+        // An edit of a track names it by itself.
+        s.add_track("Lean").expect("added");
+        s.undo();
+        assert_eq!(told(&s).as_deref(), Some("Undone: Add Track Lean"));
     }
 
     // -- GS-5b: tracks + playhead -------------------------------------------

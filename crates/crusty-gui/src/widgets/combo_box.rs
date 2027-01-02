@@ -8,9 +8,6 @@ use crate::response::Response;
 use crate::style::Style;
 use crate::text::Elide;
 
-/// The arrow at the end of the closed box.
-const ARROW: &str = "\u{25BC}";
-
 /// Dropdown selector. A trigger button that, when clicked, reveals a
 /// popup containing a closure-provided list of options — typically
 /// [`SelectableValue`](crate::widgets::SelectableValue)s.
@@ -25,15 +22,18 @@ pub struct ComboBox {
     popup_width: Option<f32>,
     max_popup_height: f32,
     icon: Option<(TextureId, Color)>,
+    dot: Option<Color>,
     inert_end: f32,
-    is_field: bool,
     mixed: bool,
     opens: bool,
 }
 
+/// The radius of the dot of [`ComboBox::dot`].
+const DOT_R: f32 = 4.0;
+
 /// Space around the text of a closed box of height `h`.
 fn inset_of(h: f32) -> f32 {
-    8.0f32.min(h * 0.4)
+    6.0f32.min(h * 0.4)
 }
 
 fn slot_arrow_w(style: &Style) -> f32 {
@@ -43,6 +43,13 @@ fn slot_arrow_w(style: &Style) -> f32 {
 /// The chevron at the right end of a field that opens a list. It points up while the list is
 /// `open`.
 pub fn paint_field_chevron(ui: &mut Ui, field: Rect, open: bool) {
+    let color = ui.style().palette.text_secondary;
+    paint_field_chevron_in(ui, field, open, color);
+}
+
+/// [`paint_field_chevron`] in another colour: quieter in the rows of a list that are not the
+/// one in work.
+pub fn paint_field_chevron_in(ui: &mut Ui, field: Rect, open: bool, color: Color) {
     let style = ui.style();
     let half = slot_arrow_w(&style) * 0.5;
     let right = field.max.x - inset_of(field.height());
@@ -55,7 +62,7 @@ pub fn paint_field_chevron(ui: &mut Ui, field: Rect, open: bool) {
             true => super::ChevronDirection::Up,
             false => super::ChevronDirection::Down,
         },
-        style.palette.text_secondary,
+        color,
     );
 }
 
@@ -81,8 +88,8 @@ impl ComboBox {
             popup_width: None,
             max_popup_height: 200.0,
             icon: None,
+            dot: None,
             inert_end: 0.0,
-            is_field: false,
             mixed: false,
             opens: false,
         }
@@ -95,12 +102,6 @@ impl ComboBox {
         self
     }
 
-    /// Looks like a field among others, and not like a button.
-    pub fn field(mut self) -> Self {
-        self.is_field = true;
-        self
-    }
-
     /// It stands for several that are not the same, and says so in place of the text.
     pub fn mixed(mut self, mixed: bool) -> Self {
         self.mixed = mixed;
@@ -110,6 +111,16 @@ impl ComboBox {
     /// A picture in front of the selected text: what kind of thing it names.
     pub fn icon(mut self, texture: TextureId, tint: Color) -> Self {
         self.icon = Some((texture, tint));
+        self
+    }
+
+    /// From the left edge of a box of the usual height to its text, when it has a dot: for
+    /// a caller that draws such a value without the box.
+    pub const DOT_LEAD: f32 = 22.0;
+
+    /// A dot in front of the selected text, in the colour that this value has elsewhere.
+    pub fn dot(mut self, color: Color) -> Self {
+        self.dot = Some(color);
         self
     }
 
@@ -143,7 +154,7 @@ impl ComboBox {
         self
     }
 
-    /// Height of the closed box (default: body font size + 12). The space
+    /// Height of the closed box (default: the style's `control_height`). The space
     /// around its text shrinks with it.
     pub fn height(mut self, h: f32) -> Self {
         self.height = Some(h);
@@ -191,11 +202,10 @@ impl ComboBox {
         }
         let style = ui.style();
         let id = ui.alloc_id(("combo", &self.id_source));
-        let has_chevron = style.slot_fields || self.is_field;
         let width = self
             .width
             .unwrap_or_else(|| ui.available().width().min(220.0));
-        let trigger_h = self.height.unwrap_or(style.fonts.body + 12.0);
+        let trigger_h = self.height.unwrap_or(style.metrics.control_height);
         let inset = inset_of(trigger_h);
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
@@ -217,11 +227,7 @@ impl ComboBox {
         );
 
         let font = style.fonts.body;
-        let arrow_w = if has_chevron {
-            slot_arrow_w(&style)
-        } else {
-            ui.text_mut().measure(ARROW, font, None).x
-        };
+        let arrow_w = slot_arrow_w(&style);
         // The caller's own button sits before the arrow.
         let inert = before_arrow(trigger_rect, arrow_w, self.inert_end);
         let hovered = ui.contains_pointer(trigger_rect)
@@ -254,22 +260,29 @@ impl ComboBox {
             is_open = true;
             ui.ctx_mut().memory.focused_widget = Some(id);
         }
-        // ArrowDown moves keyboard focus into the open dropdown's rows.
-        if is_open && focused && ui.ctx().input.key_pressed(Key::ArrowDown) {
-            ui.ctx_mut().memory.focus_scope_requested = Some(id.with("popup_area"));
+        // The keyboard goes on to the row of what is chosen now: at once when a key opened the
+        // list, and with ArrowDown when the pointer did.
+        let down = focused && ui.ctx().input.key_pressed(Key::ArrowDown);
+        let to_rows = is_open && (activated || down);
+        let keys_id = id.with("opened_by_key");
+        if to_rows {
+            ui.ctx_mut().memory.data_insert(keys_id, ());
         }
 
         // ── Trigger render
+        let shows_focus = focused && !is_open && ui.shows_focus();
         if style.slot_fields {
             let hover = if hovered { 1.0 } else { 0.0 };
-            super::paint_slot(ui, trigger_rect, None, hover, is_open || focused);
+            // Open is gray, as it is for every button with a list. Orange is the keyboard.
+            let fill = is_open.then_some(style.palette.selection_fill);
+            super::paint_slot(ui, trigger_rect, fill, hover, shows_focus);
         } else {
-            let fill = match (hovered, self.is_field) {
-                (true, _) => style.palette.hover,
-                (false, true) => style.palette.input,
-                (false, false) => style.palette.header,
+            let fill = match hovered {
+                _ if is_open => style.palette.selection_fill,
+                true => style.palette.hover,
+                false => style.palette.input,
             };
-            let stroke = if is_open || focused {
+            let stroke = if shows_focus {
                 style.palette.focus_ring
             } else if hovered {
                 style.palette.stroke_strong
@@ -291,25 +304,19 @@ impl ComboBox {
             ui.painter().image(rect, texture, tint);
             text_x += side + inset * 0.7;
         }
-        let line_h = ui.text_mut().measure(ARROW, font, None).y;
+        if let Some(color) = self.dot {
+            let center = Pos2::new(text_x + DOT_R, trigger_rect.center().y);
+            ui.painter().circle_filled(center, DOT_R, color);
+            text_x += Self::DOT_LEAD - inset;
+        }
+        let line_h = ui.text_mut().measure("X", font, None).y;
         let text_max_w =
             trigger_rect.max.x + inset - chrome_w(inset, arrow_w) - self.inert_end - text_x;
         let selected_text = ui
             .text_mut()
             .elide(&self.selected_text, font, text_max_w, Elide::End);
-        let selected_pos = Pos2::new(
-            text_x,
-            // The line box is taller than the font size; a box of the default
-            // height has room for that, a lower one centers it.
-            match self.height {
-                Some(_) => trigger_rect.center().y - line_h * 0.5,
-                None => trigger_rect.min.y + (trigger_h - font) * 0.5,
-            },
-        );
-        let arrow_color = style.palette.text_secondary;
-        if has_chevron {
-            paint_field_chevron(ui, trigger_rect, is_open && self.is_field);
-        }
+        let selected_pos = Pos2::new(text_x, trigger_rect.center().y - line_h * 0.5);
+        paint_field_chevron(ui, trigger_rect, is_open);
         let Ui { ctx, text, .. } = ui;
         text.add_text(
             &mut ctx.paint,
@@ -317,28 +324,30 @@ impl ComboBox {
             font,
             selected_pos,
             match self.mixed {
-                true => style.palette.text_disabled,
+                true => style.palette.text_secondary,
                 false => style.palette.text,
             },
             None,
         );
-        if !has_chevron {
-            let arrow_pos = Pos2::new(
-                trigger_rect.max.x - inset - arrow_w,
-                trigger_rect.min.y + (trigger_h - line_h) * 0.5,
-            );
-            text.add_text(&mut ctx.paint, ARROW, font, arrow_pos, arrow_color, None);
-        }
 
         // ── Dropdown render (overlay)
         let popup_area_id = id.with("popup_area");
         let focus_id = id.with("popup_focus");
         let mut measured_h = None;
         if is_open {
-            let popup_w = popup_width(ui);
+            let popup_w = popup_width(ui).max(trigger_rect.width());
+            let popup_w = super::menu::menu_width(ui, id, popup_w);
+            let panel = ui.clip_rect();
             let dropdown_root = id.with("popup");
-            let dropdown_pos =
-                super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, trigger_h, 2.0);
+            let dropdown_pos = super::popup_pos(
+                ui,
+                popup_area_id,
+                trigger_rect,
+                panel,
+                popup_w,
+                trigger_h,
+                2.0,
+            );
             // Reserve a generous max height; the dropdown will be tighter
             // than this after we measure the body.
             let scratch_h = 600.0_f32.max(self.max_popup_height + 16.0);
@@ -359,6 +368,24 @@ impl ComboBox {
             // popup renders raw once, then scrolls from the next frame on.
             let prev_content_h = ui.ctx().memory.get(id).map(|m| m.aux_anim).unwrap_or(0.0);
             let needs_scroll = prev_content_h > self.max_popup_height + 0.5;
+            // As long as it is open.
+            ui.ctx_mut().memory.data_get_mut::<()>(keys_id);
+            // It opens on its current row. Whether it scrolls is only known in the frame after.
+            let opened_id = id.with("opened_in");
+            let frame = ui.ctx().frame_index();
+            let memory = &mut ui.ctx_mut().memory;
+            if !was_open {
+                memory.data_insert(opened_id, (frame, to_rows));
+            }
+            let opened = memory.data_get::<(u64, bool)>(opened_id).copied();
+            let opened = opened.filter(|(at, _)| frame.wrapping_sub(*at) <= 1);
+            let opens = opened.is_some();
+            // The rows are other widgets once they scroll.
+            let to_rows = to_rows || needs_scroll && opened.is_some_and(|(_, to_rows)| to_rows);
+            memory.list_opens = (opens || to_rows).then_some(to_rows);
+            if opens {
+                ui.ctx_mut().request_repaint();
+            }
             let used_h = {
                 let max_h = self.max_popup_height;
                 let Ui { ctx, text, .. } = ui;
@@ -375,6 +402,7 @@ impl ComboBox {
                     dropdown_root,
                 );
                 inner.set_area(Some(popup_area_id));
+                let outer = super::menu::menu_rows_begin(&mut inner, id);
                 if needs_scroll {
                     super::ScrollArea::new(max_h)
                         .auto_shrink(false)
@@ -387,9 +415,16 @@ impl ComboBox {
                     body(&mut inner);
                     measured_h = Some(inner.used_rect().height());
                 }
+                super::menu::menu_rows_end(&mut inner, id, outer);
                 inner.used_rect().height()
             };
 
+            let memory = &mut ui.ctx_mut().memory;
+            memory.scroll_to = None;
+            // None of the rows is the current one.
+            if memory.list_opens.take().unwrap_or(false) {
+                memory.focus_scope_requested = Some(popup_area_id);
+            }
             // Remembered for the frame in which the list is gone.
             let memory = &mut ui.ctx_mut().memory;
             let before = memory.data_remove::<Vec<Id>>(focus_id).unwrap_or_default();
@@ -447,10 +482,13 @@ impl ComboBox {
         if !is_open {
             ui.ctx_mut().modal_dismiss(popup_area_id);
             // What had the keyboard in the list is not drawn again: it must
-            // not keep the keys from the host.
+            // not keep the keys from the host. Who opened it by key is at the box again.
             let memory = &mut ui.ctx_mut().memory;
-            if let Some(gone) = memory.data_remove::<Vec<Id>>(focus_id) {
-                memory.focused_widget = memory.focused_widget.filter(|id| !gone.contains(id));
+            let back = memory.data_remove::<()>(keys_id).map(|()| id);
+            if let Some(gone) = memory.data_remove::<Vec<Id>>(focus_id)
+                && memory.focused_widget.is_some_and(|id| gone.contains(&id))
+            {
+                memory.focused_widget = back;
             }
         }
 

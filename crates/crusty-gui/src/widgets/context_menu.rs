@@ -3,6 +3,9 @@ use crate::layer::Order;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
+/// The least width of a context menu: its rows make it wider.
+const MIN_WIDTH: f32 = 160.0;
+
 /// Right-click `rect` to open a floating menu at the pointer position;
 /// the menu body is provided by the closure. Click outside or Esc closes
 /// it. Selecting a `SelectableValue` inside the menu auto-closes via
@@ -17,7 +20,7 @@ pub fn context_menu_for(
     body: impl FnOnce(&mut Ui),
 ) {
     let open_at = context_menu_opens(ui, rect);
-    context_menu_at(ui, id_source, open_at, body)
+    context_menu_at(ui, id_source, open_at, body);
 }
 
 /// Where the menu of `rect` opens in this frame, for a host that has something to do before
@@ -37,13 +40,13 @@ pub fn context_menu_opens(ui: &mut Ui, rect: Rect) -> Option<Pos2> {
 
 /// Programmatically-opened variant of [`context_menu_for`]: the host detects
 /// the right-click itself (e.g. the dock reporting a tab right-click) and
-/// passes the pointer position on that frame. Same close semantics.
+/// passes the pointer position on that frame. Same close semantics. Returns whether it is open.
 pub fn context_menu_at(
     ui: &mut Ui,
     id_source: impl std::hash::Hash,
     open_at: Option<Pos2>,
     body: impl FnOnce(&mut Ui),
-) {
+) -> bool {
     let style = ui.style();
     let id = ui.alloc_id(("context_menu", &id_source));
 
@@ -71,8 +74,11 @@ pub fn context_menu_at(
     if is_open {
         let menu_root_id = id.with("menu");
         let anchor_rect = Rect::from_min_size(Pos2::new(anchor.x, anchor.y), Vec2::ZERO);
-        let menu_pos = super::popup_pos(ui, menu_area_id, anchor_rect, 180.0, 20.0, 0.0);
-        let scratch_rect = Rect::from_min_size(menu_pos, Vec2::new(180.0, 600.0));
+        let width = super::menu::menu_width(ui, id, MIN_WIDTH);
+        // At the pointer, over whatever is there.
+        let screen = ui.ctx().screen_rect();
+        let menu_pos = super::popup_pos(ui, menu_area_id, anchor_rect, screen, width, 20.0, 0.0);
+        let scratch_rect = Rect::from_min_size(menu_pos, Vec2::new(width, 600.0));
 
         let body_start = ui.ctx().paint.len();
         let used_h = {
@@ -92,13 +98,15 @@ pub fn context_menu_at(
             inner.set_area(Some(menu_area_id));
             // The items of a context menu are under `context`, so that one
             // cannot share a path with a widget of the panel it opens over.
+            let outer = super::menu::menu_rows_begin(&mut inner, id);
             inner.named("context", body);
+            super::menu::menu_rows_end(&mut inner, id, outer);
             inner.used_rect().height()
         };
 
         let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start..).collect();
 
-        menu_rect = Rect::from_min_size(menu_pos, Vec2::new(180.0, (used_h + 8.0).max(20.0)));
+        menu_rect = Rect::from_min_size(menu_pos, Vec2::new(width, (used_h + 8.0).max(20.0)));
 
         ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(
             RectShape::fill(
@@ -139,4 +147,5 @@ pub fn context_menu_at(
     mem.seen_this_frame = true;
     mem.bool_state = is_open;
     mem.aux_vec2 = anchor;
+    is_open
 }

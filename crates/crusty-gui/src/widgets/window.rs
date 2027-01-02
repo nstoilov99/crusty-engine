@@ -31,8 +31,12 @@ pub struct Window<'open> {
     close_on_click_outside: bool,
     auto_size: bool,
     anchor_center: bool,
+    keep_top: bool,
+    close_tip: Option<String>,
     title_bar: bool,
-    scrim: Option<f32>,
+    padding: Option<Vec2>,
+    scope: Option<String>,
+    unsaved: bool,
 }
 
 /// What [`Window::show`] did this frame.
@@ -57,9 +61,26 @@ impl<'open> Window<'open> {
             close_on_click_outside: false,
             auto_size: false,
             anchor_center: false,
+            keep_top: false,
+            close_tip: None,
             title_bar: true,
-            scrim: None,
+            padding: None,
+            scope: None,
+            unsaved: false,
         }
+    }
+
+    /// Mark pending changes beside the title, as on a document tab.
+    pub fn unsaved(mut self, unsaved: bool) -> Self {
+        self.unsaved = unsaved;
+        self
+    }
+
+    /// Whose settings it shows, on a quiet chip after a title that does
+    /// not tell it: `This computer`.
+    pub fn scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
     }
 
     /// Show a ✕ button that writes `false` through the handle; the
@@ -85,7 +106,7 @@ impl<'open> Window<'open> {
         self
     }
 
-    /// Without it, the width is that of [`default_size`](Self::default_size).
+    /// Without resizing or automatic height, both dimensions follow [`default_size`](Self::default_size).
     pub fn resizable(mut self, v: bool) -> Self {
         self.resizable = v;
         self
@@ -112,13 +133,6 @@ impl<'open> Window<'open> {
         self
     }
 
-    /// How dark a [`modal`](Self::modal) makes what is behind it, 0..1,
-    /// instead of the style's.
-    pub fn scrim(mut self, alpha: f32) -> Self {
-        self.scrim = Some(alpha);
-        self
-    }
-
     /// Close (requires an [`open`](Self::open) handle) when the user
     /// presses the pointer outside the window.
     pub fn close_on_click_outside(mut self, v: bool) -> Self {
@@ -130,6 +144,25 @@ impl<'open> Window<'open> {
     /// moving it by the title bar.
     pub fn anchor_center(mut self, v: bool) -> Self {
         self.anchor_center = v;
+        self
+    }
+
+    /// Center the first measured frame, then grow downwards while there is room.
+    pub fn anchor_dialog(mut self) -> Self {
+        self.anchor_center = true;
+        self.keep_top = true;
+        self
+    }
+
+    /// When closing the window leaves a job running, say so on the cross too.
+    pub fn close_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.close_tip = Some(text.into());
+        self
+    }
+
+    /// Between the frame and what is in it, instead of the style's.
+    pub fn padding(mut self, padding: Vec2) -> Self {
+        self.padding = Some(padding);
         self
     }
 
@@ -145,6 +178,16 @@ impl<'open> Window<'open> {
         ui: &mut Ui,
         body: impl FnOnce(&mut Ui) -> R,
     ) -> Option<WindowResponse<R>> {
+        let unsaved = self.unsaved;
+        self.show_with_changes(ui, |ui| (body(ui), unsaved))
+    }
+
+    /// The body reports whether the title needs its dot after this frame's edits.
+    pub fn show_with_changes<R>(
+        self,
+        ui: &mut Ui,
+        body: impl FnOnce(&mut Ui) -> (R, bool),
+    ) -> Option<WindowResponse<R>> {
         if let Some(open) = &self.open
             && !**open
         {
@@ -159,7 +202,7 @@ impl<'open> Window<'open> {
             Order::Middle
         };
         let title_h = match self.title_bar {
-            true => style.fonts.body + 14.0,
+            true => style.metrics.control_height + 8.0,
             false => 0.0,
         };
         let collapsible = self.collapsible && self.title_bar;
@@ -177,17 +220,30 @@ impl<'open> Window<'open> {
         };
         if !self.resizable {
             size.x = self.default_size.x;
+            if !self.auto_size {
+                size.y = self.default_size.y;
+            }
         }
         size = size.max(min_size);
+        let state_id = id.with("state");
+        let previous = ui.ctx().memory.get(state_id);
+        let opening = previous.is_none_or(|m| m.frames_unseen > 0);
+        // The first pass has only the default height. On the second pass we can
+        // center the measured body. Also center anew after a screen resize.
+        let pinned =
+            self.keep_top && !opening && previous.is_some_and(|m| m.aux_vec2 == screen.size());
+        let anchor = |pos: Pos2, size: Vec2| {
+            let center = screen.center() - size * 0.5;
+            let y = if pinned { pos.y } else { center.y.round() };
+            Pos2::new(
+                center.x.round(),
+                y.clamp(screen.min.y, (screen.max.y - size.y).max(screen.min.y)),
+            )
+        };
         if self.anchor_center {
-            // Whole points keep its lines sharp.
-            pos = Pos2::new(
-                (screen.center().x - size.x * 0.5).round(),
-                (screen.center().y - size.y * 0.5).round(),
-            );
+            pos = anchor(pos, size);
         }
 
-        let state_id = id.with("state");
         let first_time = ui.ctx().memory.get(state_id).is_none();
         if first_time {
             ui.ctx_mut().memory.get_or_default(state_id).aux_anim = 1.0;
@@ -290,10 +346,7 @@ impl<'open> Window<'open> {
         }
 
         if self.anchor_center {
-            pos = Pos2::new(
-                (screen.center().x - size.x * 0.5).round(),
-                (screen.center().y - size.y * 0.5).round(),
-            );
+            pos = anchor(pos, size);
         }
         // Keep the whole window inside the screen.
         if screen.width() > 0.0 {
@@ -366,21 +419,24 @@ impl<'open> Window<'open> {
         if self.modal {
             ui.ctx_mut().paint.push(PaintCmd::Rect {
                 rect: screen,
-                color: Color::BLACK.with_alpha(self.scrim.unwrap_or(style.palette.scrim_alpha)),
+                color: Color::BLACK.with_alpha(style.palette.scrim_alpha),
             });
         }
 
-        let stroke_color = if is_front {
+        let stroke_color = if self.modal {
+            style.palette.stroke_strong.lerp(style.palette.text, 0.16)
+        } else if is_front {
             style.palette.stroke_strong
         } else {
             style.palette.stroke
         };
-        // E4: opaque elevated surface, no shadow — depth reads from the
-        // scrim (modals) or the strong front stroke (floating windows).
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(
-            RectShape::fill(rect, style.rounding.panel, style.palette.elevated)
-                .with_stroke(style.metrics.border, stroke_color),
-        ));
+        let surface = RectShape::fill(rect, style.rounding.panel, style.palette.elevated);
+        let surface = if self.modal {
+            surface.with_shadow(16.0, Color::BLACK.with_alpha(0.4))
+        } else {
+            surface
+        };
+        ui.ctx_mut().paint.push(PaintCmd::Rrect(surface));
 
         // Title bar: round only the top corners (bottom ones too while
         // collapsed, so the bar doesn't poke out of the rounded frame).
@@ -394,62 +450,17 @@ impl<'open> Window<'open> {
             ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
                 title_rect,
                 bar_round,
-                style.palette.active,
+                style.palette.header,
             )));
-        }
-
-        // Chevron (collapse) + title + close.
-        let title_text_x = if collapsible {
-            chev_rect.max.x + 6.0
-        } else {
-            title_rect.min.x + 10.0
-        };
-        if self.title_bar {
-            let Ui { ctx, text, .. } = ui;
-            if collapsible {
-                let chev_color = if chev_hovered {
-                    style.palette.accent_active
-                } else {
-                    style.palette.text_secondary
-                };
-                crate::widgets::paint_chevron(
-                    &mut ctx.paint,
-                    chev_rect.center(),
-                    style.fonts.small * 0.32,
-                    (style.fonts.small * 0.13).max(1.5),
-                    crate::widgets::ChevronDirection::disclosure(!collapsed),
-                    chev_color,
-                );
-            }
-            let title_size = text.measure(&self.title, style.fonts.body, None);
-            text.add_text(
-                &mut ctx.paint,
-                &self.title,
-                style.fonts.body,
-                Pos2::new(title_text_x, title_rect.center().y - title_size.y * 0.5),
-                style.palette.text,
-                None,
+            // On the frame's own line at both ends.
+            let line = Rect::from_min_max(
+                Pos2::new(title_rect.min.x, title_rect.max.y - style.metrics.border),
+                title_rect.max,
             );
-            if has_close {
-                let cross = "\u{2715}";
-                let cross_size = text.measure(cross, style.fonts.small, None);
-                let cross_color = if close_hovered {
-                    style.palette.accent_active
-                } else {
-                    style.palette.text_secondary
-                };
-                text.add_text(
-                    &mut ctx.paint,
-                    cross,
-                    style.fonts.small,
-                    Pos2::new(
-                        close_rect.center().x - cross_size.x * 0.5,
-                        close_rect.center().y - cross_size.y * 0.5,
-                    ),
-                    cross_color,
-                    None,
-                );
-            }
+            ui.ctx_mut().paint.push(PaintCmd::Rect {
+                rect: line,
+                color: style.palette.stroke.with_alpha(openness),
+            });
         }
 
         // Names: the window, its title-bar buttons and its body, all in
@@ -478,6 +489,18 @@ impl<'open> Window<'open> {
                     close_rect,
                 );
             }
+            if close_hovered && self.modal {
+                super::show_tooltip_for(
+                    &mut bar,
+                    close_rect,
+                    self.close_tip.as_deref().unwrap_or("Close    Esc"),
+                );
+            }
+            if let Some(scope) = &self.scope {
+                let kind = crate::ui_tree::WidgetKind::Label;
+                bar.name_next("scope");
+                bar.record(id.with("scope"), kind, scope, title_rect);
+            }
             if collapsible {
                 bar.record(
                     id.with("collapse"),
@@ -491,11 +514,12 @@ impl<'open> Window<'open> {
         // Body (clipped so mid-collapse and undersized windows truncate
         // cleanly instead of spilling).
         let mut inner = None;
+        let mut unsaved = self.unsaved;
         let mut content_bottom = None;
         if body_h > 1.0 {
             ui.ctx_mut().paint.push(PaintCmd::PushClip(body_rect));
             let opts = UiOptions {
-                padding: Vec2::splat(style.spacing.padding),
+                padding: self.padding.unwrap_or(Vec2::splat(style.spacing.padding)),
                 spacing: style.spacing.item,
             };
             let Ui { ctx, text, .. } = ui;
@@ -508,15 +532,93 @@ impl<'open> Window<'open> {
                 id.with("body"),
             );
             body_ui.set_area(Some(id));
-            inner = Some(body(&mut body_ui));
+            let (result, changed) = body(&mut body_ui);
+            inner = Some(result);
+            unsaved = changed;
             content_bottom = Some(body_ui.cursor().y);
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
         }
         ui.end_scope();
 
+        // Chevron (collapse) + title + close.
+        let title_text_x = if collapsible {
+            chev_rect.max.x + 6.0
+        } else {
+            title_rect.min.x + 12.0
+        };
+        if self.title_bar {
+            let Ui { ctx, text, .. } = ui;
+            if collapsible {
+                let chev_color = if chev_hovered {
+                    style.palette.accent_active
+                } else {
+                    style.palette.text_secondary
+                };
+                crate::widgets::paint_chevron(
+                    &mut ctx.paint,
+                    chev_rect.center(),
+                    style.fonts.small * 0.32,
+                    (style.fonts.small * 0.13).max(1.5),
+                    crate::widgets::ChevronDirection::disclosure(!collapsed),
+                    chev_color,
+                );
+            }
+            let medium = crate::text::FontFamily::Medium;
+            let title_size = text.measure_family(&self.title, style.fonts.body, None, medium);
+            text.add_text_family(
+                &mut ctx.paint,
+                &self.title,
+                style.fonts.body,
+                Pos2::new(title_text_x, title_rect.center().y - title_size.y * 0.5),
+                style.palette.text,
+                None,
+                medium,
+            );
+            let mut left = title_text_x + title_size.x + 10.0;
+            if unsaved {
+                let center = Pos2::new(left + 3.0, title_rect.center().y);
+                let dot = Rect::from_center_size(center, Vec2::splat(6.0));
+                ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                    dot,
+                    3.0,
+                    style.palette.accent_active,
+                )));
+                left += 16.0;
+            }
+            if let Some(scope) = &self.scope {
+                let font = style.fonts.small;
+                let size = text.measure(scope, font, None);
+                let middle = title_rect.center().y;
+                let chip = Rect::from_min_max(
+                    Pos2::new(left, (middle - size.y * 0.5 - 2.0).round()),
+                    Pos2::new(left + size.x + 12.0, (middle + size.y * 0.5 + 2.0).round()),
+                );
+                let ground = RectShape::fill(chip, style.rounding.small, style.palette.hover);
+                ctx.paint.push(PaintCmd::Rrect(ground));
+                let at = Pos2::new(chip.min.x + 6.0, middle - size.y * 0.5);
+                let color = style.palette.text_secondary;
+                text.add_text(&mut ctx.paint, scope, font, at, color, None);
+            }
+            if has_close {
+                if close_hovered {
+                    ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                        close_rect,
+                        style.rounding.widget,
+                        style.palette.hover,
+                    )));
+                }
+                let color = match close_hovered {
+                    true => style.palette.text,
+                    false => style.palette.text_secondary,
+                };
+                super::paint_cross(&mut ctx.paint, close_rect.center(), 4.0, color);
+            }
+        }
+
         // Fit height to the measured content (applies next frame).
         if let (true, Some(bottom)) = (self.auto_size, content_bottom) {
-            let content_h = (bottom - body_rect.min.y) - style.spacing.item + style.spacing.padding;
+            let content_h = (bottom - body_rect.min.y) - style.spacing.item
+                + self.padding.map_or(style.spacing.padding, |p| p.y);
             size.y = (title_h + content_h.max(0.0))
                 .max(min_size.y)
                 .min(screen.height().max(min_size.y));
@@ -545,6 +647,23 @@ impl<'open> Window<'open> {
             }
         }
 
+        // What had the keyboard is behind it now. Tab goes into the window then.
+        let memory = &mut ui.ctx_mut().memory;
+        if self.modal
+            && opening
+            && let Some(focused) = memory.focused_widget
+            && !memory.focusable_in(id).contains(&focused)
+        {
+            memory.focused_widget = None;
+        }
+
+        // Last, so that no pane of the body covers a part of it.
+        ui.painter().rect_stroke(
+            rect,
+            style.rounding.panel,
+            style.metrics.border,
+            stroke_color,
+        );
         ui.ctx_mut().end_layer(id, order);
 
         // ── Persist
@@ -557,6 +676,11 @@ impl<'open> Window<'open> {
             let mem = ui.ctx_mut().memory.get_or_default(state_id);
             mem.seen_this_frame = true;
             mem.last_rect = rect;
+            mem.aux_vec2 = if opening && self.auto_size {
+                Vec2::ZERO
+            } else {
+                screen.size()
+            };
             mem.bool_state = collapsed;
             mem.aux_anim = openness;
         }

@@ -9,6 +9,7 @@
 use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
 use winit::event::MouseButton;
 
+use super::ViewportSettings;
 use crate::engine::camera::{right_of, scene_projection, view_matrix, CameraView};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
@@ -252,7 +253,7 @@ impl EditorCamera {
     /// * `delta_time` - Time since last frame in seconds
     /// * `viewport_hovered` - Whether mouse is over the viewport
     /// * `gizmo_active` - Whether gizmo is currently being manipulated
-    /// * `camera_speed` - Camera speed from viewport settings (overrides internal fly_speed)
+    /// * `settings` - Normal camera speed and the multiplier for Shift in fly mode
     /// * `left_is_a_brush` - The left button alone is not for the camera
     pub fn update(
         &mut self,
@@ -260,7 +261,7 @@ impl EditorCamera {
         delta_time: f32,
         viewport_hovered: bool,
         gizmo_active: bool,
-        camera_speed: f32,
+        settings: &ViewportSettings,
         left_is_a_brush: bool,
     ) -> bool {
         self.consumed_input = false;
@@ -329,9 +330,17 @@ impl EditorCamera {
 
         self.current_mode = new_mode;
 
+        let camera_speed = settings.camera_speed;
         match self.current_mode {
             CameraControlMode::Fly => {
-                self.process_fly_mode(input, delta_time, camera_speed);
+                let shift = input.is_key_pressed(KeyCode::ShiftLeft)
+                    || input.is_key_pressed(KeyCode::ShiftRight);
+                let speed = if shift {
+                    settings.effective_camera_speed()
+                } else {
+                    camera_speed
+                };
+                self.process_fly_mode(input, delta_time, speed);
                 self.consumed_input = true;
             }
             CameraControlMode::Orbit => {
@@ -568,6 +577,7 @@ fn limited_pitch(from: f32, to: f32, limit: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::ViewportSettings;
     use super::*;
     use crate::engine::camera::world_to_screen;
 
@@ -664,6 +674,30 @@ mod tests {
     }
 
     #[test]
+    fn shift_multiplies_fly_speed_without_changing_normal_speed() {
+        use winit::event::ElementState::Pressed;
+        use winit::keyboard::KeyCode as Key;
+        let settings = ViewportSettings::default();
+        let flown = |shift| {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            let mut input = InputManager::new();
+            input.handle_mouse_button(MouseButton::Right, Pressed);
+            input.handle_keyboard(Some(Key::KeyW), Pressed);
+            if let Some(key) = shift {
+                input.handle_keyboard(Some(key), Pressed);
+            }
+            let start = camera.position();
+            camera.update(&input, 0.1, true, false, &settings, false);
+            camera.position().distance(start)
+        };
+        let normal = flown(None);
+        assert!(normal > 0.0);
+        for shift in [Key::ShiftLeft, Key::ShiftRight] {
+            assert!((flown(Some(shift)) - normal * 4.0).abs() < 1e-4);
+        }
+    }
+
+    #[test]
     fn a_drag_with_ctrl_and_alt_draws_a_box_and_leaves_the_camera() {
         use winit::event::ElementState;
         use winit::keyboard::KeyCode as Key;
@@ -683,13 +717,27 @@ mod tests {
             for i in 1..5 {
                 input.clear_transient_state();
                 input.handle_mouse_move(10.0 * i as f32, 0.0);
-                camera.update(&input, 0.016, true, false, 1.0, false);
+                camera.update(
+                    &input,
+                    0.016,
+                    true,
+                    false,
+                    &ViewportSettings::default(),
+                    false,
+                );
                 assert!(camera.is_active_drag());
                 assert_eq!(camera.drags_box(), drags_box);
             }
             assert_eq!(camera.position() == before, drags_box);
             input.handle_mouse_button(left, ElementState::Released);
-            camera.update(&input, 0.016, true, false, 1.0, false);
+            camera.update(
+                &input,
+                0.016,
+                true,
+                false,
+                &ViewportSettings::default(),
+                false,
+            );
             assert!(!camera.drags_box());
         }
     }
@@ -716,7 +764,14 @@ mod tests {
             for i in 1..5 {
                 input.clear_transient_state();
                 input.handle_mouse_move(10.0 * i as f32, 0.0);
-                camera.update(&input, 0.016, true, false, 1.0, is_brush);
+                camera.update(
+                    &input,
+                    0.016,
+                    true,
+                    false,
+                    &ViewportSettings::default(),
+                    is_brush,
+                );
                 assert_eq!(camera.is_active_drag(), is_camera, "{keys:?}");
             }
             let after = (camera.position(), camera.right());

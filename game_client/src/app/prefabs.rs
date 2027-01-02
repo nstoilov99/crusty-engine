@@ -1,7 +1,8 @@
 //! Prefabs that are made in the editor, and who uses one that goes.
 
 use super::*;
-use rust_engine::engine::editor::asset_browser::who_uses;
+use rust_engine::engine::editor::asset_browser::{who_uses, AssetUses};
+use rust_engine::engine::editor::autosave::CopyOf;
 use rust_engine::engine::editor::make_prefab::{free_variant_path, make_prefab, variant_of};
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::prefab::{is_at, users_of};
@@ -38,14 +39,78 @@ impl App {
         if let Some(dialog) = &mut self.editor.scene.new_prefab {
             dialog.taken = taken;
         }
+        fn replacement(
+            scene: &mut SceneEditorState,
+        ) -> Option<(
+            String,
+            &mut rust_engine::engine::editor::dialogs_crusty::ReplacementUsers,
+        )> {
+            rust_engine::engine::editor::dialogs_crusty::replacement_to_check(
+                scene.save_as_dialog.as_mut(),
+                scene.import_dialog.as_mut(),
+                &mut scene.asset_browser,
+            )
+        }
+        if let Some((path, _)) = replacement(&mut self.editor.scene) {
+            let users = self.uses_of(&path);
+            if let Some((_, review)) = replacement(&mut self.editor.scene) {
+                review.set(users);
+            }
+        }
         let question = self.editor.scene.asset_browser.delete_confirmation.as_ref();
         let asked = question.filter(|it| it.users.is_none());
         if let Some(path) = asked.map(|it| it.path()) {
-            let users = self.users_of(&path);
+            let users = self.uses_of(&path);
             if let Some(question) = &mut self.editor.scene.asset_browser.delete_confirmation {
                 question.users = Some(users);
             }
         }
+    }
+
+    /// What has the asset or the folder at `path` in it: what is open, as it is now, and what
+    /// is saved.
+    pub(super) fn uses_of(&self, path: &str) -> AssetUses {
+        let scene = &self.editor.scene;
+        let mut users = self.open_uses_of(&[path]).remove(0);
+        users.saved(path, &scene.files, &scene.asset_browser.registry);
+        users
+    }
+
+    /// Of that what is open, for each of the `paths`. It reads no file, and it goes through
+    /// the scenes and writes the documents down once for all.
+    pub(super) fn open_uses_of(&self, paths: &[&str]) -> Vec<AssetUses> {
+        let scene = &self.editor.scene;
+        let users = paths.iter().map(|path| (*path, AssetUses::default()));
+        let mut users: Vec<_> = users.collect();
+        AssetUses::scene(
+            &mut users,
+            &scene.components,
+            self.core.game_world.hecs(),
+            &scene.current_scene_relative,
+            true,
+        );
+        for other in &scene.registry.dormant {
+            AssetUses::scene(
+                &mut users,
+                &scene.components,
+                other.world.hecs(),
+                &other.relative_path,
+                false,
+            );
+        }
+        // Include edits that have not reached disk yet, even a table cell
+        // that still has the keyboard. Use the same snapshot as autosave.
+        for (kind, key) in self.documents_to_save(true) {
+            let of = CopyOf::Document(kind, key.clone());
+            let text = self.text_to_copy(&of);
+            for (path, users) in &mut users {
+                match &text {
+                    Ok(text) => users.document(path, &key, text),
+                    Err(_) => users.unreadable += 1,
+                }
+            }
+        }
+        users.into_iter().map(|(_, users)| users).collect()
     }
 
     /// The scenes and prefabs that have the prefab at `path` in them, or one that is in the

@@ -272,6 +272,67 @@ fn an_open_menu_and_combo_box_name_their_items() {
     );
 }
 
+/// The pointer rests on a row of the menu while the keys go through it.
+#[test]
+fn a_submenu_that_a_key_opened_stays_until_the_pointer_moves() {
+    let mut h = harness_or_skip!([500, 300]);
+    h.ctx.record_ui_tree(true);
+    let build = |ui: &mut Ui| {
+        ui.menu_bar(|ui| {
+            ui.menu_button("File", |ui| {
+                ui.menu_item("New");
+                ui.submenu("Open Recent", |ui| {
+                    ui.menu_item("Demo");
+                });
+                ui.submenu("Export", |ui| {
+                    ui.menu_item("Mesh");
+                });
+            });
+        });
+    };
+    let key = |key| Event::Key {
+        key,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::empty(),
+    };
+    let at = |h: &common::Harness, path: &str| {
+        let tree = h.ctx.ui_tree().expect("on");
+        tree.find(path).expect(path).center()
+    };
+    let is_there = |h: &common::Harness, path: &str| {
+        let tree = h.ctx.ui_tree().expect("on");
+        tree.find(path).is_ok()
+    };
+    h.frame(Vec::new(), build);
+    let file = at(&h, "File");
+    h.frame(common::click(file), build);
+    h.frame(common::release(file), build);
+    // Over a row that opens nothing, and then over another submenu, which opens by itself.
+    for row in ["File/New", "File/Export"] {
+        let rests = at(&h, row);
+        h.frame(vec![Event::PointerMoved(rests)], build);
+        h.run_frames(20, build);
+        // To the first row, if the keys are not in the menu yet, and to the second one.
+        if h.ctx.memory.focused_widget.is_none() {
+            h.frame(vec![key(Key::ArrowDown)], build);
+            h.frame(vec![key(Key::ArrowDown)], build);
+        }
+        let recent = h.ctx.memory.focused_widget;
+        h.frame(vec![key(Key::ArrowRight)], build);
+        h.run_frames(20, build);
+        assert!(is_there(&h, "File/Open Recent/Demo"), "{row}");
+        assert!(!is_there(&h, "File/Export/Mesh"), "{row}");
+        assert_ne!(h.ctx.memory.focused_widget, recent, "the keys are in it");
+
+        let moved = Pos2::new(rests.x + 1.0, rests.y);
+        h.frame(vec![Event::PointerMoved(moved)], build);
+        h.frame(Vec::new(), build);
+        assert!(!is_there(&h, "File/Open Recent/Demo"), "{row}");
+        assert_eq!(h.ctx.memory.focused_widget, recent, "back on its row");
+    }
+}
+
 #[test]
 fn a_region_drawn_by_hand_needs_a_name() {
     let mut h = harness_or_skip!([300, 200]);
@@ -324,6 +385,17 @@ fn dock_tree(h: &mut common::Harness, mut root: DockNode) -> UiTree {
             });
         });
     })
+}
+
+/// As in a layout file from which somebody took a tab.
+#[test]
+fn a_tab_in_front_that_is_not_there_is_the_last_one() {
+    let mut h = harness_or_skip!([180, 200]);
+    for active in [2, usize::MAX] {
+        let tabs = ["hierarchy", "inspector"].map(String::from).to_vec();
+        let tree = dock_tree(&mut h, DockNode::Leaf(Leaf::new(tabs, active)));
+        assert!(tree.find("dock/inspector/Refresh inspector").is_ok());
+    }
 }
 
 #[test]
@@ -477,11 +549,12 @@ fn a_panel_takes_what_was_typed_before_another_tab_is_in_front() {
         repeat: false,
         modifiers: Modifiers::empty(),
     }];
-    // Tab goes to what is in front by then.
+    // Tab goes to the tabs, and once more to what is in front by then.
     let batch = [
         click("dock/one/field"),
         text("7"),
         click("dock/tabs/two"),
+        tab.clone(),
         tab,
         text("x"),
     ];
@@ -792,9 +865,12 @@ fn a_color_field_is_its_swatch() {
     let mut h = harness_or_skip!([600, 500]);
     h.ctx.record_ui_tree(true);
     let mut color = Color::rgb(1.0, 0.0, 0.0);
+    let mut saved = Vec::new();
     let mut build = |ui: &mut Ui| {
         ui.named_field("Tint", |ui| {
-            ColorPicker::new("tint", &mut color).show(ui);
+            ColorPicker::new("tint", &mut color)
+                .swatches(&mut saved)
+                .show(ui);
         });
     };
     h.run_frames(2, &mut build);
@@ -823,4 +899,55 @@ fn a_color_field_is_its_swatch() {
     }
     assert_eq!(tree.unnamed().count(), 0, "{:?}", kinds(tree));
     assert!(tree.find("Tint/saturation").is_ok());
+
+    // The other numbers of the same color.
+    let mut click = |h: &mut common::Harness, name: &str| {
+        let at = h
+            .ctx
+            .ui_tree()
+            .expect("on")
+            .find(name)
+            .expect(name)
+            .center();
+        h.frame(common::click(at), &mut build);
+        h.frame(common::release(at), &mut build);
+        h.run_frames(2, &mut build);
+        let tree = h.ctx.ui_tree().expect("on");
+        tree.find("Tint").expect("the swatch").value.clone()
+    };
+    click(&mut h, "Tint/HSV");
+    let tree = h.ctx.ui_tree().expect("on");
+    for field in ["Tint/h", "Tint/s", "Tint/v"] {
+        assert!(tree.find(field).is_ok(), "{field}: {:?}", kinds(tree));
+    }
+    // Another color, and back to the one that it had when the picker opened.
+    let other = click(&mut h, "Tint/saturation");
+    assert_ne!(other, swatch.value);
+    click(&mut h, "Tint/save swatch");
+    assert_eq!(click(&mut h, "Tint/before"), swatch.value);
+    assert_eq!(click(&mut h, "Tint/swatch0"), other);
+}
+
+#[test]
+fn dialog_keeps_its_top_until_it_runs_out_of_room() {
+    let mut h = harness_or_skip!([600, 500]);
+    let mut size = |height| {
+        let mut rect = Rect::ZERO;
+        h.run_frames(3, |ui| {
+            rect = Window::new("Build")
+                .anchor_dialog()
+                .auto_size(true)
+                .show(ui, |ui| ui.add_space(height))
+                .expect("open")
+                .rect;
+        });
+        rect
+    };
+    let initial = size(100.0);
+    assert!((initial.center().y - 250.0).abs() <= 0.5);
+    assert_eq!(size(180.0).min.y, initial.min.y);
+    assert_eq!(size(80.0).min.y, initial.min.y);
+    let tall = size(400.0);
+    assert_eq!(tall.max.y, 500.0);
+    assert_eq!(size(100.0).min.y, tall.min.y);
 }

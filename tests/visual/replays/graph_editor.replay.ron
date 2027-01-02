@@ -7,8 +7,8 @@
     (frame: 22, do: DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")),
     (frame: 32, do: AssertWidget(widget: "dock/tabs/graph:graphs|runner_demo.graph", checked: true)),
     (frame: 32, do: AssertNamed),
-    // A graph too big to read when it is all in view opens at 100%, on the
-    // node it starts with: its pins are there.
+    // A graph too small to read when it is all in view opens at full size, on
+    // the node it starts with: its pins are there.
     (frame: 32, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/Begin Play/out/exec_out", checked: true)),
     (frame: 32, do: Capture("opened")),
 
@@ -20,18 +20,18 @@
     (frame: 44, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/For Loop/values/last", value: "3")),
     // A node under the pointer shows a tooltip after a moment: keep the
     // pointer off the canvas for a capture.
-    (frame: 45, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Spline"))),
+    (frame: 45, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Fit all"))),
     (frame: 48, do: Capture("framed")),
 
     // Move the node.
     (frame: 49, do: Drag(from: Widget("dock/graph:graphs|runner_demo.graph/nodes/For Loop"), to: At(760, 420))),
-    (frame: 56, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Spline"))),
+    (frame: 56, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Fit all"))),
     (frame: 59, do: Capture("moved")),
 
     // Undo goes to the graph when the graph has the focus, and a click on
     // the canvas gives it that.
     (frame: 60, do: Click(widget: "dock/graph:graphs|runner_demo.graph/background")),
     (frame: 64, do: Tap(key: KeyZ, with: [ControlLeft])),
-    (frame: 67, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Spline"))),
+    (frame: 67, do: MoveTo(Widget("dock/graph:graphs|runner_demo.graph/Fit all"))),
     (frame: 70, do: Capture("undone")),
 ])

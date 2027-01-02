@@ -11,13 +11,15 @@
     (frame: 26, do: AssertWidget(widget: "dock/anim_preview/view")),
     (frame: 26, do: Capture("opened")),
 
-    // A pipeline node, framed: its pins and its property rows.
-    (frame: 27, do: Click(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body")),
-    (frame: 31, do: Tap(key: KeyF)),
+    // A pipeline node, framed: its pins and its property rows. The graph opens at
+    // its end, at full size: the whole of it is one click away.
+    (frame: 27, do: Click(widget: "dock/graph:graphs|locomotion_demo.animgraph/Fit all")),
+    (frame: 32, do: Click(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body")),
+    (frame: 36, do: Tap(key: KeyF)),
     (frame: 38, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body", checked: true)),
     (frame: 38, do: AssertWidget(widget: "dock/graph:graphs|locomotion_demo.animgraph/nodes/Upper body/in/layer", checked: true)),
     (frame: 38, do: AssertWidget(widget: "dock/graph_details/Weight", value: "Aim")),
-    (frame: 39, do: MoveTo(Widget("dock/graph:graphs|locomotion_demo.animgraph/Spline"))),
+    (frame: 39, do: MoveTo(Widget("dock/graph:graphs|locomotion_demo.animgraph/Fit all"))),
     (frame: 42, do: Capture("pipeline")),
 
     // The state machine is a canvas of its own in the same tab. Home fits

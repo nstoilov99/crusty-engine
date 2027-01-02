@@ -3,6 +3,7 @@
 //! The registry maintains an index of all known assets with their metadata,
 //! providing fast lookup, filtering, and folder tree generation.
 
+use super::uses::WITH_LINKS;
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::import::{clip_asset, Contents};
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
@@ -60,21 +61,42 @@ pub struct FolderNode {
     pub name: String,
     /// Full path relative to assets root
     pub path: PathBuf,
+    /// Last modified when this tree was read.
+    pub modified: Option<std::time::SystemTime>,
     /// Child folders
     pub children: Vec<FolderNode>,
     /// Number of assets directly in this folder
     pub asset_count: usize,
+    /// Files right in it that are no assets.
+    pub other_count: usize,
     /// Number of assets including all subfolders
     pub total_asset_count: usize,
 }
 
 impl FolderNode {
+    /// What stands behind its name, wherever that is: the files that can be found in it and
+    /// below it. Nothing for none.
+    pub fn count(&self) -> Option<usize> {
+        Some(self.total_asset_count).filter(|count| *count > 0)
+    }
+
+    /// The folder at this path, which may be this one.
+    pub fn find(&self, path: &Path) -> Option<&Self> {
+        if self.path == path {
+            return Some(self);
+        }
+        let way = |it: &&Self| path.starts_with(&it.path);
+        self.children.iter().find(way)?.find(path)
+    }
+
     fn new(name: String, path: PathBuf) -> Self {
         Self {
             name,
             path,
+            modified: None,
             children: Vec::new(),
             asset_count: 0,
+            other_count: 0,
             total_asset_count: 0,
         }
     }
@@ -115,6 +137,10 @@ pub struct AssetRegistry {
     #[serde(skip)]
     revision: u64,
 
+    /// References can change on disk without any change to the list of assets.
+    #[serde(skip)]
+    pub(crate) references_revision: u64,
+
     /// Made when it is first asked for: the panel draws it in every frame, and the folders are
     /// read from the disk.
     #[serde(skip)]
@@ -133,6 +159,7 @@ impl AssetRegistry {
             imports: BTreeMap::new(),
             dirty: false,
             revision: 0,
+            references_revision: 0,
             folder_tree: OnceLock::new(),
         }
     }
@@ -142,7 +169,17 @@ impl AssetRegistry {
         self.revision
     }
 
+    /// Invalidate cached "Used by" lists after these files changed, if one of them can have
+    /// another one in it.
+    pub fn files_changed<'a>(&mut self, mut files: impl Iterator<Item = &'a str>) {
+        let has_links = |file| WITH_LINKS.contains(&AssetType::from_path(Path::new(file)));
+        if files.any(has_links) {
+            self.references_revision += 1;
+        }
+    }
+
     fn touch(&mut self) {
+        self.references_revision += 1;
         self.dirty = true;
         self.revision += 1;
         self.folder_tree.take();
@@ -488,48 +525,34 @@ impl AssetRegistry {
         true
     }
 
-    /// Get all folders in the asset directory (including empty folders)
-    fn get_folders(&self) -> Vec<PathBuf> {
-        let mut folders: HashSet<PathBuf> = HashSet::new();
-
-        // Walk the filesystem to find ALL folders (including empty ones)
-        self.collect_folders_recursive(&self.root_path, &PathBuf::new(), &mut folders);
-
-        let mut folders: Vec<PathBuf> = folders.into_iter().collect();
-        folders.sort();
-        folders
-    }
-
-    /// Recursively collect all folders from the filesystem
-    #[allow(clippy::only_used_in_recursion)]
-    fn collect_folders_recursive(
-        &self,
-        base_path: &Path,
-        relative_path: &PathBuf,
-        folders: &mut HashSet<PathBuf>,
-    ) {
-        let full_path = base_path.join(relative_path);
-
-        if let Ok(entries) = std::fs::read_dir(&full_path) {
-            for entry in entries.filter_map(|e| e.ok()) {
-                // Known without asking the disk again, except for a link.
-                let kind = entry.file_type().ok().filter(|kind| !kind.is_symlink());
-                if kind.map_or_else(|| entry.path().is_dir(), |kind| kind.is_dir()) {
-                    // Calculate relative path from root
-                    let folder_relative = if relative_path.as_os_str().is_empty() {
-                        PathBuf::from(entry.file_name())
-                    } else {
-                        relative_path.join(entry.file_name())
-                    };
-
-                    // Add this folder
-                    folders.insert(folder_relative.clone());
-
-                    // Recurse into subdirectories
-                    self.collect_folders_recursive(base_path, &folder_relative, folders);
+    /// All folders in the asset directory, also empty ones, and how many files are right in
+    /// each that are no assets. One that begins with a dot is nobody's business.
+    fn other_files(&self) -> BTreeMap<PathBuf, usize> {
+        // Known without asking the disk again, except for a link.
+        fn is_folder(entry: &std::fs::DirEntry) -> bool {
+            let kind = entry.file_type().ok().filter(|kind| !kind.is_symlink());
+            kind.map_or_else(|| entry.path().is_dir(), |kind| kind.is_dir())
+        }
+        fn visit(root: &Path, path: &Path, folders: &mut BTreeMap<PathBuf, usize>) -> usize {
+            let Ok(entries) = std::fs::read_dir(root.join(path)) else {
+                return 0;
+            };
+            let mut count = 0;
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let child = path.join(&name);
+                if is_folder(&entry) {
+                    let others = visit(root, &child, folders);
+                    folders.insert(child, others);
+                } else if AssetType::from_path(&child) == AssetType::Unknown {
+                    count += usize::from(!name.to_string_lossy().starts_with('.'));
                 }
             }
+            count
         }
+        let mut folders = BTreeMap::new();
+        visit(&self.root_path, Path::new(""), &mut folders);
+        folders
     }
 
     /// The folders as of the last scan, with those that are empty.
@@ -541,7 +564,7 @@ impl AssetRegistry {
     }
 
     fn read_folder_tree(&self) -> FolderNode {
-        let mut root = FolderNode::new("assets".to_string(), PathBuf::new());
+        let mut root = FolderNode::new("Content".to_string(), PathBuf::new());
 
         // Count assets per folder
         let mut folder_counts: HashMap<PathBuf, usize> = HashMap::new();
@@ -552,9 +575,8 @@ impl AssetRegistry {
         }
 
         // Build tree structure
-        let folders = self.get_folders();
-        for folder in folders {
-            self.insert_folder_node(&mut root, &folder, &folder_counts);
+        for (folder, others) in self.other_files() {
+            self.insert_folder_node(&mut root, &folder, &folder_counts, others);
         }
 
         // Calculate total counts
@@ -568,6 +590,7 @@ impl AssetRegistry {
         root: &mut FolderNode,
         folder: &Path,
         counts: &HashMap<PathBuf, usize>,
+        others: usize,
     ) {
         let components: Vec<_> = folder.components().collect();
         let mut current = root;
@@ -583,11 +606,19 @@ impl AssetRegistry {
                 current = &mut current.children[idx];
             } else {
                 let mut node = FolderNode::new(name, path.clone());
+                node.modified = self
+                    .root_path
+                    .join(&path)
+                    .metadata()
+                    .and_then(|it| it.modified())
+                    .ok();
                 node.asset_count = counts.get(&path).copied().unwrap_or(0);
                 current.children.push(node);
-                current = current.children.last_mut().unwrap();
+                let idx = current.children.len() - 1;
+                current = &mut current.children[idx];
             }
         }
+        current.other_count = others;
     }
 
     #[allow(clippy::only_used_in_recursion)]
@@ -634,7 +665,8 @@ impl AssetRegistry {
 
     /// Save registry to a file (RON format)
     pub fn save(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-        let contents = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?;
+        let contents =
+            ron::ser::to_string_pretty(self, crate::engine::utils::project_ron::pretty())?;
         crate::engine::utils::atomic_file::atomic_write(path, contents)?;
         Ok(())
     }
@@ -670,6 +702,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_file_without_links_changes_no_list_of_users() {
+        let mut registry = AssetRegistry::default();
+        let before = registry.references_revision;
+        registry.files_changed(["textures/a.png", "input/default.input"].into_iter());
+        assert_eq!(registry.references_revision, before);
+        registry.files_changed(["a.png", "materials/a.material"].into_iter());
+        assert_ne!(registry.references_revision, before);
+    }
+
+    #[test]
     fn the_folders_are_read_once_for_each_scan() {
         let root = std::env::temp_dir().join(format!("crusty_folders_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -690,6 +732,38 @@ mod tests {
         let two = PathBuf::from("a/two.scene");
         registry.register(AssetMetadata::new(two, AssetType::Scene, "two".into(), 1));
         assert_eq!(registry.folder_tree().total_asset_count, 2);
+        std::fs::remove_dir_all(root).expect("removed");
+    }
+
+    #[test]
+    fn a_folder_counts_what_its_opening_shows() {
+        let root = std::env::temp_dir().join(format!("crusty_counts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("baked/level")).expect("made");
+        std::fs::create_dir_all(root.join("scenes/old")).expect("made");
+        for file in [
+            "baked/level/0.cell",
+            "baked/level/1.cell",
+            "baked/level/.keep",
+            "scenes/one.scene",
+            "scenes/old/two.scene",
+        ] {
+            std::fs::write(root.join(file), "").expect("written");
+        }
+        let mut registry = AssetRegistry::new(root.clone());
+        let _ = registry.scan_directory();
+        let tree = registry.folder_tree();
+        let of = |path: &str| {
+            let it = tree.find(Path::new(path)).expect("a folder");
+            (it.count(), it.asset_count, it.other_count)
+        };
+        assert_eq!(of("scenes"), (Some(2), 1, 0));
+        assert_eq!(of("scenes/old"), (Some(1), 1, 0));
+        // No number that opens to nothing.
+        assert_eq!(of("baked"), (None, 0, 0));
+        assert_eq!(of("baked/level"), (None, 0, 2));
+        assert_eq!(of(""), (Some(2), 0, 0));
+        assert!(tree.find(Path::new("scenes/new")).is_none());
         std::fs::remove_dir_all(root).expect("removed");
     }
 

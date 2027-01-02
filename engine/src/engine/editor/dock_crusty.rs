@@ -20,13 +20,17 @@
 //! The marker itself never appears in the live tree.
 
 use super::dock_layout::EditorTab;
+use super::dock_sizes::{side_ratios, PanelSizes, Room, ABOVE_BOTTOM};
 use super::graph_editor::GraphDomain;
 use super::play_settings::PlaySettings;
 use super::scene_tab::{DormantScene, SceneId};
-use crusty_gui::context::Ui;
+use super::secondary_kind::AssetDocKind;
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::paint::TextureId;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{paint_chevron, ChevronDirection, Label};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -52,6 +56,7 @@ pub fn tab_id(tab: &EditorTab) -> String {
         EditorTab::CurveEditor(key) => format!("curve:{key}"),
         EditorTab::BlendSpace(key) => format!("blendspace:{key}"),
         EditorTab::Table(key) => format!("table:{key}"),
+        EditorTab::Asset(kind, key) => format!("{}:{key}", kind.prefix()),
         EditorTab::GraphDetails => "graph_details".to_string(),
         EditorTab::GraphVariables => "graph_variables".to_string(),
         EditorTab::AnimPreview => "anim_preview".to_string(),
@@ -88,7 +93,7 @@ pub fn parse_tab(id: &str) -> Option<EditorTab> {
             // session: the tab must keep its place in the tree and degrade
             // visibly, not vanish and quietly reshape the user's layout.
             "plugin" => Some(EditorTab::Plugin(key.to_string())),
-            _ => None,
+            kind => AssetDocKind::of_prefix(kind).map(|kind| EditorTab::Asset(kind, key.into())),
         };
     }
     match id {
@@ -147,6 +152,9 @@ pub fn is_document_id(id: &str) -> bool {
 
 /// The height of a tab bar, the document strip's row included.
 pub const TAB_BAR_H: f32 = 30.0;
+/// A tab is as wide as its name, and never narrower than this: something to
+/// take hold of.
+pub const MIN_TAB_W: f32 = 56.0;
 
 /// Documents share a tab bar with documents and side panels with side panels
 /// ([`DockArea::can_join`]). Either can be docked beside the other. A leaf
@@ -162,8 +170,6 @@ pub const BOTTOM_PANELS: [EditorTab; 3] = [
     EditorTab::Profiler,
 ];
 
-/// How much of the height the bottom panel leaves to the rest.
-const ABOVE_BOTTOM: f32 = 0.73;
 /// The shares of the width of the Hierarchy and the Inspector.
 const LEFT_PANEL: f32 = 0.17;
 const RIGHT_PANEL: f32 = 0.23;
@@ -212,6 +218,23 @@ pub fn key_owner(focused_tab: Option<&str>, focused_document: Option<&str>) -> K
     }
 }
 
+/// The panel whose hints the status bar says while the pointer is over no canvas: the one that
+/// was clicked last if it is about nothing else, or else the document in front.
+pub fn hinted_panel<'a>(
+    focused_tab: Option<&'a str>,
+    document: Option<&'a str>,
+) -> Option<&'a str> {
+    let has_hints = |tab: &&str| is_bottom_id(tab) || parse_tab(tab) == Some(EditorTab::Hierarchy);
+    focused_tab.filter(has_hints).or(document)
+}
+
+/// A panel that says what the mouse and the keys do in it
+/// ([`leave_hints`](super::hints::leave_hints)).
+pub fn has_canvas(tab: &str) -> bool {
+    let of_panel = |tab| matches!(tab, EditorTab::AnimPreview | EditorTab::Profiler);
+    is_document_id(tab) || parse_tab(tab).is_some_and(of_panel)
+}
+
 /// Layout profile of a document tab; `None` for side panels. A graph's
 /// profile follows its loaded domain; unknown/unloaded → `ScriptGraph`.
 pub fn profile_of(tab: &EditorTab, graph_domain: Option<GraphDomain>) -> Option<LayoutProfile> {
@@ -221,6 +244,8 @@ pub fn profile_of(tab: &EditorTab, graph_domain: Option<GraphDomain>) -> Option<
         EditorTab::CurveEditor(_) => LayoutProfile::Curve,
         EditorTab::BlendSpace(_) => LayoutProfile::BlendSpace,
         EditorTab::Table(_) => LayoutProfile::Table,
+        // As that of a mesh: the document and nothing beside it.
+        EditorTab::Asset(..) => LayoutProfile::Mesh,
         EditorTab::GraphEditor(_) => match graph_domain {
             Some(d) if d.is_animation_family() => LayoutProfile::AnimGraph,
             _ => LayoutProfile::ScriptGraph,
@@ -237,6 +262,8 @@ pub struct ProfileLayout {
     pub tree: DockNode,
     #[serde(default)]
     pub state: DockState,
+    #[serde(default)]
+    sizes: PanelSizes,
 }
 
 /// The layouts that come with the editor.
@@ -260,10 +287,10 @@ impl ReadyLayout {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::LevelDesign => "Level design",
+            Self::LevelDesign => "Level Design",
             Self::Animation => "Animation",
             Self::Scripting => "Scripting",
-            Self::AssetEditing => "Asset editing",
+            Self::AssetEditing => "Asset Editing",
             Self::Debug => "Debug",
         }
     }
@@ -281,23 +308,27 @@ impl ReadyLayout {
         }
     }
 
-    /// Its tree, marker in place of the document strip.
-    fn tree(self) -> DockNode {
+    /// Its tree in a window this wide, marker in place of the document strip.
+    fn tree(self, window: f32) -> DockNode {
         let docs = DockNode::leaf(DOCUMENTS_TAB);
         let leaf = |t: EditorTab| DockNode::leaf(tab_id(&t));
         let strip = |a: EditorTab, b: EditorTab| DockNode::tabs([tab_id(&a), tab_id(&b)]);
+        // One needs the height more often than its files or messages: hidden until asked for.
+        let document = |docs| {
+            let mut below = Leaf::new(BOTTOM_PANELS[..2].iter().map(tab_id).collect(), 0);
+            below.collapsed = true;
+            DockNode::split_v(0.75, docs, DockNode::Leaf(below))
+        };
+        let beside = |shares, left, docs, right| {
+            let (first, second) = side_ratios(window, shares);
+            DockNode::split_h(first, left, DockNode::split_h(second, docs, right))
+        };
         // Hierarchy (17%) | documents (60%) | Inspector (23%).
         let scene = |docs| {
             let beside_left = 1.0 - LEFT_PANEL;
-            DockNode::split_h(
-                LEFT_PANEL,
-                leaf(EditorTab::Hierarchy),
-                DockNode::split_h(
-                    (beside_left - RIGHT_PANEL) / beside_left,
-                    docs,
-                    leaf(EditorTab::Inspector),
-                ),
-            )
+            let shares = (LEFT_PANEL, (beside_left - RIGHT_PANEL) / beside_left);
+            let (left, right) = (leaf(EditorTab::Hierarchy), leaf(EditorTab::Inspector));
+            beside(shares, left, docs, right)
         };
         match self {
             // Over a bottom panel as wide as the window.
@@ -305,45 +336,21 @@ impl ReadyLayout {
             // Variables (18%) | documents over Assets/Console (57%) | Preview
             // over Details (25%, split evenly). Wider than the Inspector of a
             // scene (23%) so the preview keeps a usable aspect.
-            Self::Animation => DockNode::split_h(
-                0.18,
-                leaf(EditorTab::GraphVariables),
-                DockNode::split_h(
-                    0.70,
-                    DockNode::split_v(
-                        0.75,
-                        docs,
-                        strip(EditorTab::AssetBrowser, EditorTab::Console),
-                    ),
-                    DockNode::split_v(
-                        0.5,
-                        leaf(EditorTab::AnimPreview),
-                        leaf(EditorTab::GraphDetails),
-                    ),
-                ),
-            ),
+            Self::Animation => {
+                let (preview, details) = (EditorTab::AnimPreview, EditorTab::GraphDetails);
+                let right = DockNode::split_v(0.5, leaf(preview), leaf(details));
+                let left = leaf(EditorTab::GraphVariables);
+                beside((0.18, 0.70), left, document(docs), right)
+            }
             // Variables (18%) | documents over Assets/Console (62%) | Details
             // (20%).
-            Self::Scripting => DockNode::split_h(
-                0.18,
-                leaf(EditorTab::GraphVariables),
-                DockNode::split_h(
-                    0.75,
-                    DockNode::split_v(
-                        0.75,
-                        docs,
-                        strip(EditorTab::AssetBrowser, EditorTab::Console),
-                    ),
-                    leaf(EditorTab::GraphDetails),
-                ),
-            ),
+            Self::Scripting => {
+                let (left, right) = (EditorTab::GraphVariables, EditorTab::GraphDetails);
+                beside((0.18, 0.75), leaf(left), document(docs), leaf(right))
+            }
             // These documents have their own details and preview: documents
             // over Assets/Console.
-            Self::AssetEditing => DockNode::split_v(
-                0.75,
-                docs,
-                strip(EditorTab::AssetBrowser, EditorTab::Console),
-            ),
+            Self::AssetEditing => document(docs),
             // The scene over the Console and the Profiler, both in view. The
             // Profiler needs the width.
             Self::Debug => DockNode::split_v(
@@ -386,9 +393,9 @@ impl LayoutName {
     }
 }
 
-/// Default tree of a profile, marker in place of the document strip.
-pub fn default_tree(profile: LayoutProfile) -> DockNode {
-    ReadyLayout::of(profile).tree()
+/// Default tree of a profile in a window this wide, marker in place of the document strip.
+fn default_tree(profile: LayoutProfile, window: f32) -> DockNode {
+    ReadyLayout::of(profile).tree(window)
 }
 
 /// Assets, Console and Profiler as tabs of one leaf.
@@ -431,6 +438,11 @@ pub struct CrustyDockLayout {
     /// Never has the one a profile is in now.
     #[serde(default)]
     shelved: BTreeMap<LayoutProfile, BTreeMap<LayoutName, ProfileLayout>>,
+    /// Those of the live tree.
+    #[serde(default)]
+    sizes: PanelSizes,
+    #[serde(skip)]
+    room: Room,
 }
 
 fn v1() -> u32 {
@@ -447,7 +459,8 @@ impl CrustyDockLayout {
     /// Default layout: the `Scene` profile with the first scene's viewport
     /// in the document strip.
     pub fn new() -> Self {
-        let mut tree = default_tree(LayoutProfile::Scene);
+        let room = Room::default();
+        let mut tree = default_tree(LayoutProfile::Scene, room.window.x);
         attach_documents(&mut tree, &[tab_id(&EditorTab::Viewport(SceneId(0)))], None);
         Self {
             version: 2,
@@ -459,7 +472,21 @@ impl CrustyDockLayout {
             chosen: BTreeMap::new(),
             own: BTreeMap::new(),
             shelved: BTreeMap::new(),
+            sizes: PanelSizes::made_for(room.window.x),
+            room,
         }
+    }
+
+    /// Called before the panels are drawn, with the size of the window and the height of the
+    /// dock in it: gives the panels their widths and the front one of the bottom dock its
+    /// height.
+    pub fn fit(&mut self, window: Vec2, dock_h: f32) {
+        self.room = Room { window, dock_h };
+        if let LayoutName::Ready(ready) = self.current_layout() {
+            let made = |window| ready.tree(window);
+            self.sizes.fit_width(&mut self.tree, window.x, made);
+        }
+        self.sizes.fit_height(&mut self.tree, window.y, dock_h);
     }
 
     /// The layout the side panels of the active profile come from.
@@ -535,6 +562,7 @@ impl CrustyDockLayout {
             let left = ProfileLayout {
                 tree: tree.clone(),
                 state: DockState::default(),
+                sizes: self.sizes.clone(),
             };
             let shelf = self.shelved.entry(self.active).or_default();
             shelf.insert(leaving, left);
@@ -547,6 +575,7 @@ impl CrustyDockLayout {
             .retain(|profile, _| chosen.get(profile) != Some(&layout));
         self.own.insert(name, tree);
         self.chosen.insert(self.active, layout);
+        self.sizes.made_for = None;
         Ok(())
     }
 
@@ -604,15 +633,23 @@ impl CrustyDockLayout {
     /// front of the strip. The live tree is stored back into the outgoing
     /// profile with its strip reduced to the marker; the incoming tree
     /// (stored, or its layout's) gets every document tab — gathered from
-    /// wherever they were docked — in its marker leaf. No-op if already active.
+    /// wherever they were docked — in its marker leaf. Documents that are side
+    /// by side stay so: only the panels around them change with the one in
+    /// work. No-op if already active.
     pub fn swap_profile(&mut self, to: LayoutProfile, focus: &str) {
         if to == self.active {
             return;
         }
         let from = std::mem::replace(&mut self.active, to);
         let incoming = self.profiles.remove(&to);
+        let side_by_side = documents_node(&self.tree)
+            .filter(|node| matches!(node, DockNode::Split(_)))
+            .cloned();
         let outgoing = self.exchange_tree(incoming, Some(focus.to_string()));
         self.profiles.insert(from, outgoing);
+        if let Some(documents) = side_by_side {
+            put_side_by_side(&mut self.tree, documents, focus);
+        }
     }
 
     /// Put `incoming`, or else the current layout as it was made, in the place
@@ -623,23 +660,25 @@ impl CrustyDockLayout {
         incoming: Option<ProfileLayout>,
         focus: Option<String>,
     ) -> ProfileLayout {
+        let window = self.room.window.x;
+        let ready = |tree| (tree, PanelSizes::made_for(window));
         let made = || match self.current_layout() {
-            LayoutName::Ready(ready) => ready.tree(),
+            LayoutName::Ready(layout) => ready(layout.tree(window)),
             // `current_layout` names only an own layout that is there; the
             // default is the spelling of that without a panic.
-            LayoutName::Own(name) => self
-                .own
-                .get(&name)
-                .cloned()
-                .unwrap_or_else(|| default_tree(self.active)),
+            LayoutName::Own(name) => match self.own.get(&name) {
+                Some(own) => (own.clone(), PanelSizes::default()),
+                None => ready(default_tree(self.active, window)),
+            },
         };
-        let mut incoming = incoming.unwrap_or_else(|| ProfileLayout {
-            tree: made(),
-            state: DockState::default(),
+        let mut incoming = incoming.unwrap_or_else(|| {
+            let ((tree, sizes), state) = (made(), DockState::default());
+            ProfileLayout { tree, state, sizes }
         });
         let mut outgoing = ProfileLayout {
             tree: std::mem::replace(&mut self.tree, DockNode::leaf(DOCUMENTS_TAB)),
             state: std::mem::take(&mut self.state),
+            sizes: std::mem::take(&mut self.sizes),
         };
         let docs = detach_documents(&mut outgoing.tree);
         // A hand-edited file may have documents in a stored tree, more than one
@@ -649,13 +688,16 @@ impl CrustyDockLayout {
             incoming.tree.close_tab(&tab);
         }
         if !attach_documents(&mut incoming.tree, &docs, focus.as_deref()) {
-            incoming.tree = default_tree(self.active);
+            incoming.tree = default_tree(self.active, window);
+            incoming.sizes = PanelSizes::made_for(window);
             attach_documents(&mut incoming.tree, &docs, focus.as_deref());
         }
         while incoming.tree.close_tab(DOCUMENTS_TAB) {}
         self.tree = incoming.tree;
         self.state = incoming.state;
+        self.sizes = incoming.sizes;
         self.state.focused_tab = focus;
+        self.fit(self.room.window, self.room.dock_h);
         outgoing
     }
 
@@ -795,6 +837,16 @@ impl CrustyDockLayout {
     pub fn is_tab_showing(&self, tab: &EditorTab) -> bool {
         let id = tab_id(tab);
         self.tree.is_tab_showing(&id) && !self.is_behind_full_size(&id)
+    }
+
+    /// Whether a picture of a scene can be seen.
+    pub fn is_viewport_showing(&self) -> bool {
+        let mut tabs = Vec::new();
+        collect_tabs(&self.tree, &mut tabs);
+        let views = tabs.iter().filter(|tab| is_scene_id(tab));
+        views
+            .filter_map(|tab| parse_tab(tab))
+            .any(|tab| self.is_tab_showing(&tab))
     }
 
     /// What a panel's button does: show the panel when it cannot be seen, and
@@ -1004,7 +1056,7 @@ fn settle_strip(tree: &mut DockNode) {
 
 /// The bottom panel: the leaf holding the most of [`BOTTOM_PANELS`] (ties →
 /// first in traversal order), wherever it is docked.
-fn bottom_leaf(tree: &DockNode) -> Option<&Leaf> {
+pub(super) fn bottom_leaf(tree: &DockNode) -> Option<&Leaf> {
     let panels = |leaf: &Leaf| leaf.tabs.iter().filter(|t| is_bottom_id(t)).count();
     let mut leaves = Vec::new();
     collect_leaves(tree, &mut leaves);
@@ -1135,6 +1187,49 @@ fn attach_documents(tree: &mut DockNode, docs: &[String], focus: Option<&str>) -
     true
 }
 
+/// The largest part of the tree with the strip in it and no side panel: the strip alone, or
+/// the documents that are side by side.
+fn documents_node(node: &DockNode) -> Option<&DockNode> {
+    let mut leaves = Vec::new();
+    collect_leaves(node, &mut leaves);
+    strip_leaf_index(&leaves)?;
+    let has_panel = |leaf: &&Leaf| leaf.tabs.iter().any(|tab| !is_document_id(tab));
+    match node {
+        DockNode::Split(split) if leaves.iter().any(has_panel) => {
+            documents_node(&split.first).or_else(|| documents_node(&split.second))
+        }
+        _ => Some(node),
+    }
+}
+
+/// Put `documents`, a part of another tree, in the place of the strip, which has all of them.
+/// Those that are in no part of it stay in the strip. `focus` comes to the front.
+fn put_side_by_side(tree: &mut DockNode, mut documents: DockNode, focus: &str) {
+    let Some(strip) = tree.strip_leaf_mut() else {
+        return;
+    };
+    let others = strip.tabs.iter().filter(|tab| !documents.contains_tab(tab));
+    let others: Vec<_> = others.cloned().collect();
+    if let Some(leaf) = documents.strip_leaf_mut() {
+        leaf.tabs.extend(others);
+    }
+    fn replace(node: &mut DockNode, documents: DockNode) -> Option<DockNode> {
+        match node {
+            DockNode::Leaf(leaf) if leaf.strip => {
+                *node = documents;
+                None
+            }
+            DockNode::Leaf(_) => Some(documents),
+            DockNode::Split(split) => {
+                let left = replace(&mut split.first, documents)?;
+                replace(&mut split.second, left)
+            }
+        }
+    }
+    replace(tree, documents);
+    tree.activate_tab(focus);
+}
+
 /// The leaf containing `tab`.
 fn tab_leaf_mut<'a>(node: &'a mut DockNode, tab: &str) -> Option<&'a mut Leaf> {
     match node {
@@ -1210,7 +1305,8 @@ pub fn tab_titles(
                     if dirty {
                         dirty_set.insert(id.clone());
                     }
-                    name.to_string()
+                    // The icon of the tab says that it is a prefab.
+                    name.strip_suffix(".prefab").unwrap_or(name).to_string()
                 }
                 Some(EditorTab::Plugin(_)) => plugin_titles
                     .get(&id)
@@ -1232,6 +1328,45 @@ pub fn tab_titles(
     (titles, dirty_set)
 }
 
+/// The icon of each document tab, by the kind of its document: the name beside
+/// it is the bare name of the file. `prefabs` are the scene tabs that show a
+/// prefab. `extra` is a tab that is carried. Side panels have none.
+pub fn tab_icons(
+    tree: &DockNode,
+    extra: Option<&str>,
+    prefabs: &[String],
+    icons: &HashMap<String, TextureId>,
+) -> HashMap<String, TextureId> {
+    let mut ids = Vec::new();
+    tree.collect_tabs(&mut ids);
+    ids.extend(extra.map(str::to_string));
+    let icon_of = |id: &String| {
+        let stem = match parse_tab(id)? {
+            EditorTab::Viewport(_) if prefabs.contains(id) => "prefab",
+            EditorTab::Viewport(_) => "scene",
+            EditorTab::MeshEditor(_) => "mesh",
+            EditorTab::GraphEditor(key) if key.ends_with(".animgraph") => "anim-graph",
+            EditorTab::GraphEditor(_) => "graph",
+            EditorTab::CurveEditor(_) => "curve",
+            EditorTab::BlendSpace(_) => "blend-space",
+            EditorTab::Table(_) => "table",
+            EditorTab::Asset(AssetDocKind::Material, key) if key.ends_with(".matinst") => {
+                "material-instance"
+            }
+            EditorTab::Asset(AssetDocKind::Material, _) => "material",
+            EditorTab::Asset(AssetDocKind::Texture, _) => "texture",
+            EditorTab::Asset(AssetDocKind::Sound, _) => "audio",
+            EditorTab::Asset(AssetDocKind::Clip, _) => "animation",
+            tab if is_document(&tab) => "file",
+            _ => return None,
+        };
+        icons.get(stem).copied()
+    };
+    let with_icon = |id: String| Some((icon_of(&id)?, id));
+    let found = ids.into_iter().filter_map(with_icon);
+    found.map(|(icon, id)| (id, icon)).collect()
+}
+
 /// This frame's [`ExternalDrag`] for an in-window ghost re-drag (a tab that
 /// was torn off the dock and follows the cursor until dropped).
 pub fn ghost_drag(ui: &Ui, tab_id: &str) -> ExternalDrag {
@@ -1249,8 +1384,8 @@ pub fn ghost_drag(ui: &Ui, tab_id: &str) -> ExternalDrag {
 /// "+" new-scene button drawn after the last tab of `slot`'s bar. Returns
 /// true on click.
 pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
-    // Plain 24px glyph, no button chrome (mockup); hover gets a quiet fill.
-    let s = 24.0_f32.min(slot.bar_rect.height() - 4.0);
+    // A plain glyph, no button chrome (mockup); hover gets a quiet fill.
+    let s = 26.0_f32.min(slot.bar_rect.height() - 4.0);
     let rect = Rect::from_min_size(
         Pos2::new(slot.end_x + 4.0, slot.bar_rect.center().y - s * 0.5),
         Vec2::splat(s),
@@ -1267,9 +1402,12 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
     let color = if resp.hovered {
         style.palette.text
     } else {
-        style.palette.text_disabled
+        style.palette.text_secondary
     };
-    let font = 14.0;
+    if resp.hovered {
+        crusty_gui::widgets::show_tooltip_for(ui, rect, "New scene");
+    }
+    let font = 16.0;
     let tw = ui.painter().measure_text("+", font, None);
     ui.painter().text(
         Pos2::new(
@@ -1329,23 +1467,19 @@ pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
         tint,
     );
     if resp.hovered {
-        crusty_gui::widgets::show_tooltip_for(ui, rect, "Hide tabs");
+        let tip = "Hide Tabs\nThe corner at the top left brings them back.";
+        crusty_gui::widgets::show_tooltip_for(ui, rect, tip);
     }
     resp.clicked
 }
 
-/// "Hide" and its key at the right end of the bottom panel's tab bar, where
-/// another leaf has [`hide_tabs_button`]. Returns true on click.
+/// The button at the right end of the bottom panel's tab bar that hides the
+/// panel, where another leaf has [`hide_tabs_button`]: an arrow down, the way
+/// the panel goes. Returns true on click.
 pub fn hide_panel_button(ui: &mut Ui, slot: &TabBarSlot, chord: Option<&str>) -> bool {
-    const LABEL: &str = "Hide";
-    let chord = chord.unwrap_or_default();
     let style = ui.style();
-    let font = style.fonts.small;
-    let label_w = ui.painter().measure_text(LABEL, font, None).x;
-    let chord_w = ui.painter().measure_text(chord, font, None).x;
-    let gap = if chord.is_empty() { 0.0 } else { 8.0 };
     let bar = slot.bar_rect;
-    let size = Vec2::new(8.0 + label_w + gap + chord_w + 8.0, 24.0);
+    let size = Vec2::new(26.0, 24.0);
     let rect = Rect::from_min_size(
         Pos2::new(bar.max.x - 4.0 - size.x, bar.center().y - size.y * 0.5),
         size,
@@ -1354,22 +1488,32 @@ pub fn hide_panel_button(ui: &mut Ui, slot: &TabBarSlot, chord: Option<&str>) ->
     if rect.min.x < slot.end_x + 4.0 {
         return false;
     }
+    let id = Id::ROOT.with("dock_hide_bottom_panel");
     let resp = ui.named(DOCK_SCOPE, |ui| {
         ui.name_next("hide bottom panel");
-        ui.interact(Id::ROOT.with("dock_hide_bottom_panel"), rect)
+        let resp = ui.interact(id, rect);
+        ui.record(id, WidgetKind::Button, "Hide panel", rect);
+        resp
     });
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, style.rounding.small, style.palette.hover);
-        let tip = "Hide this panel. Its buttons in the status bar bring it back.";
-        crusty_gui::widgets::show_tooltip_for(ui, rect, tip);
+        let key = chord.map(|key| format!("  {key}")).unwrap_or_default();
+        let tip = format!("Hide Panel{key}\nThe status bar brings it back.");
+        crusty_gui::widgets::show_tooltip_for(ui, rect, &tip);
     }
-    let y = rect.center().y - font * 1.25 * 0.5;
-    let at = Pos2::new(rect.min.x + 8.0, y);
-    ui.painter().text(at, LABEL, font, style.palette.text, None);
-    let at = Pos2::new(at.x + label_w + gap, y);
-    let dim = style.palette.text_secondary;
-    ui.painter().text(at, chord, font, dim, None);
+    let tint = match resp.hovered {
+        true => style.palette.text,
+        false => style.palette.text_secondary,
+    };
+    paint_chevron(
+        ui.painter().paint_mut(),
+        rect.center(),
+        4.0,
+        1.5,
+        ChevronDirection::Down,
+        tint,
+    );
     resp.clicked
 }
 
@@ -1394,14 +1538,14 @@ pub struct TabMenuActions {
     pub close: Vec<String>,
 }
 
-/// Right-click tab menu (mockup "Tab options"): Hide Tabs first, the close
-/// family, then rows shipping disabled until Task 58.5. `open` is this
+/// Right-click tab menu: the name of its tab, the close family, then Hide Tabs. `open` is this
 /// frame's dock report; `target` persists the subject tab across frames.
 pub fn tab_context_menu(
     ui: &mut Ui,
     open: Option<(String, Pos2)>,
     target: &mut Option<String>,
     tree: &DockNode,
+    titles: &HashMap<String, String>,
 ) -> TabMenuActions {
     if let Some((tab, _)) = &open {
         *target = Some(tab.clone());
@@ -1414,35 +1558,36 @@ pub fn tab_context_menu(
     let open_at = open.map(|(_, p)| p);
     // The menu belongs to its tab: `dock/tabs/console/context/Close`.
     let scope = tab.clone();
-    ui.named_in(&tab_scope(&scope), |ui| {
+    let title = titles.get(&tab).unwrap_or(&tab);
+    let is_open = ui.named_in(&tab_scope(&scope), |ui| {
         crusty_gui::widgets::context_menu_at(ui, "dock_tab_ctx", open_at, |ui| {
-            ui.menu_group_header("Tab Options");
-            if ui.menu_item("Hide Tabs") {
-                act.hide_tabs = Some(tab.clone());
-            }
-            if ui.menu_item("Close") {
+            // The tab can be one that is not in front: the menu says which one it closes.
+            ui.name_next("Close");
+            if ui.menu_item(format!("Close {title}")) {
                 act.close.push(tab.clone());
             }
-            if ui.menu_item_enabled("Close Tabs to the Left", idx > 0) {
+            let none_left = (idx == 0).then_some("No tabs to the left");
+            let none_right = (idx + 1 >= tabs.len()).then_some("No tabs to the right");
+            let alone = (tabs.len() <= 1).then_some("It is the only tab here");
+            if ui.menu_item_blocked("Close Tabs to the Left", None, none_left) {
                 act.close.extend(tabs[..idx].iter().cloned());
             }
-            if ui.menu_item_enabled("Close Tabs to the Right", idx + 1 < tabs.len()) {
+            if ui.menu_item_blocked("Close Tabs to the Right", None, none_right) {
                 act.close.extend(tabs[idx + 1..].iter().cloned());
             }
-            if ui.menu_item_enabled("Close Other Tabs", tabs.len() > 1) {
+            if ui.menu_item_blocked("Close Other Tabs", None, alone) {
                 act.close
                     .extend(tabs.iter().filter(|t| **t != tab).cloned());
             }
             ui.separator();
-            // Ship disabled until Task 58.5 (multi-window viewport & tabs v2);
-            // rows stay in place, dimmed, so the menu never changes shape.
-            let _ = ui.menu_item_enabled("Unpin", false);
-            let _ = ui.menu_item_enabled("Split Right", false);
-            let _ = ui.menu_item_enabled("Move to New Window", false);
-            ui.separator();
-            let _ = ui.menu_item_enabled("Focus Viewport", false);
+            if ui.menu_item("Hide Tabs") {
+                act.hide_tabs = Some(tab.clone());
+            }
         })
     });
+    if !is_open {
+        *target = None;
+    }
     act
 }
 
@@ -1471,6 +1616,17 @@ pub fn hidden_tabs(tree: &DockNode) -> std::collections::HashSet<String> {
 pub fn placeholder_panel(ui: &mut Ui, text: &str) {
     let dim = ui.style().palette.text_secondary;
     Label::new(text).color(dim).show(ui);
+}
+
+/// Draws a canvas over all of its panel, `rect`: the room that a dock leaves around the
+/// content of a tab looks like a second frame around it.
+pub fn to_the_edges(ui: &mut Ui, rect: Rect, draw: impl FnOnce(&mut Ui)) {
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: ui.style().spacing.item,
+    };
+    let id = ui.alloc_id("to the edges");
+    ui.run_at(rect, Direction::TopDown, id, options, draw);
 }
 
 /// Placeholder for a per-file editor tab whose document could not be loaded.
@@ -1559,7 +1715,7 @@ mod tests {
             LayoutProfile::Mesh,
         ] {
             let mut ids = Vec::new();
-            default_tree(p).collect_tabs(&mut ids);
+            default_tree(p, 0.0).collect_tabs(&mut ids);
             assert_eq!(
                 ids.iter().filter(|t| *t == DOCUMENTS_TAB).count(),
                 1,
@@ -1596,7 +1752,7 @@ mod tests {
         let bottom = ["assets", "console"];
 
         // AnimGraph: Variables (18%) | docs over Assets/Console | Preview over Details (25%).
-        let t = default_tree(LayoutProfile::AnimGraph);
+        let t = default_tree(LayoutProfile::AnimGraph, 0.0);
         let (vars, rest) = split(&t, H, 0.18);
         assert_eq!(tabs(vars), ["graph_variables"]);
         let (center, right) = split(rest, H, 0.70);
@@ -1608,7 +1764,7 @@ mod tests {
         assert_eq!(tabs(details), ["graph_details"]);
 
         // ScriptGraph: Variables (18%) | docs over Assets/Console | Details (20%).
-        let t = default_tree(LayoutProfile::ScriptGraph);
+        let t = default_tree(LayoutProfile::ScriptGraph, 0.0);
         let (vars, rest) = split(&t, H, 0.18);
         assert_eq!(tabs(vars), ["graph_variables"]);
         let (center, details) = split(rest, H, 0.75);
@@ -1619,7 +1775,7 @@ mod tests {
 
         // Scene: Hierarchy (17%) | docs | Inspector (23%), over
         // Assets/Console/Profiler across the whole width.
-        let t = default_tree(LayoutProfile::Scene);
+        let t = default_tree(LayoutProfile::Scene, 0.0);
         let (above, below) = split(&t, V, 0.73);
         assert_eq!(tabs(below), ["assets", "console", "profiler"]);
         let (hier, rest) = split(above, H, 0.17);
@@ -1634,10 +1790,199 @@ mod tests {
             LayoutProfile::Curve,
             LayoutProfile::Mesh,
         ] {
-            let t = default_tree(p);
+            let t = default_tree(p, 0.0);
             let (docs, below) = split(&t, V, 0.75);
             assert_eq!(tabs(docs), [DOCUMENTS_TAB]);
             assert_eq!(tabs(below), bottom);
+        }
+    }
+
+    /// How wide the panel of `tab` is, or how much of the height it has.
+    fn size_of(layout: &CrustyDockLayout, tab: &str, window: Vec2) -> Option<Vec2> {
+        fn find(node: &DockNode, tab: &str, room: Vec2) -> Option<Vec2> {
+            use crusty_gui::dock::{SplitDirection::Horizontal, SPLITTER_THICKNESS};
+            let split = match node {
+                DockNode::Leaf(leaf) => return leaf.tabs.iter().any(|t| t == tab).then_some(room),
+                DockNode::Split(split) => split,
+            };
+            let half = SPLITTER_THICKNESS * 0.5;
+            let across = split.direction == Horizontal;
+            let whole = if across { room.x } else { room.y };
+            let first = whole * split.ratio - half;
+            let part = |size| match across {
+                true => Vec2::new(size, room.y),
+                false => Vec2::new(room.x, size),
+            };
+            find(&split.first, tab, part(first))
+                .or_else(|| find(&split.second, tab, part(whole - first - 2.0 * half)))
+        }
+        find(&layout.tree, tab, window)
+    }
+
+    const DOCK_H: f32 = 806.0;
+
+    /// The width of a panel and the height of the bottom one, in a window 900 px high.
+    fn width_of(layout: &CrustyDockLayout, tab: &str) -> f32 {
+        let size = size_of(layout, tab, Vec2::new(layout.room.window.x, DOCK_H));
+        size.unwrap().x.round()
+    }
+
+    fn height_of(layout: &CrustyDockLayout, tab: &str) -> f32 {
+        let size = size_of(layout, tab, Vec2::new(1600.0, layout.room.dock_h));
+        size.unwrap().y.round()
+    }
+
+    fn fit(layout: &mut CrustyDockLayout, width: f32) {
+        layout.fit(Vec2::new(width, 900.0), DOCK_H);
+    }
+
+    #[test]
+    fn beside_a_document_the_bottom_panel_waits_in_the_status_bar() {
+        let mut layout = CrustyDockLayout::new();
+        assert!(layout.is_bottom_panel_showing());
+        layout.choose_layout(DEBUG, None);
+        assert!(layout.is_bottom_panel_showing());
+        for (profile, tab) in [
+            (LayoutProfile::Mesh, "mesh:a.mesh"),
+            (LayoutProfile::AnimGraph, "graph:a.animgraph"),
+            (LayoutProfile::ScriptGraph, "graph:a.graph"),
+        ] {
+            layout.open_id(tab.into());
+            layout.swap_profile(profile, tab);
+            assert!(!layout.is_bottom_panel_showing(), "{profile:?}");
+            assert_eq!(layout.bottom_tabs(), ["assets", "console"]);
+        }
+        // Opened once it stays, also when one comes back to it.
+        layout.toggle_bottom_panel();
+        layout.swap_profile(LayoutProfile::Scene, "viewport:0");
+        layout.swap_profile(LayoutProfile::ScriptGraph, "graph:a.graph");
+        assert!(layout.is_bottom_panel_showing());
+    }
+
+    #[test]
+    fn side_panels_are_as_wide_as_their_rows_in_a_window_of_common_size() {
+        let mut layout = CrustyDockLayout::new();
+        let sides = |layout: &CrustyDockLayout| {
+            (width_of(layout, "hierarchy"), width_of(layout, "inspector"))
+        };
+        for width in [1280.0, 1600.0, 1200.0, 1700.0] {
+            fit(&mut layout, width);
+            assert_eq!(sides(&layout), (216.0, 352.0), "{width}");
+        }
+        for width in [1920.0, 1000.0] {
+            fit(&mut layout, width);
+            let (hierarchy, inspector) = sides(&layout);
+            assert!((hierarchy / width - 0.17).abs() < 0.01, "{width}");
+            assert!((inspector / width - 0.23).abs() < 0.01, "{width}");
+        }
+        // Another ready layout is made for the window at once, and again after a reset.
+        fit(&mut layout, 1600.0);
+        layout.open_id("graph:a.graph".into());
+        layout.swap_profile(LayoutProfile::ScriptGraph, "graph:a.graph");
+        assert_eq!(width_of(&layout, "graph_variables"), 216.0);
+        assert_eq!(width_of(&layout, "graph_details"), 352.0);
+        fit(&mut layout, 1280.0);
+        layout.swap_profile(LayoutProfile::Scene, "viewport:0");
+        assert_eq!(sides(&layout), (216.0, 352.0));
+        layout.reset(None);
+        assert_eq!(sides(&layout), (216.0, 352.0));
+    }
+
+    #[test]
+    fn a_width_that_the_user_gave_stays() {
+        let mut layout = CrustyDockLayout::new();
+        fit(&mut layout, 1600.0);
+        fn ratio(layout: &mut CrustyDockLayout) -> &mut f32 {
+            let DockNode::Split(root) = &mut layout.tree else {
+                panic!("the scene is over the bottom panel")
+            };
+            let DockNode::Split(sides) = &mut *root.first else {
+                panic!("the Hierarchy is beside the rest")
+            };
+            &mut sides.ratio
+        }
+        *ratio(&mut layout) = 0.3;
+        let text = ron::to_string(&layout).unwrap();
+        let mut layout = CrustyDockLayout::from_ron(&text).unwrap();
+        fit(&mut layout, 1280.0);
+        assert_eq!(*ratio(&mut layout), 0.3);
+    }
+
+    /// A file from before says nothing of sizes. It looks as it did, in any window.
+    #[test]
+    fn an_older_file_keeps_its_sizes() {
+        let mut old = CrustyDockLayout::new();
+        old.open_tab(EditorTab::Profiler);
+        let text = ron::to_string(&old).unwrap();
+        let sizes = ",sizes:(made_for:Some(0.0),front:None,above:{})";
+        assert!(text.contains(sizes), "{text}");
+        let mut layout = CrustyDockLayout::from_ron(&text.replace(sizes, "")).unwrap();
+        let before = ron_of(&layout.tree);
+        for width in [1600.0, 1280.0] {
+            fit(&mut layout, width);
+            assert_eq!(ron_of(&layout.tree), before);
+        }
+
+        let tracked = include_str!("../../../../editor_layout_crusty.ron");
+        let mut layout = CrustyDockLayout::from_ron(tracked).unwrap();
+        let before = ron_of(&layout.tree);
+        fit(&mut layout, 1600.0);
+        assert_eq!(ron_of(&layout.tree), before);
+    }
+
+    #[test]
+    fn each_bottom_panel_has_its_own_height() {
+        let mut layout = CrustyDockLayout::new();
+        fit(&mut layout, 1600.0);
+        let lists = height_of(&layout, "assets");
+        let show = |layout: &mut CrustyDockLayout, tab: EditorTab| {
+            layout.open_tab(tab.clone());
+            fit(layout, 1600.0);
+            height_of(layout, &tab_id(&tab))
+        };
+        assert_eq!(show(&mut layout, EditorTab::Console), lists);
+        assert_eq!(show(&mut layout, EditorTab::Profiler), 405.0);
+        assert_eq!(show(&mut layout, EditorTab::AssetBrowser), lists);
+
+        // What the user makes it is its own, also in another session.
+        show(&mut layout, EditorTab::Profiler);
+        let DockNode::Split(root) = &mut layout.tree else {
+            panic!("the scene is over the bottom panel")
+        };
+        root.ratio = 0.4;
+        fit(&mut layout, 1600.0);
+        let made = height_of(&layout, "profiler");
+        assert_eq!(show(&mut layout, EditorTab::Console), lists);
+        let text = ron::to_string(&layout).unwrap();
+        let mut layout = CrustyDockLayout::from_ron(&text).unwrap();
+        fit(&mut layout, 1600.0);
+        assert_eq!(height_of(&layout, "console"), lists);
+        assert_eq!(show(&mut layout, EditorTab::Profiler), made);
+    }
+
+    #[test]
+    fn the_profiler_leaves_room_in_a_low_window() {
+        for (window_h, profiler) in [(720.0, 324.0), (640.0, 320.0), (560.0, 245.0)] {
+            let mut layout = CrustyDockLayout::new();
+            let size = Vec2::new(1280.0, window_h);
+            layout.fit(size, window_h - 94.0);
+            layout.open_tab(EditorTab::Profiler);
+            layout.fit(size, window_h - 94.0);
+            assert_eq!(height_of(&layout, "profiler"), profiler, "{window_h}");
+        }
+    }
+
+    /// Beside the Console, as in the Debug layout, it has the height of its neighbour.
+    #[test]
+    fn a_bottom_panel_beside_another_has_no_height_of_its_own() {
+        let mut layout = CrustyDockLayout::new();
+        layout.choose_layout(DEBUG, None);
+        fit(&mut layout, 1600.0);
+        let before = height_of(&layout, "profiler");
+        for tab in [EditorTab::AssetBrowser, EditorTab::Console] {
+            layout.open_tab(tab);
+            fit(&mut layout, 1600.0);
+            assert_eq!(height_of(&layout, "profiler"), before);
         }
     }
 
@@ -2321,6 +2666,50 @@ mod tests {
     }
 
     #[test]
+    fn documents_side_by_side_stay_so_when_the_panels_change() {
+        let mut layout = scene_with_graph();
+        let graph = "graph:graphs/a.animgraph";
+        layout.swap_profile(LayoutProfile::AnimGraph, graph);
+        // The graph beside the scene, and a curve among the side panels.
+        layout.tree.close_tab(graph);
+        let strip = layout.tree.strip_leaf_mut().unwrap();
+        let mut beside = DockNode::Leaf(strip.clone());
+        if let DockNode::Leaf(leaf) = &mut beside {
+            leaf.tabs.push("material:a.material".into());
+        }
+        put_side_by_side(
+            &mut layout.tree,
+            DockNode::split_h(0.4, beside, DockNode::leaf(graph)),
+            graph,
+        );
+        tab_leaf_mut(&mut layout.tree, "graph_details")
+            .unwrap()
+            .tabs
+            .push("curve:c.curve".into());
+
+        layout.swap_profile(LayoutProfile::Scene, "viewport:0");
+        let (tabs, front) = leaf_tabs(&layout.tree, "viewport:0").unwrap();
+        assert_eq!(
+            tabs,
+            ["viewport:0", "material:a.material", "curve:c.curve"],
+            "the curve was in no part of it"
+        );
+        assert_eq!(front, 0);
+        assert_eq!(leaf_tabs(&layout.tree, graph).unwrap().0, [graph]);
+        assert!(layout.is_tab_open(&EditorTab::Hierarchy));
+        let Some(DockNode::Split(split)) = documents_node(&layout.tree) else {
+            panic!("they are not side by side");
+        };
+        assert_eq!(split.ratio, 0.4);
+
+        // And back, with each of them in the tree once.
+        layout.swap_profile(LayoutProfile::AnimGraph, graph);
+        assert_eq!(document_tabs(&layout.tree).len(), 4);
+        assert_eq!(leaf_tabs(&layout.tree, graph).unwrap().0, [graph]);
+        assert!(layout.is_tab_open(&EditorTab::GraphDetails));
+    }
+
+    #[test]
     fn stored_profile_without_marker_falls_back_to_default() {
         let mut layout = scene_with_graph();
         layout.profiles.insert(
@@ -2328,11 +2717,12 @@ mod tests {
             ProfileLayout {
                 tree: DockNode::leaf("console"),
                 state: DockState::default(),
+                sizes: PanelSizes::default(),
             },
         );
         layout.swap_profile(LayoutProfile::Mesh, "viewport:0");
         assert_eq!(ron_of(&layout.tree), {
-            let mut t = default_tree(LayoutProfile::Mesh);
+            let mut t = default_tree(LayoutProfile::Mesh, 0.0);
             attach_documents(
                 &mut t,
                 &["viewport:0".into(), "graph:graphs/a.animgraph".into()],
@@ -2428,6 +2818,7 @@ mod tests {
         let stored = ProfileLayout {
             tree: with(DOCUMENTS_TAB),
             state: DockState::default(),
+            sizes: PanelSizes::default(),
         };
         layout.profiles.insert(LayoutProfile::Curve, stored);
         layout.own.insert("Mine".into(), with("hierarchy"));
@@ -2489,6 +2880,7 @@ mod tests {
             EditorTab::CurveEditor("curves/a.curve".into()),
             EditorTab::BlendSpace("blendspaces/locomotion.blendspace".into()),
             EditorTab::GraphEditor("graphs/x.animgraph".into()),
+            EditorTab::Asset(AssetDocKind::Material, "materials/a.material".into()),
         ] {
             assert_eq!(parse_tab(&tab_id(&tab)), Some(tab));
         }

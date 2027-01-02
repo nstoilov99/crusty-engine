@@ -484,7 +484,7 @@ impl SceneDocument<'_> {
             .ok_or("the parent is not in the scene any more")?;
         match entity {
             Some(entity) if !can_set_parent(self.world, entity, parent) => {
-                Err("an object cannot be its own parent".into())
+                Err("an entity cannot be its own parent".into())
             }
             _ => Ok(()),
         }

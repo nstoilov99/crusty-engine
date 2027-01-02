@@ -49,7 +49,7 @@ use super::plan::{
 // Components
 // ---------------------------------------------------------------------------
 
-/// Moves the skeleton of the object as an animation graph says.
+/// Moves the skeleton of the entity as an animation graph says.
 // Config only: the running machine is in [`AnimGraphRuntime`], which the system makes in its
 // first tick and no file has.
 #[derive(Debug, Clone, PartialEq, schema::Schema)]
@@ -58,8 +58,8 @@ pub struct AnimGraphRunner {
     /// The animation graph that runs.
     #[schema(asset = "animgraph")]
     pub graph: String,
-    /// Off, it does not run. What is set here stays, but the graph starts anew when
-    /// it is on again.
+    /// Turn off to stop it. Your settings stay, but the graph starts over when you turn it
+    /// on again.
     pub enabled: bool,
 }
 
@@ -1518,7 +1518,7 @@ const STRAIGHT_KNEE_EPS: f32 = 0.01;
 ///
 /// - `Offset` goals land on the pre-pelvis animated tip recorded above.
 /// - A locked foot uses its held point unless that lies beyond
-///   [`LOCK_REACH`] of the leg length: then the offset target stands in
+///   [`LOCK_REACH`] of the leg length. Then the offset target stands in
 ///   (or the chain skips) and the lock asks to be released.
 /// - A releasing foot lerps from the held point to the offset target.
 /// - A missing pole comes from the chain's own knee ([`ik::bend_direction`]),

@@ -4,22 +4,34 @@
 
 mod area;
 mod button;
+mod button_bar;
 mod canvas;
 mod checkbox;
 mod chip;
 mod collapsing;
+mod color_field;
 mod color_picker;
 mod combo_box;
 mod context_menu;
 mod drag_value;
+mod empty_state;
+mod form;
 mod grid;
 mod image;
+mod key_caps;
 mod label;
+mod marked;
 mod menu;
+mod note;
 mod popup;
 mod progress;
+mod quantity;
 mod radio;
+mod read_slot;
 mod scroll_area;
+mod search_field;
+mod section_title;
+mod segmented;
 mod selectable;
 mod slider;
 mod splitter;
@@ -33,24 +45,42 @@ mod window;
 
 pub use area::Area;
 pub use button::{Button, ButtonVariant};
+pub use button_bar::ButtonBar;
 pub use canvas::{Canvas, CanvasOutput, CanvasScope, CanvasView};
-pub use checkbox::Checkbox;
+pub use checkbox::{Checkbox, checkbox_lead, paint_checkbox};
 pub use chip::{CountChip, FilterChip};
 pub use collapsing::CollapsingHeader;
+pub use color_field::{ColorField, hex_of};
 pub use color_picker::{ColorPicker, ColorPickerOutput, EyedropperState};
-pub use combo_box::{ComboBox, paint_field_chevron};
+pub use combo_box::{ComboBox, paint_field_chevron, paint_field_chevron_in};
 pub use context_menu::{context_menu_at, context_menu_for, context_menu_opens};
-pub use drag_value::{DragValue, DragValueOutput, MIXED, format_number, unit_suffix};
+pub use drag_value::{DragValue, DragValueOutput, MIXED};
+pub use empty_state::EmptyState;
+pub use form::{
+    END_W, FormRow, FormRowOutput, LABEL_ABOVE_H, RESET_BESIDE_W, field_pair, label_width,
+};
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};
+pub use key_caps::{HintStrip, KeyCaps};
 pub use label::Label;
+pub use marked::{marked_parts, marked_text, marked_text_family};
+pub use menu::MENU_WIDTH;
+pub use note::{Note, error_sign, warning_sign};
 pub use popup::Popup;
 pub use progress::ProgressBar;
+pub use quantity::{
+    clock_text, decimals_of, format_number, group_digits, in_groups, quantity, unit_suffix,
+    with_unit_of,
+};
 pub use radio::Radio;
+pub use read_slot::ReadSlot;
 pub use scroll_area::ScrollArea;
+pub use search_field::SearchField;
+pub use section_title::SectionTitle;
+pub use segmented::{SegmentedControl, segmented_width};
 pub use selectable::SelectableValue;
 pub use slider::Slider;
-pub use splitter::Splitter;
+pub use splitter::{Splitter, splitter_color};
 pub use table::{Column, SortDir, Table, TableBody, TableOutput, TableRow};
 pub use text_edit::{TextEdit, TextEditOutput};
 pub use toast::ToastKind;
@@ -68,13 +98,16 @@ use crate::response::Response;
 
 /// Place a popup of `width` next to `anchor` so it stays inside the screen:
 /// prefer below the anchor, then above, then beside it, and over it as a
-/// last resort. Popups are laid out before their height is known, so the
-/// height comes from the popup's area size last frame (`area_id`), falling
-/// back to `fallback_h` on the first open frame (one-frame correction).
+/// last resort. It starts at the left edge of `anchor`; where it would leave
+/// `panel`, the right edges meet, so that it does not cover the panel beside it. Popups are
+/// laid out before their height is known, so the height comes from the popup's area size last
+/// frame (`area_id`), falling back to `fallback_h` on the first open frame (one-frame
+/// correction).
 pub(crate) fn popup_pos(
     ui: &Ui,
     area_id: crate::id::Id,
     anchor: Rect,
+    panel: Rect,
     width: f32,
     fallback_h: f32,
     gap: f32,
@@ -88,9 +121,12 @@ pub(crate) fn popup_pos(
         .map(|a| a.size.y)
         .filter(|h| *h > 0.0)
         .unwrap_or(fallback_h);
-    let x = anchor
-        .min
-        .x
+    let end = panel.max.x.min(screen.max.x);
+    let x = match anchor.min.x + width <= end {
+        true => anchor.min.x,
+        false => anchor.max.x - width,
+    };
+    let x = x
         .min(screen.max.x - width - MARGIN)
         .max(screen.min.x + MARGIN);
     let below = anchor.max.y + gap;
@@ -125,16 +161,49 @@ pub(crate) fn focus_interact(ui: &mut Ui, id: crate::id::Id, clicked: bool) -> (
         ui.ctx_mut().memory.focused_widget = Some(id);
     }
     let focused = ui.ctx().memory.focused_widget == Some(id);
-    let activated = focused
-        && (ui.ctx().input.key_pressed(crate::input::Key::Enter)
-            || ui.ctx().input.key_pressed(crate::input::Key::Space));
+    (focused, focused && is_activated(ui))
+}
+
+/// Whether Enter or Space went down. One that is held is no second click: what it did may have
+/// put another button in this place.
+fn is_activated(ui: &Ui) -> bool {
+    let input = &ui.ctx().input;
+    input.key_pressed_initial(crate::input::Key::Enter)
+        || input.key_pressed_initial(crate::input::Key::Space)
+}
+
+/// [`focus_interact`] for a widget of a toolbar: Tab reaches it, and Enter or
+/// Space is a click then. A click with the pointer leaves the keyboard where it
+/// was, so that the host's shortcuts go on, and Escape gives it back. Returns
+/// `(focused, activated)`.
+pub fn tab_stop_interact(ui: &mut Ui, id: crate::id::Id) -> (bool, bool) {
+    use crate::input::Key;
+    let scope = ui.area();
+    ui.ctx_mut().memory.register_focusable(id, scope);
+    let focused = ui.ctx().memory.focused_widget == Some(id);
+    let activated = focused && is_activated(ui);
+    if focused && ui.ctx().input.key_pressed(Key::Escape) {
+        ui.ctx_mut().memory.focused_widget = None;
+    }
     (focused, activated)
+}
+
+/// [`tab_stop_interact`] for a list that the arrow keys go through: it is one stop, and the host's
+/// shortcuts go on for what is chosen in it, as after a click on a row. Only if they are
+/// `for_this`: those of another panel would act on what is chosen there. Returns whether it has
+/// the keyboard.
+pub fn list_stop_interact(ui: &mut Ui, id: crate::id::Id, for_this: bool) -> bool {
+    let (focused, _) = tab_stop_interact(ui, id);
+    if focused && for_this {
+        ui.ctx_mut().memory.list_focus = Some(id);
+    }
+    focused
 }
 
 /// The ground of a field drawn as a slot ([`Style::slot_fields`]
 /// (crate::style::Style::slot_fields)): dark, lighter with a thin edge under
 /// the pointer, an accent edge while it is `busy` (typed in, or open).
-pub(crate) fn paint_slot(ui: &mut Ui, rect: Rect, fill: Option<Color>, hover: f32, busy: bool) {
+pub fn paint_slot(ui: &mut Ui, rect: Rect, fill: Option<Color>, hover: f32, busy: bool) {
     let style = ui.style();
     let p = &style.palette;
     let hover = if busy { 0.0 } else { hover };
@@ -217,6 +286,18 @@ pub fn paint_chevron(
         width,
         color,
     });
+}
+
+/// A cross of two lines, `half` of it on each side of `center`: closes or clears.
+pub fn paint_cross(paint: &mut Vec<PaintCmd>, center: Pos2, half: f32, color: Color) {
+    for slope in [1.0, -1.0] {
+        paint.push(PaintCmd::Line {
+            from: Pos2::new(center.x - half, center.y - half * slope),
+            to: Pos2::new(center.x + half, center.y + half * slope),
+            width: 1.5,
+            color,
+        });
+    }
 }
 
 impl Ui<'_> {

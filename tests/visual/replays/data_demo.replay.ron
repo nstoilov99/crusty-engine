@@ -30,13 +30,13 @@
     (frame: 80, do: DoubleClick(widget: "dock/table:data|abilities.table/rows/nova/cooldown_secs")),
     (frame: 88, do: Type("4.5")),
     (frame: 90, do: Tap(key: Enter)),
-    (frame: 94, do: AssertWidget(widget: "dock/table:data|abilities.table/Publish Data", enabled: false)),
+    (frame: 94, do: AssertWidget(widget: "dock/table:data|abilities.table/Publish", enabled: false)),
     (frame: 95, do: Capture("row")),
     (frame: 96, do: Tap(key: KeyS, with: [ControlLeft])),
 
     // The server gets it.
-    (frame: 104, do: AssertWidget(widget: "dock/table:data|abilities.table/Publish Data", enabled: true)),
-    (frame: 105, do: Click(widget: "dock/table:data|abilities.table/Publish Data")),
+    (frame: 104, do: AssertWidget(widget: "dock/table:data|abilities.table/Publish", enabled: true)),
+    (frame: 105, do: Click(widget: "dock/table:data|abilities.table/Publish")),
     (frame: 112, do: AssertWidget(widget: "toasts/1", text: "The server has the saved abilities")),
     (frame: 112, do: MoveTo(At(500, 900))),
     (frame: 118, do: AssertNamed),

@@ -10,6 +10,7 @@ pub struct SelectableValue<'a, T: PartialEq + Copy> {
     value: &'a mut T,
     option: T,
     label: String,
+    leading: f32,
 }
 
 impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
@@ -18,7 +19,14 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             value,
             option,
             label: label.into(),
+            leading: 0.0,
         }
+    }
+
+    /// Reserve room for a preview drawn by the caller inside the row.
+    pub fn leading(mut self, width: f32) -> Self {
+        self.leading = width;
+        self
     }
 
     pub fn show(self, ui: &mut Ui) -> Response {
@@ -27,6 +35,7 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
 
         let label_size = ui.text_mut().measure(&self.label, style.fonts.body, None);
         let height = (style.fonts.body + 10.0).max(label_size.y + 6.0);
+        ui.menu_asks(self.leading + label_size.x, false);
         let rect = ui.allocate(Vec2::new(ui.available().width(), height));
 
         let hovered = ui.contains_pointer(rect);
@@ -52,6 +61,19 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             // Ask any enclosing popup to close itself.
             ui.ctx_mut().memory.popup_close_requested = true;
         }
+        let is_selected = *self.value == self.option;
+        // The list opens on what is chosen now.
+        let opens = &mut ui.ctx_mut().memory.list_opens;
+        if let Some(takes_keys) = opens.take_if(|_| is_selected) {
+            // With the rows beside it.
+            ui.scroll_to(rect.expand(rect.height()));
+            if takes_keys {
+                ui.ctx_mut().memory.focused_widget = Some(id);
+            }
+        }
+        if focused && ui.ctx().memory.focus_moved {
+            ui.scroll_to(rect);
+        }
         if focused {
             if ui.ctx().input.key_pressed(crate::input::Key::ArrowDown) {
                 ui.ctx_mut().memory.focus_move_requested = Some(false);
@@ -61,21 +83,16 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             }
         }
 
-        let is_selected = *self.value == self.option;
         let rounding = style.rounding.small;
+        let shows_focus = focused && ui.shows_focus();
         let mut painter = ui.painter();
         if is_selected {
             painter.selected_row(rect, rounding, &style);
         } else if hovered {
-            painter.rect_filled(rect, rounding, style.palette.hover);
+            painter.hovered_row(rect, rounding, &style);
         }
-        if focused {
-            painter.rect_stroke(
-                rect,
-                rounding,
-                style.metrics.border,
-                style.palette.focus_ring,
-            );
+        if shows_focus {
+            painter.row_focus_ring(rect, rounding, &style);
         }
 
         let text_color = if is_selected {
@@ -84,18 +101,9 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             style.palette.text
         };
         let text_pos = Pos2::new(
-            rect.min.x + 8.0,
+            rect.min.x + 8.0 + self.leading,
             rect.min.y + (rect.height() - label_size.y) * 0.5,
         );
-        // ✓ marks the current value (right-aligned) — the fill alone can
-        // read as "hovered" in a long list.
-        let check = is_selected.then(|| {
-            let size = ui.text_mut().measure("\u{2713}", style.fonts.body, None);
-            Pos2::new(
-                rect.max.x - 8.0 - size.x,
-                rect.min.y + (rect.height() - size.y) * 0.5,
-            )
-        });
         let Ui { ctx, text, .. } = ui;
         text.add_text(
             &mut ctx.paint,
@@ -105,16 +113,6 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             text_color,
             None,
         );
-        if let Some(check_pos) = check {
-            text.add_text(
-                &mut ctx.paint,
-                "\u{2713}",
-                style.fonts.body,
-                check_pos,
-                text_color,
-                None,
-            );
-        }
 
         if let Some(node) = ui.record(
             id,

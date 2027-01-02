@@ -1,3 +1,5 @@
+31224717197fcefe 3d/material_preview.frag
+591f33274ced25af 3d/material_preview.vert
 0ba63ec2f06df76e 3d/shadow.frag
 f661967f87e7baa0 3d/shadow.vert
 8bab134ffb921bdd 3d/thumbnail.frag

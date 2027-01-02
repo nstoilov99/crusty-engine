@@ -19,7 +19,7 @@
 
     // Escape puts it away.
     (frame: 33, do: Click(widget: "dock/inspector/Graph Runner/Door/pick")),
-    (frame: 37, do: AssertWidget(widget: "dock/inspector/Graph Runner/Door/object", value: "Click an object")),
+    (frame: 37, do: AssertWidget(widget: "dock/inspector/Graph Runner/Door/object", value: "Click an entity")),
     (frame: 38, do: Tap(key: Escape)),
     (frame: 41, do: AssertWidget(widget: "dock/inspector/Graph Runner/Door/object", value: "Right door")),
     (frame: 41, do: AssertWidget(widget: "dock/hierarchy/entities/Left button", checked: true)),
@@ -49,6 +49,8 @@
     (frame: 75, do: Click(widget: "dock/inspector/Graph Runner/Graph")),
     (frame: 79, do: Type("door")),
     (frame: 83, do: Capture("assets")),
-    (frame: 84, do: Click(widget: "dock/inspector/Graph Runner/Graph/Clear")),
-    (frame: 88, do: AssertWidget(widget: "dock/inspector/Graph Runner/Graph", value: "")),
+    (frame: 84, do: Tap(key: KeyA, with: [ControlLeft])),
+    (frame: 85, do: Tap(key: Backspace, with: [])),
+    (frame: 88, do: Click(widget: "dock/inspector/Graph Runner/Graph/None")),
+    (frame: 92, do: AssertWidget(widget: "dock/inspector/Graph Runner/Graph", value: "")),
 ])

@@ -21,13 +21,17 @@ mod clips;
 #[cfg(feature = "asset-disk")]
 mod content;
 #[cfg(feature = "asset-disk")]
+mod replacement;
+#[cfg(feature = "asset-disk")]
+pub use replacement::Replacement;
+#[cfg(feature = "asset-disk")]
 mod pack;
 #[cfg(feature = "asset-disk")]
 mod rule;
 #[cfg(feature = "asset-disk")]
 pub use clips::{read_clips, record_clips, save_events};
 #[cfg(feature = "asset-disk")]
-pub use content::{add, delete_asset, move_asset, Added};
+pub use content::{add, add_as, delete_asset, move_asset, Added};
 #[cfg(feature = "asset-disk")]
 pub use pack::{pack_directory, replace_sources};
 #[cfg(feature = "asset-disk")]
@@ -131,7 +135,10 @@ impl ImportFile {
 
     #[cfg(feature = "asset-disk")]
     fn to_text(&self) -> Result<String, Box<dyn Error>> {
-        Ok(ron::ser::to_string_pretty(self, Default::default())?)
+        Ok(ron::ser::to_string_pretty(
+            self,
+            crate::engine::utils::project_ron::pretty(),
+        )?)
     }
 
     /// What a packaged game reads of it: the materials.

@@ -13,8 +13,10 @@
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::style::Style;
-use crate::text::{Elide, TextRenderer};
+use crate::text::{Elide, TextRenderer, WrappedLine};
 
+/// How wide the ring of the keyboard is.
+const FOCUS_W: f32 = 1.5;
 /// How far the line under a selected segment stops short of its sides.
 const SEGMENT_LINE_INSET: f32 = 6.0;
 
@@ -24,6 +26,7 @@ pub struct Painter<'a> {
     paint: &'a mut Vec<PaintCmd>,
     text: &'a mut TextRenderer,
     clip: Rect,
+    rings: bool,
 }
 
 impl<'a> Painter<'a> {
@@ -32,7 +35,18 @@ impl<'a> Painter<'a> {
     /// a clip command — clipping is governed by the buffer's existing
     /// `PushClip`/`PopClip` state.
     pub fn new(paint: &'a mut Vec<PaintCmd>, text: &'a mut TextRenderer, clip: Rect) -> Self {
-        Self { paint, text, clip }
+        Self {
+            paint,
+            text,
+            clip,
+            rings: true,
+        }
+    }
+
+    /// Whether [`focus_ring`](Self::focus_ring) draws anything.
+    pub(crate) fn with_rings(mut self, rings: bool) -> Self {
+        self.rings = rings;
+        self
     }
 
     /// The region this painter advertises for layout/culling.
@@ -170,6 +184,27 @@ impl<'a> Painter<'a> {
         });
     }
 
+    /// Around the control that has the keyboard, outside of it: also on a selected one its fill
+    /// and its border stay as they are. A field has the colour in its own border instead, and a
+    /// row of a list, which others touch, has it inside. After a click with the mouse there is
+    /// none: [`Ui::shows_focus`](crate::context::Ui::shows_focus).
+    pub fn focus_ring(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        if !self.rings {
+            return;
+        }
+        let mut round = rounding.into();
+        for corner in [&mut round.nw, &mut round.ne, &mut round.se, &mut round.sw] {
+            *corner += FOCUS_W;
+        }
+        let around = rect.expand(FOCUS_W);
+        self.rect_stroke(around, round, FOCUS_W, style.palette.focus_ring);
+    }
+
+    /// The same ring inside of `rect`, for a row that others touch.
+    pub fn row_focus_ring(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        self.rect_stroke(rect, rounding, FOCUS_W, style.palette.focus_ring);
+    }
+
     // ── selection ────────────────────────────────────────────────────────
 
     /// Behind a selected row: the neutral selection surface, and an accent
@@ -179,6 +214,13 @@ impl<'a> Painter<'a> {
         let mut line = rect;
         line.max.x = line.min.x + style.metrics.edge_accent;
         self.rect_filled(line, 0.0, style.palette.accent_active);
+    }
+
+    /// Behind a row that the pointer is on and that is not selected: weaker than the selection,
+    /// and without its line, on a panel as in a list that floats.
+    pub fn hovered_row(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        let fill = style.palette.hover.with_alpha(0.65);
+        self.rect_filled_translucent(rect, rounding, fill);
     }
 
     /// Behind the chosen one of a row of labels, or a labelled button that is
@@ -271,10 +313,17 @@ impl<'a> Painter<'a> {
         color: Color,
         max_width: Option<f32>,
     ) -> Vec2 {
-        let size = self.text.measure(text, font_size, max_width);
-        self.text
-            .add_text(self.paint, text, font_size, pos, color, max_width);
-        size
+        let family = crate::text::FontFamily::Ui;
+        self.text_family(pos, text, font_size, color, max_width, family)
+    }
+
+    /// Whether the edge of a panel cuts through the one line of this text, so that only the tops
+    /// or the feet of its letters would be left. Nothing is better than that.
+    fn is_sliver(&self, pos: Pos2, size: Vec2, font_size: f32) -> bool {
+        let clip = self.clip_rect();
+        let end = pos.y + size.y;
+        let seen = end.min(clip.max.y) - pos.y.max(clip.min.y);
+        size.y < font_size * 2.0 && seen < size.y * 0.85
     }
 
     /// Measure `text` without drawing it.
@@ -282,10 +331,28 @@ impl<'a> Painter<'a> {
         self.text.measure(text, font_size, max_width)
     }
 
+    /// The lines of `text` in `max_width`; see [`TextRenderer::wrap`].
+    pub fn wrap_text(&mut self, text: &str, font_size: f32, max_width: f32) -> Vec<WrappedLine> {
+        self.text.wrap(text, font_size, max_width)
+    }
+
     /// `text` cut to fit `max_width` with an ellipsis; see
     /// [`TextRenderer::elide`].
     pub fn elide(&mut self, text: &str, size_px: f32, max_width: f32, from: Elide) -> String {
         self.text.elide(text, size_px, max_width, from)
+    }
+
+    /// [`Painter::elide`] with an explicit font family.
+    pub fn elide_family(
+        &mut self,
+        text: &str,
+        size_px: f32,
+        max_width: f32,
+        from: Elide,
+        family: crate::text::FontFamily,
+    ) -> String {
+        self.text
+            .elide_family(text, size_px, max_width, from, family)
     }
 
     /// [`Painter::text`] with an explicit font family.
@@ -299,8 +366,10 @@ impl<'a> Painter<'a> {
         family: crate::text::FontFamily,
     ) -> Vec2 {
         let size = self.text.measure_family(text, font_size, max_width, family);
-        self.text
-            .add_text_family(self.paint, text, font_size, pos, color, max_width, family);
+        if !self.is_sliver(pos, size, font_size) {
+            self.text
+                .add_text_family(self.paint, text, font_size, pos, color, max_width, family);
+        }
         size
     }
 

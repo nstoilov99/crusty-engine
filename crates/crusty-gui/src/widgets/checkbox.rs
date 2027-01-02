@@ -1,6 +1,6 @@
 use crate::animation::approach_half_life;
 use crate::context::Ui;
-use crate::math::{Pos2, Rect, Vec2};
+use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
 
@@ -43,7 +43,7 @@ impl<'a> Checkbox<'a> {
         let total = Vec2::new(box_size + gap + label_size.x, box_size.max(label_size.y));
         let rect = ui.allocate(total);
 
-        let hovered = self.enabled && ui.contains_pointer(rect);
+        let hovered = self.enabled && ui.contains_pointer(target(rect));
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_released = ui.ctx().input.pointer_released;
         let pointer_down = ui.ctx().input.pointer_down;
@@ -71,12 +71,7 @@ impl<'a> Checkbox<'a> {
         let target_hover = if hovered { 1.0 } else { 0.0 };
         let target_press = if pressed { 1.0 } else { 0.0 };
         let target_check = if on { 1.0 } else { 0.0 };
-        let is_new = ui.ctx().memory.get(id).is_none();
         let mem = ui.ctx_mut().memory.get_or_default(id);
-        if is_new {
-            // One that was on before it came into view does not turn on now.
-            mem.aux_anim = target_check;
-        }
         mem.seen_this_frame = true;
         mem.last_rect = rect;
         mem.hover_anim = approach_half_life(
@@ -91,17 +86,15 @@ impl<'a> Checkbox<'a> {
             dt,
             style.motion.press_half_life,
         );
-        mem.aux_anim =
-            approach_half_life(mem.aux_anim, target_check, dt, style.motion.state_half_life);
         let hover_anim = mem.hover_anim;
         let press_anim = mem.press_anim;
-        let check_anim = mem.aux_anim;
 
         let box_top = rect.min.y + (rect.height() - box_size) * 0.5;
         let box_rect = Rect::from_min_size(Pos2::new(rect.min.x, box_top), Vec2::splat(box_size));
 
         let state = BoxState {
-            on: check_anim,
+            // At once: a box that fades looks like a third state, neither on nor off.
+            on: target_check,
             hover: hover_anim,
             focused,
             mixed: self.mixed,
@@ -129,9 +122,12 @@ impl<'a> Checkbox<'a> {
             None,
         );
 
-        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Checkbox, &self.label, rect) {
+        // What a click hits is what a script and a reader of the tree are told.
+        let hit = target(rect);
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Checkbox, &self.label, hit) {
             node.enabled = self.enabled;
             node.checked = Some(*self.value);
+            node.say_its_name();
         }
         Response {
             id,
@@ -145,6 +141,14 @@ impl<'a> Checkbox<'a> {
     }
 }
 
+/// What a click hits: the box alone is too small to aim at.
+fn target(rect: Rect) -> Rect {
+    const LEAST: f32 = 22.0;
+    let more = |length: f32| (LEAST - length).max(0.0) * 0.5;
+    let more = Vec2::new(more(rect.width()), more(rect.height()));
+    Rect::from_min_max(rect.min - more, rect.max + more)
+}
+
 /// What the box of a checkbox shows. `on` and `hover` run from 0 to 1.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct BoxState {
@@ -155,35 +159,61 @@ pub(crate) struct BoxState {
     pub disabled: bool,
 }
 
+/// The edge of a box or a circle that is off. It is all there is to see of it, so it is lighter
+/// than that of other controls.
+pub(crate) fn off_outline(palette: &crate::style::Palette, hover: f32) -> Color {
+    palette.text_disabled.lerp(palette.text_secondary, hover)
+}
+
+/// The box of a [`Checkbox`] in the middle of the left edge of `room`, for a tool that is a
+/// checkbox and draws its own word after it, [`checkbox_lead`] further on.
+pub fn paint_checkbox(ui: &mut Ui, room: Rect, on: bool, hovered: bool, enabled: bool) {
+    let size = ui.style().sizes.checkbox;
+    let at = Pos2::new(room.min.x, room.center().y - size * 0.5);
+    let state = BoxState {
+        on: f32::from(on),
+        hover: f32::from(hovered),
+        disabled: !enabled,
+        ..Default::default()
+    };
+    paint_box(ui, Rect::from_min_size(at, Vec2::splat(size)), state);
+}
+
+/// From the left edge of the box of a checkbox to its word.
+pub fn checkbox_lead(style: &crate::style::Style) -> f32 {
+    style.sizes.checkbox + style.spacing.box_label_gap
+}
+
 pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
+    let p = ui.style().palette;
+    paint_box_tinted(ui, rect, state, p.accent_active, p.accent_text);
+}
+
+pub(crate) fn paint_box_tinted(
+    ui: &mut Ui,
+    rect: Rect,
+    state: BoxState,
+    active: Color,
+    mark: Color,
+) {
     let style = ui.style();
     let p = &style.palette;
     let size = rect.width();
     let on = state.on;
     let (fill, outline, mut mark_color) = if state.disabled {
-        (
-            p.header,
-            p.stroke.with_alpha(p.stroke.a * 0.5),
-            p.text_disabled,
-        )
+        (p.header, p.stroke_strong, p.text_secondary)
     } else {
         // Neither on nor off: the accent says "on".
         let accent = if state.mixed { 0.0 } else { on };
-        let off_outline = p.stroke_strong.lerp(p.text_disabled, state.hover);
-        let outline = if state.focused {
-            p.focus_ring
-        } else {
-            off_outline.lerp(p.accent_active, accent)
-        };
-        let mark = if state.mixed {
-            p.text_secondary
-        } else {
-            p.accent_text
-        };
-        (p.input.lerp(p.accent_active, accent), outline, mark)
+        let outline = off_outline(p, state.hover).lerp(active, accent);
+        let mark = if state.mixed { p.text_secondary } else { mark };
+        (p.input.lerp(active, accent), outline, mark)
     };
     let rounding = style.rounding.small;
     let shape = RectShape::fill(rect, rounding, fill).with_stroke(style.metrics.border, outline);
+    if state.focused {
+        ui.painter().focus_ring(rect, rounding, &style);
+    }
     let paint = &mut ui.ctx_mut().paint;
     paint.push(PaintCmd::Rrect(shape));
 

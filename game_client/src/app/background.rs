@@ -37,6 +37,9 @@ pub(super) struct ModelImport {
     settings: MeshImportSettings,
     /// Below the content folder.
     folder: String,
+    /// What the one file is called there, with its ending. `None`: as its source.
+    name: Option<String>,
+    replacement: Option<import::Replacement>,
 }
 
 /// So often is a scene cooked again because its files changed meanwhile. A program that
@@ -443,6 +446,7 @@ impl App {
         for space in scene.blend_space_editors.values_mut() {
             space.forget_files(&files);
         }
+        scene.asset_docs.clips_changed(&files);
         for (path, editor) in &mut scene.mesh_editors {
             if files.contains(&asset_source::content_key(path)) {
                 editor.preview = None;
@@ -474,7 +478,7 @@ impl App {
         let editors = self.editor.scene.mesh_editors.iter_mut();
         for (path, editor) in editors.filter(|(_, editor)| !editor.dirty) {
             if let Ok(import) = ImportFile::read(&AssetFiles::game(), path) {
-                editor.material_slots = import.materials;
+                editor.refresh(import);
                 editor.preview_dirty = true;
             }
         }
@@ -613,7 +617,7 @@ impl App {
                         )));
                     }
                     for warning in &cooked.warnings {
-                        messages.push(LogMessage::warning(format!("Cook Collision: {warning}")));
+                        messages.push(LogMessage::warning(format!("Build Collision: {warning}")));
                     }
                     messages.push(LogMessage::info(format!(
                         "Cooked collision: {} chunk(s) for {scene}",
@@ -621,9 +625,9 @@ impl App {
                     )));
                 }
             }
-            Err(error) => {
-                messages.push(LogMessage::error(format!("Cook Collision failed: {error}")))
-            }
+            Err(error) => messages.push(LogMessage::error(format!(
+                "Build Collision failed: {error}"
+            ))),
         }
         if let Ok(cooked) = cooked {
             let in_use = &mut self.editor.background.in_use;
@@ -649,11 +653,21 @@ impl App {
     }
 
     /// Copy the files of the import dialog into its folder, with its settings.
-    pub(super) fn execute_model_import(&mut self, dialog: ImportDialogState) {
+    pub(super) fn execute_model_import(
+        &mut self,
+        mut dialog: ImportDialogState,
+        name: Option<String>,
+    ) {
+        // Its button is off while there is none.
+        let Some(folder) = dialog.folder() else {
+            return;
+        };
         self.start_job(Job::Import(ModelImport {
+            replacement: dialog.take_replacement(),
             files: dialog.source_files,
             settings: dialog.settings,
-            folder: dialog.target_folder.to_string_lossy().into_owned(),
+            folder,
+            name,
         }));
     }
 }
@@ -706,7 +720,12 @@ impl ModelImport {
 
     /// Import one file. Returns the line for the Console.
     fn import(&self, source: &Path) -> Result<String, Box<dyn std::error::Error>> {
-        let added = import::add(&AssetFiles::game(), source, &self.folder, &self.settings)?;
+        let files = AssetFiles::game();
+        let name = self.name.as_deref();
+        let added = match &self.replacement {
+            Some(review) => review.model(&files, &self.settings)?,
+            None => import::add_as(&files, source, name, &self.folder, &self.settings)?,
+        };
         let mut text = format!("Imported '{}'", added.source);
         if added.bones > 0 {
             text += &format!(", {} bones", added.bones);
@@ -806,6 +825,8 @@ mod tests {
             files: Vec::new(),
             settings: MeshImportSettings::default(),
             folder: String::new(),
+            name: None,
+            replacement: None,
         }));
         work.start_next(false, true);
         assert!(work.running.take().is_some_and(|run| run.scene.is_none()));

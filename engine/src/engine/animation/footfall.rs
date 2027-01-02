@@ -3,7 +3,7 @@
 //! model-space foot height) and writes `<chain>_down` / `<chain>_up` markers
 //! back to the `.anim` — the events `FootPlacementSystem` locks on
 //! (`foot_placement.rs`). Deterministic and re-runnable: the `#[ignore]`
-//! test `author_footfall_events` is the tool; the Anim Events dialog can
+//! test `author_footfall_events` is the tool; the tab of the clip can
 //! still adjust the result.
 
 use glam::Vec3;

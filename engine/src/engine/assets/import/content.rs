@@ -2,7 +2,8 @@
 //! source is added, moved or deleted, and its `.import` file changes with it.
 
 use super::rule::{check_model, files_named_in, name_clips, settings_for};
-use super::{contents, is_source, Contents, ImportFile};
+use super::{contents, is_source, Contents, ImportFile, Replacement};
+
 use crate::engine::assets::asset_source::{beside, clean, free_file_name, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{export_materials, MeshImportSettings};
 use crate::engine::assets::model_loader::load_model_with_pictures;
@@ -14,6 +15,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+// The editor saves here while it imports in the background.
+static EDITS: Mutex<()> = Mutex::new(());
+
 impl ImportFile {
     /// Changes the file of this asset. It is read again for that, so that what
     /// somebody else wrote to another part of it stays.
@@ -22,12 +26,22 @@ impl ImportFile {
         asset: &str,
         change: impl FnOnce(&mut Self),
     ) -> Result<(), Box<dyn Error>> {
-        // The editor saves here while it imports in the background.
-        static EDITS: Mutex<()> = Mutex::new(());
+        Self::try_edit(files, asset, |import| {
+            change(import);
+            Ok(())
+        })
+    }
+
+    /// As [`edit`](Self::edit). After an error the file is as before.
+    pub(super) fn try_edit(
+        files: &AssetFiles,
+        asset: &str,
+        change: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), Box<dyn Error>> {
         let _one_at_a_time = EDITS.lock();
         let folder = files.folder().ok_or("a pak cannot be written to")?;
         let mut import = Self::read(files, asset)?;
-        change(&mut import);
+        change(&mut import)?;
         let path = folder.join(Self::path(&clean(asset)));
         atomic_write(&path, import.to_text()?)
             .map_err(|e| format!("{}: {e}", path.display()).into())
@@ -100,6 +114,29 @@ pub fn add(
     to: &str,
     settings: &MeshImportSettings,
 ) -> Result<Added, Box<dyn Error>> {
+    add_as(files, from, None, to, settings)
+}
+
+/// [`add`] for a source that is called something else there: `as_name`, with its ending.
+/// Somebody chose that one, so it is an error if another file has it.
+pub fn add_as(
+    files: &AssetFiles,
+    from: &Path,
+    as_name: Option<&str>,
+    to: &str,
+    settings: &MeshImportSettings,
+) -> Result<Added, Box<dyn Error>> {
+    add_model(files, from, as_name, to, settings, None)
+}
+
+pub(super) fn add_model(
+    files: &AssetFiles,
+    from: &Path,
+    as_name: Option<&str>,
+    to: &str,
+    settings: &MeshImportSettings,
+    replace: Option<&Replacement>,
+) -> Result<Added, Box<dyn Error>> {
     let folder = files.folder().ok_or("a pak cannot be written to")?;
     let name = from.file_name().unwrap_or_default().to_string_lossy();
     if !is_source(&name) {
@@ -133,8 +170,22 @@ pub fn add(
         copies.insert(copy, bytes);
     }
 
-    let source = free_source(&folder, to, &name, &bytes);
-    let clips = name_clips(&[], &model.animations, stem(&source))?;
+    let (source, previous) = match replace {
+        Some(review) => (
+            review.asset().to_owned(),
+            ImportFile::read(files, review.asset())?,
+        ),
+        None => {
+            let source = free_source(&folder, to, as_name.unwrap_or(&name), &bytes);
+            if let Some(chosen) = as_name.map(|name| clean(&format!("{to}/{name}"))) {
+                if source != chosen {
+                    return Err(format!("'{chosen}' is there already").into());
+                }
+            }
+            (source, ImportFile::default())
+        }
+    };
+    let clips = name_clips(&previous.clips, &model.animations, stem(&source))?;
     std::fs::create_dir_all(folder.join(to))?;
     for (copy, bytes) in &copies {
         put(copy, bytes)?;
@@ -145,14 +196,27 @@ pub fn add(
         true => export_materials(&folder, &source, &model, &pictures)?,
         false => Default::default(),
     };
-    ImportFile::edit(files, &source, |import| {
-        import.settings = settings;
-        import.materials = materials;
-        import.clips = clips;
-    })?;
-    // Last: without its settings, whoever finds it would import it in another way.
-    put(&folder.join(&source), &bytes)
-        .inspect_err(|_| drop(std::fs::remove_file(folder.join(ImportFile::path(&source)))))?;
+    if let Some(review) = replace {
+        let _one_at_a_time = EDITS.lock();
+        review.write_model(
+            &bytes,
+            &ImportFile {
+                settings,
+                materials,
+                clips,
+                ..previous
+            },
+        )?;
+    } else {
+        ImportFile::edit(files, &source, |import| {
+            import.settings = settings;
+            import.materials = materials;
+            import.clips = clips;
+        })?;
+        // Last: without its settings, whoever finds it would import it in another way.
+        put(&folder.join(&source), &bytes)
+            .inspect_err(|_| drop(std::fs::remove_file(folder.join(ImportFile::path(&source)))))?;
+    }
     Ok(Added {
         contents: contents(files, &source)?,
         source,

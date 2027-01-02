@@ -9,6 +9,7 @@
 //! `editor_layout_crusty.ron` (see `dock_crusty`).
 
 use super::scene_tab::SceneId;
+use super::AssetDocKind;
 use serde::{Deserialize, Serialize};
 
 /// All available editor panels/tabs
@@ -36,6 +37,8 @@ pub enum EditorTab {
     BlendSpace(String),
     /// Per-file `.table` editor (keyed by content-relative path).
     Table(String),
+    /// The viewer of an asset that needs no other panel, by its path below the content folder.
+    Asset(AssetDocKind, String),
     /// Properties of the focused graph document's selection (doc-layouts 02).
     GraphDetails,
     /// The focused graph document's variables (doc-layouts 02).
@@ -61,41 +64,19 @@ impl EditorTab {
             EditorTab::AssetBrowser => "Assets".to_string(),
             EditorTab::Console => "Console".to_string(),
             EditorTab::Profiler => "Profiler".to_string(),
-            EditorTab::MeshEditor(key) => {
-                let name = std::path::Path::new(key)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("Mesh \u{2014} {}", name)
-            }
-            EditorTab::GraphEditor(key) => {
-                let name = std::path::Path::new(key)
-                    .file_stem()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("Graph \u{2014} {}", name)
-            }
-            EditorTab::CurveEditor(key) => {
-                let name = std::path::Path::new(key)
-                    .file_stem()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("Curve \u{2014} {}", name)
-            }
-            EditorTab::BlendSpace(key) => {
-                let name = std::path::Path::new(key)
-                    .file_stem()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("Blend Space \u{2014} {}", name)
-            }
-            EditorTab::Table(key) => {
+            // A document is called by its file, without the ending: the
+            // icon of its tab says what kind it is.
+            EditorTab::MeshEditor(key)
+            | EditorTab::GraphEditor(key)
+            | EditorTab::CurveEditor(key)
+            | EditorTab::BlendSpace(key)
+            | EditorTab::Table(key)
+            | EditorTab::Asset(_, key) => {
                 let stem = std::path::Path::new(key).file_stem();
-                let name = stem.map_or(key.into(), |name| name.to_string_lossy());
-                format!("Table \u{2014} {name}")
+                stem.map_or(key.clone(), |name| name.to_string_lossy().to_string())
             }
             EditorTab::GraphDetails => "Details".to_string(),
-            EditorTab::GraphVariables => "Variables".to_string(),
+            EditorTab::GraphVariables => "Outline".to_string(),
             EditorTab::AnimPreview => "Preview".to_string(),
             // Fallback only: the registered title wins wherever the live
             // plugin set is reachable (`dock_crusty::tab_titles`).
@@ -122,6 +103,7 @@ impl EditorTab {
             EditorTab::CurveEditor(key) => format!("tab_curve_{}", key),
             EditorTab::BlendSpace(key) => format!("tab_blendspace_{}", key),
             EditorTab::Table(key) => format!("tab_table_{key}"),
+            EditorTab::Asset(kind, key) => format!("tab_{}_{key}", kind.prefix()),
             EditorTab::GraphDetails => "tab_graph_details".to_string(),
             EditorTab::GraphVariables => "tab_graph_variables".to_string(),
             EditorTab::AnimPreview => "tab_anim_preview".to_string(),
@@ -148,6 +130,7 @@ impl EditorTab {
             EditorTab::CurveEditor(key) => Some((K::Curve, key.clone())),
             EditorTab::BlendSpace(key) => Some((K::BlendSpace, key.clone())),
             EditorTab::Table(key) => Some((K::Table, key.clone())),
+            EditorTab::Asset(kind, key) => Some((K::Asset(*kind), key.clone())),
             EditorTab::Plugin(id) => Some((K::Plugin, id.clone())),
         }
     }
@@ -163,6 +146,7 @@ impl EditorTab {
             K::Curve => EditorTab::CurveEditor(key),
             K::BlendSpace => EditorTab::BlendSpace(key),
             K::Table => EditorTab::Table(key),
+            K::Asset(kind) => EditorTab::Asset(kind, key),
             K::Plugin => EditorTab::Plugin(key),
         })
     }

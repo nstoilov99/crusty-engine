@@ -29,10 +29,16 @@ pub enum MenuAction {
     OpenSample(&'static Sample),
     /// Show the start screen
     OpenStartScreen,
+    /// Forget the scenes of Open Recent
+    ClearRecentScenes,
+    /// End the build that runs
+    StopBuild,
     /// Show what the components are for
     OpenComponentHelp,
     /// Save the current scene
     SaveScene,
+    /// Ask for a name and save the current scene under it
+    SaveSceneAs,
     /// Save what Ctrl+S saves: the focused document, else the scene
     Save,
     /// Save everything that is unsaved
@@ -44,6 +50,8 @@ pub enum MenuAction {
     AddEntity(NewEntity),
     /// Open the command palette
     OpenCommandPalette,
+    /// Open the command palette with these words in its search
+    SearchCommands(String),
     /// Cook the current scene's static collision
     CookCollision,
     /// Exit the application
@@ -62,6 +70,12 @@ pub enum MenuAction {
     Duplicate,
     /// Delete the selected entity
     Delete,
+    /// Give the selected entity another name, in the Hierarchy
+    Rename,
+    /// Select every entity of the scene
+    SelectAll,
+    /// Choose an entity by its name
+    FindEntity,
     /// Open the Editor Preferences window (user-local settings)
     OpenEditorPreferences,
     /// Open the Project Settings window (project.ron)
@@ -70,8 +84,6 @@ pub enum MenuAction {
     OpenKeyboardShortcuts,
     /// Open Project Settings at the Plugin Manager (39.8 P6b).
     OpenPlugins,
-    /// Save the current layout
-    SaveLayout,
     /// Reset the active layout profile to its default
     ResetLayout,
     /// Reset every layout profile to its default
@@ -95,6 +107,4 @@ pub enum MenuAction {
     ToggleEject,
     /// Rebuild all registered shader pipelines from source.
     RebuildShaders,
-    /// Toggle the collision chunk-grid overlay.
-    ToggleCollisionGridDraw,
 }

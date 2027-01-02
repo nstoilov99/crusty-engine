@@ -5,12 +5,11 @@
 //! using an offscreen GPU render pass.
 
 use crate::engine::assets::asset_source::AssetFiles;
-use crate::engine::assets::mesh_import::read_anim;
 use crate::engine::assets::model_loader::read_model;
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::SystemTime;
 
@@ -47,6 +46,7 @@ struct ThumbnailRequest {
     id: AssetId,
     path: PathBuf,
     asset_type: AssetType,
+    meshes: Arc<[String]>,
     /// To keep as the scene's picture first.
     new_picture: Option<(SystemTime, CapturedFrame)>,
 }
@@ -79,7 +79,8 @@ pub struct ThumbnailCache {
     /// The worker owns clones of the device and allocators; joined on drop
     /// so they are released before the cache's owner finishes dropping.
     worker: Option<thread::JoinHandle<()>>,
-    _assets_root: PathBuf,
+    mesh_revision: u64,
+    meshes: Arc<[String]>,
     /// Registered crusty texture ids.
     #[cfg(feature = "editor")]
     crusty_ids: HashMap<AssetId, crusty_gui::paint::TextureId>,
@@ -117,7 +118,8 @@ impl ThumbnailCache {
             request_tx: Some(request_tx),
             result_rx: Some(result_rx),
             worker: Some(worker),
-            _assets_root: assets_root,
+            mesh_revision: 0,
+            meshes: Arc::default(),
             #[cfg(feature = "editor")]
             crusty_ids: HashMap::new(),
             #[cfg(feature = "editor")]
@@ -128,6 +130,25 @@ impl ThumbnailCache {
             crusty_rgba: HashMap::new(),
             #[cfg(feature = "editor")]
             material_ids: std::collections::HashSet::new(),
+        }
+    }
+
+    /// Imports report the meshes inside source files after the directory scan.
+    /// Retry clips that had no character yet, including requests still in flight.
+    pub(super) fn sync_meshes(&mut self, registry: &super::AssetRegistry) {
+        if self.mesh_revision == registry.revision() {
+            return;
+        }
+        self.mesh_revision = registry.revision();
+        let meshes = registry.mesh_names();
+        if self.meshes.as_ref() != meshes {
+            self.meshes = meshes.into();
+            for clip in registry
+                .all()
+                .filter(|a| a.asset_type == AssetType::Animation)
+            {
+                self.renew(clip);
+            }
         }
     }
 
@@ -146,6 +167,7 @@ impl ThumbnailCache {
             id: asset.id,
             path: asset.path.clone(),
             asset_type: asset.asset_type,
+            meshes: self.meshes.clone(),
             new_picture: None,
         });
     }
@@ -211,6 +233,7 @@ impl ThumbnailCache {
             id: scene_picture_id(scene),
             path: PathBuf::from(scene),
             asset_type: AssetType::Scene,
+            meshes: Arc::default(),
             new_picture,
         });
     }
@@ -419,9 +442,15 @@ fn generate_thumbnail(
             generate_model_thumbnail(request.id, assets_root, &path_str, gpu_ctx, renderer)
         }
         AssetType::Animation => {
-            generate_anim_thumbnail(request.id, assets_root, &path_str, gpu_ctx, renderer)
+            match posed_model(assets_root, &path_str, request.meshes.to_vec()) {
+                Some(model) => generate_model_from_loaded(request.id, model, gpu_ctx, renderer),
+                None => ThumbnailResult {
+                    id: request.id,
+                    image_data: None,
+                },
+            }
         }
-        AssetType::Material => generate_material_thumbnail(request.id, &full_path),
+        AssetType::Material => generate_material_thumbnail(request.id, assets_root, &path_str),
         AssetType::Scene => ThumbnailResult {
             id: request.id,
             image_data: scene_pictures::load(&path_str),
@@ -485,13 +514,19 @@ fn generate_primitive_thumbnail(
 fn generate_texture_thumbnail(id: AssetId, path: &Path) -> ThumbnailResult {
     match image::open(path) {
         Ok(img) => {
-            let thumb = img.resize_exact(
+            let thumb = img.resize(
                 THUMBNAIL_SIZE,
                 THUMBNAIL_SIZE,
                 image::imageops::FilterType::Triangle,
             );
 
-            let rgba = thumb.to_rgba8();
+            let mut rgba = image::RgbaImage::new(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
+            image::imageops::replace(
+                &mut rgba,
+                &thumb.to_rgba8(),
+                i64::from((THUMBNAIL_SIZE - thumb.width()) / 2),
+                i64::from((THUMBNAIL_SIZE - thumb.height()) / 2),
+            );
             let size = [THUMBNAIL_SIZE as usize, THUMBNAIL_SIZE as usize];
             let image_data = RgbaImage::from_rgba_unmultiplied(size, rgba.as_raw());
 
@@ -512,7 +547,7 @@ fn generate_texture_thumbnail(id: AssetId, path: &Path) -> ThumbnailResult {
 
 /// Generate thumbnail for a model asset using 3D rendering.
 ///
-/// Falls back to a placeholder icon if there is no mesh in it.
+/// Leave missing previews to the browser’s type icon.
 fn generate_model_thumbnail(
     id: AssetId,
     assets_root: &Path,
@@ -526,54 +561,28 @@ fn generate_model_thumbnail(
             log::warn!("Thumbnail: {e}");
             ThumbnailResult {
                 id,
-                image_data: Some(create_model_icon_image()),
+                image_data: None,
             }
         }
     }
 }
 
-/// Generate thumbnail for an animation asset.
-///
-/// Finds the sibling `.mesh` file (same stem), loads it, applies the first
-/// frame of the animation as a skeletal pose, and renders a 3D thumbnail.
-fn generate_anim_thumbnail(
-    id: AssetId,
-    assets_root: &Path,
-    anim_path: &str,
-    gpu_ctx: &Option<super::thumbnail_renderer::GpuThumbnailContext>,
-    renderer: &mut Option<super::thumbnail_renderer::ThumbnailRenderer>,
-) -> ThumbnailResult {
-    let files = AssetFiles::in_folder(assets_root);
-    let mesh_path = Path::new(anim_path).with_extension("mesh");
-    let mut model = match read_model(&files, &mesh_path.to_string_lossy()) {
-        Ok(model) => model,
-        Err(e) => {
-            log::warn!("Thumbnail: no mesh for the animation '{anim_path}': {e}");
-            return ThumbnailResult {
-                id,
-                image_data: Some(create_model_icon_image()),
-            };
-        }
-    };
-
-    // Load the animation data
-    let (_bone_names, clips) = match read_anim(&files, anim_path) {
-        Ok(data) => data,
-        Err(e) => {
-            log::warn!("Thumbnail: failed to load anim '{anim_path}': {e}");
-            // Fall back to rendering the mesh in bind pose
-            return generate_model_from_loaded(id, model, gpu_ctx, renderer);
-        }
-    };
-
-    // Apply the first frame of the first clip if we have bones and skinning
-    if let Some(clip) = clips.first() {
-        if !model.bones.is_empty() {
-            apply_first_frame_pose(&mut model, clip);
-        }
-    }
-
-    generate_model_from_loaded(id, model, gpu_ctx, renderer)
+/// Use the same character choice, bone remapping and sampling as the clip
+/// editor. A clip need not have a mesh of the same name beside it.
+fn posed_model(
+    root: &Path,
+    path: &str,
+    meshes: Vec<String>,
+) -> Option<crate::engine::assets::model_loader::Model> {
+    use super::super::asset_docs::ClipDoc;
+    let files = AssetFiles::in_folder(root);
+    let mut doc = ClipDoc::open(files.clone(), path).ok()?;
+    doc.scrub(doc.length() * 0.25);
+    doc.tick((0, || meshes));
+    let preview = doc.preview;
+    let mut model = read_model(&files, preview.mesh.as_deref()?).ok()?;
+    apply_pose(&mut model, &preview.skeleton?.palette);
+    Some(model)
 }
 
 /// Render thumbnail from an already-loaded model.
@@ -616,70 +625,16 @@ fn generate_model_from_loaded(
 
     ThumbnailResult {
         id,
-        image_data: Some(create_model_icon_image()),
+        image_data: None,
     }
 }
 
-/// Apply the first frame of an animation clip to a model's vertices via CPU skinning.
-fn apply_first_frame_pose(
+fn apply_pose(
     model: &mut crate::engine::assets::model_loader::Model,
-    clip: &crate::engine::assets::model_loader::RawAnimationClip,
+    skin_matrices: &[glam::Mat4],
 ) {
-    use glam::{Mat4, Quat, Vec3};
-
-    let bone_count = model.bones.len();
-    if bone_count == 0 {
-        return;
-    }
-
-    // Derive rest-pose local transforms from inverse bind matrices.
-    // Bones without animation channels keep their rest pose instead of
-    // collapsing to identity (which would scatter the mesh).
-    let mut local_transforms: Vec<Mat4> = (0..bone_count)
-        .map(|i| {
-            let bind_matrix = model.bones[i].inverse_bind_matrix.inverse();
-            let parent_bind = model.bones[i]
-                .parent_index
-                .map(|p| model.bones[p].inverse_bind_matrix.inverse())
-                .unwrap_or(Mat4::IDENTITY);
-            parent_bind.inverse() * bind_matrix
-        })
-        .collect();
-
-    // Override with the first keyframe for bones that have animation channels
-    for channel in &clip.channels {
-        if channel.bone_index >= bone_count {
-            continue;
-        }
-        let t = channel
-            .position_keys
-            .first()
-            .map(|k| k.1)
-            .unwrap_or(Vec3::ZERO);
-        let r = channel
-            .rotation_keys
-            .first()
-            .map(|k| k.1)
-            .unwrap_or(Quat::IDENTITY);
-        let s = channel.scale_keys.first().map(|k| k.1).unwrap_or(Vec3::ONE);
-        local_transforms[channel.bone_index] = Mat4::from_scale_rotation_translation(s, r, t);
-    }
-
-    // Compute world transforms by walking the parent hierarchy (bones are sorted parent-first)
-    let mut world_transforms = vec![Mat4::IDENTITY; bone_count];
-    for i in 0..bone_count {
-        let local = local_transforms[i];
-        world_transforms[i] = match model.bones[i].parent_index {
-            Some(parent) => world_transforms[parent] * local,
-            None => local,
-        };
-    }
-
-    // Final skinning matrices: world_transform * inverse_bind_matrix
-    let skin_matrices: Vec<Mat4> = (0..bone_count)
-        .map(|i| world_transforms[i] * model.bones[i].inverse_bind_matrix)
-        .collect();
-
+    use glam::Vec3;
+    let bone_count = skin_matrices.len();
     // Apply skinning to each mesh that has skinning data
     for mesh in &mut model.meshes {
         let skinning = match &mesh.skinning {
@@ -715,134 +670,134 @@ fn apply_first_frame_pose(
                 vertex.normal = (skinned_norm / len).into();
             }
         }
-
-        // Recompute bounding sphere after skinning
-        let (center, radius) =
-            crate::engine::assets::model_loader::compute_bounding_sphere(&mesh.vertices);
-        mesh.center = center;
-        mesh.radius = radius;
     }
 }
 
 /// Generate thumbnail for a material asset.
 ///
-/// If the material has an albedo texture, display it as the thumbnail.
-/// Otherwise, render a colored swatch using the base_color_factor.
-fn generate_material_thumbnail(id: AssetId, path: &Path) -> ThumbnailResult {
-    use crate::engine::assets::asset_source::AssetFiles;
-    use crate::engine::assets::mesh_import::MaterialDefinition;
-
-    let folder = AssetFiles::in_folder(path.parent().unwrap_or(Path::new("")));
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let mat = match MaterialDefinition::read(&folder, &name) {
-        Ok(m) => m,
-        Err(e) => {
-            log::warn!("Thumbnail: failed to load material {:?}: {}", path, e);
-            return ThumbnailResult {
-                id,
-                image_data: None,
-            };
-        }
+/// Project the albedo onto a lit sphere so it reads differently from a texture.
+fn generate_material_thumbnail(id: AssetId, root: &Path, path: &str) -> ThumbnailResult {
+    use super::super::asset_docs::{MaterialDoc, TextureSlot};
+    let Ok(doc) = MaterialDoc::open(AssetFiles::in_folder(root), path) else {
+        return ThumbnailResult {
+            id,
+            image_data: None,
+        };
     };
-
-    // Try albedo texture first (resolve relative to material file's directory)
-    if !mat.albedo_texture.is_empty() {
-        if let Some(parent) = path.parent() {
-            let tex_path = parent.join(&mat.albedo_texture);
-            if tex_path.exists() {
-                if let Ok(img) = image::open(&tex_path) {
-                    let thumb = img.resize_exact(
-                        THUMBNAIL_SIZE,
-                        THUMBNAIL_SIZE,
-                        image::imageops::FilterType::Triangle,
-                    );
-                    let rgba = thumb.to_rgba8();
-                    let size = [THUMBNAIL_SIZE as usize, THUMBNAIL_SIZE as usize];
-                    return ThumbnailResult {
-                        id,
-                        image_data: Some(RgbaImage::from_rgba_unmultiplied(size, rgba.as_raw())),
-                    };
-                }
-            }
-        }
-    }
-
-    // Fallback: solid color swatch from base_color_factor
-    let [r, g, b, a] = mat.base_color_factor;
-    let color = [
-        (r * 255.0) as u8,
-        (g * 255.0) as u8,
-        (b * 255.0) as u8,
-        (a * 255.0) as u8,
-    ];
+    let mat = doc.factors();
+    let texture = doc.texture(TextureSlot::BaseColor);
+    let albedo = (!texture.is_empty())
+        .then(|| image::open(root.join(texture)).ok())
+        .flatten()
+        .map(|texture| {
+            texture
+                .thumbnail(THUMBNAIL_SIZE * 2, THUMBNAIL_SIZE)
+                .into_rgba8()
+        });
+    let image = material_sphere(mat.base_color, mat.roughness, albedo.as_ref());
     ThumbnailResult {
         id,
-        image_data: Some(create_placeholder_image(THUMBNAIL_SIZE, color)),
+        image_data: Some(image),
     }
 }
 
-/// Create a placeholder image
-fn create_placeholder_image(size: u32, color: [u8; 4]) -> RgbaImage {
-    let pixel_count = (size * size) as usize;
-    let mut rgba_data = Vec::with_capacity(pixel_count * 4);
-    for _ in 0..pixel_count {
-        rgba_data.extend_from_slice(&color);
+fn material_sphere(
+    base: [f32; 4],
+    roughness: f32,
+    texture: Option<&image::RgbaImage>,
+) -> RgbaImage {
+    use glam::Vec3;
+    use std::f32::consts::PI;
+
+    let light = Vec3::new(-0.5, -0.7, 0.6).normalize();
+    let halfway = (light + Vec3::Z).normalize();
+    let gloss = 1.0 - roughness.clamp(0.0, 1.0);
+    let half = THUMBNAIL_SIZE as f32 * 0.5;
+    let coord = |n: u32| (n as f32 + 0.5 - half) / (half * 0.86);
+    let image = image::RgbaImage::from_fn(THUMBNAIL_SIZE, THUMBNAIL_SIZE, |x, y| {
+        let (x, y) = (coord(x), coord(y));
+        let z2 = 1.0 - x * x - y * y;
+        if z2 <= 0.0 {
+            return image::Rgba([0; 4]);
+        }
+        let normal = Vec3::new(x, y, z2.sqrt());
+        let diffuse = 0.14 + 0.84 * normal.dot(light).max(0.0);
+        let highlight =
+            normal.dot(halfway).max(0.0).powf(12.0 + 100.0 * gloss) * (0.12 + gloss * 0.62);
+        let rim = 0.16 * (1.0 - normal.z).powi(3);
+        let sample = texture.map(|tex| {
+            let u = (0.5 + x.atan2(normal.z) / PI) * (tex.width() - 1) as f32;
+            let v = (0.5 + y.asin() / PI) * (tex.height() - 1) as f32;
+            tex.get_pixel(u as u32, v as u32)
+        });
+        let channel = |i: usize| {
+            let albedo = sample.map_or(1.0, |p| (p[i] as f32 / 255.0).powf(2.2));
+            let linear = diffuse * base[i] * albedo + highlight + rim;
+            (linear.powf(1.0 / 2.2) * 255.0) as u8
+        };
+        image::Rgba([channel(0), channel(1), channel(2), 255])
+    });
+    let edge = THUMBNAIL_SIZE as usize;
+    RgbaImage {
+        size: [edge, edge],
+        rgba: image.into_raw(),
     }
-
-    RgbaImage::from_rgba_unmultiplied([size as usize, size as usize], &rgba_data)
-}
-
-/// Create a model icon placeholder image (fallback when GPU rendering unavailable)
-fn create_model_icon_image() -> RgbaImage {
-    let size = THUMBNAIL_SIZE as usize;
-    let bg: [u8; 4] = [40, 40, 40, 255];
-    let fg: [u8; 4] = [100, 150, 220, 255];
-    let mut rgba_data = Vec::with_capacity(size * size * 4);
-    for _ in 0..(size * size) {
-        rgba_data.extend_from_slice(&bg);
-    }
-
-    let center = size / 2;
-    let cube_size = size / 3;
-    let put = |data: &mut Vec<u8>, x: usize, y: usize, c: [u8; 4]| {
-        let i = (y * size + x) * 4;
-        data[i..i + 4].copy_from_slice(&c);
-    };
-
-    for i in 0..cube_size {
-        put(
-            &mut rgba_data,
-            center - cube_size / 2 + i,
-            center - cube_size / 2,
-            fg,
-        );
-        put(
-            &mut rgba_data,
-            center - cube_size / 2 + i,
-            center + cube_size / 2,
-            fg,
-        );
-        put(
-            &mut rgba_data,
-            center - cube_size / 2,
-            center - cube_size / 2 + i,
-            fg,
-        );
-        put(
-            &mut rgba_data,
-            center + cube_size / 2,
-            center - cube_size / 2 + i,
-            fg,
-        );
-    }
-
-    RgbaImage::from_rgba_unmultiplied([size, size], &rgba_data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn standalone_clip_can_borrow_a_character() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let mut browser = super::super::AssetBrowserPanel::new(root.clone(), None);
+        browser.process_rescan();
+        let contents = crate::engine::assets::import::Contents {
+            has_mesh: true,
+            ..Default::default()
+        };
+        browser
+            .registry
+            .set_imports([("Defeated.fbx".into(), contents)].into());
+        browser.process_rescan();
+        let meshes = browser.thumbnails.meshes.to_vec();
+        let character = posed_model(&root, "anims/Walking.anim", meshes).expect("walking pose");
+        assert!(!character.meshes.is_empty());
+    }
+
+    #[test]
+    fn instances_use_their_own_tint_and_textures_keep_their_shape() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let instance = generate_material_thumbnail(AssetId(1), &root, "models/Duck_red.matinst")
+            .image_data
+            .expect("red duck");
+        let center = (64 * 128 + 64) * 4;
+        assert!(instance.rgba[center] > instance.rgba[center + 1]);
+        let texture =
+            generate_texture_thumbnail(AssetId(2), &root.join("textures/idle_animation.png"))
+                .image_data
+                .expect("strip");
+        assert!(texture
+            .rgba
+            .as_chunks::<{ 128 * 4 }>()
+            .0
+            .iter()
+            .take(48)
+            .flatten()
+            .all(|v| *v == 0));
+        assert!(texture.rgba.iter().any(|v| *v > 0));
+    }
+
+    #[test]
+    fn material_has_a_silhouette_and_light() {
+        let image = material_sphere([1.0; 4], 0.5, None);
+        let pixel = |x, y| (y * image.size[0] + x) * 4usize;
+        assert_eq!(image.rgba[3], 0);
+        assert_eq!(image.rgba[pixel(64usize, 64usize) + 3], 255);
+        assert!(image.rgba[pixel(40, 40)] > image.rgba[pixel(88, 88)]);
+    }
 
     #[test]
     fn dropping_the_cache_does_not_work_through_the_backlog() {
@@ -858,6 +813,7 @@ mod tests {
                 id: AssetId(id),
                 path: PathBuf::from("textures/sprite.png"),
                 asset_type: AssetType::Texture,
+                meshes: Arc::default(),
                 new_picture: None,
             };
             tx.send(request).expect("worker alive");

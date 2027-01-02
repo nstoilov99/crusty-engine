@@ -1,11 +1,16 @@
-use crate::context::{Direction, Ui, UiOptions};
-use crate::input::Key;
+use crate::context::{Direction, KeyPress, Ui, UiOptions};
+use crate::id::Id;
+use crate::input::{Key, Modifiers};
 use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
+use crate::text::Elide;
 use crate::ui_tree::WidgetKind;
-use crate::widgets::{DragValue, TextEdit};
+use crate::widgets::{
+    Button, DragValue, Label, SegmentedControl, TextEdit, Tooltip, segmented_width,
+    show_tooltip_for,
+};
 
 /// HSV working state. Persisted so hue/saturation survive passes through
 /// degenerate RGB values (grays lose hue, black loses saturation).
@@ -28,6 +33,7 @@ struct PickerHsv {
 pub struct ColorPicker<'a> {
     color: &'a mut Color,
     id_source: String,
+    title: &'a str,
     alpha: bool,
     width: Option<f32>,
     height: Option<f32>,
@@ -49,10 +55,24 @@ pub struct ColorPickerOutput {
 const SV_W: f32 = 216.0;
 const SV_H: f32 = 140.0;
 const BAR_H: f32 = 12.0;
-const CHIP: f32 = 16.0;
+/// Of the strip of the hues, which are told apart by looking.
+const HUE_H: f32 = 18.0;
+const CHIP: f32 = 22.0;
 const CHIP_GAP: f32 = 4.0;
 const MAX_SWATCHES: usize = 22;
 const GRIP_H: f32 = 16.0;
+/// The same with a title in it.
+const TITLE_H: f32 = 24.0;
+const ROW_GAP: f32 = 6.0;
+/// The color from before and the one of now, side by side.
+const COMPARE_W: f32 = 2.0 * COMPARE + COMPARE_GAP;
+const COMPARE_GAP: f32 = 4.0;
+/// Of each of the two.
+const COMPARE: f32 = 24.0;
+/// The letter before a number.
+const LETTER_W: f32 = 12.0;
+/// Its height until it was drawn once.
+const POPUP_H: f32 = 390.0;
 
 /// Pointer position at the previous drag step of the popup grip.
 #[derive(Clone, Copy)]
@@ -109,6 +129,7 @@ impl<'a> ColorPicker<'a> {
         Self {
             color,
             id_source: id_source.into(),
+            title: "",
             alpha: true,
             width: None,
             height: None,
@@ -164,19 +185,56 @@ impl<'a> ColorPicker<'a> {
         self
     }
 
+    /// What the color is of, at the top of the popup.
+    pub fn title(mut self, title: &'a str) -> Self {
+        self.title = title;
+        self
+    }
+
     pub fn show(self, ui: &mut Ui) -> Response {
         self.show_full(ui).response
     }
 
-    pub fn show_full(mut self, ui: &mut Ui) -> ColorPickerOutput {
-        let response = self.draw(ui);
+    pub fn show_full(self, ui: &mut Ui) -> ColorPickerOutput {
+        let alpha = self.alpha;
+        self.show_with_swatch(ui, |ui, trigger_rect, color, hovered, is_open| {
+            let style = ui.style();
+            // ── Trigger: checkerboard under a translucent color swatch.
+            if alpha && color.a < 1.0 {
+                push_checker(&mut ui.ctx_mut().paint, trigger_rect.shrink(1.0), 5.0);
+            }
+            let stroke = if is_open {
+                style.palette.accent_active
+            } else if hovered {
+                style.palette.text_secondary
+            } else {
+                style.palette.stroke
+            };
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(
+                RectShape::fill(trigger_rect, Rounding::same(3.0), color).with_stroke(1.0, stroke),
+            ));
+        })
+    }
+
+    /// Keep the full hit area and picker when the color is shown as a
+    /// symbol, such as a curve key. The last two flags are hover and open.
+    pub fn show_with_swatch(
+        mut self,
+        ui: &mut Ui,
+        swatch: impl FnOnce(&mut Ui, Rect, Color, bool, bool),
+    ) -> ColorPickerOutput {
+        let response = self.draw(ui, swatch);
         ColorPickerOutput {
             response,
             edited: self.edited,
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui) -> Response {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        swatch: impl FnOnce(&mut Ui, Rect, Color, bool, bool),
+    ) -> Response {
         let style = ui.style();
         let id = ui.alloc_id(("color_picker", &self.id_source));
         let font = style.fonts.body;
@@ -188,8 +246,10 @@ impl<'a> ColorPicker<'a> {
         let (color, alpha) = (*self.color, self.alpha);
         ui.record_scope(id, WidgetKind::Button, "", trigger_rect, |node| {
             node.value = Some(format_hex(color.to_srgb_u8(), alpha));
+            node.say_its_name();
         });
 
+        in_hsv(ui);
         let hovered = ui.contains_pointer(trigger_rect);
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_pos = ui.ctx().input.pointer_pos;
@@ -204,8 +264,9 @@ impl<'a> ColorPicker<'a> {
             .get(id)
             .map(|m| m.bool_state)
             .unwrap_or(false);
+        let (focused, activated) = super::tab_stop_interact(ui, id);
         let mut is_open = was_open;
-        if pointer_pressed && hovered {
+        if (pointer_pressed && hovered) || activated {
             is_open = !is_open;
         }
 
@@ -221,21 +282,11 @@ impl<'a> ColorPicker<'a> {
             hsv = derive_hsv(cur, Some(hsv));
         }
 
-        // ── Trigger: checkerboard under a translucent color swatch.
-        if self.alpha && self.color.a < 1.0 {
-            push_checker(&mut ui.ctx_mut().paint, trigger_rect.shrink(1.0), 5.0);
+        swatch(ui, trigger_rect, color, hovered, is_open);
+        if focused && !is_open {
+            ui.painter()
+                .focus_ring(trigger_rect, style.rounding.widget, &style);
         }
-        let stroke = if is_open {
-            style.palette.accent_active
-        } else if hovered {
-            style.palette.text_secondary
-        } else {
-            style.palette.stroke
-        };
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(
-            RectShape::fill(trigger_rect, Rounding::same(3.0), *self.color)
-                .with_stroke(1.0, stroke),
-        ));
 
         // ── Popup.
         if is_open {
@@ -246,22 +297,44 @@ impl<'a> ColorPicker<'a> {
             if !was_open {
                 // Fresh open: forget any dragged-to position.
                 ui.ctx_mut().memory.data_remove::<Pos2>(pos_id);
+                let before = Before((!self.mixed.contains(&true)).then_some(*self.color));
+                ui.ctx_mut().memory.data_insert(id, before);
+                if activated {
+                    ui.ctx_mut().memory.focus_scope_requested = Some(popup_area_id);
+                }
             }
 
             // Default placement flips/clamps to stay on screen; a drag on
             // the grip overrides it until the popup is reopened.
-            let default_pos =
-                super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, 320.0, 2.0);
+            let default_pos = match ui.panel_of_rows() {
+                Some(panel) if panel.min.x >= popup_w + 12.0 => {
+                    Pos2::new(panel.min.x - popup_w - 8.0, trigger_rect.min.y)
+                }
+                _ => super::popup_pos(
+                    ui,
+                    popup_area_id,
+                    trigger_rect,
+                    ui.clip_rect(),
+                    popup_w,
+                    POPUP_H,
+                    2.0,
+                ),
+            };
             let mut popup_pos = ui
-                .ctx()
+                .ctx_mut()
                 .memory
-                .data_get::<Pos2>(pos_id)
-                .copied()
+                .data_get_mut::<Pos2>(pos_id)
+                .map(|pos| *pos)
                 .unwrap_or(default_pos);
 
             // Grip drag (uses this frame's pre-layout position, so the
             // popup follows the pointer without a frame of lag).
-            let grip_rect = Rect::from_min_size(popup_pos, Vec2::new(popup_w, GRIP_H));
+            let grip_h = if self.title.is_empty() {
+                GRIP_H
+            } else {
+                TITLE_H
+            };
+            let grip_rect = Rect::from_min_size(popup_pos, Vec2::new(popup_w, grip_h));
             // The grip lives on the popup's floating area (and may sit
             // outside the panel's clip), so hit-test in that context.
             let (saved_area, saved_clip) = (ui.area(), ui.clip_rect());
@@ -305,7 +378,7 @@ impl<'a> ColorPicker<'a> {
                 .area(popup_area_id)
                 .map(|a| a.size.y)
                 .filter(|h| *h > 0.0)
-                .unwrap_or(320.0);
+                .unwrap_or(POPUP_H);
             let screen = ui.ctx().screen_rect();
             popup_pos.x = popup_pos
                 .x
@@ -319,15 +392,27 @@ impl<'a> ColorPicker<'a> {
                 ui.ctx_mut().memory.data_insert(pos_id, popup_pos);
             }
 
-            let body_pos = Pos2::new(popup_pos.x, popup_pos.y + GRIP_H);
+            let body_pos = Pos2::new(popup_pos.x, popup_pos.y + grip_h);
             let scratch_rect = Rect::from_min_size(body_pos, Vec2::new(popup_w, 600.0));
             let body_start_main = ui.ctx().paint.len();
+            let overlay_start = ui.ctx().overlay_paint.len();
 
+            let had_keys = ui.ctx().memory.focused_widget;
+            let escaped = ui.ctx().is_escaped(popup_area_id);
+            ui.ctx_mut().escape_is_for(popup_area_id);
+            if escaped {
+                // A number that somebody types in the popup hears of it too, and drops its text.
+                ui.ctx_mut().input.key_presses.push(KeyPress {
+                    key: Key::Escape,
+                    modifiers: Modifiers::empty(),
+                    repeat: false,
+                });
+            }
             let used_h = {
                 let Ui { ctx, text, .. } = ui;
                 let opts = UiOptions {
                     padding: Vec2::new(8.0, 8.0),
-                    spacing: 6.0,
+                    spacing: ROW_GAP,
                 };
                 let mut inner = Ui::with_root(
                     ctx,
@@ -341,10 +426,15 @@ impl<'a> ColorPicker<'a> {
                 self.popup_body(&mut inner, id, &mut hsv);
                 inner.used_rect().height()
             };
+            if escaped {
+                ui.ctx_mut().input.consume_key(Key::Escape);
+            }
 
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start_main..).collect();
+            // Tooltips of what is in it, which go over it.
+            let tips: Vec<PaintCmd> = ui.ctx_mut().overlay_paint.drain(overlay_start..).collect();
             let popup_rect =
-                Rect::from_min_size(popup_pos, Vec2::new(popup_w, GRIP_H + used_h + 16.0));
+                Rect::from_min_size(popup_pos, Vec2::new(popup_w, grip_h + used_h + 16.0));
             ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(
                 RectShape::fill(
                     popup_rect,
@@ -356,8 +446,8 @@ impl<'a> ColorPicker<'a> {
                 )
                 .with_stroke(style.metrics.border, style.palette.stroke_strong),
             ));
-            // Grip bar: darker strip with a centered drag handle.
-            let grip_rect = Rect::from_min_size(popup_pos, Vec2::new(popup_w, GRIP_H));
+            // Grip bar: darker strip with the title, or a centered drag handle.
+            let grip_rect = Rect::from_min_size(popup_pos, Vec2::new(popup_w, grip_h));
             ui.ctx_mut()
                 .overlay_paint
                 .push(PaintCmd::Rrect(RectShape::fill(
@@ -366,7 +456,22 @@ impl<'a> ColorPicker<'a> {
                     style.palette.active,
                 )));
             let c = grip_rect.center();
-            for dy in [-2.0, 2.0] {
+            if !self.title.is_empty() {
+                let below = ui.ctx().paint.len();
+                let mut painter = ui.painter();
+                let title = painter.elide(self.title, font, popup_w - 16.0, Elide::End);
+                let high = painter.measure_text(&title, font, None).y;
+                let at = Pos2::new(grip_rect.min.x + 8.0, c.y - high * 0.5);
+                painter.text(at, &title, font, style.palette.text, None);
+                let title = ui.ctx_mut().paint.split_off(below);
+                ui.ctx_mut().overlay_paint.extend(title);
+            }
+            let lines: &[f32] = if self.title.is_empty() {
+                &[-2.0, 2.0]
+            } else {
+                &[]
+            };
+            for &dy in lines {
                 ui.ctx_mut().overlay_paint.push(PaintCmd::Line {
                     from: Pos2::new(c.x - 12.0, c.y + dy),
                     to: Pos2::new(c.x + 12.0, c.y + dy),
@@ -375,6 +480,7 @@ impl<'a> ColorPicker<'a> {
                 });
             }
             ui.ctx_mut().overlay_paint.extend(drained);
+            ui.ctx_mut().overlay_paint.extend(tips);
 
             let area =
                 ui.ctx_mut()
@@ -390,8 +496,13 @@ impl<'a> ColorPicker<'a> {
             if ui.ctx().memory.popup_close_requested {
                 is_open = false;
             }
-            if !dropper_armed && ui.ctx().input.key_pressed(Key::Escape) {
+            if !dropper_armed && escaped {
                 is_open = false;
+                let memory = &mut ui.ctx_mut().memory;
+                let inside = memory.focusable_in(popup_area_id);
+                if had_keys.is_some_and(|it| inside.contains(&it)) {
+                    memory.focused_widget = Some(id);
+                }
             }
             if !dropper_armed
                 && pointer_pressed
@@ -408,9 +519,8 @@ impl<'a> ColorPicker<'a> {
             {
                 ui.ctx_mut()
                     .set_cursor_icon(crate::context::CursorIcon::Crosshair);
-                let esc = ui.ctx().input.key_pressed(Key::Escape);
                 let right = ui.ctx().input.right_pressed;
-                if eye.cancelled || esc || right {
+                if eye.cancelled || escaped || right {
                     eye.active = false;
                 } else if eye.picked {
                     if let Some([r, g, b]) = eye.center_color() {
@@ -441,13 +551,13 @@ impl<'a> ColorPicker<'a> {
             rect: trigger_rect,
             hovered,
             pressed: false,
-            clicked: pointer_pressed && hovered,
+            clicked: (pointer_pressed && hovered) || activated,
             hover_anim: if hovered { 1.0 } else { 0.0 },
             press_anim: 0.0,
         }
     }
 
-    fn popup_body(&mut self, ui: &mut Ui, id: crate::id::Id, hsv: &mut PickerHsv) {
+    fn popup_body(&mut self, ui: &mut Ui, id: Id, hsv: &mut PickerHsv) {
         let style = ui.style();
         let text_dim = style.palette.text_secondary;
 
@@ -467,10 +577,10 @@ impl<'a> ColorPicker<'a> {
             sq.min.x + hsv.s * sq.width(),
             sq.min.y + (1.0 - hsv.v) * sq.height(),
         );
-        push_ring(&mut ui.ctx_mut().paint, cursor, 5.0);
+        push_ring(&mut ui.ctx_mut().paint, cursor, 6.0);
 
         // ── Hue bar.
-        let hue = ui.allocate(Vec2::new(SV_W, BAR_H));
+        let hue = ui.allocate(Vec2::new(SV_W, HUE_H));
         ui.name_next("hue");
         let hue_resp = ui.interact(id.with("hue"), hue);
         if hue_resp.pressed
@@ -519,78 +629,14 @@ impl<'a> ColorPicker<'a> {
             push_bar_cursor(&mut ui.ctx_mut().paint, bar, self.color.a);
         }
 
-        // ── RGBA fields (0–255 sRGB, matching hex).
-        let srgb = self.color.to_srgb_u8();
-        let mut vals = [
-            srgb[0] as f32,
-            srgb[1] as f32,
-            srgb[2] as f32,
-            srgb[3] as f32,
-        ];
-        let labels = ["R", "G", "B", "A"];
-        let n = if self.alpha { 4 } else { 3 };
-        let mut rgba_changed = false;
-        ui.horizontal(|ui| {
-            for i in 0..n {
-                ui.label(labels[i]);
-                // The channel fields are `r`, `g`, `b` and `a` under the swatch.
-                ui.name_next(&labels[i].to_lowercase());
-                let out = DragValue::new(&mut vals[i])
-                    .range(0.0..=255.0)
-                    .speed(1.0)
-                    .decimals(0)
-                    .width(34.0)
-                    .mixed(self.mixed[i])
-                    .show_full(ui);
-                rgba_changed |= out.changed;
-                self.edited[i] |= out.changed;
-            }
-        });
-        if rgba_changed {
-            let mut c = Color::from_srgb_u8(
-                vals[0].round() as u8,
-                vals[1].round() as u8,
-                vals[2].round() as u8,
-                255,
-            );
-            c.a = if self.alpha {
-                vals[3] / 255.0
-            } else {
-                self.color.a
-            };
-            *self.color = c;
-            *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
-        }
-
-        // ── Hex field.
-        let hex_now = format_hex(self.color.to_srgb_u8(), self.alpha);
-        ui.horizontal(|ui| {
-            ui.label("Hex");
-            let hex_id = id.with("hex");
-            let mut text = ui
-                .ctx_mut()
-                .memory
-                .data_remove::<String>(hex_id)
-                .unwrap_or_else(|| hex_now.clone());
-            ui.name_next("hex");
-            let out = TextEdit::new(&mut text).width(96.0).show_full(ui);
-            if out.submitted
-                && let Some(c) = parse_hex(&text, self.alpha, self.color.a)
-            {
-                *self.color = c;
-                *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
-                self.edited[..3].fill(true);
-                // Six digits say nothing of the alpha.
-                self.edited[3] |= text.trim().trim_start_matches('#').len() == 8;
-            }
-            if !out.focused {
-                text = format_hex(self.color.to_srgb_u8(), self.alpha);
-            }
-            ui.ctx_mut().memory.data_insert(hex_id, text);
+        let height = style.metrics.control_height;
+        ui.row(height, |ui| {
+            self.compare(ui, id, hsv);
+            self.hex_field(ui, id, hsv);
 
             // ── Pipette button (arms the eyedropper).
             if let Some(eye) = self.eyedropper.as_deref_mut() {
-                let btn = ui.allocate(Vec2::splat(20.0));
+                let btn = ui.allocate(Vec2::splat(height));
                 ui.name_next("dropper");
                 let resp = ui.interact(id.with("dropper"), btn);
                 if resp.hovered {
@@ -641,14 +687,33 @@ impl<'a> ColorPicker<'a> {
                     eye.active = true;
                     eye.is_wanted = true;
                 }
+                show_tooltip_for(ui, btn, "Pick a color from the screen");
             }
         });
+        self.number_fields(ui, hsv);
 
         // ── Cached swatches (Unreal-style saved colors).
         if let Some(swatches) = self.swatches.as_deref_mut() {
             ui.separator();
+            let save = ui.row(height, |ui| {
+                Label::new("Saved colors").color(text_dim).show(ui);
+                ui.name_next("save swatch");
+                Button::add(ui, "Add Color")
+                    .tooltip("Save this color")
+                    .show(ui)
+                    .clicked
+            });
+            if save {
+                let cur = *self.color;
+                swatches.retain(|s| s.to_srgb_u8() != cur.to_srgb_u8());
+                swatches.insert(0, cur);
+                swatches.truncate(MAX_SWATCHES);
+            }
+            if swatches.is_empty() {
+                return;
+            }
             let per_row = ((SV_W + CHIP_GAP) / (CHIP + CHIP_GAP)).floor() as usize;
-            let count = swatches.len() + 1; // plus the save chip
+            let count = swatches.len();
             let rows = count.div_ceil(per_row);
             let block = ui.allocate(Vec2::new(SV_W, rows as f32 * (CHIP + CHIP_GAP) - CHIP_GAP));
 
@@ -663,45 +728,11 @@ impl<'a> ColorPicker<'a> {
                 )
             };
 
-            // Save chip: "+" on a plain field.
-            let save = chip_rect(0);
-            ui.name_next("save swatch");
-            let save_resp = ui.interact(id.with("swatch_save"), save);
-            let fill = if save_resp.hovered {
-                style.palette.hover
-            } else {
-                style.palette.active
-            };
-            ui.ctx_mut().paint.push(PaintCmd::Rrect(
-                RectShape::fill(save, Rounding::same(3.0), fill)
-                    .with_stroke(1.0, style.palette.stroke),
-            ));
-            let c = save.center();
-            let half = 4.0;
-            ui.ctx_mut().paint.push(PaintCmd::Line {
-                from: Pos2::new(c.x - half, c.y),
-                to: Pos2::new(c.x + half, c.y),
-                width: 1.0,
-                color: text_dim,
-            });
-            ui.ctx_mut().paint.push(PaintCmd::Line {
-                from: Pos2::new(c.x, c.y - half),
-                to: Pos2::new(c.x, c.y + half),
-                width: 1.0,
-                color: text_dim,
-            });
-            if save_resp.clicked {
-                let cur = *self.color;
-                swatches.retain(|s| s.to_srgb_u8() != cur.to_srgb_u8());
-                swatches.insert(0, cur);
-                swatches.truncate(MAX_SWATCHES);
-            }
-
             let right_pressed = ui.ctx().input.right_pressed;
             let mut remove: Option<usize> = None;
             let mut apply: Option<Color> = None;
             for (i, swatch) in swatches.iter().enumerate() {
-                let rect = chip_rect(i + 1);
+                let rect = chip_rect(i);
                 ui.name_next(&format!("swatch{i}"));
                 let resp = ui.interact(id.with(("swatch", i)), rect);
                 if swatch.a < 1.0 {
@@ -715,6 +746,7 @@ impl<'a> ColorPicker<'a> {
                 ui.ctx_mut().paint.push(PaintCmd::Rrect(
                     RectShape::fill(rect, Rounding::same(3.0), *swatch).with_stroke(1.0, stroke),
                 ));
+                show_tooltip_for(ui, rect, "Use this color\nRight-click removes it");
                 if resp.clicked {
                     apply = Some(*swatch);
                 }
@@ -722,20 +754,172 @@ impl<'a> ColorPicker<'a> {
                     remove = Some(i);
                 }
             }
-            if let Some(c) = apply {
-                *self.color = if self.alpha {
-                    c
-                } else {
-                    c.with_alpha(self.color.a)
-                };
-                self.edited[..3].fill(true);
-                self.edited[3] |= self.alpha;
-                *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
-            }
             if let Some(i) = remove {
                 swatches.remove(i);
             }
+            if let Some(color) = apply {
+                self.apply(color, hsv);
+            }
         }
+    }
+
+    /// The color from before, which is a button, and the one of now right beside it: only side by
+    /// side one sees a small difference.
+    fn compare(&mut self, ui: &mut Ui, id: Id, hsv: &mut PickerHsv) {
+        let style = ui.style();
+        let rect = ui.allocate(Vec2::new(COMPARE_W, style.metrics.control_height));
+        let before = ui
+            .ctx_mut()
+            .memory
+            .data_get_mut::<Before>(id)
+            .and_then(|it| it.0);
+        let swatch = |ui: &mut Ui, place: Rect, color: Color| {
+            if self.alpha && color.a < 1.0 {
+                push_checker(&mut ui.ctx_mut().paint, place.shrink(1.0), 5.0);
+            }
+            ui.painter().rect_filled(place, 0.0, color);
+        };
+        let edge = |ui: &mut Ui, place: Rect| {
+            ui.painter().rect_stroke(
+                place,
+                style.rounding.small,
+                1.0,
+                style.palette.stroke_strong,
+            );
+        };
+        let Some(before) = before else {
+            swatch(ui, rect, *self.color);
+            edge(ui, rect);
+            return;
+        };
+        // Apart, so that one sees two also where they are the same.
+        let at = Pos2::new(rect.min.x, rect.center().y - COMPARE * 0.5);
+        let left = Rect::from_min_size(at, Vec2::splat(COMPARE));
+        let right = left.translate(Vec2::new(COMPARE + COMPARE_GAP, 0.0));
+        for (place, color) in [(left, before), (right, *self.color)] {
+            swatch(ui, place, color);
+            edge(ui, place);
+        }
+        ui.name_next("before");
+        let (back, focused) = ui.interact_tab_stop(id.with("before"), left);
+        let hex = format_hex(before.to_srgb_u8(), self.alpha);
+        let tip = Tooltip::new(format!("Before \u{b7} click to go back\n{hex}"));
+        if focused {
+            ui.painter().focus_ring(left, style.rounding.small, &style);
+            tip.show_focused(ui, left);
+        } else {
+            tip.show_for(ui, left);
+        }
+        if back.hovered {
+            ui.ctx_mut()
+                .set_cursor_icon(crate::context::CursorIcon::Pointer);
+            ui.painter()
+                .rect_stroke(left, style.rounding.small, 1.0, style.palette.text);
+        }
+        show_tooltip_for(ui, right, "Now");
+        if back.clicked {
+            self.apply(before, hsv);
+        }
+    }
+
+    fn hex_field(&mut self, ui: &mut Ui, id: Id, hsv: &mut PickerHsv) {
+        let hex_id = id.with("hex");
+        let kept = ui.ctx_mut().memory.data_remove::<String>(hex_id);
+        let mut text = kept.unwrap_or_else(|| format_hex(self.color.to_srgb_u8(), self.alpha));
+        let room = SV_W - COMPARE_W - ROW_GAP;
+        let dropper = match self.eyedropper {
+            Some(_) => ui.style().metrics.control_height + ROW_GAP,
+            None => 0.0,
+        };
+        ui.name_next("hex");
+        let out = TextEdit::new(&mut text).width(room - dropper).show_full(ui);
+        if out.submitted
+            && let Some(c) = parse_hex(&text, self.alpha, self.color.a)
+        {
+            *self.color = c;
+            *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
+            self.edited[..3].fill(true);
+            // Six digits say nothing of the alpha.
+            self.edited[3] |= text.trim().trim_start_matches('#').len() == 8;
+        }
+        if !out.focused {
+            text = format_hex(self.color.to_srgb_u8(), self.alpha);
+        }
+        ui.ctx_mut().memory.data_insert(hex_id, text);
+    }
+
+    /// Red, green and blue as in the hex digits, or hue, saturation and value.
+    fn number_fields(&mut self, ui: &mut Ui, hsv: &mut PickerHsv) {
+        const MODES: [&str; 2] = ["RGB", "HSV"];
+        let height = ui.style().metrics.control_height;
+        let mut is_hsv = in_hsv(ui).0;
+        let size = Vec2::new(segmented_width(ui, &MODES), height);
+        let rect = ui.allocate(size);
+        if let Some(at) =
+            SegmentedControl::new("numbers", &MODES).show(ui, rect, usize::from(is_hsv))
+        {
+            is_hsv = at == 1;
+            in_hsv(ui).0 = is_hsv;
+        }
+
+        let srgb = self.color.to_srgb_u8().map(f32::from);
+        let (letters, units, mut values, most) = match is_hsv {
+            true => (
+                ["H", "S", "V", "A"],
+                ["\u{B0}", "%", "%", ""],
+                [hsv.h, hsv.s * 100.0, hsv.v * 100.0, srgb[3]],
+                [360.0, 100.0, 100.0, 255.0],
+            ),
+            false => (["R", "G", "B", "A"], [""; 4], srgb, [255.0; 4]),
+        };
+        let mut mixed = self.mixed;
+        if is_hsv {
+            // Each of the three comes from all of red, green and blue.
+            mixed[..3].fill(self.mixed[..3].contains(&true));
+        }
+        let count = if self.alpha { 4 } else { 3 };
+        let width = (SV_W - ROW_GAP * (count - 1) as f32) / count as f32 - LETTER_W;
+        let mut changed = [false; 4];
+        ui.row(height, |ui| {
+            for i in 0..count {
+                ui.set_spacing(0.0);
+                letter(ui, letters[i]);
+                ui.set_spacing(ROW_GAP);
+                // They are `r`, `g`, `b` and `a`, or `h`, `s` and `v`, under the swatch.
+                ui.name_next(&letters[i].to_lowercase());
+                let field = DragValue::new(&mut values[i]).range(0.0..=most[i]);
+                let field = field.unit(units[i]).speed(1.0).decimals(0);
+                let field = field.width(width).mixed(mixed[i]);
+                changed[i] = field.show_full(ui).changed;
+            }
+        });
+        if changed[3] {
+            self.color.a = values[3] / 255.0;
+            self.edited[3] = true;
+        }
+        if !changed[..3].contains(&true) {
+            return;
+        }
+        if is_hsv {
+            (hsv.h, hsv.s, hsv.v) = (values[0], values[1] / 100.0, values[2] / 100.0);
+            self.apply_hsv(hsv);
+        } else {
+            let [r, g, b, _] = values.map(|value| value.round() as u8);
+            *self.color = Color::from_srgb_u8(r, g, b, 255).with_alpha(self.color.a);
+            *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
+            for (edited, changed) in self.edited.iter_mut().zip(changed) {
+                *edited |= changed;
+            }
+        }
+    }
+
+    /// A color that was kept: from before, or a saved one.
+    fn apply(&mut self, color: Color, hsv: &mut PickerHsv) {
+        let alpha = if self.alpha { color.a } else { self.color.a };
+        *self.color = color.with_alpha(alpha);
+        self.edited[..3].fill(true);
+        self.edited[3] |= self.alpha;
+        *hsv = derive_hsv(self.color.to_srgb_u8(), Some(*hsv));
     }
 
     fn apply_hsv(&mut self, hsv: &mut PickerHsv) {
@@ -745,6 +929,37 @@ impl<'a> ColorPicker<'a> {
         hsv.srgb = [s[0], s[1], s[2]];
         self.edited[..3].fill(true);
     }
+}
+
+/// The color when the picker opened. None if it stood for several.
+#[derive(Clone, Copy)]
+struct Before(Option<Color>);
+
+/// The numbers of the pickers are hue, saturation and value.
+#[derive(Clone, Copy)]
+struct InHsv(bool);
+
+/// One choice for all pickers. It is kept as long as one of their swatches is drawn.
+fn in_hsv<'a>(ui: &'a mut Ui) -> &'a mut InHsv {
+    let id = Id::new("color picker numbers");
+    let memory = &mut ui.ctx_mut().memory;
+    memory.data_get_or_insert_with(id, || InHsv(false))
+}
+
+/// In the middle of the height of the field behind it.
+fn letter(ui: &mut Ui, text: &str) {
+    let style = ui.style();
+    let place = ui.allocate(Vec2::new(LETTER_W, style.metrics.control_height));
+    let mut painter = ui.painter();
+    let height = painter.measure_text(text, style.fonts.body, None).y;
+    let at = Pos2::new(place.min.x, place.center().y - height * 0.5);
+    painter.text(
+        at,
+        text,
+        style.fonts.body,
+        style.palette.text_secondary,
+        None,
+    );
 }
 
 /// Zoomed pixel grid + live color readout following the cursor while the
@@ -905,7 +1120,7 @@ fn hsv_to_color(h: f32, s: f32, v: f32) -> Color {
     )
 }
 
-fn format_hex(srgb: [u8; 4], alpha: bool) -> String {
+pub(super) fn format_hex(srgb: [u8; 4], alpha: bool) -> String {
     if alpha {
         format!(
             "#{:02X}{:02X}{:02X}{:02X}",
@@ -916,7 +1131,7 @@ fn format_hex(srgb: [u8; 4], alpha: bool) -> String {
     }
 }
 
-fn parse_hex(text: &str, alpha: bool, cur_a: f32) -> Option<Color> {
+pub(super) fn parse_hex(text: &str, alpha: bool, cur_a: f32) -> Option<Color> {
     let t = text.trim().trim_start_matches('#');
     let byte = |i: usize| u8::from_str_radix(t.get(i * 2..i * 2 + 2)?, 16).ok();
     match t.len() {
@@ -983,7 +1198,7 @@ fn paint_hue_bar(paint: &mut Vec<PaintCmd>, rect: Rect) {
 fn push_ring(paint: &mut Vec<PaintCmd>, center: Pos2, radius: f32) {
     for (r, w, color) in [
         (radius, 1.0, Color::rgba(0.0, 0.0, 0.0, 0.8)),
-        (radius - 1.0, 1.5, Color::WHITE),
+        (radius - 1.0, 2.0, Color::WHITE),
     ] {
         paint.push(PaintCmd::Rrect(RectShape {
             rect: Rect::from_center_size(center, Vec2::splat(r * 2.0)),
@@ -999,18 +1214,19 @@ fn push_ring(paint: &mut Vec<PaintCmd>, center: Pos2, radius: f32) {
 
 /// Vertical pick line on a horizontal bar at normalized position `t`.
 fn push_bar_cursor(paint: &mut Vec<PaintCmd>, bar: Rect, t: f32) {
-    let x = bar.min.x + t.clamp(0.0, 1.0) * bar.width();
+    let x = (bar.min.x + t * bar.width()).clamp(bar.min.x + 2.0, bar.max.x - 2.0);
     let rect = Rect::from_center_size(
         Pos2::new(x, bar.center().y),
-        Vec2::new(4.0, bar.height() + 4.0),
+        Vec2::new(5.0, bar.height() + 4.0),
     );
     paint.push(PaintCmd::Rrect(RectShape {
         rect,
         rounding: Rounding::same(2.0),
         fill: Some(Color::WHITE),
+        // Dark, so that it is seen on yellow and cyan, too.
         stroke: Some(crate::paint::Stroke {
-            width: 1.0,
-            color: Color::rgba(0.0, 0.0, 0.0, 0.8),
+            width: 1.5,
+            color: Color::rgba(0.0, 0.0, 0.0, 0.9),
         }),
         shadow: None,
         glow: None,

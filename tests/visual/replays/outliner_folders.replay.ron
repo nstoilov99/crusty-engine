@@ -26,7 +26,7 @@
     (frame: 52, do: AssertWidget(widget: "dock/hierarchy/entities/Floor", checked: false)),
     (frame: 52, do: MoveTo(Widget("dock/hierarchy/entities/Stair 3"))),
     (frame: 54, do: Capture("sorted")),
-    (frame: 54, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
+    (frame: 54, do: AssertWidget(widget: "status/unsaved", text: "Locomotion Demo unsaved")),
 
     // A drag puts one more object into the folder.
     (frame: 55, do: MoveTo(Widget("dock/hierarchy/entities/Floor"))),
@@ -49,6 +49,6 @@
     (frame: 87, do: Tap(key: KeyZ, with: [ControlLeft])),
     (frame: 89, do: Tap(key: KeyZ, with: [ControlLeft])),
     (frame: 91, do: Tap(key: KeyZ, with: [ControlLeft])),
-    (frame: 95, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved")),
+    (frame: 95, do: AssertWidget(widget: "status/unsaved", exists: false)),
     (frame: 95, do: AssertWidget(widget: "dock/hierarchy/entities/Block 11/visible", checked: true)),
 ])

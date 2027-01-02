@@ -512,7 +512,7 @@ impl DockApp for Editor {
                     DragValue::new(demo_drag)
                         .range(0.0..=179.0)
                         .speed(0.25)
-                        .suffix("\u{00B0}")
+                        .unit("\u{00B0}")
                         .width(64.0)
                         .show(ui);
                 });

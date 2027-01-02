@@ -49,6 +49,8 @@ mod world_setup;
 use app::App;
 use rust_engine::assets::asset_source::AssetFiles;
 #[cfg(feature = "editor")]
+use rust_engine::engine::editor::project_config::ProjectConfig;
+#[cfg(feature = "editor")]
 use rust_engine::engine::input::GamepadState;
 use rust_engine::engine::utils::WindowConfig;
 use std::sync::Arc;
@@ -123,7 +125,7 @@ impl ApplicationHandler for GameApp {
         }
 
         let mut window_attrs = WindowAttributes::default()
-            .with_title("Rust Game Engine")
+            .with_title(ProjectConfig::load_or_default().name)
             .with_inner_size(LogicalSize::new(
                 self.window_config.width,
                 self.window_config.height,
@@ -335,6 +337,7 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .build_blend_space_previews()
         .into_iter()
         .chain(app.build_anim_previews())
+        .chain(app.build_asset_previews())
     {
         if app.crusty_float_hosts_tab(&tab) {
             app.crusty_float_previews.push((tab, preview));

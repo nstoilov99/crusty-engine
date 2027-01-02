@@ -209,7 +209,7 @@
         name: "object_values",
         scene: "scenes/two_doors.scene",
         features: ["editor"],
-        frames: 90,
+        frames: 94,
         replay: "tests/visual/replays/object_values.replay.ron",
         size: (1280, 720),
     ),
@@ -335,21 +335,22 @@
         replay: "tests/visual/replays/asset_filter.replay.ron",
         size: (1280, 720),
     ),
-    // The menu of the snapping steps, and a step of one's own.
+    // The menu of the snapping steps, and a step of one's own. In a narrow view they are in one
+    // menu.
     (
         name: "snapping",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
         frames: 54,
         replay: "tests/visual/replays/snapping.replay.ron",
-        size: (1280, 720),
+        size: (1600, 900),
     ),
     // F1 on a field: what its component is for.
     (
         name: "component_help",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 52,
+        frames: 72,
         replay: "tests/visual/replays/component_help.replay.ron",
         size: (1280, 1100)
     ),
@@ -401,7 +402,7 @@
         name: "table_samples",
         scene: "scenes/demo.scene",
         features: ["editor"],
-        frames: 150,
+        frames: 156,
         replay: "tests/visual/replays/table_samples.replay.ron",
         args: ["--sample-tables"],
         writes: ["content/data/beasts.table", "content/data/climate.table"],

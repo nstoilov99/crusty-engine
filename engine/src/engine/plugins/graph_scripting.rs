@@ -84,10 +84,10 @@ impl EnginePlugin for GraphScriptingPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest::new(GRAPH_SCRIPTING_ID, "Graph Scripting")
             .with_description(
-                "Runs .graph assets attached to entities: the standard node library, the \
-                 runner system and the compiled-plan cache. Disabling it makes GraphRunner \
-                 components inert and leaves graph documents readable but unrunnable.",
+                "Runs the graphs of your entities. Without it you can still open and edit graphs, \
+                 but they do nothing in the game.",
             )
+            .with_stops("The graphs of your objects do nothing any more.")
             .with_author("rust-engine")
             .with_origin(PluginOrigin::Engine)
             .with_kind(PluginKind::Runtime)

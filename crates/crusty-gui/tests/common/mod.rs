@@ -163,6 +163,8 @@ impl Harness {
         // Bundled font instead of whatever the OS resolves — shaping must be
         // identical across machines for goldens to be shareable.
         let mut text = TextRenderer::new(device.clone(), [1024, 1024]);
+        // The test font has one weight: a title would get its other one from the system.
+        text.use_bundled_fonts_only();
         let family = text
             .load_font(include_bytes!("../fonts/DejaVuSans.ttf").to_vec())
             .expect("failed to load bundled test font");

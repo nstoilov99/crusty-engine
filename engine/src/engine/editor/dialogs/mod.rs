@@ -6,7 +6,8 @@ use crusty_gui::id::Id;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogButtons {
     Ok,
-    OkCancel,
+    /// Cancel, and one that says what it does.
+    Does(&'static str),
     SaveDiscardCancel,
     /// For [`autosave`](crate::engine::editor::autosave): Delete is the secondary action.
     RestoreDeleteLater,
@@ -28,7 +29,7 @@ impl DialogActions {
         }
     }
 
-    /// Of OK. Cancel does nothing.
+    /// Of the button that does it. Cancel does nothing.
     pub fn confirm(action: EditorAction) -> Self {
         Self {
             primary: Some(action),
@@ -46,12 +47,21 @@ impl DialogActions {
 }
 
 #[derive(Debug, Clone)]
+pub struct SaveChoice {
+    pub file: super::command_palette::SaveFile,
+    pub name: String,
+    pub path: String,
+    pub checked: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct Dialog {
     pub id: Id,
     pub title: String,
     pub message: String,
     pub buttons: DialogButtons,
     pub actions: DialogActions,
+    pub choices: Vec<SaveChoice>,
 }
 
 impl Dialog {
@@ -68,6 +78,7 @@ impl Dialog {
             message: message.into(),
             buttons,
             actions,
+            choices: Vec::new(),
         }
     }
 }
@@ -142,6 +153,10 @@ impl DialogStack {
     /// The dialog currently on top of the stack (the one being shown).
     pub fn top(&self) -> Option<&Dialog> {
         self.dialogs.last()
+    }
+
+    pub fn top_mut(&mut self) -> Option<&mut Dialog> {
+        self.dialogs.last_mut()
     }
 
     pub fn pop_top(&mut self) {

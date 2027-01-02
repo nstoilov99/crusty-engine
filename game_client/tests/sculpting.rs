@@ -24,7 +24,7 @@ fn tool(name: &str) -> String {
 }
 
 fn radius(metres: u32) -> String {
-    format!(r#"AssertWidget(widget: "dock/inspector/Landscape/Radius", value: "{metres} m")"#)
+    format!(r#"AssertWidget(widget: "dock/inspector/Landscape/Radius", value: "{metres}.0 m")"#)
 }
 
 fn highest(ground: &Terrain) -> f32 {
@@ -135,7 +135,7 @@ fn a_stroke_can_be_taken_back_and_the_mode_left() {
         &[
             SCULPT,
             play,
-            r#"AssertWidget(widget: "status/state", text: "Playing")"#,
+            r#"AssertWidget(widget: "dock/viewport:0/play state", text: "Playing")"#,
             play,
             SAVED,
         ],
@@ -224,17 +224,19 @@ fn only_one_open_scene_changes_the_same_ground() {
     let sculpt = r#"Click(widget: "dock/viewport:1/sculpt")"#;
     let refused = r#"AssertWidget(widget: "toasts/1", text: "Sculpt Ground: save Demo Scene first, it changes the same ground")"#;
     let undo_refused = r#"AssertWidget(widget: "toasts/1", text: "Undo could not be done: save Demo Scene first, it changes the same ground")"#;
+    // The scene that is not in front is told by its name.
+    let behind = r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#;
     let steps = [
         &[SCULPT, STROKE, UNSAVED][..],
         &twin,
-        &[sculpt, STROKE, refused, UNSAVED],
+        &[sculpt, STROKE, refused, behind],
         &hills,
         &[SAVE, SAVED],
         &twin,
         &[STROKE, UNSAVED],
         // The first has its stroke in the history still.
         &hills,
-        &[UNDO, undo_refused, UNSAVED],
+        &[UNDO, undo_refused, behind],
     ];
     run(&dir, &steps.concat());
 }

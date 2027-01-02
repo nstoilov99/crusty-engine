@@ -28,11 +28,32 @@ fn search<'a>(palette: &'a mut CommandPalette, query: &str) -> Vec<&'a str> {
 }
 
 #[test]
+fn both_graph_panel_names_find_the_outline() {
+    let mut palette = CommandPalette::default();
+    palette.open(
+        &ALL_WORDS,
+        commands(&Keymap::default(), "Save Scene", |_| None),
+        &[],
+    );
+    for query in ["outline", "variables"] {
+        assert!(search(&mut palette, query).contains(&"Show Graph Outline"));
+    }
+}
+
+#[test]
+fn a_search_for_save_finds_the_document_in_front_first() {
+    let mut palette = CommandPalette::default();
+    let all = commands(&Keymap::default(), "Save Graph", |_| None);
+    palette.open(&ALL_WORDS, all, &["command:file.save_all".to_string()]);
+    assert_eq!(search(&mut palette, "save")[0], "Save Graph");
+}
+
+#[test]
 fn the_best_name_comes_first() {
     use Kind::*;
     let names = [
-        (Command, "Save Scene As", "File"),
         (Command, "Save Scene", "File"),
+        (Command, "Save Scene As", "File"),
         (Command, "Toggle Hierarchy", "View"),
         (Entity, "Scene Light", "Street"),
         (Entity, "Duck", ""),
@@ -53,6 +74,41 @@ fn the_best_name_comes_first() {
     assert_eq!(search(&mut palette, "models duck"), ["duck.glb"]);
     assert!(search(&mut palette, "duck scene").is_empty());
     assert!(palette.choose(0).is_none());
+}
+
+#[test]
+fn a_row_says_why_it_was_found() {
+    let mut palette = CommandPalette::default();
+    let all = commands(&Keymap::default(), "Save Scene", |_| None);
+    palette.open(&ALL_WORDS, all, &[]);
+    for (query, name, why) in [
+        ("sky", "New Basic Scene", vec!["sky"]),
+        ("new", "New Basic Scene", vec![]),
+        ("create", "New Basic Scene", vec![]),
+        // Its group is beside it.
+        ("file exit", "Exit", vec![]),
+        ("outl", "Toggle Hierarchy", vec!["outliner"]),
+    ] {
+        search(&mut palette, query);
+        let row = palette.rows().find(|entry| entry.name == name);
+        let row = row.unwrap_or_else(|| panic!("{query} finds {name}"));
+        assert_eq!(row.found_by(query), why, "{query}");
+    }
+}
+
+#[test]
+fn commands_that_match_as_well_stay_in_the_order_of_the_menu() {
+    use Kind::*;
+    let names = [
+        (Command, "Add Directional Light", ""),
+        (Command, "Add Point Light", ""),
+        (Command, "Add Spot Light", ""),
+        (Command, "Flag Hit", ""),
+    ];
+    let mut palette = open_all(&names, &[]);
+    // And what has only its letters somewhere is not beside them.
+    let lights = [names[0].1, names[1].1, names[2].1];
+    assert_eq!(search(&mut palette, "light"), lights);
 }
 
 #[test]
@@ -78,17 +134,47 @@ fn what_was_chosen_last_comes_first() {
     assert_eq!(recent, ["id:Cube", "Copy"]);
 }
 
+/// Without words the list begins with what was used last, and goes on as the menu bar does.
+#[test]
+fn without_words_the_commands_are_by_their_menus() {
+    let mut palette = CommandPalette::default();
+    let all = commands(&Keymap::default(), "Save Scene", |_| None);
+    let recent: Vec<String> = all.iter().rev().take(7).map(|it| it.id.clone()).collect();
+    palette.open(&ALL_WORDS, all, &recent);
+    let headings = |palette: &CommandPalette| -> Vec<String> {
+        let rows = 0..palette.rows().len();
+        let all = rows.filter_map(|row| palette.heading(row).map(|it| it.to_string()));
+        all.collect()
+    };
+    let groups = headings(&palette);
+    let menus = ["Last used", "File", "Edit", "View"];
+    assert_eq!(groups[..4], menus, "{groups:?}");
+    let mut once = groups.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(
+        once.len(),
+        groups.len(),
+        "no menu is there twice: {groups:?}"
+    );
+    let second = (1..palette.rows().len()).find(|row| palette.heading(*row).is_some());
+    assert_eq!(second, Some(5), "five were used last");
+    // With words it is one list, the best first.
+    search(&mut palette, "save");
+    assert!(headings(&palette).is_empty());
+}
+
 #[test]
 fn what_cannot_be_done_now_says_so_and_stays() {
     let why_not = |action: &EditorAction| match action {
-        EditorAction::Paste => Some("nothing was copied"),
+        EditorAction::Paste => Some("nothing was copied".into()),
         _ => None,
     };
     let mut palette = CommandPalette::default();
     let recent = ["command:edit.paste".to_string()];
     palette.open(
         &ALL_WORDS,
-        commands(&Keymap::default(), false, why_not),
+        commands(&Keymap::default(), "Save Scene", why_not),
         &recent,
     );
     assert_ne!(found(&palette)[0], "Paste");
@@ -96,7 +182,7 @@ fn what_cannot_be_done_now_says_so_and_stays() {
     palette.search();
     let row = palette.rows().next().expect("found");
     assert_eq!(
-        (row.name.as_str(), row.refused),
+        (row.name.as_str(), row.refused.as_deref()),
         ("Paste", Some("nothing was copied"))
     );
     assert!(palette.choose(0).is_none());
@@ -105,12 +191,22 @@ fn what_cannot_be_done_now_says_so_and_stays() {
 
 #[test]
 fn a_command_has_its_keys_and_an_id_of_its_own() {
-    let all = commands(&Keymap::default(), false, |_| None);
+    let all = commands(&Keymap::default(), "Save Scene", |_| None);
     let keys = |name: &str| {
         let found = all.iter().find(|entry| entry.name == name);
         found.map(|entry| entry.keys.as_str())
     };
     assert_eq!(keys("Undo"), Some("Ctrl+Z"));
+    assert_eq!(keys("New Basic Scene"), Some("Ctrl+N"));
+    assert_eq!(keys("Save Scene"), Some("Ctrl+S"));
+    assert_eq!(keys("Save All"), Some("Ctrl+Alt+S"));
+    assert_eq!(keys("Save Scene As\u{2026}"), Some("Ctrl+Shift+S"));
+    let saves = all.iter().filter(|entry| entry.name.starts_with("Save"));
+    let saves: Vec<&str> = saves.map(|entry| entry.name.as_str()).collect();
+    assert!(
+        !saves.contains(&"Save"),
+        "one row to save, by its name: {saves:?}"
+    );
     assert_eq!(keys("Play or Stop"), Some("F5"));
     assert_eq!(keys("Debug View: Normal"), Some("2"));
     let mut ids: Vec<&str> = all.iter().map(|entry| entry.id.as_str()).collect();
@@ -121,7 +217,7 @@ fn a_command_has_its_keys_and_an_id_of_its_own() {
 
 #[test]
 fn a_letter_is_not_found_twice_and_a_whole_path_is_found() {
-    let mut all = commands(&Keymap::default(), false, |_| None);
+    let mut all = commands(&Keymap::default(), "Save Scene", |_| None);
     let path = "scenes/main.scene".to_string();
     all.push(Entry {
         rest_key: path.clone(),
@@ -183,4 +279,32 @@ fn twenty_thousand_names_are_searched_in_no_time() {
     }
     println!("the slowest letter took {worst:?}");
     assert!(worst.as_millis() < 250, "{worst:?}");
+}
+
+#[test]
+fn prefabs_of_one_name_are_told_apart_by_their_folders() {
+    use crate::engine::assets::metadata::AssetMetadata;
+    let mut registry = AssetRegistry::new("no such folder".into());
+    for path in ["indoor/lamp.prefab", "outdoor/lamp.prefab", "Tree.prefab"] {
+        let name = path.rsplit(['/', '.']).nth(1).unwrap().to_string();
+        registry.register(AssetMetadata::new(path.into(), AssetType::Prefab, name, 1));
+    }
+    let mut palette = CommandPalette::default();
+    let all = additions(&registry, &hecs::World::new(), None);
+    palette.open(&ALL_WORDS, all, &[]);
+    let rows = |palette: &CommandPalette, name: &str| -> Vec<_> {
+        let rows = palette.rows().filter(|entry| entry.name == name);
+        let row = |it: &Entry| (it.widget.clone(), it.detail.clone(), it.has_namesake);
+        rows.map(row).collect()
+    };
+    let lamp = |folder: &str| {
+        let widget = format!("Add {folder}/lamp.prefab");
+        (widget, folder.to_string(), true)
+    };
+    let both = [lamp("indoor"), lamp("outdoor")];
+    assert_eq!(rows(&palette, "Add Lamp"), both);
+    let tree = ("Add Tree".to_string(), "Prefab".to_string(), false);
+    assert_eq!(rows(&palette, "Add Tree"), [tree]);
+    search(&mut palette, "add lamp outdoor");
+    assert_eq!(rows(&palette, "Add Lamp"), [lamp("outdoor")]);
 }

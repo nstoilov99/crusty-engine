@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use crusty_gui::backend::TargetRenderer;
-use crusty_gui::context::{Context, CursorIcon};
+use crusty_gui::context::CursorIcon;
 // Re-exported so downstream HUD code can draw without a direct crusty-gui dep.
-pub use crusty_gui::context::Ui;
+pub use crusty_gui::context::{Context, KeyPress, Ui};
 pub use crusty_gui::dock::is_drop_target;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Event, RawInput};
@@ -86,6 +86,8 @@ pub fn style_from_theme(theme: &EditorTheme) -> Style {
     style.palette.accent_soft = p.accents.accent_soft;
     style.palette.accent_text = p.accents.on_accent;
     style.palette.danger = p.status.danger;
+    style.palette.danger_text = p.status.danger_text;
+    style.palette.warning = p.status.warning;
     style.palette.selection_fill = p.selection.fill;
     style.palette.selection_text = p.selection.text;
     style.palette.text = p.text.primary;
@@ -642,7 +644,10 @@ impl CrustyRenderer {
         memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     ) -> std::collections::HashMap<String, TextureId> {
-        use crate::engine::editor::icons::{icon_files, load_icon, ICONS_DIR};
+        use crate::engine::editor::icons::{
+            icon_files, load_icon, plain_kind, IconImage, ICONS_DIR, MARK_ICONS, MARK_PREFIX,
+            PLAIN_FOLDER,
+        };
 
         let files = icon_files(std::path::Path::new(ICONS_DIR)).unwrap_or_else(|e| {
             log::warn!("crusty: icon folder {ICONS_DIR} unreadable: {e}");
@@ -653,7 +658,7 @@ impl CrustyRenderer {
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let uploaded = load_icon(&path).and_then(|icon| {
+            let mut upload = |icon: IconImage| {
                 self.upload_mipped_texture(
                     queue.clone(),
                     memory_allocator.clone(),
@@ -663,13 +668,26 @@ impl CrustyRenderer {
                     icon.mip_levels,
                 )
                 .map_err(|e| e.to_string())
-            });
-            match uploaded {
+            };
+            let mut keep = |name: &str, uploaded: Result<TextureId, String>| match uploaded {
                 Ok(id) => {
-                    map.insert(stem.to_string(), id);
+                    map.insert(name.to_string(), id);
                 }
                 Err(e) => log::warn!("crusty: icon {} skipped: {e}", path.display()),
+            };
+            let plain = match stem {
+                "folder-open" => Some(PLAIN_FOLDER.to_string()),
+                stem => plain_kind(stem),
+            };
+            if let Some(name) = plain {
+                let plain = load_icon(&path).map(IconImage::in_gray);
+                keep(&name, plain.and_then(&mut upload));
             }
+            if MARK_ICONS.contains(&stem) {
+                let white = load_icon(&path).map(IconImage::in_white);
+                keep(&format!("{MARK_PREFIX}{stem}"), white.and_then(&mut upload));
+            }
+            keep(stem, load_icon(&path).and_then(&mut upload));
         }
         map
     }

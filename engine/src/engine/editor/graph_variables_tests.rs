@@ -476,7 +476,7 @@ fn display_names_come_from_configuration() {
     assert_eq!(d.display_name(1).as_deref(), Some("Set Player Score"));
     assert_eq!(
         d.display_name(2).as_deref(),
-        Some("Get deleted"),
+        Some("Get Deleted"),
         "a dangling reference still names what it was looking for"
     );
     assert_eq!(d.display_name(3).as_deref(), Some("Event: Hit"));

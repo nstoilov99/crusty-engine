@@ -6,11 +6,15 @@
 //! Everything else comes from the descriptions, also for a component of a game or a
 //! plugin.
 
+use crusty_gui::math::Color;
 use glam::Vec3;
 use hecs::Entity;
 use schema::{Data, Step, Type, Value};
 
+use super::asset_browser_crusty::type_color;
+use super::theme::{self, asset_color};
 use super::InspectorPanel;
+use crate::engine::assets::asset_type::AssetType;
 use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::sky;
 use crate::engine::ecs::{ParticleEffect, SceneView};
@@ -37,6 +41,8 @@ const PLACED: [&str; 9] = [
 #[derive(PartialEq)]
 pub(super) enum Note {
     Dim(&'static str),
+    /// As `Dim`, and it is about what the Sky of the scene sets.
+    OfSky(&'static str),
     Warning(&'static str),
 }
 
@@ -78,12 +84,11 @@ pub(super) fn notes(
             ));
         }
         "DirectionalLight" if sky::sky(scene.world()).is_some() => {
-            notes.push(Note::Dim("The hour of the Sky gives the direction"));
-            notes.push(Note::Dim(
-                "Color and intensity are those of a high sun on a clear day",
+            notes.push(Note::OfSky(
+                "The Sky's time of day sets the direction. Color and Intensity are those at noon.",
             ));
         }
-        "StaticCollision" => notes.push(Note::Dim("Its mesh is in the scene's cooked collision")),
+        "StaticCollision" => notes.push(Note::Dim("Its mesh is in the collision of the scene")),
         _ => {}
     }
     notes
@@ -100,7 +105,7 @@ pub(super) fn icon_of(key: &str) -> &'static str {
         "SpotLight" => "light",
         "RigidBody" => "physics",
         "Collider" | "StaticCollision" => "collider",
-        "CharacterMovement" => "character",
+        "CharacterMovement" | "Player" => "character",
         "PlayerInput" => "input-mapping",
         "ParticleEffect" => "particles",
         "AudioEmitter" | "AudioListener" => "audio",
@@ -108,6 +113,22 @@ pub(super) fn icon_of(key: &str) -> &'static str {
         "AnimGraphRunner" => "anim-graph",
         "ClawScript" => "script",
         _ => "entity",
+    }
+}
+
+/// The colour that goes with an [icon](icon_of) of a component or an entity: that of the asset
+/// it is made of, or of its part of the editor.
+pub(super) fn color_of(icon: &str) -> Color {
+    match icon {
+        "mesh" => type_color(AssetType::Mesh),
+        "prefab" => type_color(AssetType::Prefab),
+        "audio" => type_color(AssetType::Audio),
+        "skeleton" | "character" => type_color(AssetType::Animation),
+        "camera" => asset_color("cameras"),
+        "directional-light" | "point-light" | "light" => asset_color("lights"),
+        "physics" | "collider" => asset_color("physics"),
+        "particles" => asset_color("vfx"),
+        _ => theme::neutral().bright,
     }
 }
 
@@ -244,9 +265,10 @@ pub(super) fn conflict(
     scene: SceneView<'_>,
 ) -> Option<&'static str> {
     if ONE_OF.contains(&key) && ONE_OF.iter().any(|other| has(other)) {
-        return Some("An object is a camera or one light");
+        return Some("An entity is a camera or one light");
     }
-    (key == ONE_IN_SCENE && sky::has_own_sky(scene.world())).then_some("The scene has a Sky")
+    (key == ONE_IN_SCENE && sky::has_own_sky(scene.world()))
+        .then_some("The scene already has a Sky")
 }
 
 /// What an entity gets together with this component, and what takes it along when it goes.

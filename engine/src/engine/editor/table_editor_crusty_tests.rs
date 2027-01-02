@@ -11,6 +11,7 @@ use game_shared::table::{Table, TableType};
 use schema::Data;
 
 use super::asset_browser::AssetBrowserPanel;
+use super::keymap::{taken_keys, Action, Chord, Context as Keys, Keymap, KEYS_OF_DOCUMENTS};
 use super::table_csv::text_of;
 use super::table_editor::{SortBy, TableDialog, TableEditorState};
 use super::table_editor_crusty::{table_editor_panel, TableEditorPanelCtx};
@@ -30,6 +31,8 @@ struct Screen {
     size: Vec2,
     /// Where the tab is.
     panel: Rect,
+    keymap: Keymap,
+    saves: usize,
 }
 
 impl Screen {
@@ -50,10 +53,12 @@ impl Screen {
             file,
             size: SIZE,
             panel: Rect::from_min_size(Pos2::ZERO, SIZE),
+            keymap: Keymap::default(),
+            saves: 0,
         })
     }
 
-    fn frame(&mut self, modifiers: Modifiers, events: Vec<Event>) -> bool {
+    fn frame(&mut self, modifiers: Modifiers, events: Vec<Event>) {
         self.time += 1.0 / 60.0;
         let screen_rect = Rect::from_min_size(Pos2::ZERO, self.size);
         let panel = self.panel;
@@ -65,19 +70,27 @@ impl Screen {
             modifiers,
             events,
         });
-        let mut wants_save = false;
         let ctx = TableEditorPanelCtx {
             state: &mut self.state,
             icons: &Default::default(),
             assets: &mut self.assets,
             focused: true,
-            handle_shortcuts: true,
         };
+        // As the host does it: these keys before the tab is drawn, and what they mean after.
+        self.keymap
+            .take_keys(&mut self.ctx, Keys::Global, &KEYS_OF_DOCUMENTS);
         self.ctx.run_root(&mut self.text, screen_rect, |ui| {
-            wants_save = table_editor_panel(ui, panel, ctx);
+            table_editor_panel(ui, panel, ctx);
         });
+        for (_, action) in taken_keys(&mut self.ctx) {
+            match action {
+                Action::SAVE => self.saves += 1,
+                Action::UNDO => drop(self.state.undo()),
+                Action::REDO => drop(self.state.redo()),
+                _ => self.state.clear_marked(),
+            }
+        }
         self.ctx.end_frame();
-        wants_save
     }
 
     fn wait(&mut self) {
@@ -264,6 +277,19 @@ fn a_click_marks_and_a_second_one_opens() {
 }
 
 #[test]
+fn the_row_footer_resets_and_reverts_as_two_undoable_edits() {
+    let mut s = screen!("ui_row_footer", &three());
+    s.click("rows/wolf/name");
+    s.click("Reset to Defaults");
+    assert_eq!(s.value("wolf", "name"), "");
+    s.click("Revert to Saved");
+    assert_eq!(s.value("wolf", "name"), "Wolf");
+    assert_eq!(s.undo().as_deref(), Some("Revert wolf"));
+    assert_eq!(s.undo().as_deref(), Some("Reset wolf"));
+    assert_eq!(s.value("wolf", "name"), "Wolf");
+}
+
+#[test]
 fn a_number_typed_in_the_details_belongs_to_the_row_that_they_showed() {
     let mut s = screen!("ui_details", &three());
     s.click("rows/wolf/name");
@@ -274,6 +300,90 @@ fn a_number_typed_in_the_details_belongs_to_the_row_that_they_showed() {
     assert_eq!(s.value("eel", "weight"), "0.0");
     assert_eq!(s.state.selected(), Some("eel"));
     assert_eq!(s.undo().as_deref(), Some("Set weight of wolf"));
+}
+
+#[test]
+fn what_is_typed_in_the_grid_or_in_the_details_is_in_the_other_at_once() {
+    let mut s = screen!("ui_typed", &three());
+    let text_of =
+        |s: &Screen, widget: &str| s.ctx.ui_tree().unwrap().find(widget).unwrap().text.clone();
+    s.click("rows/eel/weight");
+    s.click("rows/eel/weight");
+    s.write("2.5");
+    // The details, drawn after the grid, have it to read in the same frame, and not the
+    // number that the row still has.
+    assert_eq!(text_of(&s, "details/Weight"), "2.5");
+    assert_eq!(s.value("eel", "weight"), "0.0");
+    // Dropped, it is gone from both.
+    s.tap(Key::Escape);
+    assert_eq!(s.state.typed, None);
+    assert_eq!(s.value("eel", "weight"), "0.0");
+
+    // The other way round: the cell shows what is typed in the details.
+    s.click("details/Weight");
+    s.write("7");
+    let typed = s.state.typed.clone().expect("typed in the details");
+    assert_eq!((typed.row.as_str(), typed.text.as_str()), ("eel", "7"));
+    assert!(!typed.in_grid);
+    assert_eq!(text_of(&s, "rows/eel/weight"), "7");
+    s.tap(Key::Enter);
+    assert_eq!(s.state.typed, None);
+    assert_eq!(s.value("eel", "weight"), "7.0");
+}
+
+/// It has what the field gives the row when it is left.
+#[test]
+fn a_copy_for_a_crash_has_the_number_that_the_field_takes() {
+    let mut s = screen!("ui_copy", &three());
+    let weight = schema::Value::F32(1.23456);
+    s.state.set("wolf", &"weight".into(), weight).unwrap();
+    s.click("rows/wolf/name");
+    let before = s.state.table().write();
+    s.click("details/Weight");
+    s.wait();
+    assert!(!s.state.is_editing());
+    assert_eq!(s.state.text(), before, "nobody typed");
+    for (typed, taken) in [("2.50", "weight: 2.5,"), ("1,000", "weight: 1000.0")] {
+        s.key(Key::Char('a'), Modifiers::CTRL);
+        s.write(typed);
+        assert!(s.state.text().contains(taken), "{}", s.state.text());
+    }
+    // No number, and one that was given up in this frame.
+    s.key(Key::Char('a'), Modifiers::CTRL);
+    s.write("NaN");
+    assert_eq!(s.state.text(), before);
+    s.write("7");
+    s.tap(Key::Escape);
+    assert_eq!(s.state.text(), before);
+}
+
+/// The arrows are for the grid while it has the keyboard, and not for a button beside it.
+#[test]
+fn an_arrow_at_a_button_moves_no_mark() {
+    let mut s = screen!("ui_arrow", &three());
+    s.click("rows/wolf/name");
+    s.click("filter");
+    s.tap(Key::Tab);
+    let at = s.ctx.memory.focused_widget;
+    assert!(at.is_some() && !s.ctx.text_focused());
+    s.tap(Key::ArrowDown);
+    assert_eq!(s.marked(), ("wolf", "name"));
+    assert_eq!(s.ctx.memory.focused_widget, at);
+}
+
+#[test]
+fn numbers_of_the_grid_have_the_digits_that_they_have() {
+    let mut s = screen!("ui_digits", &three());
+    s.click("rows/eel/weight");
+    s.click("rows/eel/weight");
+    s.write("2.5");
+    s.tap(Key::Enter);
+    s.click("rows/wolf/name");
+    let text_of =
+        |s: &Screen, widget: &str| s.ctx.ui_tree().unwrap().find(widget).unwrap().text.clone();
+    // At least one digit, and no zeros behind the last one that says something.
+    assert_eq!(text_of(&s, "rows/eel/weight"), "2.5");
+    assert_eq!(text_of(&s, "rows/crab/weight"), "0.0");
 }
 
 #[test]
@@ -293,23 +403,45 @@ fn delete_empties_a_cell_and_never_takes_the_row() {
 }
 
 #[test]
-fn rows_come_and_go_with_the_buttons() {
+fn rows_come_and_go_with_the_menu() {
     let mut s = screen!("ui_rows", &three());
+    s.click("Row");
     s.click("Duplicate");
     assert!(s.has("Duplicate wolf"));
     s.click("Duplicate wolf/Add");
     assert_eq!(s.state.selected(), Some("wolf_2"));
     assert_eq!(s.value("wolf_2", "legs"), "4");
+    s.click("Row");
     s.click("Delete");
     assert!(s.state.row("wolf_2").is_none());
     assert_eq!(s.state.selected(), Some("eel"));
     // The first one, and then the last one.
     s.click("rows/wolf/name");
+    s.click("Row");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("eel"));
     s.click("rows/crab/name");
+    s.click("Row");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("eel"));
+}
+
+#[test]
+fn the_menu_of_a_row_says_which_row_it_is_about() {
+    let mut s = screen!("ui_menu_name", &three());
+    s.click("rows/eel/name");
+    s.click("Row");
+    let text_of = |widget: &str| s.ctx.ui_tree().unwrap().find(widget).unwrap().text.clone();
+    assert!(
+        text_of("Duplicate").starts_with("Duplicate Eel"),
+        "{}",
+        text_of("Duplicate")
+    );
+    assert!(
+        text_of("Delete").starts_with("Delete Eel"),
+        "{}",
+        text_of("Delete")
+    );
 }
 
 #[test]
@@ -319,11 +451,12 @@ fn a_data_asset_has_no_grid_until_it_needs_one() {
         &one("\"climate\": (heat: 3.0, is_wet: false, clouds: 0.0)")
     );
     s.wait();
-    assert!(!s.has("rows/climate/heat") && !s.has("Add"));
+    assert!(!s.has("rows/climate/heat") && !s.has("Add Row") && !s.has("Row"));
     s.click("details/Heat");
     s.write("5");
     s.tap(Key::Enter);
     assert_eq!(s.value("climate", "heat"), "5.0");
+    s.click("more");
     s.click("Export");
     assert!(s.has("Export CSV"));
 
@@ -419,9 +552,19 @@ fn the_selected_row_stays_in_sight_when_the_filter_goes() {
     s.click("rows/beast_0400/name");
     s.click("clear filter");
     assert!(s.has("rows/beast_0400/name"));
-    s.click("rows/Key");
-    s.click("rows/Key");
+    s.click("rows/Name");
+    s.click("rows/Name");
     assert!(s.has("rows/beast_0400/name"));
+}
+
+#[test]
+fn the_row_after_the_last_one_adds_a_row() {
+    let mut s = screen!("ui_add_last", &three());
+    s.click("rows/add row/Add Row");
+    assert!(s.state.dialog.is_some());
+    s.write("owl");
+    s.tap(Key::Enter);
+    assert_eq!(s.state.selected(), Some("owl"));
 }
 
 #[test]
@@ -429,7 +572,7 @@ fn a_dialog_does_not_wait_for_a_text_that_is_no_value() {
     let mut s = screen!("ui_add_wrong", &three());
     s.click("rows/wolf/legs");
     s.write("many");
-    s.click("Add");
+    s.click("rows/add row/Add Row");
     assert_eq!(s.state.messages.len(), 1);
     s.write("owl");
     s.tap(Key::Enter);
@@ -475,11 +618,43 @@ fn keys_pressed_fast_reach_the_next_cell() {
 }
 
 #[test]
+fn a_typed_key_is_taken_when_its_row_is_scrolled_away() {
+    let mut s = screen!("ui_key_scrolled", &table_samples::beasts(500));
+    let key = s.rows()[0].clone();
+    let field = format!("rows/{key}/row key");
+    s.click(&field);
+    s.click(&field);
+    s.key(Key::Char('a'), Modifiers::CTRL);
+    s.write("zebra");
+    assert!(s.state.is_editing() && !s.state.is_dirty());
+    let pos = s.ctx.widget_point(&field).unwrap();
+    s.frame(Modifiers::empty(), vec![Event::PointerMoved(pos)]);
+    for _ in 0..4 {
+        let wheel = Event::Scroll(Vec2::new(0.0, -500.0));
+        s.frame(Modifiers::empty(), vec![wheel]);
+    }
+    s.wait();
+    assert!(
+        !s.has(&field) && !s.has("rows/zebra/row key"),
+        "out of view"
+    );
+    assert!(s.state.row("zebra").is_some() && s.state.row(&key).is_none());
+    assert!(s.state.is_dirty() && !s.state.is_editing());
+    // Its field does not give it once more when undo brings the row back.
+    assert!(s.undo().is_some());
+    for _ in 0..4 {
+        s.wait();
+    }
+    assert!(s.state.row(&key).is_some() && !s.state.is_dirty());
+}
+
+#[test]
 fn nothing_is_typed_in_the_grid_behind_a_dialog() {
     let mut s = screen!("ui_behind", &three());
     s.click("rows/wolf/name");
     let file = s.file.with_extension("csv");
     std::fs::write(&file, "key,name\nwolf,Wolf\n").unwrap();
+    s.click("more");
     s.click("Import");
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());
@@ -503,6 +678,7 @@ fn an_import_names_every_row_that_goes() {
     let csv = super::table_csv::write(s.state.table()).unwrap();
     let kept: Vec<_> = csv.lines().take(3).collect();
     std::fs::write(&file, kept.join("\n")).unwrap();
+    s.click("more");
     s.click("Import");
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());
@@ -551,6 +727,7 @@ fn the_only_row_of_a_data_asset_is_always_marked() {
     let two = "\"other\": (heat: 4.0, is_wet: false, clouds: 0.0), \"climate\": (heat: 3.0, is_wet: false, clouds: 0.0)";
     let mut s = screen!("ui_asset_first", &one(two));
     s.click("rows/other/heat");
+    s.click("Row");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("climate"));
     assert!(s.has("details/Heat"));
@@ -638,7 +815,7 @@ fn a_text_that_is_put_right_later_marks_its_cell() {
 fn a_box_in_the_details_keeps_its_keys() {
     let mut s = screen!("ui_details_box", &three());
     s.click("rows/wolf/name");
-    s.click("details/Can Swim");
+    s.click("details/Can swim");
     assert_eq!(s.value("wolf", "can_swim"), "true");
     s.write(" ");
     assert!(s.state.open_cell().is_none());
@@ -661,6 +838,7 @@ fn a_low_window_has_room_for_the_buttons_of_an_import() {
     let csv = super::table_csv::write(s.state.table()).unwrap();
     let kept: Vec<_> = csv.lines().take(3).collect();
     std::fs::write(&file, kept.join("\n")).unwrap();
+    s.click("more");
     s.click("Import");
     s.key(Key::Char('a'), Modifiers::CTRL);
     s.write(&file.display().to_string());
@@ -676,13 +854,15 @@ fn a_low_window_has_room_for_the_buttons_of_an_import() {
 fn ten_thousand_rows_are_no_work_to_draw() {
     let table = table_samples::beasts(10_000);
     let mut s = screen!("ui_many", &table);
+    s.state.set_published();
+    assert_eq!(s.state.unpublished(), Some(0));
     s.wait();
     let mut time = |what: &str, work: &mut dyn FnMut(&mut Screen)| {
         let start = std::time::Instant::now();
         work(&mut s);
         println!("{what}: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0);
     };
-    let frame = |s: &mut Screen| _ = s.frame(Modifiers::empty(), vec![]);
+    let frame = |s: &mut Screen| s.frame(Modifiers::empty(), vec![]);
     time("frame", &mut |s| frame(s));
     time("frame after an edit", &mut |s| {
         let set = s.state.set("beast_0005", &"legs".into(), 3_i64.to_value());
@@ -694,6 +874,7 @@ fn ten_thousand_rows_are_no_work_to_draw() {
         frame(s);
     });
     time("save", &mut |s| s.state.save(&s.file.clone()).unwrap());
+    assert_eq!(s.state.unpublished(), Some(1));
     assert_eq!(s.state.shown().len(), 100);
     assert!(s.has("rows/beast_9900/weight") && !s.has("rows/beast_0099/weight"));
 }
@@ -702,7 +883,7 @@ fn ten_thousand_rows_are_no_work_to_draw() {
 #[test]
 fn only_the_rows_in_view_are_laid_out() {
     const ROWS: usize = 10_000;
-    const ROW: f32 = 26.0;
+    const ROW: f32 = 32.0;
     /// What one line of the wheel scrolls.
     const LINE: f32 = 30.0;
     let mut s = screen!("ui_in_view", &table_samples::beasts(ROWS));
@@ -729,10 +910,12 @@ fn only_the_rows_in_view_are_laid_out() {
     let margin = (ROW - first.height()) / 2.0;
     let top = first.min.y - margin;
     scroll(&mut s, 1e7);
-    let bottom = laid_out(&mut s).last().unwrap().1.max.y + margin;
+    // Under the last row is the one that adds a row.
+    let bottom = laid_out(&mut s).last().unwrap().1.max.y + margin + ROW;
     let height = bottom - top;
     assert!((300.0..SIZE.y).contains(&height), "{height}");
-    let end = ROWS as f32 * ROW - height;
+    let last_in_view = ROWS as f32 * ROW - height;
+    let end = last_in_view + ROW;
 
     let check = |s: &mut Screen, offset: f32| {
         let found = laid_out(s);
@@ -765,10 +948,11 @@ fn only_the_rows_in_view_are_laid_out() {
     check(&mut s, ROW / 2.0);
     scroll(&mut s, 4_321.0 * ROW);
     let half = check(&mut s, 4_321.5 * ROW);
-    assert!(half <= last + 1 && half < 40, "{half} and {last}");
+    // At the end the row that adds one has the place of one.
+    assert!(half <= last + 2 && half < 40, "{half} and {last}");
     // By another order, those that are there now: it goes to the marked row, now the last.
     s.state.view.sort = Some((SortBy::Key, true));
-    check(&mut s, end);
+    check(&mut s, last_in_view);
     scroll(&mut s, -1e7);
     check(&mut s, 0.0);
     assert_eq!(s.rows()[0], "beast_9999");
@@ -789,6 +973,7 @@ fn a_table_with_an_unknown_field_says_why_it_has_no_csv() {
     let why = "no CSV file can have a field that this version does not know";
     let _ = std::fs::remove_file(&file);
     for writes in [true, false] {
+        s.click("more");
         s.click(if writes { "Export" } else { "Import" });
         s.key(Key::Char('a'), Modifiers::CTRL);
         s.write(&file.display().to_string());
@@ -820,20 +1005,45 @@ fn a_table_with_an_unknown_field_says_why_it_has_no_csv() {
 fn a_table_is_published_when_it_is_saved() {
     let mut s = screen!("ui_publish", &three());
     s.wait();
-    assert!(!s.has("Publish Data"), "no server has this table");
-    s.state.publish = Some(Ok(()));
-    s.click("Publish Data");
+    assert!(!s.has("Publish"), "no server has this table");
+    s.state.publish = Some(Ok("http://127.0.0.1:3000".into()));
+    s.click("Publish");
     assert!(std::mem::take(&mut s.state.wants_publish));
 
     s.state.publish = Some(Err("It is being published".into()));
-    s.click("Publish Data");
-    s.state.publish = Some(Ok(()));
+    s.click("Publish");
+    s.state.publish = Some(Ok("http://127.0.0.1:3000".into()));
     s.click("rows/wolf/legs");
     s.write("6");
     s.tap(Key::Enter);
-    s.click("Publish Data");
+    s.click("Publish");
     assert!(!s.state.wants_publish, "it is not saved");
     s.state.save(&s.file).unwrap();
-    s.click("Publish Data");
+    s.click("Publish");
     assert!(s.state.wants_publish);
+}
+
+/// Who types on a cell means another value: not with a letter that is the key for something.
+#[test]
+fn a_letter_that_saves_a_table_opens_no_cell() {
+    let mut s = screen!("ui_save_letter", &three());
+    s.wait();
+    let save = Chord::plain(Key::Char('k'));
+    s.keymap.set_chords(Action::SAVE, vec![save]);
+    let mut press = |letter: char| {
+        let key = Event::Key {
+            key: Key::Char(letter),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::empty(),
+        };
+        let events = vec![key, Event::Text(letter.to_string())];
+        s.frame(Modifiers::empty(), events);
+        s.wait();
+        (s.saves, s.state.open_cell().map(|cell| cell.text.clone()))
+    };
+    assert_eq!(press('k'), (1, None));
+    assert_eq!(press('a'), (1, Some("a".into())));
+    // In the field it is a letter again.
+    assert_eq!(press('k'), (1, Some("ak".into())));
 }

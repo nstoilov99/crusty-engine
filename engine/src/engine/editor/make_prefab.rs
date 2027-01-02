@@ -104,7 +104,7 @@ impl NewPrefab {
     }
 
     pub fn prompt(&self) -> String {
-        format!("Filename (saved to content/{}<name>.prefab):", self.folder)
+        format!("Filename (saved to Content/{}<name>.prefab):", self.folder)
     }
 
     /// Its path in the content folder. `None` while the name is blank, or leads elsewhere.

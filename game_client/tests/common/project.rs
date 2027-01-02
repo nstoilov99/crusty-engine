@@ -15,6 +15,8 @@ pub fn project(name: &str, files: &[&str]) -> PathBuf {
     for file in [
         "input/default.input",
         "scenes/demo.scene",
+        // The one the game starts with: without it Project Settings cannot be saved.
+        "scenes/main.scene",
         "models/Duck.glb",
         "models/Duck.glb.import",
     ]

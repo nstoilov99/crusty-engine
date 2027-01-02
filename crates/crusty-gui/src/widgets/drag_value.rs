@@ -1,12 +1,17 @@
 use std::ops::RangeInclusive;
 
+use super::quantity::{TIMES, clock_text, decimals_of, format_number, in_groups, with_unit_of};
 use crate::animation::approach_half_life;
 use crate::context::{CursorIcon, Ui};
 use crate::input::Key;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
+use crate::text::FontFamily;
 use crate::widgets::TextEdit;
+
+/// A part of the range that is less has no line: a stub of it looks like a mistake.
+const SHORTEST_RANGE: f32 = 0.02;
 
 /// Persisted while the pointer drags the field horizontally.
 #[derive(Clone, Copy)]
@@ -55,6 +60,9 @@ pub struct DragValueOutput {
     /// The user set the number. It can be the one that was there, which is an edit all the
     /// same of a [`mixed`](DragValue::mixed) field.
     pub changed: bool,
+    /// While a number is typed that is out of the range: the one that it becomes, without its
+    /// unit.
+    pub becomes: Option<String>,
 }
 
 /// Numeric field in the spirit of egui's `DragValue`: drag horizontally to
@@ -66,22 +74,28 @@ pub struct DragValue<'a> {
     // f32-widened 0.01 gives 3 — call sites rely on that distinction.
     speed: f64,
     range: Option<RangeInclusive<f32>>,
-    prefix: String,
-    suffix: String,
-    /// The suffix is a unit, with a space before it.
-    has_unit: bool,
+    unit: String,
+    /// The unit is in the last field of the row, and not in this one.
+    is_unit_elsewhere: bool,
+    keep_unit: bool,
     min_decimals: Option<usize>,
     max_decimals: Option<usize>,
     width: Option<f32>,
     height: Option<f32>,
     fill: Option<Color>,
-    caps_step: Option<f32>,
     axis: Option<(String, Color)>,
+    name: Option<String>,
     inert_end: f32,
     range_line: bool,
     whole: bool,
     mixed: bool,
+    mixed_dash: bool,
+    enabled: bool,
+    quiet: bool,
+    shown_decimals: Option<usize>,
+    clock: bool,
     changed: bool,
+    becomes: Option<String>,
 }
 
 /// What the field changes.
@@ -136,21 +150,27 @@ impl<'a> DragValue<'a> {
             value,
             speed: 0.1,
             range: None,
-            prefix: String::new(),
-            suffix: String::new(),
-            has_unit: false,
+            unit: String::new(),
+            is_unit_elsewhere: false,
+            keep_unit: false,
             min_decimals: None,
             max_decimals: None,
             width: None,
             height: None,
             fill: None,
-            caps_step: None,
             axis: None,
+            name: None,
             inert_end: 0.0,
             range_line: false,
             whole: false,
             mixed: false,
+            mixed_dash: false,
+            enabled: true,
+            quiet: false,
+            shown_decimals: None,
+            clock: false,
             changed: false,
+            becomes: None,
         }
     }
 
@@ -169,10 +189,10 @@ impl<'a> DragValue<'a> {
         self
     }
 
-    /// Spinbox caps: −/+ buttons (22px, `header` fill) at the field's
-    /// ends, stepping the value by `step` per click.
-    pub fn caps(mut self, step: f32) -> Self {
-        self.caps_step = Some(step);
+    /// A word inside the field before its number, for a field that has no label beside it:
+    /// `Min 0.00`. In a field that is too narrow for both the word is cut, then left out.
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -183,10 +203,60 @@ impl<'a> DragValue<'a> {
         self
     }
 
-    /// Display-only prefix shown before the number (e.g. `"X: "`).
-    pub fn prefix(mut self, prefix: impl Into<String>) -> Self {
-        self.prefix = prefix.into();
+    /// A [`mixed`](Self::mixed) field shows the dash also where the word has room: another
+    /// field of its row has none, and one row says it in one way. See
+    /// [`mixed_width`](Self::mixed_width).
+    pub fn mixed_dash(mut self, is_dash: bool) -> Self {
+        self.mixed_dash = is_dash;
         self
+    }
+
+    /// Off: the number stays there to read, and nothing changes it. Say why beside it.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Keep a step editable while the setting that uses it is off.
+    pub fn quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
+        self
+    }
+
+    /// Exactly so many decimals, while nobody types: the fields of one row have the same. The
+    /// tooltip and a script have all of the number.
+    pub fn shown_decimals(mut self, decimals: Option<usize>) -> Self {
+        self.shown_decimals = decimals;
+        self
+    }
+
+    /// The number is an hour of the day, and the field shows and takes a time: `09:30`. A drag
+    /// goes by quarters.
+    pub fn clock(mut self) -> Self {
+        self.clock = true;
+        self
+    }
+
+    /// How wide a field with the letter of an [`axis`](Self::axis) is that has room for this
+    /// number.
+    pub fn axis_width(ui: &mut Ui, number: &str) -> f32 {
+        Self::width_with_axis(ui, &in_groups(number), FontFamily::Mono)
+    }
+
+    /// How wide a [`mixed`](Self::mixed) field with the letter of an [`axis`](Self::axis) is
+    /// that has room for the word.
+    pub fn mixed_width(ui: &mut Ui) -> f32 {
+        Self::width_with_axis(ui, MIXED, FontFamily::Medium)
+    }
+
+    fn width_with_axis(ui: &mut Ui, text: &str, family: FontFamily) -> f32 {
+        let style = ui.style();
+        let font = style.fonts.body;
+        let k = font / 12.0;
+        let mut painter = ui.painter();
+        let letter = painter.measure_text_family("X", 10.0 * k, None, FontFamily::Mono);
+        let word = painter.measure_text_family(text, font, None, family);
+        style.metrics.border + 12.0 * k + letter.x + word.x
     }
 
     /// Value change per dragged pixel (default 0.1).
@@ -195,8 +265,10 @@ impl<'a> DragValue<'a> {
         self
     }
 
-    /// A line at the bottom shows where the number is in its range. It follows a drag if
-    /// the speed is the range by the width.
+    /// A line at the bottom shows where the number is in its range: grey, and in the accent
+    /// under the pointer. For a range that is closed for a reason, as 0 to 1 or 0 to 180°,
+    /// and not for a limit that only keeps mistakes out. It follows a drag if the speed is the
+    /// range by the width.
     pub fn range_line(mut self, shows: bool) -> Self {
         self.range_line = shows;
         self
@@ -208,33 +280,39 @@ impl<'a> DragValue<'a> {
         self
     }
 
-    /// Display-only suffix right after the number.
-    pub fn suffix(mut self, suffix: impl Into<String>) -> Self {
-        (self.suffix, self.has_unit) = (suffix.into(), false);
+    /// The unit of the number: grey, at the right end inside the field. It also says how many
+    /// decimals there are, if nobody else does: [`decimals_of`]. Where the field is narrow it is
+    /// the first to go, and the tooltip has it. The sign for "times" stands before the number:
+    /// after it, it looks like the button that clears a search.
+    pub fn unit(mut self, unit: &str) -> Self {
+        self.unit = unit.into();
         self
     }
 
-    /// The unit of the number: grey, at the end of the field, and it gives way to a long
-    /// number. A degree sign stays at the number, as people write it.
-    pub fn unit(self, unit: &str) -> Self {
-        let suffix = unit_suffix(unit);
-        let has_unit = suffix.starts_with(' ');
-        Self {
-            has_unit,
-            ..self.suffix(suffix)
-        }
+    /// Reserve room for the unit even while typing in a wide field.
+    pub fn keep_unit(mut self, keep: bool) -> Self {
+        self.keep_unit = keep;
+        self
     }
 
-    /// Maximum shown decimal places. Default: speed-derived (like egui) —
-    /// `ceil(log10(1/speed))` plus two extra digits when needed to
-    /// round-trip the value.
+    /// The same for one of several side by side, of which only the last shows the unit.
+    pub fn unit_elsewhere(mut self, unit: &str) -> Self {
+        self.unit = unit.into();
+        self.is_unit_elsewhere = true;
+        self
+    }
+
+    /// Maximum shown decimal places. Default: that of the [unit](decimals_of), or
+    /// speed-derived (like egui): `ceil(log10(1/speed))` plus two extra digits when
+    /// needed to round-trip the value.
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.max_decimals = Some(decimals);
         self
     }
 
     /// Minimum shown decimal places (trailing zeros kept up to this count).
-    /// Default: speed-derived, `ceil(log10(1/speed))` clamped to [0, 15].
+    /// Default: that of the [unit](decimals_of), or speed-derived, `ceil(log10(1/speed))`
+    /// clamped to [0, 15].
     pub fn min_decimals(mut self, decimals: usize) -> Self {
         self.min_decimals = Some(decimals);
         self
@@ -246,8 +324,9 @@ impl<'a> DragValue<'a> {
         } else {
             2
         };
-        let max = self.max_decimals.unwrap_or(auto + 2);
-        let min = self.min_decimals.unwrap_or(auto.min(max));
+        let (least, most) = decimals_of(&self.unit).unwrap_or((auto, auto + 2));
+        let max = self.max_decimals.unwrap_or(most);
+        let min = self.min_decimals.unwrap_or(least.min(max));
         (min, max.max(min))
     }
 
@@ -291,6 +370,7 @@ impl<'a> DragValue<'a> {
     /// By how much it changes at least: hundredths for a speed of 0.03.
     fn step(&self) -> f64 {
         match self.speed.abs() {
+            _ if self.clock => 0.25,
             speed if speed > 0.0 && !self.whole => 10f64.powf(speed.log10().floor()).min(1.0),
             _ => 1.0,
         }
@@ -343,6 +423,7 @@ impl<'a> DragValue<'a> {
 
     /// Takes what the user typed, if that is a number.
     fn read(&mut self, typed: &str) {
+        let typed = &*self.plain(typed);
         match &mut self.value {
             Number::F32(_) => {
                 // "nan" and "inf" can be parsed, too.
@@ -360,20 +441,107 @@ impl<'a> DragValue<'a> {
         }
     }
 
+    /// A number as the field shows it, without what is there for the eye alone.
+    fn plain(&self, typed: &str) -> String {
+        if let Some(hour) = hour_of(typed).filter(|_| self.clock) {
+            return hour.to_string();
+        }
+        let plain = typed.replace(',', "");
+        match in_groups(&plain) == typed {
+            true => plain,
+            false => typed.to_string(),
+        }
+    }
+
+    /// What the field takes for `typed` when it is left, for [`Memory::typed_now`]
+    /// (crate::context::memory::Memory::typed_now): what was typed where that is no number.
+    fn taken(&self, typed: &str) -> String {
+        let plain = self.plain(typed);
+        match &self.value {
+            Number::F32(_) => match plain.parse::<f32>().ok().filter(|it| it.is_finite()) {
+                Some(value) if self.clamp(value) != value => self.clamp(value).to_string(),
+                _ => plain,
+            },
+            Number::Whole(_, range) => match whole_number(&plain) {
+                Some(value) => value.clamp(*range.start(), *range.end()).to_string(),
+                None => plain,
+            },
+        }
+    }
+
+    /// See [`DragValueOutput::becomes`]. `None` too for one with too few digits, as the first
+    /// `5` of 500 where 10 is the least: more are to come.
+    fn out_of_range(&self, typed: &str) -> Option<String> {
+        let (is_less, least, becomes) = match &self.value {
+            Number::F32(_) => {
+                let range = self.range.as_ref()?;
+                let value: f32 = typed.parse().ok().filter(|it: &f32| it.is_finite())?;
+                let becomes = self.clamp(value);
+                let words = |number| format_number(number, 0, self.decimal_range().1);
+                let (least, text) = (words(*range.start()), words(becomes));
+                (value < becomes, least, (value != becomes).then_some(text)?)
+            }
+            Number::Whole(_, range) => {
+                let value = whole_number(typed)?;
+                let becomes = value.clamp(*range.start(), *range.end());
+                let text = (value != becomes).then(|| becomes.to_string())?;
+                (value < becomes, range.start().to_string(), text)
+            }
+        };
+        let goes_on = is_less && !typed.starts_with('-') && typed.len() < least.len();
+        (!goes_on).then_some(becomes)
+    }
+
     fn text(&self, min_decimals: usize, max_decimals: usize) -> String {
         match &self.value {
+            Number::F32(value) if self.clock => clock_text(**value),
             Number::F32(value) => format_number(**value, min_decimals, max_decimals),
             Number::Whole(value, _) => value.get().to_string(),
         }
     }
 
-    /// What stands in the field while nobody types, and the unit after it.
-    fn shown(&self, min_decimals: usize, max_decimals: usize) -> (String, &str) {
-        if self.mixed {
-            return (MIXED.into(), "");
+    /// What stands in the field while nobody types.
+    fn shown(&self, min_decimals: usize, max_decimals: usize) -> String {
+        match self.mixed {
+            true => MIXED.into(),
+            false => self.text(min_decimals, max_decimals),
         }
-        let number = self.text(min_decimals, max_decimals);
-        (format!("{}{number}", self.prefix), &self.suffix)
+    }
+
+    /// The range in words: `0 to 10 m`. A limit that nobody gets to is none.
+    fn limits(&self) -> Option<String> {
+        const ENDLESS: f32 = 1e9;
+        let (min, max) = match (&self.value, &self.range) {
+            (Number::F32(_), Some(range)) => (*range.start(), *range.end()),
+            (Number::F32(_), None) => return None,
+            (Number::Whole(_, range), _) => (*range.start() as f32, *range.end() as f32),
+        };
+        let number = |limit: f32| format_number(limit, 0, 3);
+        let whole = |limit: f32| with_unit_of(&number(limit), &self.unit);
+        match (min > -ENDLESS, max < ENDLESS) {
+            (true, true) => Some(format!("{} to {}", number(min), whole(max))),
+            (true, false) => Some(format!("At least {}", whole(min))),
+            (false, true) => Some(format!("At most {}", whole(max))),
+            (false, false) => None,
+        }
+    }
+
+    /// From 0 to 1, from where to where the number goes in its range: from zero where the range
+    /// goes below that, and else from its least. `None` for one that is nowhere in it.
+    fn part(&self) -> Option<(f32, f32)> {
+        let (value, min, max) = match (&self.value, &self.range) {
+            (Number::F32(value), Some(range)) => (**value, *range.start(), *range.end()),
+            (Number::Whole(value, range), _) => {
+                let from = |at: i128| at.saturating_sub(*range.start()) as f32;
+                let least = *range.start() as f32;
+                (least + from(value.get()), least, least + from(*range.end()))
+            }
+            _ => return None,
+        };
+        let at = |value: f32| ((value - min) / (max - min)).clamp(0.0, 1.0);
+        let (zero, part) = (at(min.max(0.0).min(max)), at(value));
+        let is_there = !self.mixed && zero.is_finite() && part.is_finite();
+        is_there.then(|| (zero.min(part), zero.max(part)))
     }
 
     fn clamp(&self, v: f32) -> f32 {
@@ -394,83 +562,39 @@ impl<'a> DragValue<'a> {
         DragValueOutput {
             response,
             changed: self.changed,
+            becomes: self.becomes,
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui) -> Response {
-        let style = ui.style();
-        let id = ui.alloc_id("drag_value");
-        let font = style.fonts.body;
-        let width = self.width.unwrap_or(64.0);
-        let height = self.height.unwrap_or(font + 6.0);
-        let (min_dec, max_dec) = self.decimal_range();
-
-        // ── Edit mode: hand the rect to an embedded TextEdit until the
-        //    user commits (Enter / click-away) or cancels (Escape).
-        if let Some(mut edit) = ui.ctx_mut().memory.data_remove::<EditState>(id) {
-            // By now somebody may have clicked something else.
-            let takes_focus = edit.just_opened && !ui.ctx().input.pointer_pressed;
-            let out = TextEdit::new(&mut edit.text)
-                .id(id.with("text"))
-                .width(width)
-                .height(height)
-                .fill(self.fill.unwrap_or(if style.slot_fields {
-                    style.palette.input
-                } else {
-                    style.palette.active
-                }))
-                .request_focus(takes_focus)
-                .inert_end(self.inert_end)
-                .show_full(ui);
-            edit.just_opened = false;
-            let commit = out.submitted || (!out.focused && !out.cancelled);
-            if commit && edit.text != edit.opened {
-                let raw = edit.text.trim();
-                let raw = raw.strip_prefix(self.prefix.trim()).unwrap_or(raw);
-                let number = raw.trim_end_matches(self.suffix.trim()).trim().to_string();
-                self.read(&number);
-                ui.ctx_mut().memory.took_typed = true;
-            }
-            if !commit && !out.cancelled {
-                ui.ctx_mut().memory.data_insert(id, edit);
-            }
-            return out.response;
+    /// Pointer handling alone for a table cell that owns its text editor and
+    /// keyboard navigation. The caller paints and records the cell.
+    pub fn scrub_in(mut self, ui: &mut Ui, id: crate::id::Id, rect: Rect) -> DragValueOutput {
+        let (hovered, pressed, clicked) = self.pointer(ui, id, rect);
+        let response = Response {
+            id,
+            rect,
+            hovered,
+            pressed,
+            clicked,
+            hover_anim: 0.0,
+            press_anim: 0.0,
+        };
+        DragValueOutput {
+            response,
+            changed: self.changed,
+            becomes: None,
         }
+    }
 
-        // ── Drag mode.
-        let rect = ui.allocate(Vec2::new(width, height));
+    fn pointer(&mut self, ui: &mut Ui, id: crate::id::Id, rect: Rect) -> (bool, bool, bool) {
         let pointer_pos = ui.ctx().input.pointer_pos;
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_released = ui.ctx().input.pointer_released;
         let pointer_down = ui.ctx().input.pointer_down;
 
-        // Spinbox caps claim the field's ends; scrub/edit own the middle.
-        let cap_w = if self.caps_step.is_some() && !style.slot_fields {
-            22.0f32.min(rect.width() * 0.3)
-        } else {
-            0.0
-        };
-        let minus_rect =
-            crate::math::Rect::from_min_size(rect.min, Vec2::new(cap_w, rect.height()));
-        let plus_rect = crate::math::Rect::from_min_size(
-            Pos2::new(rect.max.x - cap_w, rect.min.y),
-            Vec2::new(cap_w, rect.height()),
-        );
-        let over_minus = cap_w > 0.0 && ui.contains_pointer(minus_rect);
-        let over_plus = cap_w > 0.0 && ui.contains_pointer(plus_rect);
-        if let Some(step) = self.caps_step
-            && pointer_pressed
-        {
-            if over_minus {
-                self.add(-f64::from(step));
-            } else if over_plus {
-                self.add(f64::from(step));
-            }
-        }
-
         let mut live = rect;
         live.max.x -= self.inert_end;
-        let hovered = ui.contains_pointer(live) && !over_minus && !over_plus;
+        let hovered = ui.contains_pointer(live);
 
         if pointer_pressed && hovered {
             ui.ctx_mut().memory.active_widget = Some(id);
@@ -530,7 +654,92 @@ impl<'a> DragValue<'a> {
             }
         }
 
-        let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
+        if scrubbing || hovered {
+            ui.ctx_mut().set_cursor_icon(CursorIcon::ResizeEw);
+        }
+        (hovered, pressed, clicked)
+    }
+
+    fn draw(&mut self, ui: &mut Ui) -> Response {
+        let style = ui.style();
+        let id = ui.alloc_id("drag_value");
+        let width = self.width.unwrap_or(64.0);
+        let height = self.height.unwrap_or(style.metrics.control_height);
+        let (min_dec, max_dec) = self.decimal_range();
+
+        // ── Edit mode: hand the rect to an embedded TextEdit until the
+        //    user commits (Enter / click-away) or cancels (Escape).
+        if let Some(mut edit) = ui.ctx_mut().memory.data_remove::<EditState>(id) {
+            // By now somebody may have clicked something else.
+            let takes_focus = edit.just_opened && !ui.ctx().input.pointer_pressed;
+            let unit = self.keep_unit && !self.is_unit_elsewhere && !self.unit.is_empty();
+            let size = if unit {
+                ui.painter().measure_text_family(
+                    &self.unit,
+                    style.fonts.small,
+                    None,
+                    FontFamily::Mono,
+                )
+            } else {
+                Vec2::ZERO
+            };
+            let room = if unit { size.x + 8.0 } else { 0.0 };
+            let out = TextEdit::new(&mut edit.text)
+                .id(id.with("text"))
+                .width(width)
+                .height(height)
+                .fill(self.fill.unwrap_or(style.palette.input))
+                .request_focus(takes_focus)
+                .inert_end(self.inert_end + room)
+                .show_full(ui);
+            if unit {
+                let rect = out.response.rect;
+                let at = Pos2::new(
+                    rect.max.x - self.inert_end - size.x - 6.0,
+                    rect.center().y - size.y * 0.5,
+                );
+                ui.painter().text_family(
+                    at,
+                    &self.unit,
+                    style.fonts.small,
+                    style.palette.text_secondary,
+                    None,
+                    FontFamily::Mono,
+                );
+            }
+            edit.just_opened = false;
+            let commit = out.submitted || (!out.focused && !out.cancelled);
+            let raw = edit.text.trim();
+            let number = raw.trim_end_matches(&*self.unit).trim_start_matches(TIMES);
+            let number = number.trim().to_string();
+            if !commit && !out.cancelled {
+                self.becomes = self.out_of_range(&number);
+            }
+            if out.focused && !out.cancelled {
+                // A field that was only opened gives back what it had, with all of its digits.
+                let typed = (edit.text != edit.opened).then(|| self.taken(&number));
+                ui.ctx_mut().memory.typed_now = typed;
+            }
+            if commit && edit.text != edit.opened {
+                self.read(&number);
+                ui.ctx_mut().memory.took_typed = true;
+            }
+            if !commit && !out.cancelled {
+                ui.ctx_mut().memory.data_insert(id, edit);
+            }
+            return out.response;
+        }
+
+        // ── Drag mode.
+        let rect = ui.allocate(Vec2::new(width, height));
+        let (hovered, pressed, mut clicked) = match self.enabled {
+            true => self.pointer(ui, id, rect),
+            false => (false, false, false),
+        };
+        let (focused, activated) = match self.enabled {
+            true => crate::widgets::focus_interact(ui, id, clicked),
+            false => (false, false),
+        };
         if activated || clicked {
             clicked = true;
             let edit = EditState::open(match self.mixed {
@@ -547,19 +756,13 @@ impl<'a> DragValue<'a> {
                 if !ui.ctx().input.key_pressed(key) {
                     continue;
                 }
-                match self.caps_step {
-                    Some(step) => self.add(way * f64::from(step)),
-                    // A fast one goes as far as with one pixel of a drag.
-                    None if self.speed.abs() > 1.0 && !self.whole => {
-                        self.scrub(way * self.speed.abs());
-                    }
-                    None => _ = self.scrub(way * self.step()),
-                }
+                // A fast one goes as far as with one pixel of a drag.
+                let step = match self.whole {
+                    false if self.speed.abs() > 1.0 => self.speed.abs(),
+                    _ => self.step(),
+                };
+                self.scrub(way * step);
             }
-        }
-
-        if scrubbing || hovered {
-            ui.ctx_mut().set_cursor_icon(CursorIcon::ResizeEw);
         }
 
         let dt = ui.ctx().dt();
@@ -583,206 +786,50 @@ impl<'a> DragValue<'a> {
 
         if style.slot_fields {
             super::paint_slot(ui, rect, self.fill, hover_anim, focused || pressed);
-            let (number, suffix) = self.shown(min_dec, max_dec);
-            paint_slot_value(
-                ui,
-                rect,
-                &number,
-                suffix.trim(),
-                self.axis.as_ref().map(|(_, color)| *color),
-                self.inert_end,
-            );
-            if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
-                node.value = Some(format!("{number}{suffix}"));
-            }
-            return Response {
-                id,
-                rect,
-                hovered,
-                pressed,
-                clicked,
-                hover_anim,
-                press_anim,
-            };
-        }
-
-        let fill = self.fill.unwrap_or(style.palette.input);
-        let stroke = if focused {
-            style.palette.focus_ring
         } else {
-            style
-                .palette
-                .stroke
-                .lerp(style.palette.stroke_strong, hover_anim)
-        };
-        let shape = RectShape::fill(rect, style.rounding.widget, fill)
-            .with_stroke(style.metrics.border, stroke);
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
-
-        // Axis inset edge + letter, inside the border.
-        let mut text_left = rect.min.x;
-        if let Some((label, axis_color)) = &self.axis {
-            let b = style.metrics.border;
-            // The letter is never larger than the value beside it.
-            let k = (font / 10.0).min(1.0);
-            let strip = crate::math::Rect::from_min_size(
-                Pos2::new(rect.min.x + b, rect.min.y + b),
-                Vec2::new(3.0 * k, rect.height() - 2.0 * b),
-            );
-            let r = style.rounding.widget;
-            let strip_rounding = crate::math::Rounding {
-                nw: (r.nw - b).max(0.0),
-                ne: 0.0,
-                sw: (r.sw - b).max(0.0),
-                se: 0.0,
+            let palette = &style.palette;
+            let edge = match focused || pressed {
+                true => palette.focus_ring,
+                false => palette.stroke.lerp(palette.stroke_strong, hover_anim),
             };
-            ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-                strip,
-                strip_rounding,
-                *axis_color,
-            )));
-            let letter_font = 10.0 * k;
-            let lsize = ui.text_mut().measure_family(
-                label,
-                letter_font,
-                None,
-                crate::text::FontFamily::Mono,
+            let shape = RectShape::fill(
+                rect,
+                style.rounding.widget,
+                self.fill.unwrap_or(palette.input),
             );
-            let lpos = Pos2::new(
-                strip.max.x + 5.0 * k,
-                rect.min.y + (rect.height() - lsize.y) * 0.5,
-            );
-            let Ui { ctx, text: tr, .. } = ui;
-            tr.add_text_family(
-                &mut ctx.paint,
-                label,
-                letter_font,
-                lpos,
-                *axis_color,
-                None,
-                crate::text::FontFamily::Mono,
-            );
-            text_left = lpos.x + lsize.x + 2.0 * k;
+            let shape = shape.with_stroke(style.metrics.border, edge);
+            ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
         }
-
-        if cap_w > 0.0 {
-            for (cap, over, glyph) in [(minus_rect, over_minus, "−"), (plus_rect, over_plus, "+")]
-            {
-                let cap = cap.shrink(1.0);
-                let cap_fill = if over {
-                    style.palette.hover
-                } else {
-                    style.palette.header
-                };
-                ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-                    cap,
-                    style.rounding.small,
-                    cap_fill,
-                )));
-                let gsize =
-                    ui.text_mut()
-                        .measure_family(glyph, font, None, crate::text::FontFamily::Mono);
-                let gpos = Pos2::new(
-                    cap.min.x + (cap.width() - gsize.x) * 0.5,
-                    cap.min.y + (cap.height() - gsize.y) * 0.5,
-                );
-                let gcolor = style.palette.text_secondary;
-                let Ui { ctx, text: tr, .. } = ui;
-                tr.add_text_family(
-                    &mut ctx.paint,
-                    glyph,
-                    font,
-                    gpos,
-                    gcolor,
-                    None,
-                    crate::text::FontFamily::Mono,
-                );
+        self.paint_range(ui, rect, hover_anim);
+        let number = self.shown(min_dec, max_dec);
+        let digits = self.shown_decimals.filter(|_| !self.mixed);
+        let is_whole = match digits {
+            Some(digits) => {
+                let painted = self.text(digits, digits);
+                let is_same = painted.parse::<f32>().ok() == number.parse::<f32>().ok();
+                self.paint_value(ui, rect, &painted, [digits, digits]) && is_same
             }
-        }
-
-        // Values render mono — width-stable while scrubbing.
-        let (number, suffix) = self.shown(min_dec, max_dec);
-        let text = format!("{number}{suffix}");
-        let mono = crate::text::FontFamily::Mono;
-        let (mut shown, unit) = match self.has_unit {
-            true => (number, suffix.trim_start()),
-            false => (text.clone(), ""),
+            None => self.paint_value(ui, rect, &number, [min_dec, max_dec]),
         };
-        let mut size = ui.painter().measure_text_family(&shown, font, None, mono);
-        let y = rect.min.y + (rect.height() - size.y) * 0.5;
-        if cap_w > 0.0 {
-            shown.clone_from(&text);
-            size = ui.painter().measure_text_family(&shown, font, None, mono);
-            text_left += ((rect.max.x - text_left) - size.x).max(0.0) * 0.5;
-        } else {
-            let pad = if self.axis.is_some() { 3.0 } else { 6.0 };
-            text_left += pad;
-            let end = rect.max.x - self.inert_end - pad;
-            let unit_size = ui.painter().measure_text_family(unit, font, None, mono);
-            let unit_left = end - unit_size.x;
-            let is_whole = text_left + size.x <= end;
-            if !unit.is_empty() && text_left + size.x + 6.0 <= unit_left {
-                let color = style.palette.text_disabled;
-                let at = Pos2::new(unit_left, y);
-                ui.painter().text_family(at, unit, font, color, None, mono);
-            } else if (!unit.is_empty() || !is_whole) && hovered && !pressed {
-                super::show_tooltip_for(ui, rect, &text);
-            }
-            if self.mixed && !is_whole {
-                shown = "\u{2014}".into();
-                size = ui.painter().measure_text_family(&shown, font, None, mono);
-            }
-            // One that is too long shows fewer decimals.
-            let ending = if unit.is_empty() { suffix } else { "" };
-            for decimals in (0..max_dec).rev() {
-                if self.mixed || self.whole || text_left + size.x <= end {
-                    break;
-                }
-                let number = self.text(decimals.min(min_dec), decimals);
-                shown = format!("{}{number}{ending}", self.prefix);
-                size = ui.painter().measure_text_family(&shown, font, None, mono);
-            }
-        }
-        let color = match self.mixed {
-            true => style.palette.text_disabled,
-            false => style.palette.text_mono,
+        let with_unit = |has_unit: bool| match has_unit && !self.mixed {
+            true => with_unit_of(&number, &self.unit),
+            false => number.clone(),
         };
-        let part = match (&self.value, &self.range) {
-            (Number::F32(value), Some(range)) => {
-                (**value - range.start()) / (range.end() - range.start())
-            }
-            (Number::Whole(value, range), _) => {
-                let from = |at: i128| at.saturating_sub(*range.start()) as f32;
-                from(value.get()) / from(*range.end())
-            }
-            _ => 0.0,
+        // What the row of the field says of it comes first: that has the limits, too.
+        let limits = (self.limits()).filter(|_| !is_whole || !ui.ctx().wants_tooltip());
+        let tip = match (is_whole, limits) {
+            (true, None) => String::new(),
+            (true, Some(limits)) => limits,
+            (false, None) => with_unit(true),
+            (false, Some(limits)) => format!("{}\n{limits}", with_unit(true)),
         };
-        if self.range_line {
-            let border = style.metrics.border;
-            let line = Rect::from_min_max(
-                Pos2::new(rect.min.x + border, rect.max.y - border - 2.0),
-                Pos2::new(rect.max.x - border, rect.max.y - border),
-            );
-            let width = match self.mixed || part.is_nan() {
-                true => 0.0,
-                // At its least, too, it can be seen where the range begins.
-                false => (line.width() * part.clamp(0.0, 1.0)).max(2.0),
-            };
-            let to = Pos2::new(line.min.x + width, line.max.y);
-            let filled = Rect::from_min_max(line.min, to);
-            let track = style.palette.stroke_strong;
-            ui.painter().rect_filled(line, 0.0, track);
-            ui.painter()
-                .rect_filled(filled, 0.0, style.palette.accent_active);
+        if !tip.is_empty() && hovered && !pressed {
+            super::show_tooltip_for(ui, rect, &tip);
         }
-        ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
-        let at = Pos2::new(text_left, y);
-        ui.painter()
-            .text_family(at, &shown, font, color, None, mono);
-        ui.ctx_mut().paint.push(PaintCmd::PopClip);
-
+        let text = with_unit(!self.is_unit_elsewhere);
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
             node.value = Some(text);
+            node.enabled = self.enabled;
         }
         Response {
             id,
@@ -794,95 +841,195 @@ impl<'a> DragValue<'a> {
             press_anim,
         }
     }
-}
 
-/// The value of a number drawn as a slot: at the left with its unit in grey
-/// behind it, and "‹ ›" at the right end, which says that it can be dragged. A
-/// field of a vector has the color of its axis at the left instead, and the
-/// number in the middle.
-fn paint_slot_value(
-    ui: &mut Ui,
-    rect: Rect,
-    number: &str,
-    unit: &str,
-    axis: Option<Color>,
-    inert_end: f32,
-) {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let p = &style.palette;
-    let size = ui.text_mut().measure(number, font, None);
-    let mid = rect.center().y;
-    let mut x = rect.min.x + font * 0.5;
-    if let Some(color) = axis {
-        let r = style.rounding.widget;
-        let strip = Rect::from_min_size(rect.min, Vec2::new(font * 0.25, rect.height()));
-        let rounding = crate::math::Rounding {
-            ne: 0.0,
-            se: 0.0,
-            ..r
+    /// The line of [`range_line`](Self::range_line). `lit`: from 0 to 1, how much the pointer
+    /// is at the field.
+    fn paint_range(&self, ui: &mut Ui, rect: Rect, lit: f32) {
+        let Some((from, to)) = self.part().filter(|_| self.range_line) else {
+            return;
         };
-        ui.painter().rect_filled(strip, rounding, color);
-        x = strip.max.x + (rect.max.x - inert_end - strip.max.x - size.x).max(0.0) * 0.5;
-    }
-    ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
-    ui.painter()
-        .text(Pos2::new(x, mid - size.y * 0.5), number, font, p.text, None);
-    let mut end = x + size.x;
-    if !unit.is_empty() {
-        let small = font * 0.92;
-        let unit_size = ui.text_mut().measure(unit, small, None);
-        let pos = Pos2::new(end + font * 0.25, mid - unit_size.y * 0.5);
-        ui.painter().text(pos, unit, small, p.text_secondary, None);
-        end = pos.x + unit_size.x;
-    }
-    // The sign gives way to a long value.
-    let half = font * 0.22;
-    let sign = rect.max.x - inert_end - font * 0.45;
-    if axis.is_none() && sign - half * 5.0 > end {
-        for (x, toward) in [
-            (sign - half * 3.6, super::ChevronDirection::Left),
-            (sign - half * 0.5, super::ChevronDirection::Right),
-        ] {
-            super::paint_chevron(
-                &mut ui.ctx_mut().paint,
-                Pos2::new(x, mid),
-                half,
-                font * 0.1,
-                toward,
-                p.text_disabled,
-            );
+        let style = ui.style();
+        let (border, palette) = (style.metrics.border, &style.palette);
+        let line = Rect::from_min_max(
+            Pos2::new(rect.min.x + border, rect.max.y - border - 2.0),
+            Pos2::new(rect.max.x - border, rect.max.y - border),
+        );
+        // All that it can be, so that one at its least is a slider, too.
+        ui.painter().rect_filled(line, 0.0, palette.stroke);
+        if to - from >= SHORTEST_RANGE {
+            let x = |part: f32| line.min.x + line.width() * part;
+            let (from, to) = (Pos2::new(x(from), line.min.y), Pos2::new(x(to), line.max.y));
+            let color = palette.text_disabled.lerp(palette.text_secondary, lit);
+            ui.painter()
+                .rect_filled(Rect::from_min_max(from, to), 0.0, color);
         }
     }
-    ui.ctx_mut().paint.push(PaintCmd::PopClip);
-}
 
-/// What stands after a number that has this unit.
-pub fn unit_suffix(unit: &str) -> String {
-    match unit {
-        "" | "\u{b0}" => unit.into(),
-        unit => format!(" {unit}"),
-    }
-}
-
-/// The text of a number, as fields show it: rounded to `max_decimals`, and without zeros at
-/// its end past the first `min_decimals`.
-pub fn format_number(number: f32, min_decimals: usize, max_decimals: usize) -> String {
-    let mut text = format!("{number:.max_decimals$}");
-    if let Some(point) = text.find('.') {
-        let used = text.trim_end_matches('0').len();
-        // Without any decimals there is no point.
-        let least = match min_decimals {
-            0 => point,
-            some => (point + 1 + some).min(text.len()),
+    /// The number at the left, after the letter of its axis, and its unit at the right end.
+    /// Where there is no room for all of it, first the unit goes, then decimals, then the text
+    /// is a little smaller. The letter always stays: without it X, Y and Z look the same.
+    /// Returns whether all of the number and its unit are there.
+    fn paint_value(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        number: &str,
+        [min_dec, max_dec]: [usize; 2],
+    ) -> bool {
+        let style = ui.style();
+        let palette = style.palette;
+        let (font, mono) = (style.fonts.body, FontFamily::Mono);
+        // All of it is smaller on a canvas that is seen from afar.
+        let k = font / 12.0;
+        let border = style.metrics.border;
+        let mut left = rect.min.x + 6.0 * k;
+        let mut end = rect.max.x - self.inert_end - 6.0 * k;
+        let width_of = |ui: &mut Ui, text: &str, size: f32| {
+            ui.painter().measure_text_family(text, size, None, mono).x
         };
-        let used = if used == point + 1 { point } else { used };
-        text.truncate(used.max(least));
+        let at = |ui: &mut Ui, x: f32, size: f32| {
+            let line = ui.painter().measure_text_family("0", size, None, mono).y;
+            Pos2::new(x, rect.center().y - line * 0.5)
+        };
+        ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
+        if let Some((name, color)) = &self.axis {
+            let strip = Rect::from_min_size(
+                Pos2::new(rect.min.x + border, rect.min.y + border),
+                Vec2::new(3.0 * k, rect.height() - 2.0 * border),
+            );
+            let round = style.rounding.widget;
+            let rounding = crate::math::Rounding {
+                nw: (round.nw - border).max(0.0),
+                sw: (round.sw - border).max(0.0),
+                ne: 0.0,
+                se: 0.0,
+            };
+            ui.painter().rect_filled(strip, rounding, *color);
+            let size = 10.0 * k;
+            let at = at(ui, strip.max.x + 3.0 * k, size);
+            // A small letter needs more light than a strip to be read as easily.
+            let light = color.lerp(Color::WHITE, 0.12);
+            ui.painter().text_family(at, name, size, light, None, mono);
+            left = at.x + width_of(ui, name, size) + 3.0 * k;
+            end += 3.0 * k;
+        }
+        if let Some(name) = self.name.as_deref().filter(|_| !self.mixed) {
+            // The number comes first: the word has what that leaves.
+            let gap = 6.0 * k;
+            let unit_w = match &*self.unit {
+                "" => 0.0,
+                _ if self.is_unit_elsewhere => 0.0,
+                TIMES => width_of(ui, TIMES, font) + 2.0 * k,
+                unit => width_of(ui, unit, style.fonts.small) + 3.0 * k,
+            };
+            let room = end - left - width_of(ui, number, font) - unit_w - gap;
+            if room >= 16.0 * k {
+                let (cut, face) = (crate::text::Elide::End, FontFamily::Ui);
+                let mut painter = ui.painter();
+                let shown = painter.elide_family(name, font, room, cut, face);
+                let size = painter.measure_text_family(&shown, font, None, face);
+                let at = Pos2::new(left, rect.center().y - size.y * 0.5);
+                let color = palette.text_secondary;
+                painter.text_family(at, &shown, font, color, None, face);
+                left += size.x + gap;
+            }
+        }
+        let unit = match self.is_unit_elsewhere {
+            true => "",
+            false if self.unit == TIMES && !self.mixed => {
+                let color = palette.text_secondary;
+                let at = at(ui, left, font);
+                ui.painter().text_family(at, TIMES, font, color, None, mono);
+                left += width_of(ui, TIMES, font);
+                ""
+            }
+            false => &*self.unit,
+        };
+        let small = style.fonts.small;
+        let unit_w = match unit {
+            "" => 0.0,
+            unit => width_of(ui, unit, small) + 3.0 * k,
+        };
+
+        if self.mixed {
+            // It is a word, and not a number. As strong as one: the letters of a number are wider.
+            let font_of = FontFamily::Medium;
+            let word = ui.painter().measure_text_family(MIXED, font, None, font_of);
+            // The dash is whole where the word would be cut.
+            let text = match self.mixed_dash || word.x > end - left {
+                true => "\u{2014}",
+                false => MIXED,
+            };
+            let at = Pos2::new(left, rect.center().y - word.y * 0.5);
+            let color = palette.text_secondary;
+            ui.painter()
+                .text_family(at, text, font, color, None, font_of);
+            ui.ctx_mut().paint.push(PaintCmd::PopClip);
+            // What there is to say of it is for its row to say.
+            return true;
+        }
+
+        // The texts there can be, the best first.
+        let plain = number;
+        let number = &*in_groups(number);
+        let mut texts = vec![number.to_string()];
+        match &self.value {
+            Number::F32(value) => {
+                let least = if value.abs() < 10.0 { 1 } else { 0 };
+                let shorter = (least..max_dec).rev();
+                let shorter = shorter.map(|most| in_groups(&self.text(min_dec.min(most), most)));
+                // Something small is not shown as nothing.
+                let is_zero = |text: &String| !text.contains(|c| matches!(c, '1'..='9'));
+                let is_none = is_zero(&texts[0]);
+                texts.extend(shorter.filter(|text| is_none || !is_zero(text)));
+            }
+            Number::Whole(..) => {}
+        }
+        // Before a digit is cut the commas go.
+        texts.push(plain.to_string());
+        let room = end - left;
+        let shown = match width_of(ui, number, font) + unit_w <= room {
+            true => Some((number.to_string(), font, unit_w)),
+            false => {
+                let sizes = [font, font - k];
+                let mut all = sizes
+                    .iter()
+                    .flat_map(|size| texts.iter().map(move |text| (text, *size)));
+                let found = all.find(|(text, size)| width_of(ui, text, *size) <= room);
+                found.map(|(text, size)| (text.clone(), size, 0.0))
+            }
+        };
+        let (shown, size, unit_w) = shown.unwrap_or_else(|| {
+            // Cut without a sign, it would say something that is not true.
+            let size = font - k;
+            let mut painter = ui.painter();
+            let cut = painter.elide_family(number, size, room, crate::text::Elide::End, mono);
+            (cut, size, 0.0)
+        });
+
+        if unit_w > 0.0 {
+            let at = at(ui, end - unit_w + 3.0 * k, small);
+            let color = palette.text_secondary;
+            ui.painter().text_family(at, unit, small, color, None, mono);
+        }
+        let at = at(ui, left, size);
+        let color = match self.enabled {
+            true if self.quiet => palette.text_secondary,
+            true => palette.text,
+            false => palette.text_disabled,
+        };
+        ui.painter()
+            .text_family(at, &shown, size, color, None, mono);
+        ui.ctx_mut().paint.push(PaintCmd::PopClip);
+        shown == number && (unit_w > 0.0 || unit.is_empty())
     }
-    match text.strip_prefix('-') {
-        Some(zero) if zero.chars().all(|c| matches!(c, '0' | '.')) => zero.to_string(),
-        _ => text,
-    }
+}
+
+/// The other way than [`clock_text`]: `9:30` is `9.5`. `None` for what is no time.
+fn hour_of(typed: &str) -> Option<f32> {
+    let (hours, minutes) = typed.split_once(':')?;
+    let (hours, minutes): (u32, u32) = (hours.trim().parse().ok()?, minutes.trim().parse().ok()?);
+    (minutes < 60).then(|| hours as f32 + minutes as f32 / 60.0)
 }
 
 /// `None` if `typed` is no number. A fraction is rounded, without a way through a
@@ -920,7 +1067,94 @@ fn whole_number(typed: &str) -> Option<i128> {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_number, whole_number};
+    use super::*;
+
+    #[test]
+    fn the_line_of_a_range_begins_at_zero() {
+        let part = |mut value: f32, range: std::ops::RangeInclusive<f32>| {
+            DragValue::new(&mut value).range(range).part()
+        };
+        assert_eq!(part(0.25, 0.0..=1.0), Some((0.0, 0.25)));
+        assert_eq!(part(0.0, -90.0..=90.0), Some((0.5, 0.5)));
+        assert_eq!(part(45.0, -90.0..=90.0), Some((0.5, 0.75)));
+        assert_eq!(part(-90.0, -90.0..=90.0), Some((0.0, 0.5)));
+        assert_eq!(part(3.0, 2.0..=4.0), Some((0.0, 0.5)));
+        assert_eq!(DragValue::int(&mut 5, 0..=10).part(), Some((0.0, 0.5)));
+        assert_eq!(DragValue::int(&mut 0, -5..=5).part(), Some((0.5, 0.5)));
+    }
+
+    #[test]
+    fn a_thousand_has_a_comma_and_can_be_typed_with_it() {
+        for (plain, shown) in [
+            ("999.5", "999.5"),
+            ("1000.0", "1,000.0"),
+            ("-25000", "-25,000"),
+            ("NaN", "NaN"),
+            ("09:30", "09:30"),
+        ] {
+            assert_eq!(in_groups(plain), shown);
+        }
+        let typed = |text: &str| {
+            let mut value = 7.0;
+            DragValue::new(&mut value).read(text);
+            value
+        };
+        assert_eq!(typed("1,000.5"), 1000.5);
+        // No group: what somebody means by it is not clear.
+        assert_eq!(typed("1,5"), 7.0);
+    }
+
+    #[test]
+    fn an_hour_is_a_time() {
+        assert_eq!(clock_text(9.0), "09:00");
+        assert_eq!(clock_text(23.999), "24:00");
+        assert_eq!(hour_of("9:30"), Some(9.5));
+        assert_eq!(hour_of("9:75"), None);
+        let mut hour = 9.0;
+        let mut field = DragValue::new(&mut hour).range(0.0..=24.0).clock();
+        assert_eq!(field.text(1, 3), "09:00");
+        field.read("18:15");
+        field.scrub(0.5);
+        assert_eq!(hour, 18.75);
+        DragValue::new(&mut hour).clock().read("6.5");
+        assert_eq!(hour, 6.5);
+    }
+
+    #[test]
+    fn a_number_that_is_typed_out_of_the_range_says_what_it_becomes() {
+        let whole = |typed: &str| DragValue::int(&mut 100, 10..=1000).out_of_range(typed);
+        assert_eq!(whole("1009").as_deref(), Some("1000"));
+        assert_eq!(whole("05").as_deref(), Some("10"));
+        assert_eq!(whole("-5").as_deref(), Some("10"));
+        for fine in ["10", "1000", "", "no", "5"] {
+            assert_eq!(whole(fine), None, "{fine}");
+        }
+        let part = |typed: &str| {
+            let mut value = 1.0;
+            let field = DragValue::new(&mut value).range(0.5..=8.0);
+            field.unit("ms").out_of_range(typed)
+        };
+        assert_eq!(part("9.5").as_deref(), Some("8"));
+        assert_eq!(part("0.1").as_deref(), Some("0.5"));
+        // Of `0.7`.
+        assert_eq!(part("0"), None);
+        assert_eq!(part("7.25"), None);
+        assert_eq!(DragValue::new(&mut 1.0).out_of_range("1e9"), None);
+    }
+
+    #[test]
+    fn a_range_is_said_and_a_limit_that_nobody_gets_to_is_not() {
+        let limits = |range: std::ops::RangeInclusive<f32>, unit: &str| {
+            DragValue::new(&mut 1.0).range(range).unit(unit).limits()
+        };
+        assert_eq!(limits(0.0..=10.0, "").as_deref(), Some("0 to 10"));
+        assert_eq!(limits(0.01..=8.0, "m").as_deref(), Some("0.01 to 8 m"));
+        assert_eq!(limits(0.0..=f32::MAX, "m").as_deref(), Some("At least 0 m"));
+        assert_eq!(limits(f32::MIN..=f32::MAX, "m"), None);
+        assert_eq!(DragValue::new(&mut 1.0).limits(), None);
+        let whole = DragValue::int(&mut 5, 1..=i32::MAX).limits();
+        assert_eq!(whole.as_deref(), Some("At least 1"));
+    }
 
     #[test]
     fn a_number_has_no_more_zeros_than_it_must() {

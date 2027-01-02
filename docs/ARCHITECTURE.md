@@ -327,8 +327,8 @@ Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 
 Panels are tabs in a crusty-gui dock tree (`DockNode` splits/leaves, persisted as
 `editor_layout_crusty.ron` by `dock_crusty::CrustyDockLayout`). Documents (scene viewports,
-graphs, curves, blend spaces, meshes, tables) share one **document strip** leaf, whose tabs
-are a row across the window, between the menu bar and the main toolbar (`DockArea::strip`);
+graphs, curves, blend spaces, meshes, tables, and the tabs of assets below) share one **document strip** leaf, whose tabs
+are a row across the window, below the menus and the play controls (`DockArea::strip`);
 everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
 `Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`, `Table`) and swaps the surrounding
 panels when the focused document's kind changes — Unreal-style asset editors inside the main window. Each
@@ -338,8 +338,8 @@ end of the menu bar (`ReadyLayout`, or one the user saved); gotchas in `docs/KNO
 ```
 Scene (default)                          AnimGraph (default)
 ┌─────────────────────────────────────┐  ┌──────────────────────────────────────┐
+│ menus, play controls, search        │  │ menus, play controls, search         │
 │ document tabs                       │  │ document tabs                        │
-│ main toolbar                        │  │ main toolbar                         │
 ├──────────┬───────────────┬──────────┤  ├─────────┬────────────────┬───────────┤
 │Hierarchy │  documents    │Inspector │  │Variables│   documents    │  Preview  │
 │   17%    │  (viewports…) │   23%    │  │   18%   │   (graphs…)    │           │
@@ -349,8 +349,27 @@ Scene (default)                          AnimGraph (default)
 ```
 
 `ScriptGraph` is Variables 18% | documents 62% | Details 20% (Details alone on the
-right); `BlendSpace`, `Curve`, `Mesh` and `Table` are documents over Assets | Console (those
-tabs embed their own details/preview).
+right); `BlendSpace`, `Curve`, `Mesh` (also for the tabs of assets) and `Table` are documents over Assets | Console (those
+tabs embed their own details/preview). Beside a graph or an asset the bottom panel starts hidden.
+In a window of 1200 to 1700 px the side panels of a ready layout have widths in pixels, and each
+panel of the bottom dock has its own height (`dock_sizes`); a layout from an older file keeps its own.
+
+### Asset tabs
+
+A material, a texture, a sound and an animation clip open as documents that need no other panel:
+a picture at the left, details at the right.
+
+| What | Where |
+|---|---|
+| The kinds, and which file opens as which | `AssetDocKind` (`editor/secondary_kind.rs`); `SecondaryWindowKind::Asset(kind)` for saving and closing |
+| State, undo, save, the text of a recovery copy | `AssetDocument` (`editor/asset_docs/mod.rs`) over `MaterialDoc`, `TextureDoc`, `SoundDoc` and `ClipDoc`. Textures and sounds are only looked at: they are never unsaved |
+| Drawing | `asset_doc_panel`, and one `*_crusty.rs` for each kind. `DocumentFrame` (`editor/document_frame.rs`) has the header, the hints and the column of details |
+| Open tabs, GPU pictures, sound, files changed from outside | `AssetDocs` (`game_client/src/app/asset_docs.rs`), by kind and path |
+| Recovery, questions about unsaved work | `app/autosave.rs`, `app/unsaved.rs` in the client |
+
+The id of a tab is `AssetDocKind::prefix()`, a colon and the path below the content folder, as in
+`material:materials/rock.material`. It is in the saved layout, so a prefix never changes. These
+tabs have no layout profile of their own: they use `Mesh`.
 
 ### Graph side panels
 
@@ -645,7 +664,7 @@ If the server's answer is lost, the publisher connects again and compares the ha
 
 A key of the client is one of four slots (`net.rs`), and the row says which ability is in it (`Abilities::in_slot`). The HUD
 (`hud.rs`) draws the slots from the same rows. A cooldown is drawn from its own row, which has its start and its end, so a new
-number in the table does not move one that runs. **Publish Data** in the table editor starts `cargo xtask publish-data`
+number in the table does not move one that runs. **Publish to Server** in the table editor starts `cargo xtask publish-data`
 (`local_server::publish_data_command`) in a thread, and the Console gets what it said.
 
 **The table editor** (M18.8, `engine/src/engine/editor/`) opens a `.table` as a document tab:
@@ -703,7 +722,7 @@ prefab files ──resolve──> world + Instance ──compare with Base──
 | Say what is what | `Role` in `editor/instance_look.rs` | Drawn from the world in each frame, held nowhere: a part, an instance, added to one, how many changes, what is wrong. The Hierarchy has at most one mark for it: trouble before a change before added |
 | Click in the picture | `clicked` in `instance_look.rs` | First the outermost instance, then one level further in with each click, and other clicks stay on the level that was entered. A click in the Hierarchy takes the row itself |
 | A value back to the prefab | `Back` in `editor/rows.rs`, `Targets::set_as_in_prefab` | Only of the row's own value: exactly what the prefab has, and nothing that an edit would take along, so the override is gone |
-| The whole instance | `editor/instance_strip_crusty.rs` | Its prefab, every change with a way back, also one that the prefab has no place for any more, Revert all, and Unlink in a menu, which asks first if changes without a place would be lost. An instance inside the prefab shows it read-only. Another prefab is a `RelinkCommand`: the changes stay in the link, and those that find their part and field count |
+| The whole instance | `editor/instance_strip_crusty.rs` | Its prefab, every change with a way back, also one that the prefab has no place for any more, Apply All and Revert All, and Unlink in a menu, which asks first if changes without a place would be lost. An instance inside the prefab shows it read-only. Another prefab is a `RelinkCommand`: the changes stay in the link, and those that find their part and field count |
 | A prefab in its own tab | `read_prefab_with`, `save_prefab`, `SceneDocument::prefab_root` | A `SceneDocument` as any other, whose path is that of a prefab: with one root, which cannot go or be doubled, and everything new below it. A save refuses to replace a file that it cannot read. A save writes the prefab file and then updates the instances in the other tabs. It is not played, cooked, streamed or kept among the recent scenes. The light and the sky to see it by are `NotInScene`, and one of its own is used instead; with a sun of its own there is no sky around it. Save All saves prefabs before scenes |
 | Create Prefab | `make_prefab`, `MakePrefabCommand` (`editor/make_prefab.rs`) | The file gets the object and all below it, the scene an instance in its place with the id that the object had. What names a part of it elsewhere in the scene follows to the new id, also in an override whose part is away. The file is written before the command and stays after an undo; it goes only if the command fails |
 | Apply | `plan_apply`, `Applied`, `ends` (`editor/prefab_apply.rs`), `app/prefab_apply.rs` in the client | A change becomes a `ChangeCommand` in the prefab's own document, which opens behind the scene, with ids as the prefab has them. In the scene it stays an override that waits, which only the open editor knows (`Waiting`). The save of the prefab updates all instances and then ends those without which the instance looks the same (`Base::needless`), through `CommandHistory::execute_keeping_redo` |
@@ -756,7 +775,7 @@ does that after the keys that are still in the queue, and `App::after_typing` go
 
 **Panels cannot write a scene.** Those of the engine and of plugins get a `SceneView` (`ecs/scene_view.rs`), which only gives shared
 references, and leave what the user does in their `Edits` (`editor/edits.rs`). `App::take_panel_edits` puts that on the history after
-the frame, and drops it while the game runs. `Targets` makes the `ChangeCommand`s: set a place, add or remove a component, for one
+the frame. While the game runs it takes only the values of the Inspector, for `PlayEdits`, and drops the rest. `Targets` makes the `ChangeCommand`s: set a place, add or remove a component, for one
 object or for several at once, all of them or none. What no file has, such as whether a collider is drawn and where an animation is, is a
 `PictureChange` (`editor/picture.rs`), without an undo. The test `engine/tests/scene_writes.rs` looks for writes in the rest of the editor.
 
@@ -2071,6 +2090,11 @@ set while Playing or Paused, survives a pause and ends with Stop. While it is se
 - **Stop**: Clear world, deserialize from snapshot, rebuild physics
 - **EntityGuid**: `uuid::Uuid` component on every entity for identity across restore
 - **Selection**: Stored as GUID, remapped to new Entity handle after restore
+- **Values changed while it runs**: `PlayEdits` (`editor/play_edits.rs`) has an undo of its own, and for each edit what the
+  user gave: the numbers of a vector that they typed, and not the others, which the game may have moved. A redo gives that again.
+  Stop makes `PlayChanges` of it, by id and path. `PlayChanges::keep` gives it all to the scene as it is by then, with what the
+  Inspector takes along, as one `ChangeCommand`, and leaves out what has no place or names an object that is not there. The chip
+  and the list are `play_changes_crusty.rs`
 
 ### Run Criteria Integration
 

@@ -38,6 +38,7 @@ use std::path::PathBuf;
 use crusty_gui::context::{Context as GuiContext, InputState};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
+use crusty_gui::widgets::TextEdit;
 use serde::{Deserialize, Serialize};
 
 pub const KEYMAP_FILE: &str = "keymap.ron";
@@ -356,6 +357,11 @@ actions! {
 
     // ── File
     SAVE => "file.save", "Save", "File", Global, Live;
+    NEW_SCENE => "file.new_scene", "New Basic Scene", "File", Global, Live;
+    OPEN_SCENE => "file.open_scene", "Open Scene…", "File", Global, Live;
+    SAVE_SCENE_AS => "file.save_scene_as", "Save Scene As…", "File", Global, Live;
+    SAVE_ALL => "file.save_all", "Save All", "File", Global, Live;
+    PREFERENCES => "file.preferences", "Editor Preferences…", "File", Global, Live;
 
     // ── Selection: of the scene, or of the document in front
     CUT       => "edit.cut", "Cut", "Selection", Global, Live;
@@ -363,12 +369,14 @@ actions! {
     PASTE     => "edit.paste", "Paste", "Selection", Global, Live;
     DUPLICATE => "edit.duplicate", "Duplicate", "Selection", Global, Live;
     DELETE    => "edit.delete", "Delete", "Selection", Global, Live;
-    RENAME_OBJECT => "edit.rename", "Rename Object", "Selection", Global, Live;
-    FOCUS_SELECTION => "view.focus_selection", "Focus Selection", "Selection", Global, Live;
+    RENAME_OBJECT => "edit.rename", "Rename Entity", "Selection", Global, Live;
+    FOCUS_SELECTION => "view.focus_selection", "Frame Selection", "Selection", Global, Live;
+    SELECT_ALL => "edit.select_all", "Select All", "Selection", Global, Live;
+    TOGGLE_HIDDEN => "view.toggle_hidden", "Hide or Show in Editor", "Selection", Global, Live;
 
     // ── History
-    UNDO => "edit.undo", "Undo", "History", Global, Live;
-    REDO => "edit.redo", "Redo", "History", Global, Live;
+    UNDO => "edit.undo", "Undo", "General", Global, Live;
+    REDO => "edit.redo", "Redo", "General", Global, Live;
 
     // ── View
     TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Toggle Bottom Panel", "View", Global, Live;
@@ -383,10 +391,10 @@ actions! {
     BRUSH_SOFTER   => "brush.softer", "More Falloff", "Brush", Sculpting, Live;
 
     // ── Help
-    COMPONENT_HELP => "help.component", "Component Help", "Help", Global, Live;
+    COMPONENT_HELP => "help.component", "Component Help", "General", Global, Live;
 
     // ── Wires
-    STRAIGHTEN => "graph.straighten", "Straighten Connections", "Wires", Canvas, Unimplemented;
+    STRAIGHTEN => "graph.straighten", "Straighten Connections", "Alignment", Canvas, Unimplemented;
 
     // ── Movement
     NUDGE_UP         => "graph.nudge_up", "Nudge Up", "Movement", Canvas, Live;
@@ -444,7 +452,7 @@ actions! {
     DEBUG_STOP        => "graph.debug_stop", "Stop Session", "Debugging", GraphTab, Live;
 
     // ── Input model (structural, listed for the cheat sheet)
-    CANCEL => "editor.cancel", "Dismiss / Abort / Revert", "Input Model", Global, Fixed;
+    CANCEL => "editor.cancel", "Cancel or Close", "General", Global, Fixed;
 }
 
 impl Action {
@@ -727,14 +735,59 @@ impl Keymap {
         pressed
     }
 
+    /// The one rule for whose a press is where a panel of a document has the keyboard, in the
+    /// dock and in a window of its own:
+    ///
+    /// 1. the text field that somebody types in, if the press [is for text](is_for_text). Of
+    ///    the others only Save goes past it, which takes the text along;
+    /// 2. Save, Undo, Redo and Delete, on the keys that the user gave them;
+    /// 3. the panel, with the keys that it has itself.
+    ///
+    /// Call it before the panel is drawn, and not while something over the panel has the
+    /// keys. It takes those of `actions` out of the input, and the host does them after the
+    /// panels: [`taken_keys`]. `ctx` is the narrowest one of the document: an action of that
+    /// goes before a general one on the same key.
+    pub fn take_keys(&self, gui: &mut GuiContext, ctx: Context, actions: &[Action]) {
+        // One that let go of the keyboard in the last frame does not count any more.
+        let is_typing = gui.text_was_focused() && gui.memory.focused_widget.is_some();
+        let InputState {
+            key_presses,
+            typed_text,
+            ..
+        } = &mut gui.input;
+        let mut taken: Vec<(Chord, Action)> = Vec::new();
+        key_presses.retain(|kp| {
+            let chord = Chord::new(kp.key, kp.modifiers);
+            let action = self.resolve(chord, ctx).filter(|it| actions.contains(it));
+            let goes_past = |it: &Action| *it == Action::SAVE && !is_for_text(chord);
+            let Some(action) = action.filter(|it| !is_typing || goes_past(it)) else {
+                return true;
+            };
+            // Nor does the letter of the key open a cell of a table, or the like.
+            let is_it = |letter: char| {
+                Key::of_char(letter) == kp.key || (letter, kp.key) == (' ', Key::Space)
+            };
+            if let Some(at) = typed_text.find(is_it) {
+                typed_text.remove(at);
+            }
+            if !kp.repeat {
+                taken.push((chord, action));
+            }
+            false
+        });
+        gui.memory.data_insert(taken_keys_id(), taken);
+    }
+
     /// Rows the Preferences ▸ Keyboard Shortcuts page renders, in display
     /// order: by context (most specific first), then by group, then by name.
     ///
     /// The page builds *only* from this, which is what makes "every action is
     /// reachable in preferences" a property of the data rather than a promise
-    /// somebody has to keep by hand.
+    /// somebody has to keep by hand. An action that is not built yet is not in it: its key
+    /// would do nothing.
     pub fn rows(&self) -> Vec<PrefsRow> {
         let mut rows: Vec<PrefsRow> = Action::all()
+            .filter(|action| action.status() != Unimplemented)
             .map(|action| PrefsRow {
                 action,
                 chords: self.chords_for(action).to_vec(),
@@ -760,8 +813,10 @@ impl Keymap {
         self.rows()
             .into_iter()
             .filter(|r| {
+                // `ra` is in "General", but nobody looks for that by it.
+                let group = r.action.group().to_ascii_lowercase();
                 r.action.name().to_ascii_lowercase().contains(&q)
-                    || r.action.group().to_ascii_lowercase().contains(&q)
+                    || group.starts_with(&q)
                     || r.chords
                         .iter()
                         .any(|c| c.label().to_ascii_lowercase().contains(&q))
@@ -781,11 +836,12 @@ impl Keymap {
 
     /// Same chord, same context, two actions. Cross-context collisions are
     /// *not* conflicts — that is shadowing, and it is how the map is meant to
-    /// work.
+    /// work. A key of an action that is not built yet is free for others.
     pub fn conflicts(&self) -> Vec<Conflict> {
         let mut seen: BTreeMap<(Context, Chord), Action> = BTreeMap::new();
         let mut out = Vec::new();
-        for b in self.bindings() {
+        let bindings = self.bindings();
+        for b in bindings.filter(|b| b.action.status() != Unimplemented) {
             let k = (b.context(), b.chord);
             match seen.get(&k) {
                 Some(first) => out.push(Conflict {
@@ -911,6 +967,31 @@ impl Keymap {
     }
 }
 
+/// What the user's keys do to a document, whatever panel it has.
+pub const KEYS_OF_DOCUMENTS: [Action; 5] = [
+    Action::SAVE,
+    Action::UNDO,
+    Action::REDO,
+    Action::DELETE,
+    Action::DELETE_SELECTION,
+];
+
+fn taken_keys_id() -> Id {
+    Id::new("keys taken before the panels")
+}
+
+/// What [`Keymap::take_keys`] took in this frame, for the host to do.
+pub fn taken_keys(gui: &mut GuiContext) -> Vec<(Chord, Action)> {
+    (gui.memory.data_remove(taken_keys_id())).unwrap_or_default()
+}
+
+/// Whether a press is for the text field that somebody types in: a letter of the text, or a
+/// key that the field has itself, as Ctrl+V.
+pub fn is_for_text(chord: Chord) -> bool {
+    !chord.mods.intersects(Modifiers::CTRL | Modifiers::ALT)
+        || TextEdit::takes(chord.key, chord.mods)
+}
+
 /// What [`global_keys_free`] cannot read from the gui itself.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HostKeyState {
@@ -948,11 +1029,12 @@ pub fn help_key_free(ctx: &GuiContext, host: &HostKeyState, keymap: &Keymap) -> 
 fn is_typing(ctx: &GuiContext) -> bool {
     let is_chord = |mods: Modifiers| mods.intersects(Modifiers::CTRL | Modifiers::ALT);
     // This runs before the fields of this frame are drawn.
-    ctx.text_was_focused() && !is_chord(ctx.input.modifiers)
+    ctx.text_has_keys() && !is_chord(ctx.input.modifiers)
 }
 
 impl HostKeyState {
-    fn lets_through(&self, ctx: &GuiContext) -> bool {
+    /// Whether nothing else than a field of the panels has the keys.
+    pub fn lets_through(&self, ctx: &GuiContext) -> bool {
         !self.game_has_keys
             && !self.dragging_tab
             && !self.capturing_shortcut
@@ -1020,9 +1102,16 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // descriptor's `quick_key`, not from here — it has no fixed chord.
         (Action::QUICK_PLACE, vec![]),
         (Action::SAVE, c("Ctrl+S")),
+        (Action::NEW_SCENE, c("Ctrl+N")),
+        (Action::OPEN_SCENE, c("Ctrl+O")),
+        (Action::SAVE_SCENE_AS, c("Ctrl+Shift+S")),
+        (Action::SAVE_ALL, c("Ctrl+Alt+S")),
+        (Action::PREFERENCES, c("Ctrl+,")),
+        (Action::SELECT_ALL, c("Ctrl+A")),
         (Action::DELETE, c("Del")),
         (Action::RENAME_OBJECT, c("F2")),
         (Action::FOCUS_SELECTION, c("F")),
+        (Action::TOGGLE_HIDDEN, c("H")),
         (Action::CUT, c("Ctrl+X")),
         (Action::COPY, c("Ctrl+C")),
         (Action::PASTE, c("Ctrl+V")),
@@ -1472,24 +1561,15 @@ mod tests {
     // ── Acceptance 14: every action is reachable in preferences
 
     #[test]
-    fn acceptance_14_every_action_appears_in_the_preferences_page() {
+    fn acceptance_14_every_action_that_works_appears_in_the_preferences_page() {
         let km = Keymap::default();
         let rows = km.rows();
-        assert_eq!(
-            rows.len(),
-            Action::all().count(),
-            "the page builds from Action::all(), so the counts cannot drift"
-        );
         let mut listed: Vec<&str> = rows.iter().map(|r| r.action.id()).collect();
         listed.sort_unstable();
-        let mut every: Vec<&str> = Action::all().map(|a| a.id()).collect();
+        let built = Action::all().filter(|a| a.status() != ActionStatus::Unimplemented);
+        let mut every: Vec<&str> = built.map(|a| a.id()).collect();
         every.sort_unstable();
         assert_eq!(listed, every);
-        // Unimplemented actions are listed too — dimmed, not hidden, so a user
-        // reading the table finds the key rather than wondering.
-        assert!(rows
-            .iter()
-            .any(|r| r.action.status() == ActionStatus::Unimplemented));
     }
 
     #[test]
@@ -1533,11 +1613,7 @@ mod tests {
                 .any(|r| r.action == Action::BOOKMARK_STORE),
             "group search"
         );
-        assert_eq!(
-            km.rows_matching("").len(),
-            Action::all().count(),
-            "empty = all"
-        );
+        assert_eq!(km.rows_matching("").len(), km.rows().len(), "empty = all");
         assert!(km.rows_matching("zzzznope").is_empty());
     }
 
@@ -1861,6 +1937,64 @@ mod tests {
                 pressed
             );
             assert!(input.key_presses.is_empty());
+        }
+    }
+
+    /// The narrower context has the key; a repeat is taken and does nothing; what nobody of
+    /// `actions` has stays for the panel.
+    #[test]
+    fn the_keys_of_a_document_are_taken_before_its_panel() {
+        use crusty_gui::context::KeyPress;
+        let mut km = Keymap::default();
+        km.set_chords(Action::SAVE, vec![Chord::plain(Key::Char('q'))]);
+        km.set_chords(Action::UNDO, vec![Chord::plain(Key::Space)]);
+        let press = |key: Key, repeat: bool, ctx: Context| {
+            let mut gui = GuiContext::new();
+            let modifiers = Modifiers::empty();
+            gui.input.typed_text = match key {
+                Key::Char(letter) => format!("{letter}-"),
+                _ => " -".into(),
+            };
+            gui.input.key_presses = vec![KeyPress {
+                key,
+                modifiers,
+                repeat,
+            }];
+            km.take_keys(&mut gui, ctx, &KEYS_OF_DOCUMENTS);
+            let left = gui.input.key_presses.len();
+            assert_eq!(gui.input.typed_text.len(), 1 + left);
+            let taken: Vec<_> = taken_keys(&mut gui).iter().map(|(_, it)| *it).collect();
+            assert!(taken_keys(&mut gui).is_empty(), "once");
+            (left, taken)
+        };
+        let q = Key::Char('q');
+        assert_eq!(press(q, false, Context::Global), (0, vec![Action::SAVE]));
+        assert_eq!(press(q, true, Context::Global), (0, vec![]));
+        // The canvas straightens with it.
+        assert_eq!(press(q, false, Context::Canvas), (1, vec![]));
+        let space = press(Key::Space, false, Context::Global);
+        assert_eq!(space, (0, vec![Action::UNDO]));
+        assert_eq!(press(Key::Char('m'), false, Context::Global), (1, vec![]));
+    }
+
+    /// Ctrl+S is for Save while somebody types, and Ctrl+V, a letter and Delete are not.
+    #[test]
+    fn a_field_has_its_keys_before_the_user_has() {
+        let is_for = |text: &str| is_for_text(Chord::parse(text).unwrap());
+        for text in [
+            "3",
+            "Shift+M",
+            "Ctrl+V",
+            "Ctrl+X",
+            "Ctrl+A",
+            "Del",
+            "Enter",
+            "Ctrl+Left",
+        ] {
+            assert!(is_for(text), "{text}");
+        }
+        for text in ["Ctrl+S", "Ctrl+Shift+S", "Alt+S", "Ctrl+Z"] {
+            assert!(!is_for(text), "{text}");
         }
     }
 

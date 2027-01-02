@@ -5,7 +5,7 @@
 //! same objects back as other entities.
 
 use hecs::Entity;
-use schema::{Data, New, Put, Schema, Step, Value};
+use schema::{Data, Kind, New, Put, Schema, Step, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
@@ -20,8 +20,8 @@ use crate::engine::scene::links::Resolved;
 use crate::engine::scene::scene_format::EntityData;
 use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree};
 
-pub(super) const GONE: &str = "the object is not in the scene any more";
-const ID_IS_TAKEN: &str = "an object with the same id is in the scene";
+pub(super) const GONE: &str = "the entity is not in the scene any more";
+const ID_IS_TAKEN: &str = "an entity with the same id is in the scene";
 
 /// An edit that can be undone. `apply` and `revert` look first whether they can
 /// do all of it: one that fails has changed nothing. They give the ids of what
@@ -57,7 +57,7 @@ pub struct Done {
 /// A state of the scene: the number of all of it, and that of what its file has, which is not
 /// the ground. No two states have the same.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-struct State {
+pub struct State {
     all: u64,
     objects: u64,
 }
@@ -116,6 +116,11 @@ impl CommandHistory {
         let all = self.last_state;
         let objects = if is_of_ground { before.objects } else { all };
         State { all, objects }
+    }
+
+    /// The state that the scene is in.
+    pub fn state(&self) -> State {
+        self.state
     }
 
     /// Change the history cap; trims the oldest entries if over it.
@@ -368,12 +373,20 @@ pub struct Change {
     pub value: Option<Value>,
 }
 
+/// The angles about the axes, in degrees, that somebody typed for a rotation. `None` for
+/// those that they left alone.
+pub type Turn = [Option<f32>; 3];
+
 /// Changes values: a field, a component that comes or goes, a name.
 #[derive(Debug)]
 pub struct ChangeCommand {
     /// What the user edits: the object, a part of it and the place in that. `None` for
     /// what goes on with nothing.
     place: Option<(Uuid, Part, Vec<Step>)>,
+    /// How many of the first changes the user gave. The others go with them.
+    given: usize,
+    /// What of a rotation is new. The changes have it whole.
+    turn: Option<Turn>,
     /// What to change, one after another. Once that is done, the way back: only what is
     /// different, so that an undo leaves all else as it is by then.
     changes: Vec<(Uuid, Part, Put)>,
@@ -432,9 +445,9 @@ impl Edited {
         }
         let done = self.now.as_mut().is_some_and(|now| now.change(path, new));
         done.then_some(()).ok_or_else(|| match &self.part {
-            Part::Name => "the object has no name any more".to_string(),
-            Part::Component(key) => format!("the object has no {key} any more, or another one"),
-            Part::Kept => "the object has not this component any more".into(),
+            Part::Name => "the entity has no name any more".to_string(),
+            Part::Component(key) => format!("the entity has no {key} any more, or another one"),
+            Part::Kept => "the entity has not this component any more".into(),
         })
     }
 
@@ -446,12 +459,16 @@ impl Edited {
         self.now.as_ref()
     }
 
+    pub fn before(&self) -> Option<&Value> {
+        self.before.as_ref()
+    }
+
     /// Whether something is there now.
     pub fn has(&self, path: &[Step]) -> bool {
         self.now.as_ref().is_some_and(|now| now.at(path).is_some())
     }
 
-    fn differs(&self) -> bool {
+    pub fn differs(&self) -> bool {
         self.now != self.before
     }
 
@@ -471,7 +488,7 @@ impl Edited {
                 let component = doc.registry.get(key).ok_or("nobody knows this component")?;
                 if self.before.is_none() && component.is_refused(doc.world, self.entity) {
                     return Err(format!(
-                        "the {key} of the object is kept as its file has it"
+                        "the {key} of the entity is kept as its file has it"
                     ));
                 }
                 value.as_ref().is_none_or(|value| component.takes(value))
@@ -525,9 +542,12 @@ impl ChangeCommand {
     pub fn new(changes: Vec<Change>, description: impl Into<String>) -> Self {
         let first = changes.first();
         let place = first.map(|it| (it.id, it.part.clone(), it.path.clone()));
+        let given = changes.len();
         let changes = changes.into_iter();
         Self {
             place,
+            given,
+            turn: None,
             changes: changes
                 .map(|it| (it.id, it.part, put(it.path, it.value)))
                 .collect(),
@@ -543,6 +563,32 @@ impl ChangeCommand {
     pub fn at_once(mut self) -> Self {
         self.place = None;
         self
+    }
+
+    /// Only the first `given` changes are what the user gave.
+    pub(super) fn given_first(mut self, given: usize) -> Self {
+        self.given = given;
+        self
+    }
+
+    /// The changes are of rotations, and the user typed these angles.
+    pub fn turned(mut self, turn: Option<Turn>) -> Self {
+        self.turn = turn;
+        self
+    }
+
+    pub(super) fn turn(&self) -> Option<Turn> {
+        self.turn
+    }
+
+    /// All that it is to change, before that is done.
+    pub(super) fn changes(&self) -> &[(Uuid, Part, Put)] {
+        &self.changes
+    }
+
+    /// What the user gave of that.
+    pub(super) fn given(&self) -> &[(Uuid, Part, Put)] {
+        &self.changes[..self.given.min(self.changes.len())]
     }
 
     /// Whether another step can go on with it.
@@ -751,13 +797,57 @@ impl ChangeCommand {
         self.changes = parts.iter().flat_map(of_part).collect();
     }
 
+    /// Whether the scene has something that the way back is of.
+    pub(super) fn has_place(&self, doc: &SceneDocument) -> bool {
+        let mut lists = self.lists.iter();
+        !self.entities(doc).is_empty() || lists.any(|list| list.check(doc).is_ok())
+    }
+
+    /// The way back leaves out what is not in the scene any more.
+    pub(super) fn drop_gone(&mut self, doc: &SceneDocument) {
+        let found = self.entities(doc);
+        self.changes.retain(|(id, ..)| found.contains_key(id));
+        find_roots(doc, &mut self.lists);
+        self.lists.retain(|list| list.check(doc).is_ok());
+    }
+
+    /// The way back of a list is that of the items that are different now, so that it leaves
+    /// the others as they are by then. A rotation is one value.
+    pub(super) fn narrow(&mut self, doc: &SceneDocument) {
+        let entities = self.entities(doc);
+        let items = |(id, part, put): &(Uuid, Part, Put)| {
+            let (Part::Component(key), New::Value { value, .. }) = (part, &put.new) else {
+                return None;
+            };
+            let component = doc.registry.get(key)?;
+            let now = component.read(doc.world, *entities.get(id)?)?;
+            let (Value::List(old), Value::List(now)) = (value, now.at(&put.path)?) else {
+                return None;
+            };
+            let is_one = component.ty.kind_at(&put.path) == Some(&Kind::Rotation);
+            if is_one || old.len() != now.len() {
+                return None;
+            }
+            let both = old.iter().zip(now).enumerate();
+            let new = both.filter(|(_, (old, now))| old != now);
+            let new = new.map(|(at, (old, _))| {
+                let path = [&put.path[..], &[Step::Index(at)]].concat();
+                (*id, part.clone(), self::put(path, Some(old.clone())))
+            });
+            Some(new.collect::<Vec<_>>())
+        };
+        let changes = self.changes.iter();
+        let changes = changes.flat_map(|it| items(it).unwrap_or_else(|| vec![it.clone()]));
+        self.changes = changes.collect();
+    }
+
     /// Whether the edit goes on with `later`.
-    fn goes_on_with(&self, later: &Self) -> bool {
+    pub(super) fn goes_on_with(&self, later: &Self) -> bool {
         self.place.is_some() && self.place == later.place
     }
 
     /// `later` was made after this one, and is undone together with it.
-    fn take_in(&mut self, later: Self, doc: &SceneDocument) {
+    pub(super) fn take_in(&mut self, later: Self, doc: &SceneDocument) {
         self.description = later.description;
         let known = self.lists.iter().enumerate();
         let known: HashMap<Uuid, usize> = known.map(|(at, it)| (it.root(), at)).collect();

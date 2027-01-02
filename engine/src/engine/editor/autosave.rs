@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::project_config::PROJECT_FILE;
-use super::secondary_kind::SecondaryWindowKind;
+use super::secondary_kind::{AssetDocKind, SecondaryWindowKind};
 use crate::engine::assets::import::{is_source, ImportFile};
 use crate::engine::assets::AssetType;
 use crate::engine::input::input_file::INPUT_FILE;
@@ -24,6 +24,9 @@ use crate::engine::utils::atomic_file::atomic_write;
 pub const FOLDER: &str = ".autosave";
 const LOCK: &str = "lock";
 
+/// Its clips can be those of a model, which has a copy of its own.
+const CLIP: SecondaryWindowKind = SecondaryWindowKind::Asset(AssetDocKind::Clip);
+
 /// What a copy is of. Paths are those in the content folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CopyOf {
@@ -31,10 +34,8 @@ pub enum CopyOf {
     Scene(String),
     /// A scene that has no file yet, by the number of its tab.
     NewScene(u32),
-    /// Of a mesh it is its material slots.
+    /// Of a mesh it is its material slots, of a clip its markers.
     Document(SecondaryWindowKind, String),
-    /// The events of the clips in this file.
-    AnimEvents(String),
     ProjectSettings,
     Input,
 }
@@ -45,8 +46,8 @@ impl CopyOf {
         match self {
             Self::NewScene(tab) => format!("new/{tab}.scene"),
             Self::Document(SecondaryWindowKind::Mesh, path) => format!("content/{path}.slots"),
+            Self::Document(CLIP, path) => format!("content/{path}.events"),
             Self::Scene(path) | Self::Document(_, path) => format!("content/{path}"),
-            Self::AnimEvents(path) => format!("content/{path}.events"),
             Self::ProjectSettings => PROJECT_FILE.into(),
             Self::Input => format!("content/{INPUT_FILE}"),
         }
@@ -70,7 +71,7 @@ impl CopyOf {
             return Some(Self::Document(Kind::Mesh, mesh.into()));
         }
         if let Some(clips) = path.strip_suffix(".events") {
-            return Some(Self::AnimEvents(clips.into()));
+            return Some(Self::Document(CLIP, clips.into()));
         }
         let kind = match AssetType::from_path(path.as_ref()) {
             AssetType::Scene | AssetType::Prefab => return Some(Self::Scene(path.into())),
@@ -78,6 +79,7 @@ impl CopyOf {
             AssetType::Curve => Kind::Curve,
             AssetType::BlendSpace => Kind::BlendSpace,
             AssetType::Table => Kind::Table,
+            AssetType::Material => Kind::Asset(AssetDocKind::Material),
             _ => return None,
         };
         Some(Self::Document(kind, path.into()))
@@ -85,7 +87,7 @@ impl CopyOf {
 
     /// Whether its place is in the folder of its editor. `--scene` takes a file from anywhere.
     fn is_inside(&self) -> bool {
-        let (Self::Scene(path) | Self::Document(_, path) | Self::AnimEvents(path)) = self else {
+        let (Self::Scene(path) | Self::Document(_, path)) = self else {
             return true;
         };
         let mut parts = Path::new(path).components();
@@ -100,8 +102,8 @@ impl CopyOf {
             Self::Input => INPUT_FILE.into(),
             // The model itself is never written.
             Self::Document(SecondaryWindowKind::Mesh, path) => ImportFile::path(path),
-            Self::AnimEvents(path) if is_source(path) => ImportFile::path(path),
-            Self::Scene(path) | Self::Document(_, path) | Self::AnimEvents(path) => path.clone(),
+            Self::Document(CLIP, path) if is_source(path) => ImportFile::path(path),
+            Self::Scene(path) | Self::Document(_, path) => path.clone(),
         };
         Some(Path::new("content").join(path))
     }
@@ -117,7 +119,6 @@ impl std::fmt::Display for CopyOf {
             Self::Document(kind, path) => {
                 write!(f, "{}: {path}", kind.document_name().unwrap_or("Document"))
             }
-            Self::AnimEvents(path) => write!(f, "Anim Events: {path}"),
             Self::ProjectSettings => f.write_str("Project settings"),
             Self::Input => f.write_str("Input actions"),
         }
@@ -341,7 +342,7 @@ mod tests {
             document(Kind::Curve, "a.curve"),
             document(Kind::BlendSpace, "a.blendspace"),
             document(Kind::Table, "data/a.table"),
-            CopyOf::AnimEvents("models/a.glb".into()),
+            document(CLIP, "models/a.glb"),
             CopyOf::ProjectSettings,
             CopyOf::Input,
         ]
@@ -420,7 +421,7 @@ mod tests {
 
     #[test]
     fn the_original_is_what_a_save_writes() {
-        let events = |path: &str| CopyOf::AnimEvents(path.into());
+        let events = |path: &str| CopyOf::Document(CLIP, path.into());
         let slots = CopyOf::Document(SecondaryWindowKind::Mesh, "a.glb".into());
         for (of, file) in [
             (slots, "content/a.glb.import"),

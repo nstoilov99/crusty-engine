@@ -8,6 +8,7 @@ use crate::engine::assets::mesh_import::MaterialDefinition;
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::{EditorData, SceneFile};
+use crate::engine::utils::project_ron::pretty;
 use node_graph_types::GraphDoc;
 use std::path::{Path, PathBuf};
 
@@ -25,12 +26,9 @@ pub fn template_name(asset_type: AssetType) -> Option<(&'static str, &'static st
         AssetType::AnimGraph => ("NewAnimGraph", "animgraph"),
         AssetType::BlendSpace => ("NewBlendSpace", "blendspace"),
         AssetType::Curve => ("NewCurve", "curve"),
+        AssetType::Table => ("NewTable", "table"),
         _ => return None,
     })
-}
-
-fn pretty() -> ron::ser::PrettyConfig {
-    ron::ser::PrettyConfig::default()
 }
 
 /// The template text for `asset_type`; `name` is the asset's stem for the
@@ -68,6 +66,10 @@ pub fn template_text(asset_type: AssetType, name: &str) -> Result<String, String
             node_graph_types::serialize_graph(&new_animgraph_doc()).map_err(|e| e.to_string())
         }
         AssetType::BlendSpace => serialize_blend_space(&BlendSpaceDoc::default()),
+        AssetType::Table => Ok(
+            game_shared::table::Table::of::<game_shared::combat::Ability>(&Default::default())
+                .write(),
+        ),
         AssetType::Curve => curve_asset::serialize_curve(&curve_asset::CurveDoc::default())
             .map_err(|e| e.to_string()),
         other => Err(format!("no template for {}", other.display_name())),
@@ -159,6 +161,10 @@ mod tests {
         )
         .expect("blend space parses");
         assert_eq!(bs, BlendSpaceDoc::default());
+
+        let table = std::fs::read_to_string(created(AssetType::Table)).expect("read");
+        game_shared::table::Table::parse(&table, game_shared::table::types())
+            .expect("table parses");
 
         let curve = curve_asset::parse_curve(
             std::fs::read_to_string(created(AssetType::Curve)).expect("read"),

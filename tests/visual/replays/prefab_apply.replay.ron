@@ -1,6 +1,5 @@
 // One change of an instance is applied to its prefab, which opens in a tab behind the scene.
-// Until that is saved the change waits, and then it is none any more, here and in the other
-// instance.
+// Here it is none any more at once, and in the other instance when that is saved.
 (steps: [
     (frame: 3, do: Click(widget: "dock/hierarchy/entities/Red Gate")),
     (frame: 9, do: Click(widget: "dock/inspector/Instance/changes")),
@@ -9,8 +8,8 @@
     (frame: 47, do: Click(widget: "dock/inspector/Instance/Right | Bulb | Point Light | Color/apply")),
     // The tooltip takes its time.
     (frame: 80, do: Capture("applied")),
-    // Now it saves the prefab.
-    (frame: 81, do: Click(widget: "dock/inspector/Instance/Right | Bulb | Point Light | Color/apply")),
+    // It is none any more. The prefab is still to be saved.
+    (frame: 81, do: Click(widget: "dock/inspector/Instance/applied/Save lamp_pair")),
     (frame: 86, do: MoveTo(At(500, 900))),
     (frame: 92, do: Capture("saved")),
 ])

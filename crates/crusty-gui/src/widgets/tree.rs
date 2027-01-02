@@ -197,7 +197,7 @@ impl<'a, T: PartialEq + Copy + 'static> TreeNode<'a, T> {
                 .selected_row(row_rect, style.rounding.small, &style);
         } else if row_hovered {
             ui.painter()
-                .rect_filled(row_rect, style.rounding.small, style.palette.hover);
+                .hovered_row(row_rect, style.rounding.small, &style);
         }
 
         // Chevron — two strokes, not a glyph: stays crisp, monochrome, and

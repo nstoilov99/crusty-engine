@@ -6,6 +6,8 @@ use rust_engine::engine::editor::command_palette::{
 };
 use rust_engine::engine::editor::command_palette_crusty;
 use rust_engine::engine::editor::menu_bar_crusty::EditMenu;
+use rust_engine::engine::editor::status_bar_crusty::NOTHING_TO_SAVE;
+use std::borrow::Cow;
 use std::path::Path;
 
 const STOP: &str = "Stop the game first";
@@ -25,10 +27,20 @@ pub(super) struct EditState {
 }
 
 impl App {
+    /// What an Undo and a Redo would do: while the game runs, of the edits that end with it.
+    fn undo_and_redo(&self) -> [Option<&str>; 2] {
+        if self.play_mode() != PlayMode::Edit {
+            let edits = &self.editor.play.edits;
+            return [edits.undo_description(), edits.redo_description()];
+        }
+        let history = &self.editor.scene.command_history;
+        [history.undo_description(), history.redo_description()]
+    }
+
     /// The Edit menu, for the document or the scene that has the keys.
     pub(super) fn edit_menu(&self) -> EditMenu {
         use EditorAction as Do;
-        let history = &self.editor.scene.command_history;
+        let [undo, redo] = self.undo_and_redo();
         let label = |verb: &str, what: Option<&str>| match what {
             Some(what) => format!("{verb} {what}"),
             None => verb.to_string(),
@@ -38,22 +50,53 @@ impl App {
                 let state = self.edit_state_of(&document);
                 (state.undo_label, state.redo_label)
             }
-            None => (
-                label("Undo", history.undo_description()),
-                label("Redo", history.redo_description()),
-            ),
+            None => (label("Undo", undo), label("Redo", redo)),
         };
-        let can = |action| self.why_not(&action).is_none();
+        let why = |action| self.why_not(&action);
         EditMenu {
             undo_label,
             redo_label,
-            undo: can(Do::Undo),
-            redo: can(Do::Redo),
-            cut: can(Do::Cut),
-            copy: can(Do::Copy),
-            paste: can(Do::Paste),
-            duplicate: can(Do::Duplicate),
-            delete: can(Do::Delete),
+            undo: why(Do::Undo),
+            redo: why(Do::Redo),
+            cut: why(Do::Cut),
+            copy: why(Do::Copy),
+            paste: why(Do::Paste),
+            duplicate: why(Do::Duplicate),
+            delete: why(Do::Delete),
+            rename: self.why_not_rename(),
+            select_all: why(Do::SelectAll),
+            find_entity: why(Do::FindEntity),
+        }
+    }
+
+    /// Why Edit ▸ Rename would do nothing now.
+    fn why_not_rename(&self) -> Option<&'static str> {
+        if self.edit_target_document().is_some() {
+            return Some("Not in this editor");
+        }
+        let one = self.editor.scene.selection.all().len() == 1;
+        (!one).then_some("Select one entity for this")
+    }
+
+    /// The name of the selected entity becomes a field in the Hierarchy.
+    pub(super) fn rename_selected(&mut self) {
+        let Some(entity) = self.editor.scene.selection.primary() else {
+            return;
+        };
+        if self.why_not_rename().is_some() {
+            return;
+        }
+        self.editor.ui.crusty_dock.open_tab(EditorTab::Hierarchy);
+        let view = SceneView::new(self.core.game_world.hecs());
+        self.editor.scene.hierarchy_panel.rename(view, entity);
+    }
+
+    /// What Ctrl+S saves now, as the menu and the palette call it.
+    pub(super) fn save_name(&self) -> &'static str {
+        match (self.edit_target_document(), self.in_prefab()) {
+            (Some(_), _) => "Save",
+            (None, true) => "Save Prefab",
+            (None, false) => "Save Scene",
         }
     }
 
@@ -65,8 +108,20 @@ impl App {
         }
         self.editor.ui.start_screen = None;
         let assets = self.palette_assets(None);
+        let save = self.save_offer();
+        let nothing = self.unsaved_work().is_empty().then_some(NOTHING_TO_SAVE);
         let keymap = &self.editor.services.keymap;
-        let mut all = command_palette::commands(keymap, self.in_prefab(), |it| self.why_not(it));
+        // As the menus have it.
+        let why_not = |action: &EditorAction| match action {
+            EditorAction::Menu(MenuAction::Save) => save.refused().map(|it| it.to_string().into()),
+            EditorAction::SaveAll => nothing.map(Cow::from),
+            _ => self.why_not(action).map(Cow::from),
+        };
+        let mut all = command_palette::commands(keymap, self.save_name(), why_not);
+        let stop = (self.play_mode() != PlayMode::Edit).then_some(STOP);
+        let registry = &self.editor.scene.asset_browser.registry;
+        let world = self.core.game_world.hecs();
+        all.extend(command_palette::additions(registry, world, stop));
         all.extend(self.palette_entities());
         all.extend(assets);
         self.show_palette(&ALL_WORDS, all);
@@ -156,10 +211,7 @@ impl App {
             Do::NewScene(_) | Do::OpenScene | Do::SaveScene | Do::SaveSceneAs(_) if is_playing => {
                 Some(STOP)
             }
-            Do::Menu(MenuAction::Save) if is_playing => {
-                let target = self.save_target(self.key_owner());
-                matches!(target, SaveTarget::Scene(_)).then_some(STOP)
-            }
+            Do::Menu(MenuAction::CookCollision) if self.in_prefab() => Some("Not for a prefab"),
             Do::SaveSceneAs(_) if self.in_prefab() => Some("Not for a prefab"),
             Do::FocusSelection if self.editor.scene.selection.is_empty() => {
                 Some("Select an entity first")
@@ -207,17 +259,20 @@ impl App {
         use EditorAction as Do;
         let scene = &self.editor.scene;
         let is_playing = self.play_mode() != PlayMode::Edit;
+        let [undo, redo] = self.undo_and_redo();
         let root = scene.roots.order().first().filter(|_| self.in_prefab());
         let has_root = root.is_some_and(|root| scene.selection.all().contains(root));
         match action {
             // From a game that runs it takes entities out.
             Do::Delete if is_playing => {}
+            // Values can be changed, but for those that a server has.
+            Do::Undo | Do::Redo if self.can_change_values() => {}
             _ if is_playing => return Some(STOP),
             _ => {}
         }
         match action {
-            Do::Undo => (!scene.command_history.can_undo()).then_some("Nothing to undo"),
-            Do::Redo => (!scene.command_history.can_redo()).then_some("Nothing to redo"),
+            Do::Undo => undo.is_none().then_some("Nothing to undo"),
+            Do::Redo => redo.is_none().then_some("Nothing to redo"),
             Do::Paste => scene.clipboard.is_empty().then_some("Nothing to paste"),
             _ if scene.selection.is_empty() => Some("Select an entity first"),
             Do::Cut | Do::Duplicate | Do::Delete if has_root => Some("A prefab keeps its one root"),
@@ -250,7 +305,6 @@ impl App {
         }
         if !command_palette::has_editor(kind, path) {
             browser.show_asset(id);
-            self.show_tab(EditorTab::AssetBrowser);
         } else {
             browser.events.push(AssetBrowserEvent::AssetOpened { id });
         }
