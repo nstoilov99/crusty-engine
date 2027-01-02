@@ -194,6 +194,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         "a_bolt_while_somebody_crosses",
         "at_the_corner_and_back",
         "who_stands_in_the_way",
+        "who_stands_behind",
+        "who_stood_far_before",
         "the_attacker_crosses",
         "before_the_client_has_taken_over",
         "a_kill_over_the_border",

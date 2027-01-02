@@ -8,9 +8,9 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 #[sats(crate = __lib)]
 pub struct AttackCounts {
     pub id: u32,
-    pub ticks: u64,
     pub calls: u64,
     pub sent: u64,
+    pub again: u64,
     pub strikes: u64,
     pub bolts: u64,
     pub novas: u64,
@@ -18,6 +18,8 @@ pub struct AttackCounts {
     pub late: u64,
     pub lost: u64,
     pub twice: u64,
+    pub told_at_micros: i64,
+    pub told: Vec<u32>,
 }
 
 impl __sdk::InModule for AttackCounts {
@@ -29,9 +31,9 @@ impl __sdk::InModule for AttackCounts {
 /// Provides typed access to columns for query building.
 pub struct AttackCountsCols {
     pub id: __sdk::__query_builder::Col<AttackCounts, u32>,
-    pub ticks: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub calls: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub sent: __sdk::__query_builder::Col<AttackCounts, u64>,
+    pub again: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub strikes: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub bolts: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub novas: __sdk::__query_builder::Col<AttackCounts, u64>,
@@ -39,6 +41,8 @@ pub struct AttackCountsCols {
     pub late: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub lost: __sdk::__query_builder::Col<AttackCounts, u64>,
     pub twice: __sdk::__query_builder::Col<AttackCounts, u64>,
+    pub told_at_micros: __sdk::__query_builder::Col<AttackCounts, i64>,
+    pub told: __sdk::__query_builder::Col<AttackCounts, Vec<u32>>,
 }
 
 impl __sdk::__query_builder::HasCols for AttackCounts {
@@ -46,9 +50,9 @@ impl __sdk::__query_builder::HasCols for AttackCounts {
     fn cols(table_name: &'static str) -> Self::Cols {
         AttackCountsCols {
             id: __sdk::__query_builder::Col::new(table_name, "id"),
-            ticks: __sdk::__query_builder::Col::new(table_name, "ticks"),
             calls: __sdk::__query_builder::Col::new(table_name, "calls"),
             sent: __sdk::__query_builder::Col::new(table_name, "sent"),
+            again: __sdk::__query_builder::Col::new(table_name, "again"),
             strikes: __sdk::__query_builder::Col::new(table_name, "strikes"),
             bolts: __sdk::__query_builder::Col::new(table_name, "bolts"),
             novas: __sdk::__query_builder::Col::new(table_name, "novas"),
@@ -56,6 +60,8 @@ impl __sdk::__query_builder::HasCols for AttackCounts {
             late: __sdk::__query_builder::Col::new(table_name, "late"),
             lost: __sdk::__query_builder::Col::new(table_name, "lost"),
             twice: __sdk::__query_builder::Col::new(table_name, "twice"),
+            told_at_micros: __sdk::__query_builder::Col::new(table_name, "told_at_micros"),
+            told: __sdk::__query_builder::Col::new(table_name, "told"),
         }
     }
 }

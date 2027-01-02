@@ -93,7 +93,7 @@ again if the reducer for it fails; and some 900 calls a second are far too few t
    costs mana and cooldown, and a bolt can hit two people of different zones who stand about a
    metre apart.
    *Changed 2027-01-02 (M17.6). The price, compared with a fight in one zone: an attack at somebody in another zone costs even if that zone
-   refuses it, and a bolt can hit a second person there, within 3 m behind the first.*
+   refuses it, and a bolt can hit a second person of another zone, mostly within 3 m of the first.*
    - **Nobody is safe by crossing.** In transit still nobody is hit. But whoever is admitted, or rolled
      back, is tested there against what got to that place since they were let go: the steps of the
      bolts there, and the Novas that the zone they left had not heard of. And they can be hit from then on, before their client is there, or a
@@ -104,15 +104,16 @@ again if the reducer for it fails; and some 900 calls a second are far too few t
      or hits them here. So it cannot get there before them.
    - **A bolt flies in steps of 50 ms counted from its launch,** so step n is the same place in every
      zone. Each zone gives a copy to those it comes near to, before it flies on itself, and who ends it
-     tells them in which step. They fly theirs up to that step: somebody of theirs may stand nearer.
+     tells them in which step. They fly theirs up to that step: somebody of theirs may stand nearer. If the bolt
+     hit somebody, they fly the last two steps before it only. If two zones know of a hit, the first step counts.
    - **Until that is heard, a bolt can hit a second person in the other zone,** within what it flies in
-     two ticks: 3 m for a Firebolt, and not about one.
+     two ticks: 3 m for a Firebolt, and not about one. It is more if the calls between the zones are late.
    - **A bolt that goes to another zone keeps the numbers that it had when it was told of.** One that stays
      in its zone takes the newest at the hit, as before (ADR 0008).
    - **What is more than 1 s late does nothing:** an attack, a copy of a bolt, and a bolt in a zone that
      stood still for so long.
    - **The range of an ability is at most 47 m:** a zone has the ground for 64 m beyond its border, and
-     after a rollback somebody can stand 17 m outside.
+     somebody can stand 17 m outside, after a rollback. There is a wall, as at a closed border.
 10. **SpacetimeDB is upgraded first,** to a release with several calls under way. On 2.19.0 the last
     of 50 small calls queued at once arrives after 0.06 s, so a handoff starts with a call for each
     player; the gate measures whole handoffs. A call for several players would need one result for

@@ -600,7 +600,7 @@ struct Attacks([u64; Self::COLUMNS.len()]);
 
 impl Attacks {
     const COLUMNS: [&str; 10] = [
-        "ticks", "calls", "sent", "strikes", "bolts", "novas", "refused", "late", "lost", "twice",
+        "calls", "sent", "again", "strikes", "bolts", "novas", "refused", "late", "lost", "twice",
     ];
 
     fn since(&self, before: &Self) -> Self {
@@ -908,12 +908,11 @@ fn fights(scenario: &Scenario, run: &Measured) -> Vec<Line> {
             lines.push(held(&what, least, "", Bar::AtLeast(enough)));
         }
         let sum = |what| all.iter().map(|n| n.get(what)).sum::<u64>();
-        // Each zone of this scenario has one neighbour to tell.
-        let (ticks, calls) = (sum("ticks"), sum("calls"));
-        let calls = (whole && ticks > 0).then(|| calls as f64 / ticks as f64);
-        let what = of("calls in a tick with any");
-        lines.push(held(&what, calls, "", Bar::AtMost(1.0)));
+        let again = whole.then(|| sum("again") as f64);
+        let what = of("second calls to a zone in one tick");
+        lines.push(held(&what, again, "", Bar::AtMost(0.0)));
         for (what, n) in [
+            ("calls", sum("calls")),
             ("attacks sent", sum("sent")),
             ("attacks refused", sum("refused")),
             ("attacks too late", sum("late")),
@@ -1651,7 +1650,7 @@ mod tests {
                 wrong: Vec::new(),
             }),
             // One call in each tick, and a hit of each kind for each bot.
-            attacks: [[5; 10], [1005, 1005, 90, 55, 55, 55, 5, 5, 5, 5]]
+            attacks: [[5; 10], [1005, 1205, 5, 55, 55, 55, 5, 5, 5, 5]]
                 .map(|counts| vec![Attacks(counts); 2])
                 .to_vec(),
             ticks: ticks(),
@@ -1823,9 +1822,13 @@ mod tests {
                 "zone 1: novas from beyond, worst minute",
                 |run| run.attacks[1][1].0[Attacks::column("novas")] = 54,
             ),
-            ("fight-100", "zone 0: calls in a tick with any", |run| {
-                run.attacks[1][0].0[Attacks::column("calls")] = 1006;
-            }),
+            (
+                "fight-100",
+                "zone 0: second calls to a zone in one tick",
+                |run| {
+                    run.attacks[1][0].0[Attacks::column("again")] = 6;
+                },
+            ),
             ("fight-100", "players missing or twice", |run| {
                 run.handoffs = None;
             }),

@@ -33,7 +33,7 @@ pub fn attack_id(ctx: &ReducerContext) -> u64 {
 
 /// Combat-relevant view of a target row (player or NPC) plus its position.
 pub struct ResolvedTarget {
-    view: TargetView,
+    pub view: TargetView,
     pub pos: Vec3,
 }
 

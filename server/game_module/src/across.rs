@@ -177,9 +177,6 @@ pub fn send(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, now: i
             calls.entry(zone_id).or_default().push(bytes);
         }
     }
-    if !calls.is_empty() {
-        count(ctx, |n| n.ticks += 1);
-    }
     let world = handoff::world(ctx);
     for (zone_id, attacks) in calls {
         let many = attacks.len() as u64;
@@ -189,7 +186,7 @@ pub fn send(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, now: i
             count(ctx, |n| n.lost += many);
             continue;
         };
-        count(ctx, |n| (n.calls, n.sent) = (n.calls + 1, n.sent + many));
+        count(ctx, |n| n.called(zone_id, many, now));
         ctx.db.attack_outbox().insert(AttackOutbox {
             msg_id: 0,
             target: neighbour::Identity(zone.database),
@@ -225,7 +222,7 @@ pub fn attacks_from_neighbour(
                 Where::Nowhere => count(ctx, |n| n.lost += 1),
             },
             Ok(Attack::Nova(nova)) => hits::nova_from_neighbour(ctx, nova, now),
-            Ok(Attack::Flight(flight)) => flights::from_neighbour(ctx, flight, zone, now),
+            Ok(Attack::Flight(flight)) => flights::from_neighbour(ctx, &cfg, flight, zone, now),
             // The others are good.
             Err(why) => log::warn!("an attack from zone {zone} is dropped: {why}"),
         }

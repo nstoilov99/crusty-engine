@@ -443,6 +443,19 @@ fn at_the_corner_and_back() {
         duel.lost(25.0, &format!("into the zone across, step {step}"));
         assert!(is_in(&duel.b, 3));
     }
+    // And its attacker.
+    duel.b_steps_to([8.0, 8.0]);
+    duel.wait("back", |duel| is_in(&duel.b, 0));
+    for zone in [1, 2, 3] {
+        border_is(&mut duel.a, zone, true);
+    }
+    duel.a.client.dev_teleport([-3.5, -3.5, STANDING_Z]);
+    duel.rest(0.3);
+    duel.cast(FIREBOLT);
+    duel.rest(0.4);
+    duel.a.client.dev_teleport([-4.5, -4.5, STANDING_Z]);
+    duel.lost(25.0, "from the zone across");
+    assert!(is_in(&duel.a, 3));
 }
 
 /// Somebody of the other zone stands between the two, and a bolt so fast that it gets to both
@@ -470,6 +483,84 @@ fn who_stands_in_the_way() {
     duel.lost(25.0, "the one in between");
 }
 
+/// Two stand 8 m from each other on the way of one bolt, in different zones. It hits the first
+/// one only, and the other zone hears of that. Without word of it, it hits the second one too.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn who_stands_behind() {
+    let _alone = start();
+    numbers(0..2, |rows| {
+        rows.get_mut("firebolt")
+            .expect("there")
+            .projectile_speed_mps = 40.0;
+    });
+    let y = ROWS[1];
+    let mut duel = Duel::new("ends", [7.0, y], [-5.0, y]);
+    let mut behind = log_in(0, "ends-behind");
+    go(&mut behind, [5.0, y]);
+    behind.client.dev_teleport([-3.9, y, STANDING_Z]);
+    border_is(&mut duel.b, 0, true);
+    duel.b_steps_to([3.9, y]);
+    behind.rest(0.3);
+    duel.rest(0.3);
+    assert!(is_in(&duel.b, 1) && is_in(&behind, 0));
+    for told in [true, false] {
+        let own = behind.world.as_ref().and_then(|w| w.own_state());
+        let own = *own.expect("in the world");
+        hold(1, !told);
+        duel.cast_at(FIREBOLT, own.as_target());
+        duel.lost(25.0, "the first one");
+        behind.rest(0.1);
+        let hp = behind.client.own_combat().expect("in the world").hp;
+        assert_eq!(
+            hp,
+            if told { 100.0 } else { 75.0 },
+            "the second one, {told}"
+        );
+        behind.client.dev_damage(own.row.entity_id, hp - 100.0);
+        behind.rest(0.1);
+    }
+    hold(1, false);
+}
+
+/// A zone that hears only of the end of a bolt, and late, hits nobody of its own who stood far
+/// before that.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn who_stood_far_before() {
+    let _alone = start();
+    numbers(0..2, |rows| {
+        rows.get_mut("firebolt")
+            .expect("there")
+            .projectile_speed_mps = 60.0;
+    });
+    let y = ROWS[2];
+    let mut duel = Duel::new("before", [12.0, y], [-2.0, y]);
+    let mut before = log_in(0, "before-before");
+    go(&mut before, [8.0, y]);
+    duel.wait("in sight", |duel| duel.seen().is_some());
+    for (late, a_hit, b_hit) in [(false, 25.0, 0.0), (true, 0.0, 25.0)] {
+        hold(1, late);
+        duel.cast(FIREBOLT);
+        duel.rest(0.7);
+        hold(1, false);
+        duel.rest(0.2);
+        before.rest(0.1);
+        let hp = |p: &Player| p.client.own_combat().expect("in the world").hp;
+        let lost = (100.0 - hp(&before), 100.0 - hp(&duel.b));
+        // In time it may hit both, see ADR 0006.
+        assert!(
+            lost.0 == a_hit && (lost.1 == b_hit || !late),
+            "{late}: {lost:?}"
+        );
+        duel.heal();
+        let own = before.world.as_ref().and_then(|w| w.own_state());
+        let id = own.expect("in the world").row.entity_id;
+        before.client.dev_damage(id, -lost.0);
+        before.rest(0.1);
+    }
+}
+
 /// What the attacker started flies on when they are in another zone themselves.
 #[test]
 #[ignore = "cargo xtask zones-check"]
@@ -490,6 +581,7 @@ fn the_attacker_crosses() {
             // Whoever goes during the cast of 0.2 s does not end it.
             let hp = if at < 0.2 { 0.0 } else { 25.0 };
             duel.lost(hp, &format!("row {n}, after {at} s"));
+            assert!(is_in(&duel.a, 1));
             let own = duel.a.client.own_combat().expect("in the world");
             assert_eq!(own.hp, 100.0, "hit by their own bolt");
         }
@@ -550,7 +642,7 @@ fn a_kill_over_the_border() {
         rows.get_mut("firebolt").expect("there").amount = 60.0;
     });
     let y = ROWS[2];
-    let mut duel = Duel::new("kill", [5.0, y], [-5.0, y]);
+    let mut duel = Duel::new("kill", [1.0, y], [-1.5, y]);
     duel.wait("in sight", |duel| duel.seen().is_some());
     let old = duel.seen().expect("in sight");
     for _ in 0..2 {
@@ -561,11 +653,21 @@ fn a_kill_over_the_border() {
     assert!(duel.b.client.own_combat().is_some_and(|own| own.hp == 0.0));
     duel.cast(FIREBOLT);
     assert_eq!(duel.watch(0.9), 0, "a bolt flies at a body");
+    let refused_and_novas = || {
+        let counts = rows(&database(1), "SELECT refused, novas FROM attack_counts");
+        (counts[0][0].as_u64(), counts[0][1].as_u64())
+    };
+    let before = refused_and_novas();
+    duel.cast(STRIKE);
+    duel.nova();
+    duel.rest(0.2);
+    let refused = before.0.map(|n| n + 1);
+    assert_eq!(refused_and_novas(), (refused, before.1));
     duel.wait("alive again", |duel| duel.hp() == 100.0);
     let new = duel.b.world.as_ref().and_then(|w| w.own_state()).copied();
     let new = new.expect("in the world");
     assert_eq!(new.row.generation, old.row.generation + 1);
-    go(&mut duel.b, [-5.0, y]);
+    go(&mut duel.b, [-1.5, y]);
     duel.cast_at(FIREBOLT, old.as_target());
     duel.lost(0.0, "the one who died");
     duel.wait("in sight", |duel| {
@@ -729,15 +831,6 @@ fn attacks_that_come_late() {
     hold(0, false);
     duel.lost(15.0, "a nova that they ran to");
     assert!(is_in(&duel.b, 0));
-    go(&mut duel.b, [-1.0, y]);
-    // The end of a bolt that has hit somebody in zone 1 does not get back. The copy in zone 0
-    // flies on, and through them.
-    hold(1, true);
-    go(&mut duel.a, [10.0, y]);
-    duel.cast(FIREBOLT);
-    duel.lost(25.0, "a bolt");
-    hold(1, false);
-    duel.lost(0.0, "its late end");
 }
 
 #[test]

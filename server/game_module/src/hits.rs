@@ -58,10 +58,11 @@ pub struct TravellingHit {
 pub struct AttackCounts {
     #[primary_key]
     id: u32, // always 0
-    /// Movement ticks that told somebody, the calls that they made, and the attacks in those.
-    pub ticks: u64,
     pub calls: u64,
+    /// The attacks in those.
     pub sent: u64,
+    /// Calls to a zone that had got one in the same movement tick. There should be none.
+    pub again: u64,
     /// Those of casters in other zones that hit somebody here.
     pub strikes: u64,
     pub bolts: u64,
@@ -73,6 +74,22 @@ pub struct AttackCounts {
     pub lost: u64,
     /// The attack was done with somebody already, in this zone or another one.
     pub twice: u64,
+    /// The last movement tick that told somebody, and the zones that it told.
+    told_at_micros: i64,
+    told: Vec<u32>,
+}
+
+impl AttackCounts {
+    pub fn called(&mut self, zone_id: u32, attacks: u64, now: i64) {
+        if self.told_at_micros != now {
+            self.told_at_micros = now;
+            self.told.clear();
+        }
+        self.again += u64::from(self.told.contains(&zone_id));
+        self.told.push(zone_id);
+        self.calls += 1;
+        self.sent += attacks;
+    }
 }
 
 pub fn count(ctx: &ReducerContext, change: impl FnOnce(&mut AttackCounts)) {

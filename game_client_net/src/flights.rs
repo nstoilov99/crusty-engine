@@ -4,9 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ProjectileView;
 
-/// For each projectile that is there, the zones that had a row of it.
+/// The projectiles that are there.
 #[derive(Default)]
-pub(crate) struct Flights(BTreeMap<u64, BTreeSet<u32>>);
+pub(crate) struct Flights(BTreeMap<u64, Flight>);
+
+#[derive(Default)]
+struct Flight {
+    /// That had a row of it.
+    zones: BTreeSet<u32>,
+    is_over: bool,
+}
 
 impl Flights {
     /// That of the zone whose ground the projectile is over, since there it hits somebody
@@ -24,22 +31,24 @@ impl Flights {
         self.0.retain(|attack, _| flights.contains_key(attack));
         let mut shown = Vec::new();
         for (attack, rows) in flights {
-            let zones = self.0.entry(attack).or_default();
-            zones.extend(rows.iter().map(|row| row.zone_id));
+            let flight = self.0.entry(attack).or_default();
+            flight.zones.extend(rows.iter().map(|row| row.zone_id));
             let Some(newest) = rows.iter().max_by_key(|row| row.server_time_us) else {
                 continue;
             };
+            // The zone where it is had a row, and has none any more.
+            flight.is_over |= owner(newest.pos).is_some_and(|zone| {
+                flight.zones.contains(&zone) && rows.iter().all(|row| row.zone_id != zone)
+            });
+            if flight.is_over {
+                continue;
+            }
             // At a border two copies may each be over the ground of their own zone.
             let at_home = rows
                 .iter()
                 .filter(|row| owner(row.pos) == Some(row.zone_id));
             let at_home = at_home.max_by_key(|row| row.server_time_us);
-            // Its zone had a row, and has none any more.
-            let is_over = owner(newest.pos).is_some_and(|zone| {
-                zones.contains(&zone) && rows.iter().all(|row| row.zone_id != zone)
-            });
-            let row = at_home.or((!is_over).then_some(newest));
-            shown.extend(row);
+            shown.push(at_home.copied().unwrap_or(*newest));
         }
         shown
     }
@@ -95,5 +104,7 @@ mod tests {
         assert_eq!(shown(&mut flights, &both), [(7, 0, 5.0)]);
         // Zone 1 flies on until it hears of it.
         assert_eq!(shown(&mut flights, &[row(7, 1, 3.5)]), []);
+        // Over its own ground it is no new one.
+        assert_eq!(shown(&mut flights, &[row(7, 1, -1.0)]), []);
     }
 }

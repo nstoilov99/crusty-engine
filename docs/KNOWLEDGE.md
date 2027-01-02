@@ -2475,6 +2475,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **`projectile.at_micros` is by the clock of the zone that launched it,** and the client reads it by the clock of the zone that has the row. With all zones on one host that is
   the same. With several hosts it is off by the difference of their clocks, as is the 1 s after which an attack is dropped.
 - **Bolts drop,** with 20 m/s² and not 10. One that is aimed at somebody hits them; one that somebody steps into has to be thought through in a test.
+- **Nobody walks more than 17 m outside their zone** (`border::OUTSIDE_M`, a wall in `Place::hold`), also where the border is open. Whom a Nova can reach and the largest range count on it.
 - **The range of an ability is refused above 47 m** by `check-tables` and by the server.
 - **`fight-100` of `server-gate` is not part of the gate,** and is run by name. It gives the abilities a tenth of their damage, or a Nova among 100
   people would leave nobody standing.
