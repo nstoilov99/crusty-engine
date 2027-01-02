@@ -82,8 +82,8 @@ pub struct Probes {
 }
 
 impl Probes {
-    /// Those that `before` has, which are the same where nothing else has changed, are taken
-    /// from there.
+    /// Those that `before` has are taken from there. Only for a cell that gets closer probes, and
+    /// not where anything around it has come, gone or changed since.
     pub fn new(cell: IVec2, near: &Near, sites: Sites, before: Option<&Self>) -> Self {
         let look = |at: &IVec3| {
             let known = before.and_then(|it| Some(it.seen[it.sites.find(*at)? as usize]));

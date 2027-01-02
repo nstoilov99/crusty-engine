@@ -50,7 +50,7 @@ impl Apart {
 /// A square metre.
 #[derive(Clone, Copy)]
 struct Column {
-    /// How high the ground is.
+    /// The lowest place of the ground.
     ground: f32,
     /// The lowest floor of what is built there, if that is lower, and the top of it.
     low: f32,
@@ -58,20 +58,35 @@ struct Column {
 }
 
 /// For each square metre in and around a cell how high the ground is, and what is built there.
-pub struct Columns(Vec<Option<Column>>);
+struct Columns(Vec<Option<Column>>);
 
 impl Columns {
-    pub fn new(near: &Near) -> Self {
-        let mut built = vec![[f32::MAX, f32::MIN]; (COLUMNS * COLUMNS) as usize];
-        for corners in near.built() {
-            add_heights(corners, &mut built);
-        }
-        let columns = built.into_iter().zip(0..).map(|([low, top], i)| {
-            let at = IVec2::new(i % COLUMNS, i / COLUMNS) - BEYOND;
-            // At no corner and no edge of what is on whole metres.
-            let ground = ground(near, at.as_vec2() + Vec2::new(0.49, 0.51))?;
-            let low = low.min(ground);
-            Some(Column { ground, low, top })
+    fn new(near: &Near) -> Self {
+        // The lowest floor of each kind and of all, and the top of what is built.
+        let none = [f32::MAX, f32::MAX, f32::MAX, f32::MIN];
+        let mut columns = vec![none; (COLUMNS * COLUMNS) as usize];
+        let sides = [-BEYOND as f32, (CELL + BEYOND) as f32].map(Vec2::splat);
+        near.beside(sides, |kind, corners| {
+            add_heights(corners, |i, low, high, is_floor| {
+                let [ground, built, all, top] = &mut columns[i];
+                if is_floor {
+                    *all = all.min(low);
+                    match kind {
+                        Kind::Ground => *ground = ground.min(low),
+                        Kind::Built => *built = built.min(low),
+                        Kind::Prop => {}
+                    }
+                }
+                if kind == Kind::Built {
+                    *top = top.max(high);
+                }
+            });
+        });
+        let columns = columns.into_iter().map(|[ground, built, all, top]| {
+            // Where there is no ground it is the lowest surface that faces up.
+            let ground = if ground < f32::MAX { ground } else { all };
+            let low = built.min(ground);
+            (ground < f32::MAX).then_some(Column { ground, low, top })
         });
         Self(columns.collect())
     }
@@ -111,8 +126,9 @@ fn ground(near: &Near, at: Vec2) -> Option<f32> {
     Some(look(about.round() + 2.0, 4.0).unwrap_or(about))
 }
 
-/// For each column that a triangle has a part of: the lowest place that faces up, and the top.
-fn add_heights([a, b, c]: [Vec3; 3], columns: &mut [[f32; 2]]) {
+/// Tells for each column that a triangle has a part of how low and how high that is, and whether
+/// it faces up.
+fn add_heights([a, b, c]: [Vec3; 3], mut add: impl FnMut(usize, f32, f32, bool)) {
     const TOUCH: f32 = 1e-3;
     let (low, high) = (a.min(b).min(c), a.max(b).max(c));
     let (first, last) = [low, high]
@@ -138,11 +154,7 @@ fn add_heights([a, b, c]: [Vec3; 3], columns: &mut [[f32; 2]]) {
                 |axis: usize| low[axis] < 1.0 - TOUCH && (high[axis] > TOUCH || is_flat.test(axis));
             if is_in(0) && is_in(1) {
                 let at = at + BEYOND;
-                let [floor, top] = &mut columns[(at.y * COLUMNS + at.x) as usize];
-                *top = top.max(high.z);
-                if is_floor {
-                    *floor = floor.min(low.z);
-                }
+                add((at.y * COLUMNS + at.x) as usize, low.z, high.z, is_floor);
             }
         }
     }
@@ -208,8 +220,8 @@ pub struct Sites {
 
 impl Sites {
     /// The same for every `near` that has all that is less than [`FAR`] from the cell.
-    pub fn new(near: &Near, columns: &Columns, apart: Apart) -> Self {
-        let filled = Filled::new(columns, apart);
+    pub fn new(near: &Near, apart: Apart) -> Self {
+        let filled = Filled::new(&Columns::new(near), apart);
         let mut sites = Self {
             blocks: Vec::new(),
             lowest: filled.low / BLOCK,

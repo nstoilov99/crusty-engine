@@ -5,8 +5,7 @@ use crate::still_tests::Folder;
 use crate::village;
 use glam::{DVec3, IVec2, Vec2, Vec3};
 use hearth::{
-    cell_of, directions, share_out, Apart, Columns, Hit, Kind, Probes, Scene, Sites, DIRECTIONS,
-    FAR, SKY,
+    cell_of, directions, share_out, Apart, Hit, Kind, Probes, Scene, Sites, DIRECTIONS, FAR, SKY,
 };
 use light_trace::{Tree, Triangle};
 use rayon::prelude::*;
@@ -96,13 +95,13 @@ impl Fixture {
 }
 
 fn sites_of(scene: &Scene, cell: IVec2, apart: Apart) -> Sites {
-    let near = scene.around(cell, FAR);
-    Sites::new(&near, &Columns::new(&near), apart)
+    let near = scene.around(cell);
+    Sites::new(&near, apart)
 }
 
 fn probes_of(scene: &Scene, cell: IVec2, apart: Apart) -> Probes {
     let sites = sites_of(scene, cell, apart);
-    Probes::new(cell, &scene.around(cell, FAR), sites, None)
+    Probes::new(cell, &scene.around(cell), sites, None)
 }
 
 /// How far it is to a triangle, by how much the ray meets it, below 0 if it goes past, and the
@@ -232,7 +231,7 @@ fn the_fast_tree_meets_what_the_exact_one_meets() {
             let corner = (cell * hearth::CELL).as_vec2().extend(0.0);
             // So that it is the same in the world.
             let from = ((from - corner) * 1024.0).round() / 1024.0;
-            let found = scene.around(cell, FAR).first_hit(from, along, FAR);
+            let found = scene.around(cell).first_hit(from, along, FAR);
             let expected = exact.first_hit((corner + from).as_dvec3(), along, f64::from(FAR));
             let same = |(a, b): (Hit, light_trace::Hit)| {
                 // In a triangle of some hundred metres more is rounded off.
@@ -348,7 +347,7 @@ fn a_cell_of_a_world_has_the_same_bytes_on_every_system() {
         let scene = fixture.expect("one of them").scene();
         let probes = probes_of(&scene, IVec2::ZERO, apart);
         let to_sun = Vec3::new(-0.5, 0.3, 0.8).normalize();
-        let sun = probes.sun(&scene.around(IVec2::ZERO, FAR), to_sun, true);
+        let sun = probes.sun(&scene.around(IVec2::ZERO), to_sun, true);
         let words = probes.seen.iter().flatten().flatten();
         let bytes = words
             .chain(sun.iter().flatten())
@@ -376,7 +375,7 @@ fn a_cell_is_ready_in_time() {
     ] {
         let fixture = Fixture::of_world(name, village, 4);
         let scene = fixture.scene();
-        let near = scene.around(IVec2::ZERO, FAR);
+        let near = scene.around(IVec2::ZERO);
         // What is around it has to be there to say which probes see a place.
         let cells = around(IVec2::ZERO, 3).into_par_iter();
         let cells: Vec<_> = cells.map(|it| (it, sites_of(&scene, it, apart))).collect();
@@ -386,7 +385,7 @@ fn a_cell_is_ready_in_time() {
                 .elapsed()
                 .as_secs_f32()
         };
-        let sites = Sites::new(&near, &Columns::new(&near), apart);
+        let sites = Sites::new(&near, apart);
         let places = step();
         let probes = Probes::new(IVec2::ZERO, &near, sites, None);
         let capture = step();

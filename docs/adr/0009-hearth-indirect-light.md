@@ -82,8 +82,8 @@ What else was tried, each against the same reference:
   M20.5 did so: 1.3 s for such a cell and 0.26 s with probes 2 m apart, with all that it needs to show, and 1.7 s and 0.3 s more for the sun at all places. The density stays.
 - **The CPU has lasting work:** about 5 thread-seconds each time the sun has moved a step, with a full pool and the trial's tree (worked out from 1 million rays in a second). With steps of 1° that is half a thread while the sun is up, in a day of an hour.
   Where a game's day is shorter, the steps get longer: a sun that is 4° old changes the light outdoors by 0.4% in the mean, but by 53% at the worst point, where a shadow's edge has moved on.
-  With the tree of M20.5 it is about 1.1 s for one ray each (worked out from a cell's 0.13 s).
-- **The triangles of the loaded cells stay in memory** on the CPU as a tree for these rays.
+  With the tree of M20.5 it is about 1.2 s for the village and 1.5 s for a full pool, with one ray each (worked out from a cell's 0.13 s).
+- **The triangles of the loaded cells stay in memory** on the CPU as a tree for these rays. What a cell's probes see depends on all that is up to three cells away, so that has to be there first, and the same each time.
 - Beyond 128 m a room is as bright as today: probes 4 m apart find no wall.
 - **What a frame lights is written beside the pool first,** 1 MB for a sixteenth of it, and copied in after. Otherwise a probe reads some of its neighbours before and some after their turn, and no two runs are the same. The trial did without.
 - At the edge of the closer probes the light jumps by up to 17% over 10 cm. M20.6 mixes both over a metre.

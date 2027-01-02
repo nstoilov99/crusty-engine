@@ -1,7 +1,7 @@
 //! What stands still around some cells, in parts that come and go with them.
 
 use crate::tree::{Boxes, Item, Ray, Tree};
-use crate::Triangle;
+use crate::{Triangle, BLOCK, FAR};
 use glam::{IVec2, Vec2, Vec3};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -43,6 +43,11 @@ impl Part {
     pub fn new(cell: IVec2, kind: Kind, triangles: &[Triangle]) -> Self {
         let places: Vec<_> = triangles.iter().map(|it| it.corners).collect();
         Self::with(cell, kind, triangles.iter().zip(closed(&places)))
+    }
+
+    fn reaches(&self, min: Vec2, max: Vec2) -> bool {
+        let (low, high) = (self.tree.min.truncate(), self.tree.max.truncate());
+        low.cmple(max).all() && high.cmpge(min).all()
     }
 
     fn with<'a>(
@@ -207,12 +212,14 @@ impl Scene {
         Self::new(parts)
     }
 
-    /// The cells that something touches, as the probes at its last sides are in the next ones. A
-    /// scene without a streamed world has probes in all of them.
+    /// The cells that something is in or has its probes in. A scene without a streamed world has
+    /// probes in all of them.
     pub fn cells(&self) -> Vec<IVec2> {
         let mut cells = BTreeSet::new();
         for [a, b, c] in self.parts.iter().flat_map(|it| it.tree.corners()) {
-            let (first, last) = (cell_of(a.min(b).min(c)), cell_of(a.max(b).max(c)));
+            let (min, max) = (a.min(b).min(c), a.max(b).max(c));
+            let around = BLOCK as f32;
+            let (first, last) = (cell_of(min - around), cell_of(max + around));
             for y in first.y..=last.y {
                 cells.extend((first.x..=last.x).map(|x| [y, x]));
             }
@@ -220,15 +227,18 @@ impl Scene {
         cells.into_iter().map(|[y, x]| IVec2::new(x, y)).collect()
     }
 
-    /// What is less than `reach` beside a cell.
-    pub fn around(&self, cell: IVec2, reach: f32) -> Near {
+    /// All that the probes of a cell depend on: what is less than [`FAR`] beside it, which is in
+    /// that cell and three around it each way. Parts that come later change what they see.
+    pub fn around(&self, cell: IVec2) -> Near {
+        self.within(cell, FAR)
+    }
+
+    pub(crate) fn within(&self, cell: IVec2, reach: f32) -> Near {
         let corner = corner_of(cell);
         let (min, max) = (corner - reach, corner + CELL as f32 + reach);
         let (min, max) = (min.truncate(), max.truncate());
-        let near = (0..).zip(&self.parts).filter(|(_, part)| {
-            let (low, high) = (part.tree.min.truncate(), part.tree.max.truncate());
-            low.cmple(max).all() && high.cmpge(min).all()
-        });
+        let near = (0..).zip(&self.parts);
+        let near = near.filter(|(_, part)| part.reaches(min, max));
         let parts: Vec<_> = near.map(|(i, part)| (i, part.clone())).collect();
         let boxes = (0..).zip(&parts).map(|(number, (_, part))| Item {
             min: part.tree.min,
@@ -261,7 +271,13 @@ impl Near {
     /// Tells of each triangle on the way, in no order. `found` says how far the ray is still of
     /// interest.
     #[inline]
-    pub fn walk(&self, from: Vec3, along: Vec3, until: f32, mut found: impl FnMut(Hit) -> f32) {
+    pub(crate) fn walk(
+        &self,
+        from: Vec3,
+        along: Vec3,
+        until: f32,
+        mut found: impl FnMut(Hit) -> f32,
+    ) {
         let from = self.corner + from;
         let (at, way) = (from.truncate(), along.truncate());
         let to_side = Vec2::select(way.cmpge(Vec2::ZERO), self.max - at, at - self.min) / way.abs();
@@ -314,11 +330,14 @@ impl Near {
         is_hit
     }
 
-    /// The corners of what is built.
-    pub(crate) fn built(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
-        let built = self.parts.iter().filter(|(_, it)| it.kind == Kind::Built);
-        let corners = built.flat_map(|(_, it)| it.tree.corners());
-        corners.map(|it| it.map(|it| it - self.corner))
+    /// Tells of the triangles of each part that reaches into a rectangle.
+    pub(crate) fn beside(&self, [min, max]: [Vec2; 2], mut found: impl FnMut(Kind, [Vec3; 3])) {
+        let [min, max] = [min, max].map(|it| self.corner.truncate() + it);
+        for (_, part) in self.parts.iter().filter(|(_, it)| it.reaches(min, max)) {
+            for corners in part.tree.corners() {
+                found(part.kind, corners.map(|it| it - self.corner));
+            }
+        }
     }
 
     /// Whether a place is in something that is closed.
