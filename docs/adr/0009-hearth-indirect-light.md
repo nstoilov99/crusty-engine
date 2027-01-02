@@ -18,7 +18,7 @@ Measured against the path tracer of M20.1 (`light_trace`), at 7, 9, 12, 15 and 1
    light follows every hour and weather, and each round adds a bounce.
 2. **The sun at a captured place is traced on the CPU, not looked up in the shadow map.** Each direction keeps in 4 bits how much of eight places around what it met
    the sun reaches. That is traced again when the sun has moved by 1 to 2 degrees: one ray where all eight agreed, all of them only at an edge.
-3. **What arrives is kept as nine numbers for each colour** (spherical harmonics), in half floats, and six small ones: how much less of it arrives half a metre
+3. **What arrives is kept as nine numbers for each colour** (spherical harmonics), in 16 bits under one power of two, and six small ones: how much less of it arrives half a metre
    farther back, along each axis. 64 bytes in all.
 4. **A place takes the eight probes around it, 3 cm off its surface, and leaves out those that do not see it:** if it lies more than 10 cm behind the
    plane of one of the three things that the probe met in the directions nearest to it. 50 cm for probes that are 4 m apart. Without any probe left there is no indirect light.

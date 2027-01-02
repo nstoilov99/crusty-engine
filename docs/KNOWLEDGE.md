@@ -1486,7 +1486,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the width to that of the CPU (128 with SSE4.1), reads the variable, and
   sets it to 256. A draw in another thread in between takes a buffer that is
   too small for the vertices. Nor does its shader cache tell the widths
-  apart, so a run with 128 must not use the cache of runs with 256. `verify`
+  apart, so a run with 128 must not use the cache of runs with 256, or each one
+  after it crashes. `verify` has a cache of its own for each run. It
   still asks for 256, or every golden would be another: it happens about once
   in some hundred runs, and more in a large world. So `verify` starts a
   scenario again, three starts at most, if a run looks like exactly this: on
@@ -2094,6 +2095,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   They stand in rings of four now, the same from all four sides: 13 to 19% too bright from 7 to 12 h, whichever of the four a window faces. Walls at 45° to the axes stay 60 to 90% too bright. Close to a room's own walls nothing but more directions helps.
 - **One look at the sky for each direction** is enough. The mean over each one's piece of the sky changed the room with a window by less than turning the directions did, and made houses up to 19% too bright.
 - **In a white room light from before takes long to go.** A test that changes the light takes the probes away and gives them anew, which lights them 16 rounds at once. After 24 frames the room was still 20% brighter than it ends up.
+- **No `unpackHalf2x16` in a shader.** LLVM 20 crashes as it compiles that for lavapipe without F16C, which is what `verify` asks for, also where the branch with it is never taken. Every scenario crashed while every test passed, as tests have the features of the CPU that they run on.
+  `GALLIUM_OVERRIDE_CPU_CAPS=sse4.1` and an empty `MESA_SHADER_CACHE_DIR` before a test show it. `unpackSnorm2x16` with one power of two for all numbers is as small and no less exact.
 - **A probe sees what lies up to 2 cm behind the plane that it met.** With the 10 cm of the spike, walls under 7 cm let in up to 20% of the light outside, as the place asked for is 3 cm inside the room. Now walls of 2 cm hold, but for single spots at their corners (1% of the points). More than 2 cm is not needed: nothing got darker outdoors.
   Small round things can still have a dark place, as such a plane goes past them.
 

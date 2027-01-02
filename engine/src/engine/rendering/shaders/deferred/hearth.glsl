@@ -27,8 +27,10 @@ layout(set = FRAME_SET, binding = HEARTH_BINDING) readonly buffer HearthBlocks {
 layout(set = FRAME_SET, binding = HEARTH_SEEN_BINDING) readonly buffer HearthSeen {
     uvec2 hearth_seen[];
 };
-// What arrives at each probe: nine numbers for each colour in half floats, how much less it is
-// half a metre farther back in six directions (5 bits each), and how much of the sky it sees.
+// What arrives at each probe: nine numbers for each colour in 16 bits and the power of two that
+// they are shares of, how much less it is half a metre farther back in six directions (5 bits
+// each), and how much of the sky it sees. Not in half floats: lavapipe crashes as it compiles
+// their unpacking for the CPU that `verify` asks for.
 layout(set = FRAME_SET, binding = HEARTH_LIGHT_BINDING) readonly buffer HearthLight {
     uint hearth_light[];
 };
@@ -168,8 +170,10 @@ Arrives hearth_from(uint probe, Asks asks, float before) {
     uint first = probe * HEARTH_LIGHT;
     // Red, green and blue one after another.
     float all[28];
+    // By its exponent alone.
+    float scale = uintBitsToFloat(hearth_light[first + 13] >> 16 << 23);
     for (uint i = 0; i < 14; ++i) {
-        vec2 two = unpackHalf2x16(hearth_light[first + i]);
+        vec2 two = unpackSnorm2x16(hearth_light[first + i]) * scale;
         all[i * 2] = two.x;
         all[i * 2 + 1] = two.y;
     }
