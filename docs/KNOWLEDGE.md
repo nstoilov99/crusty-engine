@@ -2087,6 +2087,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 
 ## Probe Light Gotchas (M20.6)
 
+- **A `shared` array must not have the type of one in a buffer,** as `vec4[64]` is that of `hearth.directions`. The compiler makes them one type with the buffer's layout, which `VUID-StandaloneSpirv-None-10684` forbids. The validation layer on Linux says nothing, the newer one of the Windows job does.
+  To ask it on Linux: unpack the SDK of the version in `scripts/ci_install_vulkan.ps1`, run its `spirv-val --relax-block-layout --target-env vulkan1.3` on the `.spv`, or set `VK_LAYER_PATH` to its `share/vulkan/explicit_layer.d` for the tests.
 - **Light needs 24 to 40 frames to stand** after the hour, the sky or the probes have changed: each probe has its turn once in 16 frames, and each turn adds one bounce. What is measured after nine is not yet right. Only the sixteenths of the pool with new probes get 16 rounds in their first frame.
 - **A frame that is recorded and not submitted never was.** `HearthPass::plan` goes on from the last frame that `frame_submitted` was called for. Whoever adds state to the pass keeps it in `Pool`.
 - **A corner can be inside where no probe is.** In the floor of a room, or under it, no probe has a place, but the cubes over it do. When only places with a probe counted as inside, all of the sky's light came into the closed rooms at the floor. So blocks under the ground have a record too.
