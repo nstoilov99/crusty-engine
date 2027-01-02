@@ -57,13 +57,15 @@ Rule of thumb: `entity_id` answers "which entity", `generation` answers
 
 `NetId` is for the rows of one connection. A bare `entity_id` names a row
 only in calls to the zone one plays in, and never one of a neighbour. A call that names a player
-also says in which zone the client sees them (M17.6). That is a hint where to look first, and decides
-nothing: who is meant is the `ActorRef`.
+also says in which zone the client sees them (`Target`, M17.6). That is a hint where to look first, and decides
+nothing: who is meant is the `ActorRef`. If that zone has them no more, it sends the attack on to where
+they went. An attack at another life of somebody does nothing.
 
-**A projectile** is no actor. Its row is named by its `NetId`, with the generation 1, and is simply
-deleted when it hits or ends. What a client draws for it is no proxy: §§ 2 and 3 are about actors.
-Rows of one shot in two zones (M17.6) have one attack id in common, so that the client draws one
-bolt; who shot it is an `ActorRef`.
+**A projectile** is no actor. Its row is named by its **attack id**, and is simply deleted when it hits
+or ends. The zone of the caster makes that number, with its own in it, so no two zones give out the
+same. Rows of one shot in several zones (M17.6) have it in common: the client draws one bolt, by the row
+of the zone that owns the place where it is. Who shot it is known to the zones by `character_id`, and
+no public row says it. What a client draws for it is no proxy: §§ 2 and 3 are about actors.
 
 ### 1.2 Allocation
 
@@ -260,7 +262,8 @@ actions) MUST verify **both**:
 
 and silently reject otherwise. Only two reducers *install* a session, and so check the first and not
 the second: `enter_world`, and `take_over` under the conditions of 4.5. Identity alone is
-insufficient — a revoked connection shares the Identity. NPCs have no owner: in the game, no
+insufficient — a revoked connection shares the Identity. `attacks_from_neighbour` (M17.6) and the other calls
+between zones are taken from the database of a neighbour only. NPCs have no owner: in the game, no
 client's call changes one but through the rules of an ability. The `dev_` reducers and `despawn_npc`
 are for tests and go before the game is public; those that change a player respect a handoff under
 way (§ 6) like all others.
@@ -354,6 +357,10 @@ way (§ 6) like all others.
   player rows are frozen: nothing moves, hits or logs in that player there. The admission's own
   transaction makes the new zone the one that decides. The old zone then deletes its rows and
   keeps `moved_to`, which goes in the transaction that admits the player back.
+- **Hits over a handoff** (M17.6, ADR decision 9). The zone that decides about a character also decides
+  whether they are hit: from the admission on, before `take_over` too. What hit them in the last 4 s goes
+  along, by attack id, and so does each Nova that missed them, so nothing is done to them twice. The
+  admission catches up on what got to where they stand while no zone could hit them.
 - **Only onto the same ground.** The admission, and every other call that rests on a position, names
   the sender's world hash, and a zone with another one refuses it. A client that sees a neighbour's
   hash change is no longer connected to that neighbour for its own zone. Questions about a transfer
@@ -413,6 +420,7 @@ way (§ 6) like all others.
     (§ 9.3).
 12. A zone never gets another database and never loses a cell (§ 9.1).
 13. At most one zone lets a character act (§ 6), and no login makes a second real character (§ 4.5).
+14. No attack hits a character twice, whatever zones both of them go through (§ 6).
 
 ## 9. Zones
 

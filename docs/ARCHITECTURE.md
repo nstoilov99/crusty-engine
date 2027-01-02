@@ -2361,7 +2361,7 @@ database, and each has a connection of its own.
 **Time.** What a row says about time is by the clock of its zone: `SpacetimeNetClient::clock(zone)`. The game takes it for the poses of
 others, for bolts, and for the cast bar of a target. The HUD has a clock for each zone that only goes forward.
 
-**Casts.** A cast at somebody in another zone is not sent until M17.6: their number may be somebody else's in one's own zone.
+**Casts** go to the own zone, also at somebody in another one: see Fighting over a Border below.
 
 ## Handing a Player Over (M17.4)
 
@@ -2412,6 +2412,43 @@ What a client does so that neither its player nor anybody who watches notices a 
 | The own connection | Is opened on a thread, like those to neighbours, so a server that never answers does not stop the game. After 15 s it ends with `DisconnectReason::NoAnswer` |
 
 `game_client_net/tests/crossing.rs` has the real prediction at 60 frames a second, with a relay in `tests/common` for the delay.
+
+## Fighting over a Border (M17.6)
+
+Why it is so is in ADR 0006, decision 9. The server's part has four files, in `server/game_module/src`:
+
+| File | What is in it |
+|---|---|
+| `attacks.rs` | Abilities: who may cast what at whom, and what happens then |
+| `flights.rs` | Projectiles: their steps, and the copies that other zones fly |
+| `hits.rs` | Whom an attack has hit, Novas, and what gets to somebody who just arrived |
+| `across.rs` | Where a target is, and the calls between zones |
+
+```
+ caster's zone                                    target's zone
+   cast_ability: the caster, the cost
+     target here: hits, or flies
+     elsewhere, or a Nova near a border:
+       attack_queue
+   move_tick, at its end
+       attack_outbox ─── attacks_from_neighbour ──> range and sight, then hits, or flies here
+                         one call a tick and          target gone on: attack_queue, to the next zone
+                         neighbour, for all attacks
+   a bolt near a border <── a copy, and its end ──> the same bolt, step for step
+```
+
+| Part | Notes |
+|---|---|
+| `Target` | Who (`character_id`, or the `entity_id` of an NPC), which life, and the zone whose row the client shows. `across::find` says whether they are here, in which zone to ask, that they have just left, or that nobody knows (`Where`) |
+| `Attack` | `Aimed` (Strike, and a Firebolt before its launch), `Nova` and `Flight`. Goes as bytes with a version. With it go the numbers of the caster's zone and where the caster stood |
+| `projectile`, `flight` | What clients draw, and what zones know of a bolt: its start, its damage, who has a copy, how it ended. Kept after the end, so that a late copy does not fly again |
+| `game_shared::combat::steps_flown` | Which step of 50 ms a bolt has done. The same place in every zone, however late its tick is |
+| `recent_hit`, `recent_nova` | With whom an attack that is in several zones is done, and what somebody who just arrived may still be hit by (`catch_up`) |
+| `handoff::in_transit_to` | Whether the call for somebody in transit is still under way. Until it is not, an attack at them waits in `attack_queue` |
+| `attack_counts` | How many calls, attacks and hits there were, for `server-gate fight-100` |
+| `Flights` (`game_client_net/src/flights.rs`) | One row for each bolt: that of the zone that owns the place where it is |
+
+An attack at a target that is more than 1 s old is dropped: then the border is as good as closed.
 
 ## Streamed Worlds and Terrain (M16.8)
 

@@ -151,6 +151,10 @@ Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, b
 - **Transfer id**: names one handoff: the old zone's number and a count that goes up.
 - **Actor**: a player or an NPC, whichever zone has them (`ActorId`). One life of them is an
   `ActorRef`. A **`NetId`** names one life of a row of one zone.
+- **Target**: whom an attack is at: an `ActorRef`, and the zone in which the client sees them.
+- **Attack**: one use of a hostile ability, with an **attack id** that is the same in every zone it gets to. A Strike at somebody in one's own zone needs none.
+- **Projectile**: what a Firebolt launches, and what a client draws. Short: bolt. One projectile has a row in each zone that it comes near.
+- **Flight**: a **projectile** as the zones know it. Several can have a copy of one flight, and each tests its own people.
 
 ## Light (M20)
 

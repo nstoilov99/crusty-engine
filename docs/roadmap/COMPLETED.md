@@ -6083,6 +6083,47 @@ A re-check of the fixes (7 of 10) found five small things, all fixed: the larges
 - **Once a session has ended, the others stand still** behind the notice, as before this task.
 - **Somebody who crosses at the far end of the far ring can disappear there,** if the client has no connection to the other zone yet (since M17.3).
 
+### M17.6 Fighting across a seam
+**Status:** ✅ **Complete** (2027-01-02), in [#232](https://github.com/nstoilov99/crusty-engine/pull/232) (the plan, targets, and bolts in whole steps), [#233](https://github.com/nstoilov99/crusty-engine/pull/233) (attacks over a border) and [#234](https://github.com/nstoilov99/crusty-engine/pull/234) (the load test). Closes CRU-182.
+
+**Goal:** a border protects nobody.
+
+**What changed**
+
+- **Strike, Firebolt and Nova hit over a border as within a zone,** also an NPC, a target that crosses during the cast or the flight, and one whose client is not in the new zone yet.
+- **A target is named by who they are** (`Target`), and not by the number of a row, in the client, the HUD and the call.
+- **A bolt is one bolt in every zone it gets to,** and the client draws one.
+- **`cargo xtask server-gate fight-<bots>`** lets bots fight over a border. Each zone counts what it sent and what hit.
+- The range of an ability is at most 47 m; it was 100 m. `PROTOCOL_VERSION` is 13: databases have to be wiped.
+
+**Decisions**
+
+- **The target's zone decides, with the numbers of the caster's zone.** All attacks of a movement tick go to a neighbour in one call, as bytes with a version.
+- **Nobody is hit in transit, and nobody gets away by it.** Who arrives is tested against what got there meanwhile. Rejected: to hit the frozen rows and send the hit after them, because with a result that got lost
+  that is somebody who is long elsewhere.
+- **What a player was hit by goes along with them.** Rejected: to ask the other zones, which takes longer than a bolt.
+- **Bolts fly in steps counted from the launch.** Rejected: to correct the copies, as two zones would then have two truths for some 10 ms in each step.
+- **The live tests of borders run on a server in memory.** On disk, beside other programs, it stood still for over a second, and then borders close as they should.
+
+| Acceptance | |
+|---|---|
+| Each ability over a border hits, and is refused out of range and at somebody dead, Strike and Firebolt also behind a wall | ✅ Live, `fights.rs` (`cargo xtask zones-check`): the same duel within a zone and over the border in both directions, and the wall in the greybox that stands across one |
+| A Firebolt at somebody who crosses during the cast or the flight, or whose caster crosses, hits as in one zone, at the corner too | ✅ Live, the same, with the crossing moved in small steps from before the cast to after the hit; also with the zones' calls held back, with results that got lost, and with a handoff that is refused |
+| A caster who crosses during the cast loses it | ✅ Live, the same |
+| Nobody is hit twice, with players who cross while a Nova is under way | ✅ Live, the same. Control: without the hits that travel along the Nova takes 30 and not 15 |
+| One death and one new life, and an attack that arrives after it does nothing | ✅ Live, the same |
+| Two zones with other numbers, and a publish before the bolt hits | ✅ Live, the same: the numbers of the first zone in both |
+| 100 bots who fight: hits in both directions, at most one call a tick and neighbour, the uniform bars in both zones | LOAD |
+| By hand in the game | **Not run** |
+
+REVIEWS
+**Deferred ledger**
+
+- **A bolt can hit two people of two zones** who stand within 3 m along its way, until both zones know of the first hit.
+- **An attack at somebody in another zone costs** even if it turns out to be out of range or behind something: only that zone knows, and the cast has been answered by then.
+- **If a zone does not answer for 1 s, attacks at its people are lost.** The same goes for bolts in a zone that stood still for so long.
+- **Abilities that help others** do not go over a border. There are none yet.
+
 ---
 
 ## M18: Editor data model

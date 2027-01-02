@@ -2247,7 +2247,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   until the player is there. Both reach a neighbour and no zone beyond it. `--connect <address> <world>-2 --world <world>` works only for a player who is already there.
 - **In the client, key by who and not by number** (`game_shared::net::protocol`): `ActorId` for a player or an NPC,
   `ActorRef` for one life of them, `NetId` for a row. Two zones give out the same `entity_id`s, and a player gets another one
-  in each. Only a call to the server still takes a bare `entity_id`, until M17.6.
+  in each. A cast takes a `Target`, made by `EntityState::as_target` or `Target::of_row`.
 - **`--wipe` deletes a world as a whole,** all databases that it has, also zones that the new one will not have. It
   refuses a database that belongs to another world (`w-1` may be zone 1 of `w`). A wipe that was interrupted
   leaves a world that `host` refuses until you wipe again. By hand (`spacetime delete`) take the
@@ -2458,6 +2458,25 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   or whoever runs on around a corner hits a wall that their client does not see.
 - **Measure how far a prediction was off with `AckCheck::off()`.** If an input comes late, the server makes a step without one. That answer is for no open input, so there
   is no `error`: the way from it to the newest state was 1.8 m with a server 450 ms away, of which the player sees 0.2 m.
+
+## Gotchas of Fighting over a Border (M17.6)
+
+- **After a change of `attacks_from_neighbour` or of what it takes, generate the module's own bindings again,** as for the other calls between zones. They
+  need a module that compiles: take `outbox(…)` and `#[target]` from `attack_outbox`, generate into `server/game_module/src/neighbour`, and put them back.
+  A change of `Attack` itself needs no new bindings, but a higher `ATTACK`.
+- **Code that hits somebody goes through `hits::hit`** if another zone may have the attack too, and through `damage_entity` only if none can.
+- **Who can be hit is in `live_targets`:** who is played, and who has arrived but whose client has not taken over. Whoever is in transit is not in it.
+- **Live tests of borders run on a server in memory** (`zones-check` has one beside the one that it kills). With other programs at the disk the server waited
+  for it for over a second: no zone hears of another then, all borders close, and attacks are dropped, as they should.
+- **To see attacks come late, call `dev_hold_attacks(true)` as the owner** in the zone that sends them. They all go when it is off.
+- **To put an NPC near a border, call `dev_teleport_npc` as the owner.** All of them live farther from one than any ability reaches.
+- **A player who is put at 1 m beyond a border stays in their zone,** because of the 4 m of play. Put them farther in first, and let them walk.
+- **`projectile.at_micros` is by the clock of the zone that launched it,** and the client reads it by the clock of the zone that has the row. With all zones on one host that is
+  the same. With several hosts it is off by the difference of their clocks, as is the 1 s after which an attack is dropped.
+- **Bolts drop,** with 20 m/s² and not 10. One that is aimed at somebody hits them; one that somebody steps into has to be thought through in a test.
+- **The range of an ability is refused above 47 m** by `check-tables` and by the server.
+- **`fight-100` of `server-gate` is not part of the gate,** and is run by name. It gives the abilities a tenth of their damage, or a Nova among 100
+  people would leave nobody standing.
 
 ## Inter-database Call Gotchas (M17)
 
