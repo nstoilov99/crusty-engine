@@ -1333,8 +1333,8 @@ What the ECS knows of it is in `ecs/sky.rs`, the light in `rendering/3d/atmosphe
   (`indirect_light.glsl`) makes of it what a surface sends to the eye, with the surface model of
   the sun; how much is mirrored is a formula, `mirrored_share`. Metal has nothing but what it mirrors. A
   scene without a `Sky` has its two colours instead, for both. Particles take the mean of all
-  directions, `SkyLight::all`. Nothing hides the sky yet but ambient occlusion: indoors, metal
-  shows it too, until the probes of M20.6.
+  directions, `SkyLight::all`. Where the scene has probes, they say how much of all this
+  arrives (see "Light from the probes" below).
 - **Fog** (`left_by_fog` in `sky.glsl`) has the sky's colour in the direction of the pixel, so what
   it hides has no outline. Up to `Sky::fog_base` it is even, over that it thins by the
   height; the sum along the ray is a formula, which a test holds against small steps. The
@@ -2517,17 +2517,23 @@ A probe belongs to the cell that it stands in. The probes at its first two sides
 
 ### Light from the probes (M20.6)
 
-Tests draw with them so far. The game gives `DeferredRenderer::render` no list of cells, and its pictures are those from before.
+The standalone game captures them as a scene starts, and has them in `FramePacket::probes` from its first picture on. A streamed world has those of 7 × 7 cells around where the camera starts, until they come and go with the cells (M20.8). Any other scene has them in all of its cells within 8 of the camera's.
+The editor gives the renderer no cells and has the sky's light everywhere, until M20.10. So has the game with `PostProcessingSettings::indirect_light` off.
 
 | Step | Where | What it does |
 |---|---|---|
-| From a scene to cells | `engine/src/engine/world/probes.rs` | `scene_of(&Still)`, and `capture` for cells with their density, by all threads. Each gives a `hearth::Packed`: a table of blocks, their records, the places, and what each probe sees |
-| The pool | `deferred/hearth_pass.rs` | Fixed buffers for 262,144 probes and 2,097,152 words of tables and records, which are there only while a frame has a list of cells. `plan` compares the list with that of the last frame that the GPU got, and says what to copy and what to light. Only `submitted` makes that the state to go on from |
+| From a scene to cells | `engine/src/engine/world/probes.rs` | `of_scene` reads what stands still around a camera and gives its cells, the nearest first, as close to each other as the pool has room for. `capture` does so for cells with a given density. By all threads. Each cell is a `hearth::Packed`: a table of blocks, their records, the places, and what each probe sees |
+| The pool | `deferred/hearth_pass.rs` | Fixed buffers for 262,144 probes and 2,621,440 words of tables and records, which are there only while a frame has a list of cells. `plan` compares the list with that of the last frame that the GPU got, and says what to copy and what to light. Only `submitted` makes that the state to go on from |
 | Lighting them | `hearth_light.comp`, the graph's pass `hearth`, between the sky and the lighting | A sixteenth of the pool in each frame, in turn, and 16 rounds at once where probes are new. Each round is written beside the pool and copied in after |
 | Reading them | `hearth.glsl`, called by `indirect_light` | The eight around a place, without those that do not see it. 1, 2 and 4 m pass into each other, and into the sky's light outside of all of them |
 | The tests | `deferred_renderer/tests/hearth_light.rs` | Closed rooms, the room with a window, the houses and lines over the floor against the tracer; a lost frame, a place used again, another window size |
 
+**What reads them.** The lighting pass for each pixel, with the surface's own normal to step off it, and each particle once for itself, where its middle is (`plankton_render.vert`). The debug view `indirect` shows what arrives at a white surface.
+
 **How a place finds its probes.** A grid of 64 × 64 cells goes around: a cell has the entry at the rest of its place, which says which cell it is, and where its table starts. The table has the blocks of 4 m, and a block's record the number of its first probe, a bit for each place, for each filled cube, and for each corner that is inside of such. All of it is in the frame's own descriptor set, as the lighting pass has all four that Vulkan guarantees.
+
+**Where no probe sees a place.** Three planes say whether a probe does, which is too coarse for a stair: each of the eight is behind some step. So the capture asks its exact rays once for each cube whether all in it that is free is seen from its corners, or from another place there that is (`Near::is_open`). In such a cube the probe that is hidden least has the word.
+In any other one nothing has, as there may be a room in it without a probe of its own.
 
 **Where two densities meet.** A corner counts as inside when all eight cubes around it are filled, and the share of the closer probes goes from corner to corner. Of the 1 m probes a corner counts half when one beside it is not inside, so they pass over two metres. The cubes are filled a column of them around what is built, so a wall does not stand at the edge. Only at the side of a cell next to one with 4 m probes it can, which is 128 m from the camera.
 

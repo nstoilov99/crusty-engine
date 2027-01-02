@@ -1948,11 +1948,11 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 
 ## Debug Views (M15.1)
 
-- **Keys 2 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
+- **Keys 1 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
   "Debug View: …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
-- **A byte in the picture is the value times 255,** except in the albedo view, which
-  shows colours. So a capture can be measured (in the editor without the grid, which
+- **A byte in the picture is the value times 255,** except in the albedo and the indirect light view, which
+  show colours. So a capture can be measured (in the editor without the grid, which
   is drawn over the view). `debug_view.frag` says what each
   channel is: velocity is grey where nothing moves, and 32 pixels are full scale.
 - **The occlusion view computes occlusion** even when the settings have it off. The
@@ -2090,11 +2090,15 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **Light needs 24 to 40 frames to stand** after the hour, the sky or the probes have changed: each probe has its turn once in 16 frames, and each turn adds one bounce. What is measured after nine is not yet right. Only the sixteenths of the pool with new probes get 16 rounds in their first frame.
 - **A frame that is recorded and not submitted never was.** `HearthPass::plan` goes on from the last frame that `frame_submitted` was called for. Whoever adds state to the pass keeps it in `Pool`.
 - **A corner can be inside where no probe is.** In the floor of a room, or under it, no probe has a place, but the cubes over it do. When only places with a probe counted as inside, all of the sky's light came into the closed rooms at the floor. So blocks under the ground have a record too.
+- **How far behind a plane a place lies does not tell a step from a wall.** One step hides as much as 25 cm, and a wall has 20. Without `Near::is_open` a third of a stair was black, and with the least hidden probe everywhere, rooms turned by 20° had light in their corners.
+  In cubes of 1 and 2 m it looks beside what is built, too, and not only at places spread over the cube: a narrow hall lies between those. A place counts as inside something, and not as shut off, if all ways to the probes first meet a back, or if closed things are around it.
 - **The closest probes must not end at a wall.** The ring of 2 m probes goes two columns beyond what is built, and a cube above it, for that reason.
 - **Which directions go through a window decides how bright the room is.** With the golden spiral of the spike, the same room came out 2% too dark to 86% too bright at 7 h, by how the 64 directions were turned against its window. So two houses that face different ways differed by as much.
   They stand in rings of four now, the same from all four sides: 13 to 19% too bright from 7 to 12 h, whichever of the four a window faces. Walls at 45° to the axes stay 60 to 90% too bright. Close to a room's own walls nothing but more directions helps.
 - **One look at the sky for each direction** is enough. The mean over each one's piece of the sky changed the room with a window by less than turning the directions did, and made houses up to 19% too bright.
 - **In a white room light from before takes long to go.** A test that changes the light takes the probes away and gives them anew, which lights them 16 rounds at once. After 24 frames the room was still 20% brighter than it ends up.
+- **The editor is brighter indoors than the game** until M20.10: it has no probes, so the sky lights every room. `--no-indirect-light` gives a headless game the same.
+- **Probes stand on a grid of the world, not of the scene.** A scene that `--offset` moves by other than whole cells has other probes, and its picture differs by a few steps. A scenario that compares such pictures leaves them out, as `reference_ssao_4km` does.
 - **No `unpackHalf2x16` in a shader.** LLVM 20 crashes as it compiles that for lavapipe without F16C, which is what `verify` asks for, also where the branch with it is never taken. Every scenario crashed while every test passed, as tests have the features of the CPU that they run on.
   `GALLIUM_OVERRIDE_CPU_CAPS=sse4.1` and an empty `MESA_SHADER_CACHE_DIR` before a test show it. `unpackSnorm2x16` with one power of two for all numbers is as small and no less exact.
 - **A probe sees what lies up to 2 cm behind the plane that it met.** With the 10 cm of the spike, walls under 7 cm let in up to 20% of the light outside, as the place asked for is 3 cm inside the room. Now walls of 2 cm hold, but for single spots at their corners (1% of the points). More than 2 cm is not needed: nothing got darker outdoors.
