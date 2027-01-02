@@ -12,7 +12,13 @@ use glam::{Vec2, Vec3};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
+use vulkano::descriptor_set::layout::DescriptorType;
 use vulkano::descriptor_set::{DescriptorSet, WriteDescriptorSet};
+use vulkano::device::DeviceOwned;
+use vulkano::format::Format;
+use vulkano::image::sampler::{Filter, Sampler, SamplerCreateInfo};
+use vulkano::image::view::ImageView;
+use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::PipelineLayout;
 
@@ -20,7 +26,7 @@ use vulkano::pipeline::PipelineLayout;
 /// shader that reads it includes.
 pub use super::geometry_pass::gbuffer_vs::FrameUniforms;
 use super::light_clusters::{LightCluster, LocalLights, CLUSTER_COUNT};
-use super::sky_pass::{DrawnSky, SkyLightLayers, SkyTables, SkyUniforms, SkyView};
+use super::sky_pass::{self, DrawnSky, SkyTables, SkyUniforms};
 
 impl FrameUniforms {
     /// `cascades` are those of the sun's shadow, `None` when the light casts none.
@@ -98,9 +104,11 @@ pub struct FrameSetRing {
     clusters: Vec<Subbuffer<[LightCluster]>>,
     sky: Vec<Subbuffer<SkyUniforms>>,
     /// The sky by direction. `SkyPass` writes it.
-    sky_views: Vec<Subbuffer<SkyView>>,
+    sky_views: Vec<Arc<ImageView>>,
     /// What it sends onto surfaces. `SkyPass` writes this too.
-    sky_lights: Vec<Subbuffer<SkyLightLayers>>,
+    sky_lights: Vec<Arc<ImageView>>,
+    /// Mixes the texels of both.
+    sky_sampler: Arc<Sampler>,
     /// What it is worked out from, and the air that each is of.
     sky_tables: Vec<(Subbuffer<SkyTables>, Option<Arc<Atmosphere>>)>,
 }
@@ -158,20 +166,35 @@ impl FrameSetRing {
                 CLUSTER_COUNT as u64,
             )
         };
+        let pictures = |image_type, extent| {
+            let one = |_| {
+                let info = ImageCreateInfo {
+                    image_type,
+                    format: Format::R16G16B16A16_SFLOAT,
+                    extent,
+                    usage: ImageUsage::STORAGE | ImageUsage::SAMPLED,
+                    ..Default::default()
+                };
+                let image = Image::new(allocator.clone(), info, Default::default())?;
+                Ok::<_, Box<dyn std::error::Error>>(ImageView::new_default(image)?)
+            };
+            (0..FRAME_SLOTS).map(one).collect::<Result<Vec<_>, _>>()
+        };
+        let [view_x, view_y] = sky_pass::VIEW;
         Ok(Self {
             buffers: sized(allocator, BufferUsage::UNIFORM_BUFFER, WRITTEN)?,
             local_lights: (0..FRAME_SLOTS).map(lights).collect::<Result<_, _>>()?,
             clusters: (0..FRAME_SLOTS).map(clusters).collect::<Result<_, _>>()?,
             sky: sized(allocator, BufferUsage::UNIFORM_BUFFER, WRITTEN)?,
-            sky_views: sized(
-                allocator,
-                BufferUsage::STORAGE_BUFFER,
-                MemoryTypeFilter::PREFER_DEVICE,
-            )?,
-            sky_lights: sized(
-                allocator,
-                BufferUsage::STORAGE_BUFFER,
-                MemoryTypeFilter::PREFER_DEVICE,
+            sky_views: pictures(ImageType::Dim2d, [view_x, view_y, 1])?,
+            sky_lights: pictures(ImageType::Dim3d, sky_pass::LIGHT)?,
+            sky_sampler: Sampler::new(
+                allocator.device().clone(),
+                SamplerCreateInfo {
+                    mag_filter: Filter::Linear,
+                    min_filter: Filter::Linear,
+                    ..Default::default()
+                },
             )?,
             sky_tables: sized(allocator, BufferUsage::STORAGE_BUFFER, WRITTEN)?
                 .into_iter()
@@ -237,8 +260,7 @@ impl FrameSetRing {
         &self.clusters[slot]
     }
 
-    /// The set `index` of a pass, one for each slot, with those of the buffers that its
-    /// layout has.
+    /// The set `index` of a pass, one for each slot, with what its layout has.
     pub fn sets(
         &self,
         descriptor_set_allocator: &Arc<StandardDescriptorSetAllocator>,
@@ -246,15 +268,29 @@ impl FrameSetRing {
         index: usize,
     ) -> Result<Vec<Arc<DescriptorSet>>, Box<dyn std::error::Error>> {
         let layout = &layout.set_layouts()[index];
+        // One pass writes it, the others read it.
+        let picture = |binding: u32, view: &Arc<ImageView>| {
+            let used = layout.bindings().get(&binding);
+            match used.map(|it| it.descriptor_type) {
+                Some(DescriptorType::StorageImage) => {
+                    WriteDescriptorSet::image_view(binding, view.clone())
+                }
+                _ => WriteDescriptorSet::image_view_sampler(
+                    binding,
+                    view.clone(),
+                    self.sky_sampler.clone(),
+                ),
+            }
+        };
         let set = |slot: usize| {
             let writes = [
                 WriteDescriptorSet::buffer(0, self.buffers[slot].clone()),
                 WriteDescriptorSet::buffer(LOCAL_LIGHTS_BINDING, self.local_lights[slot].clone()),
                 WriteDescriptorSet::buffer(LIGHT_CLUSTERS_BINDING, self.clusters[slot].clone()),
                 WriteDescriptorSet::buffer(SKY_BINDING, self.sky[slot].clone()),
-                WriteDescriptorSet::buffer(SKY_VIEW_BINDING, self.sky_views[slot].clone()),
+                picture(SKY_VIEW_BINDING, &self.sky_views[slot]),
                 WriteDescriptorSet::buffer(SKY_TABLES_BINDING, self.sky_tables[slot].0.clone()),
-                WriteDescriptorSet::buffer(SKY_LIGHT_BINDING, self.sky_lights[slot].clone()),
+                picture(SKY_LIGHT_BINDING, &self.sky_lights[slot]),
             ];
             let used =
                 |write: &WriteDescriptorSet| layout.bindings().contains_key(&write.binding());

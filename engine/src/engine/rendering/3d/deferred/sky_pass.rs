@@ -23,23 +23,19 @@ pub mod sky_view_cs {
         bytes: "src/engine/rendering/shaders/spirv/sky_view.comp.spv",
     }
 }
-pub use sky_view_cs::{Sky as SkyUniforms, SkyTables, SkyView};
+pub use sky_view_cs::{Sky as SkyUniforms, SkyTables};
 mod sky_light_cs {
     vulkano_shaders::shader! {
         bytes: "src/engine/rendering/shaders/spirv/sky_light.comp.spv",
     }
 }
-pub use sky_light_cs::SkyLight as SkyLightLayers;
 
 /// `SKY_VIEW` of `sky.glsl`, and how many of it a group of the shaders works out.
-const VIEW: [u32; 2] = [128, 128];
+pub const VIEW: [u32; 2] = [128, 128];
 const GROUP: [u32; 2] = [8, 8];
-const _: () = assert!(size_of::<SkyView>() == (VIEW[0] * VIEW[1]) as usize * 16);
 
 /// `SKY_LIGHT` and `SKY_LIGHT_LAYERS` of `sky_light.glsl`.
-const LIGHT: [u32; 3] = [24, 32, 6];
-const _: () =
-    assert!(size_of::<SkyLightLayers>() == (LIGHT[0] * LIGHT[1] * LIGHT[2]) as usize * 16);
+pub const LIGHT: [u32; 3] = [24, 32, 6];
 
 /// The sky of a frame, as its packet carries it.
 #[derive(Debug, Clone)]
@@ -186,8 +182,8 @@ impl SkyPass {
             builder
                 .bind_pipeline_compute(step.pipeline.clone())?
                 .bind_descriptor_sets(PipelineBindPoint::Compute, layout, 0, set)?;
-            // SAFETY: each invocation writes the colour with its own number, and the buffer
-            // has one for each: the groups cover `VIEW` and `LIGHT` exactly.
+            // SAFETY: each invocation writes its own texel, and the groups cover `VIEW` and
+            // `LIGHT` exactly.
             unsafe { builder.dispatch(step.groups) }?;
         }
         Ok(())
@@ -198,7 +194,7 @@ impl SkyPass {
 mod tests {
     use super::{GROUP, LIGHT, VIEW};
 
-    /// With larger groups the dispatch would write past the end of the view.
+    /// With larger groups the dispatch would write past the side of the view.
     #[test]
     fn the_shader_has_the_same_sizes() {
         let [x, y] = GROUP;
