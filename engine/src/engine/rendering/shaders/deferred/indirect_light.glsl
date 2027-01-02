@@ -58,7 +58,8 @@ Indirect indirect_light(bool has_probes, vec3 position, vec3 surface, vec3 N, ve
         hearth_harmonics(N, asks.on_white);
         hearth_harmonics(towards, asks.ahead);
         float outside;
-        Arrives it = hearth_at(position, asks, -1, outside);
+        ivec3 cell = ivec3(ivec2(floor(position.xy)) >> 6 << 6, 0);
+        Arrives it = hearth_at(cell, position - vec3(cell), asks, -1, outside);
         light.on_white = light.on_white * outside + it.on_white;
         // Four numbers do not say where the sky ends, so it starts before their half.
         float sky = mix(smoothstep(0.1, 0.5, it.sky / max(1.0 - outside, 1e-3)), 1.0, outside);

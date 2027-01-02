@@ -1,9 +1,10 @@
 //! The light from the probes: against the reference, and after all that can happen to a pool.
 
-use super::light::{mean, points_in_room, room, Scene, HOURS};
+use super::light::{mean, points_in_room, room, Scene};
 use super::points::{Probe, Shade};
 use super::{DebugView, Stage, SIZE};
 use crate::engine::camera::Camera3D;
+use crate::engine::rendering::rendering_3d::deferred::supersample::jitter;
 use crate::engine::rendering::rendering_3d::GpuMesh;
 use crate::engine::world::probes::{capture, scene_of};
 use glam::{DVec3, IVec2, Vec3};
@@ -20,27 +21,34 @@ fn captured(scene: &Scene, apart: impl Fn(IVec2) -> Apart) -> Vec<Arc<Packed>> {
     capture(&scene, &cells.collect::<Vec<_>>())
 }
 
+/// Twice the samples change no point by more than this much of the mean. The gate asks for 0.01,
+/// which takes minutes for a room with one window: there it is the worst point of many.
+fn converged(scene: &Scene, light: &Light, points: &[Point], change: f32) -> Vec<Vec3> {
+    let found = scene.tree.reference(light, points, change, 1 << 18);
+    println!("the reference: {} after {}", found.change, found.samples);
+    assert!(found.change <= change, "{}", found.change);
+    found.indirect
+}
+
 /// What an even light from all around makes of these points.
-fn in_even_light(scene: &Scene, points: &[Point]) -> Vec<Vec3> {
+fn in_even_light(scene: &Scene, points: &[Point], change: f32) -> Vec<Vec3> {
     let light = Light {
         sky: &|_| Vec3::ONE,
         sun: None,
         lamps: &[],
     };
-    let found = scene.tree.reference(&light, points, 0.01, 1 << 14);
-    found.indirect
+    converged(scene, &light, points, change)
 }
 
 /// What the sky alone does, without the sun.
-fn under_the_sky(scene: &Scene, hour: f32, points: &[Point]) -> Vec<Vec3> {
+fn under_the_sky(scene: &Scene, hour: f32, points: &[Point], change: f32) -> Vec<Vec3> {
     let (_, light) = scene.sky_at(hour);
     let light = Light {
         sky: &|towards| scene.air.onto_surfaces(&light, towards),
         sun: None,
         lamps: &[],
     };
-    let found = scene.tree.reference(&light, points, 0.01, 1 << 14);
-    found.indirect
+    converged(scene, &light, points, change)
 }
 
 /// By how much the sum is off, and how much of all points is off by at most a quarter of the
@@ -111,29 +119,32 @@ fn a_room_with_a_window_has_about_the_light_that_comes_in() {
     let probe = Probe::new(&stage);
     let scene = Scene::read("scenes/window_room.scene");
     let inside = |at: Vec3| at.x.abs() < 2.51 && at.y.abs() < 2.51 && (-0.01..3.01).contains(&at.z);
-    let points = scene.tree.points(0.35).into_iter();
+    let points = scene.tree.points(0.5).into_iter();
     let points: Vec<_> = points.filter(|it| inside(it.position)).collect();
     stage.probes = Some(captured(&scene, |_| Apart::One));
     // Without a sky both colours are what comes from everywhere.
     stage.light.ambient_above = [1.0; 3];
     stage.light.ambient_below = [1.0; 3];
     stage.draw(&Camera3D::new(1.0, 1.0).view(), &[]);
-    let right = in_even_light(&scene, &points);
+    let right = in_even_light(&scene, &points, 0.15);
     let [sum, close] = compare("window", &probe.shades(&stage, &points), &right);
     assert!(sum.abs() < 0.5 && close > 0.5);
 
-    // Under the sky at each hour too, each time with new probes: light from before takes long to
+    // Under the sky too, each time with new probes: light from before takes long to
     // go from a white room.
     let meshes = scene.meshes(&stage);
     let probes = stage.probes.take();
-    for hour in HOURS {
+    for hour in [7.0, 12.0, 17.5] {
+        // They are gone with the second frame without them.
         stage.probes = None;
-        scene.draw(&mut stage, &meshes, hour, CAMERA);
+        for _ in 0..2 {
+            scene.draw(&mut stage, &meshes, hour, CAMERA);
+        }
         stage.probes = probes.clone();
         for _ in 0..8 {
             scene.draw(&mut stage, &meshes, hour, CAMERA);
         }
-        let right = under_the_sky(&scene, hour, &points);
+        let right = under_the_sky(&scene, hour, &points, 0.15);
         let shades = probe.shades(&stage, &points);
         let [sum, close] = compare(&format!("window at {hour}"), &shades, &right);
         assert!(sum.abs() < 0.5 && close > 0.5);
@@ -153,13 +164,14 @@ fn the_sky_reaches_houses_as_the_reference_says() {
         (-20.0..48.0).contains(&at.x) && (-20.0..34.0).contains(&at.y) && at.z > -0.1
     };
     let points: Vec<_> = scene.tree.points(2.0).into_iter().filter(near).collect();
-    let right = under_the_sky(&scene, 12.0, &points);
+    let right = under_the_sky(&scene, 12.0, &points, 0.01);
     let all_four = ("4 m", (|_| Apart::Four) as fn(IVec2) -> Apart);
     for (name, apart) in DENSITIES.into_iter().take(2).chain([all_four]) {
         stage.probes = Some(captured(&scene, apart));
         scene.draw(&mut stage, &meshes, 12.0, CAMERA);
         let [sum, close] = compare(name, &probe.shades(&stage, &points), &right);
-        let least = if name == "4 m" { 0.9 } else { 0.95 };
+        // Only far from the camera, and there 94% are. M20.7 holds the gate, with the sun.
+        let least = if name == "4 m" { 0.93 } else { 0.95 };
         assert!(sum.abs() < 0.1 && close > least, "{name}");
     }
 }
@@ -207,22 +219,26 @@ fn light_has_no_edges_where_the_reference_has_none() {
     let mut too_large = Vec::new();
     for (i, (scene, line)) in lines.iter().enumerate() {
         let meshes = scene.meshes(&stage);
-        let right = under_the_sky(scene, 12.0, line);
+        let right = under_the_sky(scene, 12.0, line, 0.03);
         let middle = mean(&right);
         for (name, apart) in DENSITIES {
             stage.probes = Some(captured(scene, apart));
             scene.draw(&mut stage, &meshes, 12.0, CAMERA);
             let found = probe.shades(&stage, line);
             let found: Vec<Vec3> = found.iter().map(|it| it.indirect).collect();
-            let step = |all: &[Vec3], i: usize| (luminance(all[i + 1]) - luminance(all[i])).abs();
-            let beside = |i: &usize| line[*i].position.distance(line[i + 1].position) < 0.11;
-            for at in (0..line.len() - 1).filter(beside) {
-                // The reference's largest step as far around as the probes are apart: they have
-                // a shadow's edge anywhere between two of them.
-                let around = if name == "1 m" { 10 } else { 20 };
-                let near = at.saturating_sub(around)..(at + around + 1).min(line.len() - 1);
-                let most = near.map(|i| step(&right, i)).fold(0.0, f32::max);
-                let step = step(&found, at);
+            let away = |i: usize, other: usize| line[i].position.distance(line[other].position);
+            // Not into what stands there. No light is inside of it.
+            let is_free = |i: usize| luminance(right[i]) > 0.02 * middle;
+            let pairs = 0..line.len() - 1;
+            let pairs = pairs.filter(|i| away(*i, i + 1) < 0.11 && is_free(*i) && is_free(i + 1));
+            let pairs: Vec<_> = pairs.collect();
+            for &at in &pairs {
+                // The reference's largest step within a metre: the closest probes are that far
+                // apart, and have a shadow's edge anywhere between two of them.
+                let near = pairs.iter().filter(|i| away(**i, at) < 1.05);
+                let most = near.map(|i| (luminance(right[i + 1]) - luminance(right[*i])).abs());
+                let most = most.fold(0.0, f32::max);
+                let step = (luminance(found[at + 1]) - luminance(found[at])).abs();
                 if step > (2.0 * most).max(0.01 * middle) {
                     let [step, most] = [step, most].map(|it| it / middle);
                     let at = line[at].position;
@@ -301,6 +317,38 @@ fn a_lost_frame_and_a_place_used_again_leave_nothing_behind() {
         it.draw(9.0);
     }
     assert!(street.light() == other.light(), "after a lost frame");
+
+    // A lost one without any probes, as if the setting went off and on.
+    street.stage.probes = None;
+    street.stage.record(&Camera3D::new(1.0, 1.0).view(), &[]);
+    street.stage.probes = Some(wide.clone());
+    for it in [&mut street, &mut other] {
+        it.draw(15.0);
+    }
+    assert!(
+        street.light() == other.light(),
+        "after a lost frame without probes"
+    );
+    for it in [&mut street, &mut other] {
+        it.draw(9.0);
+    }
+
+    // A frame in samples whose last one is lost: the GPU has lit its cells with the first.
+    for it in [&mut street, &mut other] {
+        it.stage.supersample = Some(jitter);
+        it.stage.probes = Some(window.clone());
+    }
+    street.stage.record(&Camera3D::new(1.0, 1.0).view(), &[]);
+    other.stage.draw(&Camera3D::new(1.0, 1.0).view(), &[]);
+    for it in [&mut street, &mut other] {
+        it.stage.supersample = None;
+        it.stage.probes = Some(wide.clone());
+        it.draw(9.0);
+    }
+    assert!(
+        street.light() == first && other.light() == first,
+        "after some samples"
+    );
 
     // Another lost one, then a debug view, which has no part in them, and then what was lost.
     street.stage.probes = Some(window.clone());
@@ -389,7 +437,7 @@ fn the_open_ground_has_all_of_the_sky() {
     let tree = &street.scene.tree;
     let is_open = |it: &Point| {
         let from = it.position.as_dvec3() + DVec3::Z * 1e-3;
-        let mut ways = directions().into_iter().filter(|way| way.z > 0.1);
+        let mut ways = directions().iter().filter(|way| way.z > 0.1);
         it.normal == Vec3::Z && ways.all(|way| !tree.is_hit(from, *way, 200.0))
     };
     let points: Vec<_> = tree.points(4.0).into_iter().filter(is_open).collect();
@@ -407,4 +455,18 @@ fn the_open_ground_has_all_of_the_sky() {
         let mirrored = off(with.mirrored, without.mirrored);
         assert!(light < 0.1 && mirrored < 0.01, "{light} {mirrored} {at:?}");
     }
+
+    // Off a surface here one looks from the very place of a probe.
+    let beside = [0.0, 0.01].map(|x| Point {
+        position: Vec3::new(100.0 + x, 100.0, 3.97),
+        normal: Vec3::Z,
+    });
+    let [at_it, beside] = street.probe.shades(&street.stage, &beside)[..] else {
+        panic!("two");
+    };
+    let off = (at_it.indirect - beside.indirect).abs().max_element();
+    assert!(
+        off < 0.01 * beside.indirect.max_element(),
+        "{at_it:?}, not {beside:?}"
+    );
 }

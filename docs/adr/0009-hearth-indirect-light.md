@@ -87,7 +87,7 @@ What else was tried, each against the same reference:
 - Beyond 128 m a room is as bright as today: probes 4 m apart find no wall.
 - **What a frame lights is written beside the pool first,** 1 MB for a sixteenth of it, and copied in after. Otherwise a probe reads some of its neighbours before and some after their turn, and no two runs are the same. The trial did without.
 - At the edge of the closer probes the light jumps by up to 17% over 10 cm. M20.6 mixes both over two metres. One metre was not enough: the wider probes stand higher and see up to 20% more.
-- **The 64 directions stand in rings of four since M20.6,** each ring turned on by the golden part of a quarter, and no longer on one spiral. They are as even (no place is more than 19° from one), and the same from the four sides that most walls have.
+- **The 64 directions stand in rings of four since M20.6,** each ring turned on by the golden part of a quarter, and no longer on one spiral. They are as even (no direction is more than 21° from one), and the same from the four sides that most walls have.
   Under the sky alone the room with a window is now 12 to 19% too bright with 57 to 62% of its points within 25%; on the spiral it was 33 to 42% and 37 to 44%.
 - **The ring of 2 m probes is two columns wide since M20.6,** and a cube higher. With one, a wall could stand at its edge, and light came in. The village has 233,780 probes with it.
 - From nothing, outdoors stands after 3 rounds, the room with a window after 12 to 18, a round being 16 frames. That is 3 to 5 s for a room, so what has just come or changed is lit in every frame until it stands.

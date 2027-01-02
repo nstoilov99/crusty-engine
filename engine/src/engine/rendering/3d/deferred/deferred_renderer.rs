@@ -1150,7 +1150,9 @@ impl DeferredRenderer {
         probes: Option<&[Arc<Packed>]>,
         sample: Option<u32>,
     ) -> Result<Option<Work>, RenderError> {
-        if probes.is_some() != self.hearth_pass.is_some() {
+        // They go only after a frame without them was not lost.
+        let is_gone = self.hearth_pass.as_ref().is_some_and(HearthPass::is_unused);
+        if (probes.is_some() && self.hearth_pass.is_none()) || (probes.is_none() && is_gone) {
             self.hearth_pass = None;
             self.frame_set.set_probes(None);
             let sets = &self.descriptor_set_allocator;
@@ -1162,12 +1164,20 @@ impl DeferredRenderer {
             self.lighting_frame_sets =
                 self.frame_set.sets(sets, &self.lighting_pass.layout(), 3)?;
         }
-        let Some((hearth, probes)) = self.hearth_pass.as_mut().zip(probes) else {
+        let Some(hearth) = &mut self.hearth_pass else {
+            return Ok(None);
+        };
+        let Some(probes) = probes else {
+            hearth.skip(true);
             return Ok(None);
         };
         Ok(Some(match sample.unwrap_or(0) {
             0 => hearth.plan(probes)?,
-            _ => Work::default(),
+            _ => {
+                // The GPU has done the first one, whatever becomes of the rest.
+                hearth.submitted();
+                Work::default()
+            }
         }))
     }
 
@@ -1283,7 +1293,7 @@ impl DeferredRenderer {
             true => self.prepare_probes(probes, sample)?,
             false => {
                 if let Some(hearth) = &mut self.hearth_pass {
-                    hearth.skip();
+                    hearth.skip(false);
                 }
                 None
             }

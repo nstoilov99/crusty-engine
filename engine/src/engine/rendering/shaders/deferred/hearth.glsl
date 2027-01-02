@@ -138,6 +138,10 @@ int hearth_find(uint record, ivec3 place) {
 // Whether a probe sees a place, `way` from it: none is that lies so far behind the plane of one
 // of the three things that the probe met nearest to that direction.
 bool hearth_sees(uint probe, vec3 way, float behind) {
+    // At the probe itself there is no direction.
+    if (dot(way, way) < 1e-8) {
+        return true;
+    }
     ivec2 at = min(ivec2(hearth_fold(way) * float(HEARTH_NEAREST)), HEARTH_NEAREST - 1);
     uint three = hearth.nearest[at.y * HEARTH_NEAREST + at.x];
     for (int i = 0; i < 3; ++i) {
@@ -195,10 +199,10 @@ Arrives hearth_from(uint probe, Asks asks, float before) {
 // How far off a surface the place is that the probes around it are looked for.
 const float HEARTH_OFF = 0.03;
 
-// What the eight probes of a cube have for a place in it, as far as they see it: those of
-// `seen_by` if that is not negative. `inside` is how far the place is from the cubes without
+// What the eight probes of a cube have for a place in it, `at` from a cell's corner, as far as
+// they see it: those of `seen_by` if that is not negative. `inside` is how far the place is from the cubes without
 // probes of this size, from 0 beside one to 1.
-Arrives hearth_around(vec3 at, int size, Asks asks, int seen_by, out float inside) {
+Arrives hearth_around(ivec3 cell, vec3 at, int size, Asks asks, int seen_by, out float inside) {
     vec3 cube = floor(at / float(size));
     vec3 within = at / float(size) - cube;
     float behind = size == 4 ? 0.5 : 0.1;
@@ -208,7 +212,7 @@ Arrives hearth_around(vec3 at, int size, Asks asks, int seen_by, out float insid
     for (int i = 0; i < 8; ++i) {
         ivec3 corner = ivec3(i & 1, i >> 1 & 1, i >> 2);
         ivec3 place = (ivec3(cube) + corner) * size;
-        uint record = hearth_record(place);
+        uint record = hearth_record(cell + place);
         if (record == 0) {
             continue;
         }
@@ -238,10 +242,12 @@ Arrives hearth_around(vec3 at, int size, Asks asks, int seen_by, out float insid
 
 // What the probes have for a surface. `outside` is how much of its light is that from outside of
 // all probes, and the rest is in what this gives. From closer probes to wider ones, and from
-// those to none, it goes over the length of a cube, and from the closest over two.
-Arrives hearth_at(vec3 position, Asks asks, int seen_by, out float outside) {
+// those to none, it goes over the length of a cube, and from the closest over two. `position` is
+// from the corner `cell` of a cell, as it was when `seen_by` was made: far from the origin a
+// place of the world can be in another cube.
+Arrives hearth_at(ivec3 cell, vec3 position, Asks asks, int seen_by, out float outside) {
     vec3 at = position + asks.normal * HEARTH_OFF;
-    ivec3 place = ivec3(floor(at));
+    ivec3 place = cell + ivec3(floor(at));
     uint record = hearth_record(place);
     Arrives sum = Arrives(vec3(0.0), vec3(0.0), 0.0);
     outside = 1.0;
@@ -253,7 +259,7 @@ Arrives hearth_at(vec3 position, Asks asks, int seen_by, out float outside) {
             continue;
         }
         float inside;
-        Arrives it = hearth_around(at, size, asks, seen_by, inside);
+        Arrives it = hearth_around(cell, at, size, asks, seen_by, inside);
         // The bits are those of the closest probes alone.
         float share = seen_by < 0 ? outside * inside : 1.0;
         sum.on_white += it.on_white * share;

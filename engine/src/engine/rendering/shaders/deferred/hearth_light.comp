@@ -47,14 +47,14 @@ vec3 from_outside(vec3 along) {
     return max(even + more, vec3(0.0));
 }
 
-vec3 from_surface(vec3 position, vec3 normal, uint seen_by) {
+vec3 from_surface(ivec3 cell, vec3 position, vec3 normal, uint seen_by) {
     Asks asks;
     asks.normal = normal;
     asks.towards = normal;
     hearth_harmonics(normal, asks.on_white);
     asks.ahead = asks.on_white;
     float outside;
-    vec3 light = hearth_at(position, asks, int(seen_by), outside).on_white;
+    vec3 light = hearth_at(cell, position, asks, int(seen_by), outside).on_white;
     return light + outside * outside_on_white(normal, round_.above, round_.below);
 }
 
@@ -72,10 +72,11 @@ void main() {
     } else {
         uint cell = hearth.cells[place.x & 4095u].x;
         ivec2 corner = ivec2(cell << 16, cell) >> 16;
-        ivec3 at = ivec3(corner * 64 + ivec2(place.x >> 12 & 63u, place.x >> 18 & 63u), place.y);
+        vec3 at = vec3(place.x >> 12 & 63u, place.x >> 18 & 63u, int(place.y));
         float distance = hearth_distance(seen);
         normals[i] = hearth_normal(seen);
-        vec3 light = from_surface(vec3(at) + along * distance, normals[i], seen.y >> 24);
+        vec3 light = from_surface(ivec3(corner * 64, 0), at + along * distance, normals[i],
+                                  seen.y >> 24);
         arrives[i] = vec4(light * unpackUnorm4x8(seen.y).rgb, distance);
     }
     barrier();

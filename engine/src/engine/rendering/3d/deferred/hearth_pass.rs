@@ -108,10 +108,13 @@ impl Pool {
         if is_same(&self.wanted, wanted) {
             return (next, Vec::new(), Vec::new());
         }
-        let stays = |it: &Place| wanted.iter().any(|new| Arc::ptr_eq(new, &it.of));
+        let mut first = HashMap::new();
+        for it in wanted.iter().filter(|it| !it.places.is_empty()) {
+            first.entry(in_grid(it.cell)).or_insert(it);
+        }
         let mut gone: Vec<Place> = Vec::new();
-        next.cells.retain(|_, it| {
-            let stays = stays(it);
+        next.cells.retain(|at, it| {
+            let stays = first.get(at).is_some_and(|new| Arc::ptr_eq(new, &it.of));
             if !stays {
                 gone.push(it.clone());
             }
@@ -216,6 +219,9 @@ pub struct HearthPass {
     pool: Pool,
     /// After the one that was recorded last.
     next: Option<Pool>,
+    /// The one that was recorded last has no light from probes, and the GPU got it.
+    is_left: bool,
+    is_unused: bool,
 }
 
 impl HearthPass {
@@ -268,6 +274,8 @@ impl HearthPass {
             fresh,
             pool: Pool::new(),
             next: None,
+            is_left: false,
+            is_unused: false,
         })
     }
 
@@ -338,17 +346,28 @@ impl HearthPass {
             next.turn = (next.turn + 1) % all.len() as u32;
         }
         self.next = Some(next);
+        self.is_left = false;
         Ok(work)
     }
 
     /// The next frame does nothing for them: what one before it had planned was lost with that.
-    pub fn skip(&mut self) {
+    /// `is_left` if the scene has no light from them any more.
+    pub fn skip(&mut self, is_left: bool) {
         self.next = None;
+        self.is_left = is_left;
+    }
+
+    /// The last frame that the GPU got has no light from them, and is no debug view.
+    pub fn is_unused(&self) -> bool {
+        self.is_unused
     }
 
     /// The GPU got the last frame that was recorded.
     pub fn submitted(&mut self) {
-        self.pool = self.next.take().unwrap_or_else(|| self.pool.clone());
+        if let Some(next) = self.next.take() {
+            self.pool = next;
+        }
+        self.is_unused = self.is_left;
     }
 
     /// The sky of the frame has to be there. `above` and `below` are the light without one.
@@ -510,6 +529,11 @@ mod tests {
         let (pool, come, _) = Pool::new().with(&[cell(one, 256, 5), cell(other, 256, 5)]);
         assert_eq!(come.len(), 1);
         assert_eq!(pool.cells[&in_grid(one)].of.cell, one);
+        // Whoever had it before.
+        let all = [cell(other, 256, 5), pool.cells[&in_grid(one)].of.clone()];
+        let (pool, come, gone) = pool.with(&all);
+        assert_eq!((come.len(), gone.len()), (1, 1));
+        assert_eq!(pool.cells[&in_grid(one)].of.cell, other);
     }
 
     #[test]
