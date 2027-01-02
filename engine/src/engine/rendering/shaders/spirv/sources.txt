@@ -39,10 +39,10 @@ d75c58ab5c239f94 deferred/grid.vert
 5c1a545e3972e598 deferred/resolve.frag
 1872a5a8675c7098 deferred/scene_depth.glsl
 13f110fe93b5b449 deferred/shadow_cascades.glsl
-19455f456b6400f2 deferred/sky.glsl
-80ab2cbd5fe45b66 deferred/sky_light.comp
-621eccffd15ffb7c deferred/sky_light.glsl
-05d8b82cecef297b deferred/sky_view.comp
+b300d8f54d3bbc26 deferred/sky.glsl
+be98cdc510ca1260 deferred/sky_light.comp
+60567faf96ef0f93 deferred/sky_light.glsl
+97de99e6c1fa1b16 deferred/sky_view.comp
 0d03a4d54c155fcb deferred/ssao.frag
 aacf10cb185f2b80 deferred/ssao_blur.frag
 e29e918b99c5d361 deferred/sun_shadow.glsl

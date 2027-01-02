@@ -149,6 +149,40 @@ fn a_white_surface_gets_the_sum_over_the_sky() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// The pictures of the sky hold no more than 65,504.
+#[test]
+fn the_brightest_sun_gives_as_many_times_the_light() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let probe = Probe::new(&stage);
+    let camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+    let points = SIDES.map(|normal| Point {
+        position: Vec3::ZERO,
+        normal,
+    });
+    for clear in [1.0, 0.0] {
+        let sky = Sky {
+            hour: 12.0,
+            air: clear,
+            haze: clear,
+            ..Sky::default()
+        };
+        let [dim, bright] = [1.0, 1e6].map(|sun| {
+            stage.sky = Some(drawn(sky, Vec3::splat(sun)));
+            stage.draw(&camera.view(), &[]);
+            let shades = probe.shades(&stage, &points).into_iter();
+            shades.map(|it| it.indirect / sun).collect::<Vec<_>>()
+        });
+        for (dim, bright) in dim.iter().zip(&bright) {
+            assert!(
+                dim.abs_diff_eq(*bright, dim.max_element() * 0.01),
+                "{dim} {bright}"
+            );
+        }
+    }
+}
+
 /// What white paint sends to an eye beside that: what it does not mirror.
 fn scattered((air, light): (&Atmosphere, &SkyLight), (normal, eye): (Vec3, Vec3)) -> Vec3 {
     let rays = evenly().map(|[share, turn]| around(normal, share.sqrt(), turn));

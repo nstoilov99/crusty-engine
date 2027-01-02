@@ -93,6 +93,6 @@ void main() {
         color += left * light * share;
         left *= passes;
     }
-    uint i = gl_GlobalInvocationID.y * SKY_VIEW.x + gl_GlobalInvocationID.x;
-    sky_view.colors[i] = vec4(color * sky_frame.above_air + sky_frame.night, 1.0);
+    color = color * sky_frame.above_air + sky_frame.night;
+    imageStore(sky_view, ivec2(gl_GlobalInvocationID.xy), vec4(color / sky_frame.brightness, 1.0));
 }
