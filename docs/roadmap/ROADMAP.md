@@ -860,12 +860,12 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 
 | One thread of the build server, a cell of the village | The spike | Since M20.5, until it shows | The sun at all places after that |
 |---|---|---|---|
-| 1 m apart | 15 s, or 4.9 s with the sun at one place | 1.26 s, 22,959 probes | 1.69 s |
-| 2 m | 2.9 s | 0.26 s, 4,162 | 0.31 s |
-| 4 m | 0.6 s | 0.08 s, 986 | 0.08 s |
+| 1 m apart | 15 s, or 4.9 s with the sun at one place | 1.23 s, 22,958 probes | 1.65 s |
+| 2 m | 2.9 s | 0.24 s, 4,161 | 0.31 s |
+| 4 m | 0.6 s | 0.07 s, 980 | 0.08 s |
 
 Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third. With those that get wider and those that stay and look again that is some 9 s of work until all of them show. Three threads have 13.5 s, and read the cells in it too.
-The sun at all places takes another 11 s, so at 20 m/s it falls behind, and near the camera it comes only where the camera stays a while. M20.7 makes that work smaller. The village has 210,407 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
+The sun at all places takes another 11 s, so at 20 m/s it falls behind, and near the camera it comes only where the camera stays a while. M20.7 makes that work smaller. The village has 210,013 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
 
 **Open, for the owner, before M20.6:** the room with a window does not hold "95% of its points off by at most 25% of the reference's mean", with no density that fits. Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
 and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. Proposed: 75% of the points and the sum within 15% from 9 to 15 h; half of the points and the sum within 50% at 7, at 17:30 and under the sky alone; and the line as it was for M22, with ray tracing. Until the owner has said yes, the old line stands.
@@ -945,8 +945,8 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 - A cell that arrives passes from the light of outside to its own.
 - `fly`, `detail.rs` and `is_loading` know a cell without lit probes, and the counters have the probes, their memory and the time of the start.
 - Where probes come, go or get closer, those at the edge that stay look again which of the new ones they see.
-- One call, `changed(box)`, makes the probes of the cells around a place again, for a game that takes away a wall or cuts a tree (M19, M21). A near cell takes 1.3 s on one thread, so only what can have changed is looked for again: what ends in the box, or has its way through it.
-- **What a cell's probes depend on is there before they are made:** everything up to three cells away. Or the bytes say in which order the cells came. Ground, large props and entities are loaded that far, small props are not. With all of them the village has 4.2 million triangles in 13 × 13 cells, MEMORY in memory. This task says how far away small props still count, the same for every cell.
+- One call, `changed(box)`, makes the probes of the cells around a place again, for a game that takes away a wall or cuts a tree (M19, M21). A near cell takes 1.2 s on one thread, so only what can have changed is looked for again: what ends in the box, or has its way through it.
+- **What a cell's probes depend on is there before they are made:** everything up to three cells away. Or the bytes say in which order the cells came. Ground, large props and entities are loaded that far, small props are not. With all of them the village has 4.2 million triangles in 13 × 13 cells, and the trees of those take 290 MB. This task says how far away small props still count, the same for every cell.
 - "What a cell can carry" in `ARCHITECTURE.md` gets a second way beside a rule of the cook: made while the cell loads.
 
 **Out of scope:** light from probes beyond the 5 × 5 cells. Those of the ring around them are only made ready.
