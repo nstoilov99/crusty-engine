@@ -2098,6 +2098,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A metal needs no texture.** Without one the factor alone says how much is metal. Before M20.4 such a material was drawn as paint.
   A `.matinst` that leaves the factor out is no metal, whatever its base is.
 - **At night metal is brighter than the sky it mirrors.** It gets the extra light too that all surfaces get so that one sees something; without it, it would be black.
+- **The first and the last texel of the sky's pictures are its first and its last direction,** and not half a texel in from there. So a lookup goes from the middle of the one to the middle of the other: `(at * (size - 1) + 0.5) / size`. The writer and the reader have to agree on it.
 - **A test of something else under a sky** calls `Stage::leave_out_indirect_light`, or the sky lights its black wall.
 
 ## Material Table and Synchronisation Gotchas (M14.4)

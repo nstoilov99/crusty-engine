@@ -6695,7 +6695,7 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 
 **Found on the way**
 
-- **The room with a window** does not hold the line of M20.6 and M20.7. What holds instead is for the owner; the proposal is in `ROADMAP.md` ▸ M20.
+- **The room with a window** does not hold the line of M20.6 and M20.7. What holds instead the owner has said on 2027-01-02: `ROADMAP.md` ▸ M20.
 - **The capture is 15 times too slow** for the plan, which had 1 s for a cell near the camera. M20.5 has the new numbers, 2 s and three threads.
 
 ### M20.3 The surface's own normal
