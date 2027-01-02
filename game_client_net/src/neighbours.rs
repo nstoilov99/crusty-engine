@@ -2,18 +2,20 @@
 //! border (contract § 9, ADR 0006 decision 5), and is there already when its player gets
 //! there. They only look: whatever happens to one of them, the player's own session goes on.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use game_shared::border::Place;
 use game_shared::net::traits::{NeighbourEvent, NetEvent};
 use game_shared::world_grid::cell_coord;
 use game_shared::zones::area;
 use glam::IVec2;
 
-use crate::link::{runtime, take, Cells, Interest, Link, HANDSHAKE_TIMEOUT};
+use crate::link::{take, Cells, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{Config, Zone};
 
 /// The world as the own zone tells it.
@@ -22,22 +24,39 @@ pub(crate) struct World {
     zones: Vec<Zone>,
     /// The places whose collision a zone has: where its players can be.
     areas: BTreeMap<u32, Arc<Cells>>,
+    /// Worked out when somebody asks for them.
+    places: BTreeMap<u32, OnceCell<Option<Arc<Place>>>>,
 }
 
 impl World {
-    fn of(own: &Link) -> Option<Self> {
+    /// `before` lends what it has, if the zones are the same: a player who goes from one to
+    /// the next has no time for a large world.
+    fn of(own: &Link, before: Option<Self>) -> Option<Self> {
         let config = own.config()?;
         let zones = own.zones();
+        if let Some(before) = before.filter(|before| before.zones == zones) {
+            return Some(Self { config, ..before });
+        }
         let area_of = |zone: &Zone| {
             let cells: Vec<_> = zone.cells.iter().map(|cell| cell_coord(*cell)).collect();
             (zone.zone_id, Arc::new(area(&cells)))
         };
         let areas = zones.iter().map(area_of).collect();
+        let places = zones.iter().map(|zone| (zone.zone_id, OnceCell::new()));
         Some(Self {
             config,
-            zones,
             areas,
+            places: places.collect(),
+            zones,
         })
+    }
+
+    /// Where a zone's borders are. `None` if it has no neighbour.
+    fn place(&self, zone: u32) -> Option<Arc<Place>> {
+        let cells = |zone: &Zone| zone.cells.iter().map(|cell| cell_coord(*cell)).collect();
+        let all = self.zones.iter().map(|zone| (zone.zone_id, cells(zone)));
+        let new = || Place::new(zone, all).map(Arc::new);
+        self.places.get(&zone)?.get_or_init(new).clone()
     }
 
     /// Of a world of several zones, where the players of one can be.
@@ -295,7 +314,7 @@ pub(crate) struct Neighbours {
 impl Neighbours {
     /// The own zone's world is another, or new: every neighbour is compared with it again.
     pub fn set_world(&mut self, own: &Link) {
-        self.world = World::of(own);
+        self.world = World::of(own, self.world.take());
         for neighbour in self.links.values() {
             if let State::Open { link, .. } = &neighbour.state {
                 link.flags.mark_world_changed();
@@ -349,6 +368,11 @@ impl Neighbours {
         }
     }
 
+    /// See [`World::place`].
+    pub fn place(&self, zone: u32) -> Option<Arc<Place>> {
+        self.world.as_ref()?.place(zone)
+    }
+
     pub fn area(&self, zone: u32) -> Option<Arc<Cells>> {
         self.world.as_ref()?.area(zone)
     }
@@ -398,7 +422,6 @@ impl Neighbours {
     }
 }
 
-/// Opens it on a thread of its own. A link that nobody waits for any more closes there.
 fn open(
     zone: u32,
     world: &World,
@@ -407,13 +430,7 @@ fn open(
     let place = world.zones.iter().find(|z| z.zone_id == zone);
     let database = place.ok_or("no such zone")?.database_name.clone();
     let (host, login) = (opener.host.to_string(), opener.login.to_string());
-    let world_events = opener.world_events;
-    let (sender, answer) = mpsc::channel();
-    runtime()?.spawn_blocking(move || {
-        let link = Link::open(&host, &database, Some(login), world_events, |_| {});
-        drop(sender.send(link));
-    });
-    Ok(answer)
+    Link::open(host, database, Some(login), opener.world_events, |_| {})
 }
 
 #[cfg(test)]
@@ -442,6 +459,7 @@ mod tests {
             },
             zones: Vec::new(),
             areas: areas.collect(),
+            places: BTreeMap::new(),
         }
     }
 

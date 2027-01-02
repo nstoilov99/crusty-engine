@@ -1,7 +1,7 @@
 //! What a process of bots counts. `tools/xtask/src/server_gate.rs` reads it
 //! and adds the processes of a run up.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
@@ -54,6 +54,8 @@ pub struct Window {
     /// Those of all `acks` that answered no open input: the server moved the
     /// player on without one, or lags by more than the 2 s the client keeps.
     pub acks_off_record: u64,
+    /// The largest position error around each handoff, in millimetres: see [`Crossings`].
+    pub crossings: Counts,
     /// The round trips to each zone, by those who play in it.
     pub zone_trips: BTreeMap<u32, Counts>,
     /// As `staleness`, of players in other zones than the client's own. For `seam` of all
@@ -109,11 +111,62 @@ impl Window {
         }
     }
 
+    pub fn crossing(&mut self, off: f32) {
+        let millimetres = (off * 1000.0).round() as u64;
+        *self.crossings.entry(millimetres).or_default() += 1;
+    }
+
     pub fn players(&mut self, count: usize, ages_micros: impl Iterator<Item = u64>) {
         *self.players.entry(count as u64).or_default() += 1;
         for age in ages_micros {
             *self.staleness.entry(age / 1000).or_default() += 1;
         }
+    }
+}
+
+/// How far the prediction was off around the handoffs of one player: at the input that the
+/// server answered, or as the newest place was corrected, whichever is more.
+#[derive(Default)]
+pub struct Crossings {
+    /// The checks that a handoff can still need.
+    checks: VecDeque<(Instant, f32)>,
+    /// Handoffs that are not measured yet.
+    changed: VecDeque<Instant>,
+}
+
+/// So long before and after a zone gives the player back.
+const AROUND: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(2));
+
+impl Crossings {
+    pub fn check(&mut self, now: Instant, check: AckCheck) {
+        self.checks.push_back((now, check.off()));
+    }
+
+    pub fn handed_over(&mut self, now: Instant) {
+        self.changed.push_back(now);
+    }
+
+    /// The next handoff whose time is over, and how far off it was. To be asked all the time.
+    /// One without an answer after it says nothing.
+    pub fn measured(&mut self, now: Instant) -> Option<(Instant, f32)> {
+        // Before the loop, which may leave a handoff there each time.
+        let oldest = self.changed.front().copied().unwrap_or(now);
+        while (self.checks.front()).is_some_and(|(when, _)| *when + AROUND.0 < oldest) {
+            self.checks.pop_front();
+        }
+        while let Some(at) = self.changed.pop_front() {
+            if now < at + AROUND.1 {
+                self.changed.push_front(at);
+                return None;
+            }
+            // By when they were, and not by when this is asked: a busy bot asks late.
+            let around = |when: Instant| when + AROUND.0 >= at && when <= at + AROUND.1;
+            let checks = self.checks.iter().filter(|(when, _)| around(*when));
+            if checks.clone().any(|(when, _)| *when > at) {
+                return Some((at, checks.fold(0.0, |most, (_, off)| most.max(*off))));
+            }
+        }
+        None
     }
 }
 
@@ -217,10 +270,53 @@ mod tests {
     }
 
     #[test]
+    fn the_worst_around_a_handoff_counts() {
+        let first = Instant::now();
+        let at = |ms| first + Duration::from_millis(ms);
+        let check = |error, jump| AckCheck {
+            on_record: true,
+            error,
+            jump,
+        };
+        let mut crossings = Crossings::default();
+        crossings.check(at(900), check(9.0, None));
+        crossings.check(at(1100), check(0.1, Some(0.3)));
+        crossings.handed_over(at(2000));
+        assert_eq!(crossings.measured(at(3999)), None);
+        crossings.check(at(3990), check(0.2, Some(0.1)));
+        assert_eq!(crossings.measured(at(4000)), Some((at(2000), 0.3)));
+        assert_eq!(crossings.measured(at(4002)), None);
+        crossings.handed_over(at(5000));
+        assert_eq!(crossings.measured(at(7100)), None, "nobody answered");
+        // Asked late, and with the next handoff already there.
+        crossings.check(at(9050), check(0.4, None));
+        crossings.handed_over(at(10_000));
+        assert_eq!(crossings.measured(at(10_100)), None);
+        crossings.check(at(10_500), check(0.1, None));
+        crossings.handed_over(at(11_600));
+        crossings.check(at(12_050), check(0.7, None));
+        assert_eq!(crossings.measured(at(13_700)), Some((at(10_000), 0.4)));
+        assert_eq!(crossings.measured(at(13_700)), Some((at(11_600), 0.7)));
+        // One a second, so that there is always another one that is not over.
+        for ms in (20_000..80_000).step_by(50) {
+            if ms % 1000 == 0 {
+                crossings.handed_over(at(ms));
+            }
+            crossings.check(at(ms), check(0.1, None));
+            while crossings.measured(at(ms)).is_some() {}
+        }
+        assert!(crossings.checks.len() < 100, "{}", crossings.checks.len());
+    }
+
+    #[test]
     fn every_correction_counts() {
         let mut window = Window::default();
         for (on_record, jump) in [(true, None), (true, Some(0.25)), (false, Some(9.0))] {
-            window.ack(AckCheck { on_record, jump });
+            window.ack(AckCheck {
+                on_record,
+                error: 0.0,
+                jump,
+            });
         }
         assert_eq!((window.acks, window.acks_off_record), (3, 1));
         assert_eq!(window.corrections, Counts::from([(250, 1), (9000, 1)]));

@@ -26,9 +26,23 @@ const BUFFER_CAP: usize = 32;
 #[derive(Default)]
 pub struct InterpBuffer {
     samples: VecDeque<(u64, [f32; 3], f32)>,
+    /// Where the proxy was before the first sample, in no time that the samples know.
+    from: Option<([f32; 3], f32)>,
 }
 
+/// So long a proxy takes from there to its first sample. Less if that one is late, and with
+/// one that is over already it jumps.
+const WALKS_ON_US: u64 = 50_000;
+
 impl InterpBuffer {
+    /// For a proxy that is there already, when its samples come from somewhere else now.
+    pub fn walking_on(from: ([f32; 3], f32)) -> Self {
+        Self {
+            from: Some(from),
+            ..Self::default()
+        }
+    }
+
     pub fn push(&mut self, server_time_us: u64, pos: [f32; 3], yaw: f32) {
         if let Some(&(last, _, _)) = self.samples.back() {
             if server_time_us <= last {
@@ -41,7 +55,14 @@ impl InterpBuffer {
         self.samples.push_back((server_time_us, pos, yaw));
     }
 
-    /// Newest sample (fallback while the clock is not yet synced).
+    /// The newest sample, while the clock is not yet synced. Nothing before it counts any more.
+    pub fn snap(&mut self) -> Option<([f32; 3], f32)> {
+        self.from = None;
+        self.samples.drain(..self.samples.len().saturating_sub(1));
+        self.latest()
+    }
+
+    /// Newest sample.
     pub fn latest(&self) -> Option<([f32; 3], f32)> {
         self.samples.back().map(|&(_, p, y)| (p, y))
     }
@@ -49,6 +70,11 @@ impl InterpBuffer {
     /// Evaluate at `render_time_us`, discarding samples that can no longer
     /// be needed. Clamps at both ends; snaps across over-large gaps.
     pub fn sample(&mut self, render_time_us: u64) -> Option<([f32; 3], f32)> {
+        let first = self.samples.front()?.0;
+        if let Some((pos, yaw)) = self.from.take() {
+            let at = render_time_us.min(first.saturating_sub(WALKS_ON_US));
+            self.samples.push_front((at, pos, yaw));
+        }
         while self.samples.len() >= 2 && self.samples[1].0 <= render_time_us {
             self.samples.pop_front();
         }
@@ -91,6 +117,14 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_that_comes_late_moves_nobody_back() {
+        let mut b = buf(&[1_000_000, 1_050_000, 1_100_000]);
+        let newest = b.snap();
+        assert!(newest.is_some());
+        assert_eq!(b.sample(1_040_000), newest);
+    }
+
+    #[test]
     fn interpolates_between_samples() {
         let mut b = InterpBuffer::default();
         b.push(1000, [0.0, 0.0, 0.0], 0.0);
@@ -98,6 +132,27 @@ mod tests {
         let (pos, yaw) = b.sample(1500).unwrap();
         assert_eq!(pos, [5.0, 0.0, 0.0]);
         assert!((yaw - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn walks_on_from_where_it_was() {
+        let at = |x: f32| ([x, 0.0, 0.0], 0.0);
+        let first = 1_000_000;
+        // 100 ms before the first sample, and then half way there.
+        let mut b = InterpBuffer::walking_on(at(0.0));
+        b.push(first, [10.0, 0.0, 0.0], 0.0);
+        assert_eq!(b.sample(first - 100_000), Some(at(0.0)));
+        assert_eq!(b.sample(first - 50_000), Some(at(5.0)));
+        assert_eq!(b.sample(first), Some(at(10.0)));
+        // Its samples were late: no way back.
+        let mut b = InterpBuffer::walking_on(at(0.0));
+        b.push(first, [10.0, 0.0, 0.0], 0.0);
+        assert_eq!(b.sample(first + 50_000), Some(at(10.0)));
+        // Without a clock it is at the newest one, and stays there when there is a clock.
+        let mut b = InterpBuffer::walking_on(at(0.0));
+        b.push(first, [10.0, 0.0, 0.0], 0.0);
+        assert_eq!(b.snap(), Some(at(10.0)));
+        assert_eq!(b.sample(first - 100_000), Some(at(10.0)));
     }
 
     #[test]

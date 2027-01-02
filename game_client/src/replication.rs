@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use crate::anim_bridge::CharacterRig;
 use crate::interp::InterpBuffer;
+use crate::systems::character_movement::yaw_of;
 use game_shared::components::NetProxy;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{
-    ActorId, ActorRef, CoarseState, EntityKind, EntityState, NetId, WorldSnapshot,
+    ActorId, ActorRef, CoarseState, EntityKind, EntityState, NetId, Seen, WorldSnapshot,
 };
 use game_shared::net::schema::{derive_proxy_guid, TOMBSTONE_TTL_SECS};
 use glam::{Quat, Vec3};
@@ -114,11 +115,12 @@ impl TombstoneEvidence {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiffOp {
     Spawn(EntityState),
-    /// Raw transform write (interpolation lands in Package 4).
+    /// The same life, maybe in the row of another zone: a player who crossed a border
+    /// stays the same entity.
     Update(EntityState),
     /// M8 D3: far-tier light proxy (no interp buffer, no combat, no HUD).
     SpawnCoarse(CoarseState),
-    /// Same-incarnation coarse row: feed the coarse track — or, if the proxy
+    /// The same of a far row: feed the coarse track — or, if the proxy
     /// is currently full-tier, demote it (near→far hand-off, GUID kept).
     UpdateCoarse(CoarseState),
     Despawn {
@@ -129,14 +131,6 @@ pub enum DiffOp {
     /// effects + fresh spawn (contract §3.2).
     Replace(EntityState),
     ReplaceCoarse(CoarseState),
-}
-
-/// Merged per-entity view of the snapshot (M8 tier precedence): a full-tier
-/// row always wins; a coarse row matters only when no full row is present.
-#[derive(Clone, Copy)]
-enum Tier<'a> {
-    Full(&'a EntityState),
-    Coarse(&'a CoarseState),
 }
 
 /// Diff the snapshot against the live proxy set. Rows and index entries of
@@ -150,15 +144,16 @@ pub fn diff_snapshot(
     let own = snapshot.own;
     let mut ops = Vec::new();
 
-    let mut rows: HashMap<ActorId, Tier> = HashMap::new();
+    // A full-tier row always wins (M8).
+    let mut rows: HashMap<ActorId, Seen> = HashMap::new();
     for c in &snapshot.coarse {
         if Some(c.actor) != own {
-            rows.insert(c.actor, Tier::Coarse(c));
+            rows.insert(c.actor, Seen::Coarse(*c));
         }
     }
     for s in &snapshot.entities {
         if Some(s.actor) != own {
-            rows.insert(s.actor, Tier::Full(s)); // full tier wins
+            rows.insert(s.actor, Seen::Full(*s));
         }
     }
 
@@ -167,10 +162,10 @@ pub fn diff_snapshot(
             continue;
         }
         ops.push(match rows.remove(&actor) {
-            Some(Tier::Full(s)) if s.row == row => DiffOp::Update(*s),
-            Some(Tier::Full(s)) => DiffOp::Replace(*s),
-            Some(Tier::Coarse(c)) if c.row == row => DiffOp::UpdateCoarse(*c),
-            Some(Tier::Coarse(c)) => DiffOp::ReplaceCoarse(*c),
+            Some(Seen::Full(s)) if s.row.generation == row.generation => DiffOp::Update(s),
+            Some(Seen::Full(s)) => DiffOp::Replace(s),
+            Some(Seen::Coarse(c)) if c.row.generation == row.generation => DiffOp::UpdateCoarse(c),
+            Some(Seen::Coarse(c)) => DiffOp::ReplaceCoarse(c),
             None => DiffOp::Despawn {
                 actor,
                 destroyed: evidence.destroyed(row),
@@ -180,8 +175,8 @@ pub fn diff_snapshot(
 
     for (_, row) in rows {
         ops.push(match row {
-            Tier::Full(s) => DiffOp::Spawn(*s),
-            Tier::Coarse(c) => DiffOp::SpawnCoarse(*c),
+            Seen::Full(s) => DiffOp::Spawn(s),
+            Seen::Coarse(c) => DiffOp::SpawnCoarse(c),
         });
     }
     ops
@@ -350,7 +345,7 @@ impl Replication {
                 Some(t) => {
                     buf.sample(t.saturating_sub(crate::interp::interp_delay_us(actor.kind())))
                 }
-                None => buf.latest(),
+                None => buf.snap(),
             };
             if let Some((pos, yaw)) = evaluated {
                 write_pose(world, entity, pos, yaw);
@@ -382,34 +377,9 @@ impl Replication {
         for op in diff_snapshot(&live, snapshot, &self.evidence) {
             match op {
                 DiffOp::Spawn(s) => self.spawn_proxy(world, &s),
-                // Motion flows through the interpolation buffer; the buffer
-                // dedupes states that also arrived as `StateUpdate` events.
-                // A coarse-tier proxy seeing a full row is the far→near
-                // hand-off: promote in place (same entity, same GUID).
-                DiffOp::Update(s) => {
-                    if self.coarse.remove(&s.actor).is_some() {
-                        let mut buf = InterpBuffer::default();
-                        buf.push(s.server_time_us, s.pos, s.yaw);
-                        self.buffers.insert(s.actor, buf);
-                        self.push_combat(&s);
-                    } else {
-                        self.push_sample(&s);
-                    }
-                }
+                DiffOp::Update(s) => self.update_proxy(world, &s),
                 DiffOp::SpawnCoarse(c) => self.spawn_coarse_proxy(world, &c),
-                DiffOp::UpdateCoarse(c) => {
-                    // Near→far hand-off: drop full-tier state, keep the
-                    // entity; the track starts from the last rendered pose.
-                    if let Some(buf) = self.buffers.remove(&c.actor) {
-                        self.combat.remove(&c.actor);
-                        let pos = buf.latest().map_or(c.pos, |(p, _)| p);
-                        let mut track = CoarseTrack::new(pos, 0);
-                        track.push(c.pos, c.server_time_us.max(1));
-                        self.coarse.insert(c.actor, track);
-                    } else if let Some(track) = self.coarse.get_mut(&c.actor) {
-                        track.push(c.pos, c.server_time_us);
-                    }
-                }
+                DiffOp::UpdateCoarse(c) => self.update_coarse_proxy(world, &c),
                 DiffOp::Despawn { actor, destroyed } => {
                     self.remove_proxy(world, actor);
                     let kind = if destroyed {
@@ -429,6 +399,55 @@ impl Replication {
                 }
             }
         }
+    }
+
+    /// The pose that is shown.
+    fn pose(&self, world: &World, actor: ActorId) -> Option<([f32; 3], f32)> {
+        let entity = self.index.get(actor)?;
+        let t = world.get::<&Transform>(entity).ok()?;
+        Some((t.position.to_array(), yaw_of(&t.rotation)))
+    }
+
+    /// The index shows this row of an actor from now on. Whether it did already.
+    fn show_row(&mut self, actor: ActorId, row: NetId) -> bool {
+        let Some((_, shown)) = self.index.map.get_mut(&actor) else {
+            return false;
+        };
+        std::mem::replace(shown, row) == row
+    }
+
+    /// Motion flows through the interpolation buffer, which drops states that also arrived
+    /// as `StateUpdate` events. From a far row, or that of another zone, a proxy walks on
+    /// from where it is shown, by the clock of its new row (same entity, same GUID).
+    fn update_proxy(&mut self, world: &World, s: &EntityState) {
+        let same_row = self.show_row(s.actor, s.row);
+        if same_row && !self.coarse.contains_key(&s.actor) {
+            self.push_sample(s);
+            return;
+        }
+        let pose = self.pose(world, s.actor).unwrap_or((s.pos, s.yaw));
+        self.coarse.remove(&s.actor);
+        self.combat.remove(&s.actor);
+        let mut buf = InterpBuffer::walking_on(pose);
+        buf.push(s.server_time_us, s.pos, s.yaw);
+        self.buffers.insert(s.actor, buf);
+        self.push_combat(s);
+    }
+
+    /// The same for a far row, which drops what only a full one has.
+    fn update_coarse_proxy(&mut self, world: &World, c: &CoarseState) {
+        let same_row = self.show_row(c.actor, c.row);
+        if let Some(track) = self.coarse.get_mut(&c.actor).filter(|_| same_row) {
+            track.push(c.pos, c.server_time_us);
+            return;
+        }
+        let (pos, yaw) = self.pose(world, c.actor).unwrap_or((c.pos, 0.0));
+        self.buffers.remove(&c.actor);
+        self.combat.remove(&c.actor);
+        let mut track = CoarseTrack::new(pos, 0);
+        track.yaw = yaw;
+        track.push(c.pos, c.server_time_us.max(1));
+        self.coarse.insert(c.actor, track);
     }
 
     fn remove_proxy(&mut self, world: &mut World, actor: ActorId) {
@@ -468,10 +487,11 @@ impl Replication {
             }
             Some(entity) => {
                 // The entity is client-driven (trust-the-client): routine
-                // snapshots must NOT touch it. Only a generation bump
-                // (respawn) binds the new row and snaps.
-                if self.index.row(own) != Some(state.row) {
-                    self.index.map.insert(own, (entity, state.row));
+                // snapshots must NOT touch it, and the row of another zone
+                // neither. Only a generation bump (respawn) snaps.
+                let before = self.index.row(own).map(|row| row.generation);
+                self.index.map.insert(own, (entity, state.row));
+                if before != Some(state.row.generation) {
                     let guid = derive_proxy_guid(shown(own, state.row));
                     let _ = world.insert_one(entity, EntityGuid(guid));
                     write_pose(world, entity, state.pos, state.yaw);
@@ -810,6 +830,189 @@ mod tests {
             world.get::<&Transform>(entity).unwrap().position.x
         };
         assert_eq!([x(0), x(1), x(2)], [5.0, 5.0, 10.0]);
+    }
+
+    const ANN: ActorId = ActorId::Player(7);
+    const HOUR: u64 = 3_600_000_000;
+
+    /// Ann in a zone, whose clock says that many hours more, at `x` and so much later.
+    fn ann(zone_id: u32, x: f32, after_ms: u64) -> EntityState {
+        EntityState {
+            row: in_zone(zone_id, 1),
+            actor: ANN,
+            pos: [x, 0.0, 0.0],
+            yaw: 0.0,
+            server_time_us: clock(zone_id, after_ms),
+            ..state(1, 1)
+        }
+    }
+
+    fn far_ann(zone_id: u32, x: f32, after_ms: u64) -> CoarseState {
+        CoarseState {
+            row: in_zone(zone_id, 1),
+            actor: ANN,
+            pos: [x, 0.0, 0.0],
+            server_time_us: clock(zone_id, after_ms),
+        }
+    }
+
+    fn in_zone(zone_id: u32, generation: u32) -> NetId {
+        NetId {
+            zone_id,
+            entity_id: 10 + u64::from(zone_id),
+            generation,
+        }
+    }
+
+    /// Zone 0 is ahead of zone 1.
+    fn clock(zone_id: u32, after_ms: u64) -> u64 {
+        HOUR * (5 - 4 * u64::from(zone_id)) + after_ms * 1000
+    }
+
+    /// Somebody who sees Ann, frame by frame.
+    struct Observer {
+        r: Replication,
+        world: World,
+        first: Option<(hecs::Entity, hecs::Entity)>,
+    }
+
+    impl Observer {
+        fn new() -> Self {
+            Self {
+                r: Replication::default(),
+                world: World::new(),
+                first: None,
+            }
+        }
+
+        fn sees(&mut self, full: &[EntityState], far: &[CoarseState]) {
+            let seen = snap_tiers(full.to_vec(), far.to_vec(), None);
+            self.r.apply_snapshot(&mut self.world, &seen);
+        }
+
+        /// Ann is the entity that she was, with the same rig. Where she is shown when the
+        /// zones are at `now_ms`.
+        fn shows(&mut self, now_ms: u64, known: bool) -> f32 {
+            let delay = crate::interp::interp_delay_us(EntityKind::Player);
+            let now_in = |zone| known.then(|| clock(zone, now_ms) + delay);
+            self.r.interpolate(&mut self.world, now_in);
+            let entity = self.r.index.get(ANN).expect("shown");
+            let rigs: Vec<_> = self
+                .world
+                .query::<&CharacterRig>()
+                .iter()
+                .map(|(e, _)| e)
+                .collect();
+            assert_eq!(rigs.len(), 1);
+            let is = (entity, rigs[0]);
+            assert_eq!(*self.first.get_or_insert(is), is, "another entity");
+            let at = self.world.get::<&Transform>(entity).expect("a place");
+            at.position.x
+        }
+    }
+
+    /// The zones' clocks are hours apart, in either direction.
+    #[test]
+    fn who_crosses_a_border_walks_on_as_the_same_entity() {
+        let mut o = Observer::new();
+        o.sees(&[ann(0, 0.0, 0)], &[]);
+        o.sees(&[ann(0, 1.0, 100)], &[]);
+        assert_eq!(o.shows(50, true), 0.5);
+        // From where she is shown, and not from where the old zone had her last.
+        o.sees(&[ann(1, 2.0, 200)], &[]);
+        assert_eq!(o.shows(100, true), 0.5);
+        assert!((o.shows(150, true) - 1.25).abs() < 0.01);
+        assert_eq!(o.shows(200, true), 2.0);
+        // Of the old zone nothing counts any more.
+        o.r.push_sample(&ann(0, 50.0, 300));
+        o.r.push_sample(&ann(1, 3.0, 300));
+        assert_eq!(o.shows(300, true), 3.0);
+        // And back at once, where the clock is hours ahead.
+        o.sees(&[ann(0, 2.0, 400)], &[]);
+        assert_eq!(o.shows(400, true), 2.0);
+    }
+
+    #[test]
+    fn a_zone_whose_clock_is_not_known_yet() {
+        let mut o = Observer::new();
+        o.sees(&[ann(0, 0.0, 0)], &[]);
+        o.sees(&[ann(1, 2.0, 200)], &[]);
+        assert_eq!(o.shows(0, false), 2.0);
+        assert_eq!(o.shows(150, true), 2.0, "not back to where she was");
+    }
+
+    #[test]
+    fn who_crosses_a_border_far_away_or_comes_near_with_it() {
+        let mut o = Observer::new();
+        o.sees(&[], &[far_ann(0, 0.0, 0)]);
+        o.shows(0, true);
+        // Nobody takes the time of the new zone for an older one.
+        o.sees(&[], &[far_ann(1, 9.0, 0)]);
+        let track = &o.r.coarse[&ANN];
+        assert_eq!((track.from[0], track.to[0]), (0.0, 9.0));
+        o.sees(&[], &[far_ann(1, 12.0, 1000)]);
+        assert_eq!(o.r.coarse[&ANN].to[0], 12.0);
+        assert!(o.r.targetables().is_empty());
+
+        let x = o.shows(1000, true);
+        o.sees(&[ann(0, 20.0, 2000)], &[]);
+        assert_eq!(o.shows(1900, true), x);
+        assert_eq!(o.shows(2000, true), 20.0);
+        assert_eq!(o.r.targetables().len(), 1);
+        o.sees(&[], &[far_ann(1, 22.0, 2000)]);
+        let track = &o.r.coarse[&ANN];
+        assert_eq!((track.from[0], track.to[0]), (20.0, 22.0));
+        o.shows(2000, true);
+    }
+
+    /// What the new zone says of her counts, also if its clock is behind.
+    #[test]
+    fn a_target_and_its_health_go_along() {
+        let mut o = Observer::new();
+        o.sees(&[ann(0, 0.0, 0)], &[]);
+        let (target, _) = o.r.targetables()[0];
+        let hurt = EntityState {
+            hp: 10.0,
+            ..ann(1, 2.0, 0)
+        };
+        o.sees(&[hurt], &[]);
+        assert_eq!(o.r.row(target), Some(in_zone(1, 1)));
+        assert_eq!(o.r.combat_state(target).map(|c| c.hp), Some(10.0));
+        let dead = EntityState {
+            hp: 0.0,
+            alive: false,
+            ..ann(1, 2.0, 100)
+        };
+        o.r.push_sample(&dead);
+        // The old row, which its zone still has.
+        o.r.push_sample(&ann(0, 0.0, 200));
+        assert!(!o.r.combat_state(target).expect("there").alive);
+        o.shows(200, true);
+    }
+
+    #[test]
+    fn another_life_in_the_next_zone_is_another_entity() {
+        let mut o = Observer::new();
+        o.sees(&[ann(0, 0.0, 0)], &[]);
+        let before = o.r.index.get(ANN);
+        let again = EntityState {
+            row: in_zone(1, 2),
+            ..ann(1, 2.0, 0)
+        };
+        o.sees(&[again], &[]);
+        assert_ne!(o.r.index.get(ANN), before);
+    }
+
+    #[test]
+    fn the_local_player_is_not_moved_by_a_handoff() {
+        let mut o = Observer::new();
+        let mut seen = snap(vec![ann(0, 1.0, 0)], Some(ANN));
+        o.r.apply_snapshot(&mut o.world, &seen);
+        o.r.set_local_pose(&mut o.world, [3.0, 0.0, 0.0], 0.0);
+        seen.entities = vec![ann(1, 2.0, 0)];
+        o.r.apply_snapshot(&mut o.world, &seen);
+        assert_eq!(o.shows(0, true), 3.0);
+        assert_eq!(o.r.index.row(ANN), Some(in_zone(1, 1)));
     }
 
     #[test]

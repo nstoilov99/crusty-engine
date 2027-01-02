@@ -7,15 +7,19 @@
 //! `poll()`.
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use game_shared::border::Walls;
 use game_shared::combat::{self, Abilities, Ability, AbilityId, NO_ABILITIES};
 use game_shared::net::local::local_port;
 use game_shared::net::protocol::{
-    ActorId, ClientInput, EntityState, ModuleAddr, NetId, WorldSnapshot,
+    ActorId, ClientInput, EntityState, ModuleAddr, NetId, Seen, WorldSnapshot,
 };
-use game_shared::net::schema::{version_compatible, MAX_UNANSWERED, PROTOCOL_VERSION};
+use game_shared::net::schema::{
+    version_compatible, MAX_UNANSWERED, PROTOCOL_VERSION, WORLD_IS_FULL,
+};
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
 use game_shared::world_grid::{
     cell_coord, cell_id_from_position, chunk_coord, chunk_origin, re_anchor, CHUNK_SIZE,
@@ -29,11 +33,12 @@ use crate::link::{player_row, take, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{
     self as rows, cast_ability, connected_to, despawn_npc, dev_damage, dev_teleport, enter_world,
     run_parity_trace, submit_inputs, take_over, AbilityCooldownTableAccess, AbilityTableAccess,
-    ActiveCastTableAccess, ArrivalTableAccess, BorderTableAccess, Config, DbConnection,
-    InputSample, OwnPlayer, ParityResultTableAccess, Player, ProjectileTableAccess,
+    ActiveCastTableAccess, ArrivalTableAccess, BorderState, BorderTableAccess, Config,
+    DbConnection, InputSample, OwnPlayer, ParityResultTableAccess, Player, ProjectileTableAccess,
     TransitTableAccess,
 };
 use crate::neighbours::{Neighbours, Opener};
+use crate::sight::Sight;
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
 const MAX_REDUCER_CALLS_PER_SEC: f32 = 30.0;
@@ -44,6 +49,12 @@ const LOST_BETWEEN_ZONES: Duration = Duration::from_secs(30);
 /// How long a player who was let go may take to be in the next zone, if the connection to the
 /// old one has ended. It admits nobody later than 2 s.
 const ON_THE_WAY: Duration = Duration::from_secs(4);
+
+/// So near a closed border somebody is held back by it.
+const AT_THE_WALL_M: f32 = 0.5;
+
+/// Whoever was last seen so near to another zone may have crossed: a far row is a second old.
+const CROSSES_WITHIN_M: f32 = 10.0;
 
 /// Monotonic local timeline in microseconds. The backend stamps ping
 /// round-trips on it and `ClockSample.offset_us` is relative to it, so the
@@ -62,6 +73,14 @@ pub struct ProjectileView {
     pub pos: [f32; 3],
     pub vel: [f32; 3],
     pub server_time_us: u64,
+}
+
+/// A link to the zone to play in, which a thread opens, with what it takes to try again.
+struct Opening {
+    addr: ModuleAddr,
+    key: String,
+    login: Option<String>,
+    answer: Receiver<Result<Link, String>>,
 }
 
 /// See [`SpacetimeNetClient::online_players`].
@@ -157,6 +176,8 @@ type OwnState = (u32, u32, [f32; 3], [f32; 3], f32, bool, bool);
 
 pub struct SpacetimeNetClient {
     state: ConnectionState,
+    /// What becomes `own`.
+    opening: Option<Opening>,
     /// To the zone one plays in.
     own: Option<Link>,
     neighbours: Neighbours,
@@ -183,10 +204,15 @@ pub struct SpacetimeNetClient {
     interest_swaps: u32,
     /// Since when no zone has the player in play, and when a login was last tried.
     between: Option<(Instant, Instant)>,
+    take_overs: u32,
     /// The transfer that `take_over` was last called for.
     taken_over: u64,
     /// The neighbours that the own zone was told of.
     told_zones: Option<Vec<u32>>,
+    /// The borders as the zone has them for the player, and of which zone they are. While the
+    /// player is under way they stay: nobody knows yet how that ends.
+    walls: Option<(u32, Walls)>,
+    sight: Sight,
     /// How many handoffs the player had when a zone last had them.
     handoffs: Option<u32>,
     /// How many zones sent this login on.
@@ -226,6 +252,7 @@ impl SpacetimeNetClient {
     pub fn new() -> Self {
         Self {
             state: ConnectionState::Offline,
+            opening: None,
             own: None,
             neighbours: Neighbours::default(),
             host: String::new(),
@@ -240,8 +267,11 @@ impl SpacetimeNetClient {
             pings_sent: 0,
             interest_swaps: 0,
             between: None,
+            take_overs: 0,
             taken_over: 0,
             told_zones: None,
+            walls: None,
+            sight: Sight::default(),
             handoffs: None,
             followed: 0,
             me: None,
@@ -360,13 +390,53 @@ impl SpacetimeNetClient {
         self.goal = Some((goal, Instant::now() + Duration::from_millis(100)));
     }
 
-    /// Whether the player would be handed over to this zone now.
+    /// Whether the player would be handed over to this zone now: the server goes by what it was
+    /// told. The walls are ahead of that, see [`Self::pump_walls`].
     pub fn crosses_to(&self, zone: u32) -> bool {
         let told = self.told_zones.as_ref().is_some_and(|z| z.contains(&zone));
-        let border = self
-            .conn()
-            .and_then(|c| c.db.border().zone_id().find(&zone));
-        told && border.is_some_and(|border| border.open)
+        told && self.border(zone) == Some(BorderState::Open)
+    }
+
+    fn border(&self, zone: u32) -> Option<BorderState> {
+        let border = self.conn()?.db.border().zone_id().find(&zone)?;
+        Some(border.state)
+    }
+
+    /// For the prediction, which has to stop where the server does. `None` if the zone has no
+    /// neighbour.
+    pub fn walls(&self) -> Option<&Walls> {
+        self.walls.as_ref().map(|(_, walls)| walls)
+    }
+
+    /// The zone whose closed border keeps the player from walking on, and why.
+    pub fn held_back(&self) -> Option<(u32, Closed)> {
+        let [x, y] = self.interest_hint?;
+        let zone = self
+            .walls()?
+            .closed_near(Vec3::new(x, y, 0.0), AT_THE_WALL_M)?;
+        let why = match self.border(zone) {
+            Some(BorderState::Full) => Closed::Full,
+            // On the way to another zone the walls stay, and it may have opened since.
+            Some(BorderState::Open) if self.neighbours.zones().contains(&zone) => return None,
+            Some(BorderState::Open | BorderState::Silent) | None => Closed::Silent,
+        };
+        Some((zone, why))
+    }
+
+    /// Open are the borders that the zone has open, to those zones that the client is connected
+    /// to. The server applies the same rule to the connections that it was told of.
+    fn pump_walls(&mut self, in_play: bool) {
+        let Some(zone) = self.zone_id() else {
+            return;
+        };
+        if !in_play && self.walls.as_ref().is_some_and(|(of, _)| *of == zone) {
+            return;
+        }
+        // It hears of these before it gets the inputs of this frame, or a few frames later.
+        let mut open = self.neighbours.zones();
+        open.retain(|zone| self.border(*zone) == Some(BorderState::Open));
+        let place = self.neighbours.place(zone);
+        self.walls = place.map(|place| (zone, Walls::new(place, open)));
     }
 
     /// Dev/test hook for the unauthenticated `despawn_npc` reducer
@@ -646,17 +716,12 @@ impl SpacetimeNetClient {
         }
     }
 
-    /// Connects with a stored login, or as somebody new without one. The login
-    /// the server hands out is stored under `key`.
-    ///
-    /// The server refuses a login in the handshake, so a refusal is an error of
-    /// `build()` and never reaches `on_connect_error`. The login is deleted
-    /// then, and somebody new connects, unless another client has stored a newer
-    /// one meanwhile.
-    fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
+    /// Connects with a stored login, or as somebody new without one. The login that it hands out is stored under
+    /// `key`.
+    fn connect_as(&mut self, addr: &ModuleAddr, key: String, login: Option<String>) {
         self.pending.clear();
         self.host = addr.host.clone();
-        let (file, stored, refused) = (key.clone(), token.clone(), token.clone());
+        let (file, stored) = (key.clone(), login.clone());
         let on_login = move |login: &str| {
             // Not again when it is the same: another client that reads the
             // file just then would find it empty and be somebody new.
@@ -666,33 +731,61 @@ impl SpacetimeNetClient {
                 }
             }
         };
-        let result = Link::open(&addr.host, &addr.module, token, self.world_events, on_login);
+        let (host, database) = (addr.host.clone(), addr.module.clone());
+        let answer = match Link::open(host, database, login.clone(), self.world_events, on_login) {
+            Ok(answer) => answer,
+            Err(why) => return self.cannot_connect(why),
+        };
+        self.state = ConnectionState::Connecting;
+        self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
+        let addr = addr.clone();
+        self.opening = Some(Opening {
+            addr,
+            key,
+            login,
+            answer,
+        });
+    }
 
+    /// Takes the link once it is open. The server refuses a login in the handshake, so a
+    /// refusal is an error of `build()` and never reaches `on_connect_error`. The login is
+    /// deleted then, unless another client has stored a newer one meanwhile.
+    fn pump_opening(&mut self) {
+        let Some(opening) = &self.opening else {
+            return;
+        };
+        let result = match opening.answer.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("nobody opened it".to_string()),
+        };
+        let Some(Opening {
+            addr, key, login, ..
+        }) = self.opening.take()
+        else {
+            return;
+        };
         match result {
-            Ok(own) => {
-                self.own = Some(own);
-                self.state = ConnectionState::Connecting;
-                self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
-            }
+            Ok(own) => self.own = Some(own),
             // Contract §4.1. An attempt without a token is the last one, even when
             // the file cannot be deleted.
-            Err(e) if refused.is_some() && e.contains("401 Unauthorized") => {
+            Err(e) if login.is_some() && e.contains("401 Unauthorized") => {
                 log::warn!("stored login refused; connecting with a new one");
                 let stored = credentials::File::new(key.clone()).load().ok().flatten();
-                let newer = stored.filter(|stored| Some(stored) != refused.as_ref());
+                let newer = stored.filter(|stored| Some(stored) != login.as_ref());
                 if newer.is_none() {
                     Self::delete_credentials(&key);
                 }
-                self.connect_as(addr, key, newer);
+                self.connect_as(&addr, key, newer);
             }
-            Err(e) => {
-                self.state = ConnectionState::Disconnected;
-                self.pending
-                    .push(NetEvent::Disconnected(DisconnectReason::ConnectionLost(
-                        format!("connect failed: {e}"),
-                    )));
-            }
+            Err(e) => self.cannot_connect(e),
         }
+    }
+
+    fn cannot_connect(&mut self, why: String) {
+        self.teardown();
+        let why = DisconnectReason::ConnectionLost(format!("connect failed: {why}"));
+        self.pending.push(NetEvent::Disconnected(why));
     }
 
     fn teardown(&mut self) {
@@ -708,10 +801,20 @@ impl SpacetimeNetClient {
         self.input_epoch = 0;
         self.last_own_state = None;
         (self.between, self.told_zones, self.me) = (None, None, None);
-        (self.handoffs, self.taken_over) = (None, 0);
+        (self.handoffs, self.taken_over, self.walls) = (None, 0, None);
+        self.sight = Sight::default();
         self.followed = 0;
-        self.own = None;
+        (self.own, self.opening) = (None, None);
         self.state = ConnectionState::Disconnected;
+    }
+
+    /// Ends the session, or the login, from this side.
+    pub fn leave(&mut self, why: DisconnectReason) {
+        if self.own.is_none() && self.opening.is_none() {
+            return;
+        }
+        self.teardown();
+        self.pending.push(NetEvent::Disconnected(why));
     }
 
     fn fail(&mut self, out: &mut Vec<NetEvent>, reason: DisconnectReason) {
@@ -770,7 +873,9 @@ impl SpacetimeNetClient {
         if row.is_none() && self.me.is_some() {
             return;
         }
-        let dirty = self.neighbours.take_dirty() | own.flags.take_dirty();
+        let now = Instant::now();
+        let changed = self.neighbours.take_dirty() | own.flags.take_dirty();
+        let dirty = changed || self.sight.is_over(now);
         self.me = row.as_ref().map(|row| row.actor);
         if !self.world_events {
             return;
@@ -782,9 +887,13 @@ impl SpacetimeNetClient {
                 coarse: Vec::new(),
                 own: me,
             };
+            let mut players = Vec::new();
             for link in self.links() {
-                link.add_rows(me, &mut world);
+                link.add_rows(me, &mut players, &mut world);
             }
+            let mut sight = std::mem::take(&mut self.sight);
+            sight.look(players, |seen| self.may_cross(seen), now, &mut world);
+            self.sight = sight;
             out.push(NetEvent::Snapshot(world));
         }
         for link in self.links() {
@@ -793,9 +902,24 @@ impl SpacetimeNetClient {
         }
     }
 
+    /// Whether somebody whose row is gone is in the next zone by now, whose row is on the way:
+    /// they were at the border, and nothing else explains it.
+    fn may_cross(&self, seen: &Seen) -> bool {
+        let zone = seen.row().zone_id;
+        let place = self.neighbours.place(zone);
+        place.is_some_and(|place| place.near_border(seen.pos().into(), CROSSES_WITHIN_M))
+            && self.link(zone).is_some_and(|link| link.should_show(seen))
+    }
+
     /// Completed interest swaps in the zones played in, over all connections (for tests and reports).
     pub fn interest_swap_count(&self) -> u32 {
         self.interest_swaps
+    }
+
+    /// How often a zone gave the player back to this client: after every handoff, also one that
+    /// was rolled back (for tests and reports).
+    pub fn take_over_count(&self) -> u32 {
+        self.take_overs
     }
 
     /// The zone that has the player after the most handoffs is the one to play in.
@@ -841,17 +965,17 @@ impl SpacetimeNetClient {
         }
         if let Some(arrival) = db.arrival().player().find(&p.owner_identity) {
             if arrival.transfer != self.taken_over && self.limiter.allow() {
-                let pending = self.pending_inputs.len() as u64;
-                self.unanswered.extend(self.pending_inputs.drain(..));
-                let old = self.unanswered.len().saturating_sub(MAX_UNANSWERED);
-                self.unanswered.drain(..old);
+                let pending = self.mark_sent();
                 let inputs = self.unanswered.iter().map(sample).collect();
-                let take_over = own
-                    .conn
-                    .reducers
-                    .take_over(arrival.transfer, p.epoch, inputs);
-                if take_over.is_ok() {
+                let reducers = self.conn().map(|conn| &conn.reducers);
+                let zones = self.neighbours.zones();
+                let take_over = |r: &rows::RemoteReducers| {
+                    r.take_over(arrival.transfer, p.epoch, zones.clone(), inputs)
+                };
+                if matches!(reducers.map(take_over), Some(Ok(()))) {
+                    self.told_zones = Some(zones);
                     self.taken_over = arrival.transfer;
+                    self.take_overs += 1;
                     self.inputs_sent += pending;
                 }
             }
@@ -859,8 +983,16 @@ impl SpacetimeNetClient {
             // It came too late for that, or the zone forgot it.
             self.between = Some((since, now));
             let _ = own.conn.reducers.enter_world();
+            self.told_zones = None;
         }
         Ok(())
+    }
+
+    /// Whether `take_over` is under way.
+    fn takes_over(&self, p: &Player) -> bool {
+        let arrival = |c: &DbConnection| c.db.arrival().player().find(&p.owner_identity);
+        let arrival = self.conn().and_then(arrival);
+        arrival.is_some_and(|arrival| arrival.transfer == self.taken_over)
     }
 
     /// Everything of `poll` that is about a client in the world.
@@ -879,11 +1011,12 @@ impl SpacetimeNetClient {
             return;
         }
         let in_play = session.is_some();
+        // The zone plays them already, before the client hears of it.
+        let takes_over = !in_play && row.as_ref().is_some_and(|(p, _)| self.takes_over(p));
+        self.pump_walls(in_play || takes_over);
         if in_play {
             self.between = None;
         } else {
-            // Of a player who is under way a zone does not take it in.
-            self.told_zones = None;
             if let Err(reason) = self.come_back(row.as_ref().map(|(p, _)| p)) {
                 self.fail(out, reason);
                 return;
@@ -908,6 +1041,12 @@ impl SpacetimeNetClient {
             self.tell_zones();
             self.send_inputs(p.epoch);
             self.pump_goal([own.x, own.y, own.z]);
+        } else if self.takes_over(&p) {
+            // Right behind it. With a slow connection its answer would come so late that the
+            // inputs until then are more than the zone queues. They may lead to a border whose
+            // other side this client has lost meanwhile.
+            self.tell_zones();
+            self.send_inputs(p.epoch);
         }
         self.pump_interest([own.x, own.y]);
     }
@@ -952,6 +1091,15 @@ impl SpacetimeNetClient {
         }
     }
 
+    /// The queued inputs are on their way, and wait for their answer. Returns how many.
+    fn mark_sent(&mut self) -> u64 {
+        let count = self.pending_inputs.len() as u64;
+        self.unanswered.extend(self.pending_inputs.drain(..));
+        let old = self.unanswered.len().saturating_sub(MAX_UNANSWERED);
+        self.unanswered.drain(..old);
+        count
+    }
+
     /// Forwards the queued input samples in one call, without re-stamping or coalescing
     /// (M6 D4). A failed call is dropped, never retried (contract §5).
     fn send_inputs(&mut self, epoch: u32) {
@@ -959,10 +1107,7 @@ impl SpacetimeNetClient {
             return;
         }
         let inputs: Vec<_> = self.pending_inputs.iter().map(sample).collect();
-        let count = inputs.len() as u64;
-        self.unanswered.extend(self.pending_inputs.drain(..));
-        let old = self.unanswered.len().saturating_sub(MAX_UNANSWERED);
-        self.unanswered.drain(..old);
+        let count = self.mark_sent();
         let sent = self.conn().map(|c| c.reducers.submit_inputs(epoch, inputs));
         if matches!(sent, Some(Ok(()))) {
             self.inputs_sent += count;
@@ -996,6 +1141,15 @@ impl SpacetimeNetClient {
     }
 }
 
+/// Why a border is closed, for the player who stands at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// There is no room for them beyond it.
+    Full,
+    /// That zone does not answer, or not this client.
+    Silent,
+}
+
 impl Default for SpacetimeNetClient {
     fn default() -> Self {
         Self::new()
@@ -1004,7 +1158,7 @@ impl Default for SpacetimeNetClient {
 
 impl NetClient for SpacetimeNetClient {
     fn connect(&mut self, addr: &ModuleAddr) {
-        if self.own.is_some() {
+        if self.own.is_some() || self.opening.is_some() {
             return;
         }
         let key = self.credentials_key(addr);
@@ -1019,12 +1173,7 @@ impl NetClient for SpacetimeNetClient {
     }
 
     fn disconnect(&mut self) {
-        if self.own.is_none() {
-            return;
-        }
-        self.teardown();
-        self.pending
-            .push(NetEvent::Disconnected(DisconnectReason::UserRequested));
+        self.leave(DisconnectReason::UserRequested);
     }
 
     fn connection_state(&self) -> ConnectionState {
@@ -1046,8 +1195,14 @@ impl NetClient for SpacetimeNetClient {
     }
 
     fn poll(&mut self, out: &mut Vec<NetEvent>) {
+        self.pump_opening();
         out.append(&mut self.pending);
 
+        // M9.6: every state before `InWorld` waits for the server, which may never answer.
+        if self.handshake_deadline.is_some_and(|d| Instant::now() > d) {
+            self.fail(out, DisconnectReason::NoAnswer);
+            return;
+        }
         let Some(own) = self.own.as_mut() else {
             return;
         };
@@ -1069,20 +1224,6 @@ impl NetClient for SpacetimeNetClient {
         let Some(own) = self.own.as_mut() else {
             return;
         };
-
-        // M9.6: handshake deadline — every pre-InWorld state waits on some
-        // asynchronous progress (identity, subscription, own row); a host
-        // that stops responding mid-handshake would otherwise hang forever.
-        if self.handshake_deadline.is_some_and(|d| Instant::now() > d) {
-            self.fail(
-                out,
-                DisconnectReason::ConnectionLost(format!(
-                    "handshake timeout after {}s",
-                    HANDSHAKE_TIMEOUT.as_secs()
-                )),
-            );
-            return;
-        }
 
         // Tombstone evidence is drained in every state (contract §3.2):
         // destruction + GC arriving in one pump must still reach the client.
@@ -1223,7 +1364,11 @@ impl NetClient for SpacetimeNetClient {
                         self.enter_world_sent = false;
                         return;
                     }
-                    self.fail(out, DisconnectReason::EntryRefused(why));
+                    let why = match why == WORLD_IS_FULL {
+                        true => DisconnectReason::WorldFull,
+                        false => DisconnectReason::EntryRefused(why),
+                    };
+                    self.fail(out, why);
                     return;
                 }
                 // Wait for OUR session on the own row, not just the row: a
@@ -1317,6 +1462,38 @@ fn remote_server(host: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The game goes on meanwhile, and hears of it in the end.
+    #[test]
+    fn a_server_that_never_answers_stops_nobody() {
+        // It takes the connection, and says nothing.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let addr = ModuleAddr {
+            host: format!("http://{}", server.local_addr().expect("bound")),
+            module: "silent".into(),
+        };
+        let mut client = SpacetimeNetClient::new();
+        let (started, mut events) = (Instant::now(), Vec::new());
+        client.connect(&addr);
+        client.poll(&mut events);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(client.connection_state(), ConnectionState::Connecting);
+        assert_eq!(events, []);
+        let limit = client.handshake_deadline.expect("there is a limit");
+        assert!(limit - started <= HANDSHAKE_TIMEOUT + Duration::from_secs(1));
+
+        client.handshake_deadline = Some(started);
+        client.poll(&mut events);
+        let silent = NetEvent::Disconnected(DisconnectReason::NoAnswer);
+        assert_eq!(events, std::slice::from_ref(&silent));
+        assert_eq!(client.connection_state(), ConnectionState::Disconnected);
+        // And once more, until the player has enough of it.
+        client.connect(&addr);
+        client.disconnect();
+        client.poll(&mut events);
+        let left = NetEvent::Disconnected(DisconnectReason::UserRequested);
+        assert_eq!(events, [silent, left]);
+    }
 
     /// Two servers must not take each other's logins, for a named player
     /// either.

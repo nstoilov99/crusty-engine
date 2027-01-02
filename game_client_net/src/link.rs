@@ -8,14 +8,15 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
-    ActorId, ClockSample, CoarseState, EntityState, NetId, WorldSnapshot,
+    ActorId, ClockSample, CoarseState, EntityState, NetId, Seen, WorldSnapshot,
 };
-use game_shared::world_grid::{cell_key, far_cells, near_cells};
+use game_shared::world_grid::{cell_key, chunk_coord, far_cells, near_cells};
 use glam::IVec2;
 use spacetimedb_sdk::{
     Compression, DbContext, Identity, SubscriptionHandle as _, Table, TableWithPrimaryKey,
@@ -146,6 +147,17 @@ pub(crate) struct Interest {
 }
 
 impl Interest {
+    fn owns(&self, cell: IVec2) -> bool {
+        let cells = self.cells.as_ref();
+        cells.is_none_or(|cells| cells.contains(&cell.into()))
+    }
+
+    /// Whether whoever is in that cell is asked for, in full or not.
+    fn has(&self, cell: IVec2) -> bool {
+        let mut all = near_cells(self.anchor).chain(far_cells(self.anchor));
+        self.owns(cell) && all.any(|asked| asked == cell)
+    }
+
     fn queries(&self) -> Vec<String> {
         // Rows of `active_cast` carry the caster's cell (M7 D6).
         const FULL: [&str; 5] = ["player", "player_pos", "npc", "projectile", "active_cast"];
@@ -153,12 +165,8 @@ impl Interest {
             let key = cell_key(cell);
             format!("SELECT * FROM {table} WHERE cell_id = {key}")
         };
-        let has = |cell: &IVec2| {
-            let cells = self.cells.as_ref();
-            cells.is_none_or(|cells| cells.contains(&(*cell).into()))
-        };
-        let near = near_cells(self.anchor).filter(has);
-        let far = far_cells(self.anchor).filter(has);
+        let near = near_cells(self.anchor).filter(|cell| self.owns(*cell));
+        let far = far_cells(self.anchor).filter(|cell| self.owns(*cell));
         let mut queries: Vec<_> = near
             .flat_map(|cell| FULL.map(|table| of(table, cell)))
             .collect();
@@ -182,9 +190,27 @@ pub(crate) struct Link {
 }
 
 impl Link {
-    /// Returns once the socket is open, and there is no limit on how long that takes.
-    /// `on_login` gets the login that the server answers with.
+    /// Opens one on a thread of its own: nobody knows how long the server takes, and the SDK
+    /// cannot be stopped. So one that never answers keeps the thread and the socket. A link that
+    /// nobody waits for any more closes there. `on_login` gets the login that the server answers
+    /// with.
     pub fn open(
+        host: String,
+        database: String,
+        login: Option<String>,
+        world_events: bool,
+        on_login: impl FnOnce(&str) + Send + 'static,
+    ) -> Result<Receiver<Result<Self, String>>, String> {
+        let (sender, answer) = mpsc::channel();
+        runtime()?.spawn_blocking(move || {
+            let link = Self::open_here(&host, &database, login, world_events, on_login);
+            drop(sender.send(link));
+        });
+        Ok(answer)
+    }
+
+    /// Returns once the socket is open.
+    fn open_here(
         host: &str,
         database: &str,
         login: Option<String>,
@@ -423,33 +449,53 @@ impl Link {
         self.conn.db.player_pos().iter().filter_map(of).collect()
     }
 
-    /// Adds everybody whom this link shows but `me`.
-    pub fn add_rows(&self, me: Option<ActorId>, out: &mut WorldSnapshot) {
+    /// Adds everybody whom this link shows but `me`: the players to `players`, with the number
+    /// of their handoffs, and the others to `out`.
+    pub fn add_rows(
+        &self,
+        me: Option<ActorId>,
+        players: &mut Vec<(u32, Seen)>,
+        out: &mut WorldSnapshot,
+    ) {
         let Some(zone_id) = self.zone_id() else {
             return;
         };
         let db = &self.conn.db;
-        let players = self.players().into_iter();
-        let players = players.map(|(p, pos)| player_state(zone_id, &p, &pos));
-        out.entities.extend(players.filter(|e| Some(e.actor) != me));
+        let is_me = |seen: &Seen| Some(seen.actor()) == me;
+        let full = self.players().into_iter().map(|(p, pos)| {
+            let state = player_state(zone_id, &p, &pos);
+            (p.handoffs, Seen::Full(state))
+        });
+        players.extend(full.filter(|(_, seen)| !is_me(seen)));
         let npcs = db.npc();
         out.entities
             .extend(npcs.iter().map(|n| npc_state(zone_id, &n)));
-        let coarse = db.entity_coarse();
-        let coarse = coarse.iter().map(|c| {
+        for c in db.entity_coarse().iter() {
             let row = NetId {
                 zone_id,
                 entity_id: c.entity_id,
                 generation: c.generation,
             };
-            CoarseState {
+            let state = CoarseState {
                 row,
                 actor: ActorId::of_row(row, c.character_id),
                 pos: [c.x, c.y, c.z],
                 server_time_us: c.updated_micros.max(0) as u64,
+            };
+            match state.actor {
+                ActorId::Npc { .. } => out.coarse.push(state),
+                _ if is_me(&Seen::Coarse(state)) => {}
+                _ => players.push((c.handoffs, Seen::Coarse(state))),
             }
-        });
-        out.coarse.extend(coarse.filter(|c| Some(c.actor) != me));
+        }
+    }
+
+    /// Whether this zone would show somebody who is there and did not die.
+    pub fn should_show(&self, seen: &Seen) -> bool {
+        let (row, at) = (seen.row(), chunk_coord(seen.pos().into()));
+        let asks = self.interest.as_ref().is_some_and(|(i, _)| i.has(at));
+        let dead = self.conn.db.tombstone().entity_id().find(&row.entity_id);
+        asks && dead.is_none_or(|dead| dead.generation < row.generation)
     }
 }
 

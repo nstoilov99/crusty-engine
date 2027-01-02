@@ -96,6 +96,36 @@ pub struct CoarseState {
     pub server_time_us: u64,
 }
 
+/// Somebody as one zone shows them to a client: near, or from far.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Seen {
+    Full(EntityState),
+    Coarse(CoarseState),
+}
+
+impl Seen {
+    pub fn actor(&self) -> ActorId {
+        match self {
+            Self::Full(s) => s.actor,
+            Self::Coarse(c) => c.actor,
+        }
+    }
+
+    pub fn row(&self) -> NetId {
+        match self {
+            Self::Full(s) => s.row,
+            Self::Coarse(c) => c.row,
+        }
+    }
+
+    pub fn pos(&self) -> [f32; 3] {
+        match self {
+            Self::Full(s) => s.pos,
+            Self::Coarse(c) => c.pos,
+        }
+    }
+}
+
 /// Complete view of the replicated entity rows currently visible to the
 /// client — the cache-diff input (plan D3). Emitted by the backend on dirty
 /// frames only. `own` is the local player: replication binds their row

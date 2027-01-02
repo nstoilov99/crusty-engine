@@ -11,6 +11,7 @@ use super::input_sample_type::InputSample;
 pub(super) struct TakeOverArgs {
     pub transfer: u64,
     pub epoch: u32,
+    pub connected: Vec<u32>,
     pub inputs: Vec<InputSample>,
 }
 
@@ -19,6 +20,7 @@ impl From<TakeOverArgs> for super::Reducer {
         Self::TakeOver {
             transfer: args.transfer,
             epoch: args.epoch,
+            connected: args.connected,
             inputs: args.inputs,
         }
     }
@@ -39,8 +41,14 @@ pub trait take_over {
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
     /// /// Use [`take_over:take_over_then`] to run a callback after the reducer completes.
-    fn take_over(&self, transfer: u64, epoch: u32, inputs: Vec<InputSample>) -> __sdk::Result<()> {
-        self.take_over_then(transfer, epoch, inputs, |_, _| {})
+    fn take_over(
+        &self,
+        transfer: u64,
+        epoch: u32,
+        connected: Vec<u32>,
+        inputs: Vec<InputSample>,
+    ) -> __sdk::Result<()> {
+        self.take_over_then(transfer, epoch, connected, inputs, |_, _| {})
     }
 
     /// Request that the remote module invoke the reducer `take_over` to run as soon as possible,
@@ -53,6 +61,7 @@ pub trait take_over {
         &self,
         transfer: u64,
         epoch: u32,
+        connected: Vec<u32>,
         inputs: Vec<InputSample>,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
@@ -66,6 +75,7 @@ impl take_over for super::RemoteReducers {
         &self,
         transfer: u64,
         epoch: u32,
+        connected: Vec<u32>,
         inputs: Vec<InputSample>,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
@@ -76,6 +86,7 @@ impl take_over for super::RemoteReducers {
             TakeOverArgs {
                 transfer,
                 epoch,
+                connected,
                 inputs,
             },
             callback,

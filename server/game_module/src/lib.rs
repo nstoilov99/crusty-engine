@@ -22,7 +22,7 @@ use game_shared::motion::combat::{
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::schema::{
-    accept_input, test_character_id, PROTOCOL_VERSION, TOMBSTONE_TTL_SECS, WORLD_SCENE,
+    accept_input, test_character_id, PROTOCOL_VERSION, TOMBSTONE_TTL_SECS, WORLD_IS_FULL, WORLD_SCENE,
 };
 use game_shared::world_grid::{cell_coord, cell_id_from_position};
 use game_shared::zones::{self, area, touch, START_ZONE};
@@ -88,6 +88,7 @@ const TICK_INTERVAL_MS: u64 = 100;
 /// Movement authority tick (M6 D3): matches the client's 20 Hz input rate;
 /// one queued input = one `motion::step` of `MOVE_DT`.
 const MOVE_TICK_MS: u64 = 50;
+const MOVE_TICKS_PER_SECOND: u64 = 1000 / MOVE_TICK_MS;
 /// Catch-up bound per tick; deeper backlogs wait (or get dropped, below).
 const MAX_STEPS_PER_TICK: usize = 4;
 /// Queue depth beyond this drops oldest inputs (reconciliation snaps).
@@ -1028,7 +1029,7 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
         return Ok(());
     }
     if !handoff::has_room_for(ctx, player.as_ref().map(|p| p.entity_id)) {
-        return Err(format!("zone {} is full", zone.zone_id));
+        return Err(WORLD_IS_FULL.into());
     }
     let account = match ctx.db.account().identity().find(ctx.sender()) {
         Some(account) => account,
@@ -1292,12 +1293,9 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
         let zones = ctx.db.zone();
         let there = zones.iter().find(|zone| zone.cells.contains(&cell));
         let zone = there.ok_or("no zone is there")?.zone_id;
-        if p.session.is_none() || !p.alive {
-            return Err("only a player who is online and alive gets to another zone".into());
-        }
-        let open = borders.open_for(ctx, entity_id, to);
-        let to = handoff::way_to(ctx, zone, entity_id, &open, now);
-        let to = to.ok_or_else(|| format!("the border to zone {zone} is closed"))?;
+        let walls = borders.walls_for(ctx, entity_id, to);
+        let to = handoff::way_to(ctx, zone, &p, &walls, now);
+        let to = to.ok_or_else(|| format!("the border to zone {zone} is closed to this player"))?;
         handoff::let_go(ctx, p, own, &to, now);
         return Ok(());
     }
@@ -1414,6 +1412,18 @@ fn maybe_coarse(ctx: &ReducerContext, who: Who, at: Vec3, now: i64) -> bool {
     }
     write_coarse(ctx, who, at, now);
     true
+}
+
+/// Nobody steps this player from now on, so their far row must not name the cell before.
+fn stays_there(ctx: &ReducerContext, entity_id: u64) {
+    let far = ctx.db.entity_coarse().entity_id().find(entity_id);
+    let player = ctx.db.player().entity_id().find(entity_id);
+    let own = ctx.db.own_player().entity_id().find(entity_id);
+    if let (Some(far), Some(p), Some(own)) = (far, player, own) {
+        if far.cell_id != cell_id_from_position(own.x, own.y) {
+            write_coarse(ctx, Who::player(&p), own.pos(), now_micros(ctx));
+        }
+    }
 }
 
 /// M8 D4: cumulative counters of players stepped and rows written, for the load harness.
@@ -2034,6 +2044,14 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         let crossing = |at| borders.and_then(|b| b.place.crossing(at));
         let rests = queued.is_empty() && held.grace_ticks == 0;
         if rests && own.grounded && state.vel == Vec3::ZERO && crossing(state.pos).is_none() {
+            // Their last steps may have been less than a second after the last far row, which
+            // then names the cell before. Each player has a look at that about once a second.
+            let tick = now as u64 / (MOVE_TICK_MS * 1000);
+            if (tick + p.entity_id).is_multiple_of(MOVE_TICKS_PER_SECOND)
+                && maybe_coarse(ctx, Who::player(&p), state.pos, now)
+            {
+                coarse_writes += 1;
+            }
             continue;
         }
         // M7 D3: movement interrupts casting — any consumed input with real
@@ -2045,9 +2063,9 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         {
             ctx.db.active_cast().entity_id().delete(p.entity_id);
         }
-        let open = borders.map_or(Vec::new(), |b| b.open_for(ctx, p.entity_id, state.pos));
-        let hold = |from: Vec3, to: Vec3| match borders {
-            Some(borders) => borders.place.hold(from, to, |zone| open.contains(&zone)),
+        let walls = borders.map(|b| b.walls_for(ctx, p.entity_id, state.pos));
+        let hold = |from: Vec3, to: Vec3| match &walls {
+            Some(walls) => walls.hold(from, to),
             None => to,
         };
         for input in queued {
@@ -2101,8 +2119,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         own.grounded = state.grounded;
         // Also of somebody who stands there since a handoff was rolled back.
         let to = crossing(pos);
-        let to = to.and_then(|zone| handoff::way_to(ctx, zone, p.entity_id, &open, now));
-        if let Some(to) = to {
+        if let Some(to) = to.zip(walls.as_ref()).and_then(|(zone, walls)| handoff::way_to(ctx, zone, &p, walls, now)) {
             handoff::let_go(ctx, p, own, &to, now);
             players_stepped += 1;
             continue;

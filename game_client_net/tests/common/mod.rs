@@ -3,8 +3,8 @@
 // Each test program uses a part of it.
 #![allow(dead_code)]
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -129,6 +129,63 @@ impl Raw {
         let me = self.0.identity();
         self.accounts().into_iter().find(|a| a.identity == me)
     }
+}
+
+/// A way to the server that takes as long as a far one, and its address. Everything arrives
+/// half of `round_trip` after it was sent, however much else is under way. `only` slows down
+/// the way to that database alone.
+pub fn slow_way(round_trip: Duration, only: Option<&str>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let port = listener.local_addr().expect("bound").port();
+    let only = only.map(|database| format!("/{database}/"));
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let only = only.clone();
+            std::thread::spawn(move || {
+                // A connection that fails is closed, which the client sees.
+                drop(slow_connection(client, round_trip / 2, only));
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+fn slow_connection(client: TcpStream, takes: Duration, only: Option<String>) -> io::Result<()> {
+    let server = TcpStream::connect(env("CHECK_SERVER").trim_start_matches("http://"))?;
+    // What the client asks for first names the database.
+    let mut asked = [0; 512];
+    let size = client.peek(&mut asked)?;
+    let asked = String::from_utf8_lossy(&asked[..size]);
+    let takes = match only {
+        Some(only) if !asked.contains(&only) => Duration::ZERO,
+        _ => takes,
+    };
+    carry(client.try_clone()?, server.try_clone()?, takes);
+    carry(server, client, takes);
+    Ok(())
+}
+
+fn carry(mut from: TcpStream, mut to: TcpStream, takes: Duration) {
+    drop(to.set_nodelay(true));
+    let (under_way, arrives) = mpsc::channel::<(Instant, Vec<u8>)>();
+    std::thread::spawn(move || {
+        let mut piece = vec![0; 1 << 16];
+        while let Ok(size @ 1..) = from.read(&mut piece) {
+            let sent = under_way.send((Instant::now() + takes, piece[..size].to_vec()));
+            if sent.is_err() {
+                break;
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        for (at, piece) in arrives {
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            if to.write_all(&piece).is_err() {
+                break;
+            }
+        }
+        drop(to.shutdown(Shutdown::Both));
+    });
 }
 
 /// Calls a reducer and waits for its answer.

@@ -134,7 +134,8 @@ Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, b
   is named like the world.
 - **Cell**: a square of 64 m, the unit of collision, streaming and subscriptions. A zone is a set of them.
 - **Border**: the line between two zones. It is **open** or **closed**, by the table `border`: a
-  closed one is a wall 3 m outside the zone. Not "seam", which only the tasks and the gate of M17
+  closed one is a wall 3 m outside the zone, and the table says why: the next zone is **full** or
+  **silent**. Whoever stands at that wall is **held back**. Not "seam", which only the tasks and the gate of M17
   are named after.
 - **Margin**: the cells that touch a zone from outside, corners included. The zone has their
   collision, but does not own them.

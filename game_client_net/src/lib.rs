@@ -15,9 +15,10 @@ pub mod fill_world;
 mod link;
 mod neighbours;
 pub mod prediction;
+mod sight;
 
 pub use client::{
-    local_time_us, ActiveCastView, Cooldown, OnlinePlayer, OwnCombat, ProjectileView,
+    local_time_us, ActiveCastView, Closed, Cooldown, OnlinePlayer, OwnCombat, ProjectileView,
     SpacetimeNetClient,
 };
 pub use clock::NetClock;

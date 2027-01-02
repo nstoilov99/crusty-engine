@@ -586,6 +586,75 @@ impl spacetimedb::rt::RemoteReducer for dev_damage {
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
+pub struct DevFailResultsArgs {
+    pub on: ::core::primitive::bool,
+}
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_dev_fail_results_on_reject_duplicate {
+    ($module:ident;) => {};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as on), $($rest:tt)*) => {
+        compile_error!(concat!(
+            "outbox has multiple columns matching remote reducer parameter `",
+            stringify!(on),
+            "`"
+        ));
+    };
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_dev_fail_results_on_reject_duplicate!($module; $($rest)*);
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_dev_fail_results_on_reject_duplicate;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_dev_fail_results_on {
+    ($module:ident;) => {{
+        compile_error!(concat!(
+            "outbox has no column matching remote reducer parameter `",
+            stringify!(on),
+            "`"
+        ));
+        0u16
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as on), $($rest:tt)*) => {{
+        let _ = |x: $ty| { let _: ::core::primitive::bool = x; };
+        $module::__spacetimedb_typecheck_outbox_dev_fail_results_on_reject_duplicate!($module; $($rest)*);
+        $index
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_dev_fail_results_on!($module; $($rest)*)
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_dev_fail_results_on;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_dev_fail_results {
+    ($module:path, { $($columns:tt)* }) => {{
+        #[allow(unused_imports)]
+        use $module as __outbox_receiver;
+        &[__outbox_receiver::__spacetimedb_typecheck_outbox_dev_fail_results_on!(__outbox_receiver; $($columns)*)]
+    }};
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_dev_fail_results;
+
+#[allow(non_camel_case_types)]
+pub struct dev_fail_results;
+
+impl spacetimedb::rt::RemoteReducer for dev_fail_results {
+    const NAME: &'static str = "dev_fail_results";
+    const SIGNATURE_HASH: &'static str =
+        "a5627bd8356d580242e6598dcd48c34991d2a954567c5af588a5157a7240b0da";
+    type Args = DevFailResultsArgs;
+}
+
+#[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
+#[sats(crate = __lib)]
 pub struct DevTeleportArgs {
     pub x: ::core::primitive::f32,
     pub y: ::core::primitive::f32,
@@ -763,75 +832,6 @@ impl spacetimedb::rt::RemoteReducer for enter_world {
     const SIGNATURE_HASH: &'static str =
         "bc436888fd947d2bfd49ed6bddad31f0245c34fd42c85f9360fa0b477aa957fc";
     type Args = EnterWorldArgs;
-}
-
-#[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
-#[sats(crate = __lib)]
-pub struct FailResultsArgs {
-    pub on: ::core::primitive::bool,
-}
-
-#[doc(hidden)]
-macro_rules! __spacetimedb_typecheck_outbox_fail_results_on_reject_duplicate {
-    ($module:ident;) => {};
-    ($module:ident; ($index:literal, $field:ident : $ty:ty as on), $($rest:tt)*) => {
-        compile_error!(concat!(
-            "outbox has multiple columns matching remote reducer parameter `",
-            stringify!(on),
-            "`"
-        ));
-    };
-    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
-        $module::__spacetimedb_typecheck_outbox_fail_results_on_reject_duplicate!($module; $($rest)*);
-    };
-}
-
-#[doc(hidden)]
-pub(crate) use __spacetimedb_typecheck_outbox_fail_results_on_reject_duplicate;
-
-#[doc(hidden)]
-macro_rules! __spacetimedb_typecheck_outbox_fail_results_on {
-    ($module:ident;) => {{
-        compile_error!(concat!(
-            "outbox has no column matching remote reducer parameter `",
-            stringify!(on),
-            "`"
-        ));
-        0u16
-    }};
-    ($module:ident; ($index:literal, $field:ident : $ty:ty as on), $($rest:tt)*) => {{
-        let _ = |x: $ty| { let _: ::core::primitive::bool = x; };
-        $module::__spacetimedb_typecheck_outbox_fail_results_on_reject_duplicate!($module; $($rest)*);
-        $index
-    }};
-    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
-        $module::__spacetimedb_typecheck_outbox_fail_results_on!($module; $($rest)*)
-    };
-}
-
-#[doc(hidden)]
-pub(crate) use __spacetimedb_typecheck_outbox_fail_results_on;
-
-#[doc(hidden)]
-macro_rules! __spacetimedb_typecheck_outbox_fail_results {
-    ($module:path, { $($columns:tt)* }) => {{
-        #[allow(unused_imports)]
-        use $module as __outbox_receiver;
-        &[__outbox_receiver::__spacetimedb_typecheck_outbox_fail_results_on!(__outbox_receiver; $($columns)*)]
-    }};
-}
-
-#[doc(hidden)]
-pub(crate) use __spacetimedb_typecheck_outbox_fail_results;
-
-#[allow(non_camel_case_types)]
-pub struct fail_results;
-
-impl spacetimedb::rt::RemoteReducer for fail_results {
-    const NAME: &'static str = "fail_results";
-    const SIGNATURE_HASH: &'static str =
-        "a5627bd8356d580242e6598dcd48c34991d2a954567c5af588a5157a7240b0da";
-    type Args = FailResultsArgs;
 }
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
@@ -1589,6 +1589,7 @@ impl spacetimedb::rt::RemoteReducer for submit_inputs {
 pub struct TakeOverArgs {
     pub transfer: ::core::primitive::u64,
     pub epoch: ::core::primitive::u32,
+    pub connected: ::std::vec::Vec<::core::primitive::u32>,
     pub inputs: ::std::vec::Vec<InputSample>,
 }
 
@@ -1675,6 +1676,47 @@ macro_rules! __spacetimedb_typecheck_outbox_take_over_epoch {
 pub(crate) use __spacetimedb_typecheck_outbox_take_over_epoch;
 
 #[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_take_over_connected_reject_duplicate {
+    ($module:ident;) => {};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as connected), $($rest:tt)*) => {
+        compile_error!(concat!(
+            "outbox has multiple columns matching remote reducer parameter `",
+            stringify!(connected),
+            "`"
+        ));
+    };
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_take_over_connected_reject_duplicate!($module; $($rest)*);
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_take_over_connected_reject_duplicate;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_take_over_connected {
+    ($module:ident;) => {{
+        compile_error!(concat!(
+            "outbox has no column matching remote reducer parameter `",
+            stringify!(connected),
+            "`"
+        ));
+        0u16
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as connected), $($rest:tt)*) => {{
+        let _ = |x: $ty| { let _: ::std::vec::Vec::<::core::primitive::u32> = x; };
+        $module::__spacetimedb_typecheck_outbox_take_over_connected_reject_duplicate!($module; $($rest)*);
+        $index
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_take_over_connected!($module; $($rest)*)
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_take_over_connected;
+
+#[doc(hidden)]
 macro_rules! __spacetimedb_typecheck_outbox_take_over_inputs_reject_duplicate {
     ($module:ident;) => {};
     ($module:ident; ($index:literal, $field:ident : $ty:ty as inputs), $($rest:tt)*) => {
@@ -1722,6 +1764,7 @@ macro_rules! __spacetimedb_typecheck_outbox_take_over {
         use $module as __outbox_receiver;
         &[__outbox_receiver::__spacetimedb_typecheck_outbox_take_over_transfer!(__outbox_receiver; $($columns)*),
             __outbox_receiver::__spacetimedb_typecheck_outbox_take_over_epoch!(__outbox_receiver; $($columns)*),
+            __outbox_receiver::__spacetimedb_typecheck_outbox_take_over_connected!(__outbox_receiver; $($columns)*),
             __outbox_receiver::__spacetimedb_typecheck_outbox_take_over_inputs!(__outbox_receiver; $($columns)*)]
     }};
 }
@@ -1735,7 +1778,7 @@ pub struct take_over;
 impl spacetimedb::rt::RemoteReducer for take_over {
     const NAME: &'static str = "take_over";
     const SIGNATURE_HASH: &'static str =
-        "724a71e9382121b969cfda2ab0ab68e613be83fa759b2d04bfcc42fca35b4505";
+        "3a0d24bb2c5f78c8bb5620361f82ea6b065449d2dc507a02471abef239707636";
     type Args = TakeOverArgs;
 }
 
@@ -1991,6 +2034,28 @@ macro_rules! __spacetimedb_outbox {
             pub amount: ::core::primitive::f32,
         }
     };
+    (dev_fail_results, $module:ident $(, name = $name:literal)?) => {
+        #[::spacetimedb::generated_outbox_table(accessor = dev_fail_results_outbox $(, name = $name)?, outbox($module::dev_fail_results))]
+        pub struct DevFailResultsOutbox {
+            #[primary_key]
+            #[auto_inc]
+            pub msg_id: u64,
+            #[target]
+            pub target: $module::Identity,
+            pub on: ::core::primitive::bool,
+        }
+    };
+    (dev_fail_results, $module:ident, accessor = $accessor:ident $(, name = $name:literal)?) => {
+        #[::spacetimedb::generated_outbox_table(accessor = $accessor $(, name = $name)?, outbox($module::dev_fail_results))]
+        pub struct DevFailResultsOutbox {
+            #[primary_key]
+            #[auto_inc]
+            pub msg_id: u64,
+            #[target]
+            pub target: $module::Identity,
+            pub on: ::core::primitive::bool,
+        }
+    };
     (dev_teleport, $module:ident $(, name = $name:literal)?) => {
         #[::spacetimedb::generated_outbox_table(accessor = dev_teleport_outbox $(, name = $name)?, outbox($module::dev_teleport))]
         pub struct DevTeleportOutbox {
@@ -2035,28 +2100,6 @@ macro_rules! __spacetimedb_outbox {
             pub msg_id: u64,
             #[target]
             pub target: $module::Identity,
-        }
-    };
-    (fail_results, $module:ident $(, name = $name:literal)?) => {
-        #[::spacetimedb::generated_outbox_table(accessor = fail_results_outbox $(, name = $name)?, outbox($module::fail_results))]
-        pub struct FailResultsOutbox {
-            #[primary_key]
-            #[auto_inc]
-            pub msg_id: u64,
-            #[target]
-            pub target: $module::Identity,
-            pub on: ::core::primitive::bool,
-        }
-    };
-    (fail_results, $module:ident, accessor = $accessor:ident $(, name = $name:literal)?) => {
-        #[::spacetimedb::generated_outbox_table(accessor = $accessor $(, name = $name)?, outbox($module::fail_results))]
-        pub struct FailResultsOutbox {
-            #[primary_key]
-            #[auto_inc]
-            pub msg_id: u64,
-            #[target]
-            pub target: $module::Identity,
-            pub on: ::core::primitive::bool,
         }
     };
     (ping, $module:ident $(, name = $name:literal)?) => {
@@ -2273,6 +2316,7 @@ macro_rules! __spacetimedb_outbox {
             pub target: $module::Identity,
             pub transfer: ::core::primitive::u64,
             pub epoch: ::core::primitive::u32,
+            pub connected: ::std::vec::Vec::<::core::primitive::u32>,
             pub inputs: ::std::vec::Vec::<$module::InputSample>,
         }
     };
@@ -2286,6 +2330,7 @@ macro_rules! __spacetimedb_outbox {
             pub target: $module::Identity,
             pub transfer: ::core::primitive::u64,
             pub epoch: ::core::primitive::u32,
+            pub connected: ::std::vec::Vec::<::core::primitive::u32>,
             pub inputs: ::std::vec::Vec::<$module::InputSample>,
         }
     };

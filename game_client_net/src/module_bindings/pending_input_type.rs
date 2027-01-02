@@ -15,6 +15,7 @@ pub struct PendingInput {
     pub yaw: f32,
     pub sprint: bool,
     pub jump: bool,
+    pub brought: bool,
 }
 
 impl __sdk::InModule for PendingInput {
@@ -33,6 +34,7 @@ pub struct PendingInputCols {
     pub yaw: __sdk::__query_builder::Col<PendingInput, f32>,
     pub sprint: __sdk::__query_builder::Col<PendingInput, bool>,
     pub jump: __sdk::__query_builder::Col<PendingInput, bool>,
+    pub brought: __sdk::__query_builder::Col<PendingInput, bool>,
 }
 
 impl __sdk::__query_builder::HasCols for PendingInput {
@@ -47,6 +49,7 @@ impl __sdk::__query_builder::HasCols for PendingInput {
             yaw: __sdk::__query_builder::Col::new(table_name, "yaw"),
             sprint: __sdk::__query_builder::Col::new(table_name, "sprint"),
             jump: __sdk::__query_builder::Col::new(table_name, "jump"),
+            brought: __sdk::__query_builder::Col::new(table_name, "brought"),
         }
     }
 }

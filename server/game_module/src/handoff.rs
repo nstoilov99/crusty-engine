@@ -6,7 +6,9 @@
 //! The new zone inserts them, or refuses. The result deletes the old rows, or only the
 //! `transit` row. A result that got lost is asked for.
 
-use game_shared::border::Place;
+use std::sync::Arc;
+
+use game_shared::border::{Place, Walls};
 use game_shared::net::schema::MAX_UNANSWERED;
 use glam::Vec3;
 use spacetimedb::spacetimedb_lib::bsatn;
@@ -69,7 +71,17 @@ pub struct Border {
     /// The neighbour's.
     #[primary_key]
     zone_id: u32,
-    open: bool,
+    state: BorderState,
+}
+
+/// Why one is closed, for the player who stands at it.
+#[derive(SpacetimeType, Clone, Copy, PartialEq)]
+pub enum BorderState {
+    Open,
+    /// The neighbour has no room.
+    Full,
+    /// It does not answer, or is of another world.
+    Silent,
 }
 
 /// What this zone knows of a neighbour.
@@ -177,7 +189,7 @@ pub struct HandoffLog {
     to_zone: Option<u32>,
 }
 
-/// See [`fail_results`].
+/// See [`dev_fail_results`].
 #[table(accessor = failing_results)]
 pub struct FailingResults {
     #[primary_key]
@@ -343,6 +355,7 @@ pub fn logged_in(ctx: &ReducerContext, player: Identity, entity_id: u64) {
 }
 
 fn keep_place(ctx: &ReducerContext, entity_id: u64) {
+    stays_there(ctx, entity_id);
     ctx.db.taken_over().entity_id().delete(entity_id);
     ctx.db.crossing().entity_id().delete(entity_id);
     ctx.db.keeps_place().entity_id().delete(entity_id);
@@ -385,7 +398,7 @@ pub fn elsewhere(ctx: &ReducerContext) -> Option<String> {
 
 /// The borders of this zone during one transaction.
 pub struct Borders {
-    pub place: Place,
+    pub place: Arc<Place>,
     /// Those that are open at all.
     open: Vec<u32>,
 }
@@ -395,40 +408,41 @@ impl Borders {
     pub fn now(ctx: &ReducerContext) -> Option<Self> {
         let here = this_zone(ctx)?.zone_id;
         let (zones, borders) = (ctx.db.zone(), ctx.db.border());
-        let open = borders.iter().filter(|border| border.open);
+        let open = borders.iter().filter(|border| border.state == BorderState::Open);
         Some(Self {
-            place: Place::new(here, zones.iter().map(|z| (z.zone_id, z.places())))?,
+            place: Arc::new(Place::new(here, zones.iter().map(|z| (z.zone_id, z.places())))?),
             open: open.map(|border| border.zone_id).collect(),
         })
     }
 
-    /// Those that this player may cross. They need not be asked for inside the zone: no tick
-    /// gets from there to a wall.
-    pub fn open_for(&self, ctx: &ReducerContext, entity_id: u64, at: Vec3) -> Vec<u32> {
-        if self.place.outside(at) == 0.0 {
-            return Vec::new();
+    /// As they are for this player, who is there. Inside the zone it is not asked which are
+    /// open: no tick gets from there to a wall.
+    pub fn walls_for(&self, ctx: &ReducerContext, entity_id: u64, at: Vec3) -> Walls {
+        let mut open = Vec::new();
+        if self.place.outside(at) > 0.0 {
+            let crossing = ctx.db.crossing().entity_id().find(entity_id);
+            open = crossing.map_or(open, |crossing| crossing.connected);
+            open.retain(|zone| self.open.contains(zone));
         }
-        let crossing = ctx.db.crossing().entity_id().find(entity_id);
-        let mut open = crossing.map_or(Vec::new(), |crossing| crossing.connected);
-        open.retain(|zone| self.open.contains(zone));
-        open
+        Walls::new(self.place.clone(), open)
     }
 }
 
-/// The zone that a player may go to now, if it is among those that are `open` for them.
+/// The zone of that number, if this player may go there now. `walls` is from
+/// [`Borders::walls_for`]. The one rule for whoever walks and for `dev_teleport`.
 pub fn way_to(
     ctx: &ReducerContext,
     zone_id: u32,
-    entity_id: u64,
-    open: &[u32],
+    p: &Player,
+    walls: &Walls,
     now: i64,
 ) -> Option<Zone> {
-    if !open.contains(&zone_id) {
+    if p.session.is_none() || !p.alive || !walls.is_open(zone_id) {
         return None;
     }
-    let crossing = ctx.db.crossing().entity_id().find(entity_id)?;
-    let zone = ctx.db.zone().zone_id().find(zone_id);
-    zone.filter(|_| now >= crossing.not_before_micros)
+    let crossing = ctx.db.crossing().entity_id().find(p.entity_id)?;
+    let zone = || ctx.db.zone().zone_id().find(zone_id);
+    (now >= crossing.not_before_micros).then(zone).flatten()
 }
 
 /// The client says to which neighbours it is connected. Over a border to another one the
@@ -439,11 +453,15 @@ pub fn connected_to(ctx: &ReducerContext, zones: Vec<u32>) -> Result<(), String>
     let p = p
         .filter(|p| p.session.is_some() && p.session == ctx.connection_id())
         .ok_or("not the active session")?;
+    set_connected(ctx, p.entity_id, zones)
+}
+
+fn set_connected(ctx: &ReducerContext, entity_id: u64, zones: Vec<u32>) -> Result<(), String> {
     let known = ctx.db.zone().count();
     if zones.len() as u64 > known {
         return Err(format!("the world has only {known} zones"));
     }
-    set_crossing(ctx, p.entity_id, |crossing| crossing.connected = zones);
+    set_crossing(ctx, entity_id, |crossing| crossing.connected = zones);
     Ok(())
 }
 
@@ -537,9 +555,13 @@ pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
             ctx,
             Border {
                 zone_id: zone.zone_id,
-                open: state.room > 0
-                    && state.world == world
-                    && now - state.answered_at_micros <= SILENT_MICROS,
+                state: if state.world != world || now - state.answered_at_micros > SILENT_MICROS {
+                    BorderState::Silent
+                } else if state.room == 0 {
+                    BorderState::Full
+                } else {
+                    BorderState::Open
+                },
             },
         );
         if let Some(room) = room.filter(|_| state.call == 0) {
@@ -566,7 +588,7 @@ fn set_border(ctx: &ReducerContext, border: Border) {
     match table.zone_id().find(border.zone_id) {
         None => _ = table.insert(border),
         // Every client of the zone gets a change.
-        Some(was) if was.open != border.open => _ = table.zone_id().update(border),
+        Some(was) if was.state != border.state => _ = table.zone_id().update(border),
         Some(_) => {}
     }
 }
@@ -875,11 +897,13 @@ fn may_take_over(ctx: &ReducerContext, entity_id: u64, player: Identity, transfe
 
 /// The client is in the zone that has its player after a handoff, and brings every input that
 /// has no answer. It works once, and only for whom the transfer is for (contract § 4.5).
+/// `connected` is as in [`connected_to`]: the inputs may lead over the next border at once.
 #[reducer]
 pub fn take_over(
     ctx: &ReducerContext,
     transfer: u64,
     epoch: u32,
+    connected: Vec<u32>,
     inputs: Vec<InputSample>,
 ) -> Result<(), String> {
     let conn = ctx
@@ -904,6 +928,7 @@ pub fn take_over(
     ctx.db.player().entity_id().update(p);
     go_online(ctx, entity_id, yaw);
     ctx.db.arrival().entity_id().delete(arrival.entity_id);
+    set_connected(ctx, entity_id, connected)?;
     queue_inputs(ctx, entity_id, epoch, epoch, inputs, true);
     ctx.db.taken_over().entity_id().delete(entity_id);
     ctx.db.taken_over().insert(TakenOver {
@@ -1010,7 +1035,7 @@ pub fn set_player_limit(ctx: &ReducerContext, players: u32) -> Result<(), String
 /// For tests: while it is on, every reducer that gets the result of a handoff fails. So a
 /// player stays in transit, with the new zone having admitted or refused them.
 #[reducer]
-pub fn fail_results(ctx: &ReducerContext, on: bool) -> Result<(), String> {
+pub fn dev_fail_results(ctx: &ReducerContext, on: bool) -> Result<(), String> {
     require_owner(ctx)?;
     ctx.db.failing_results().id().delete(0);
     if on {
