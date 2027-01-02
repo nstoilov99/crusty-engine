@@ -490,8 +490,13 @@ pub fn explode(ctx: &ReducerContext, nova: &Nova, is_shared: bool, now: i64) {
 pub fn hit_by_nova(ctx: &ReducerContext, nova: &Nova, id: u64, is_shared: bool, now: i64) {
     let at = Vec3::new(nova.x, nova.y, nova.z);
     let t = resolve_target(ctx, id).filter(|t| at.distance(t.pos) <= nova.range_m);
-    if t.is_some() && row_of_character(ctx, nova.caster) != Some(id) {
-        across::hit(ctx, nova.attack, id, nova.amount, is_shared, now);
+    let caster = row_of_character(ctx, nova.caster);
+    if t.is_some()
+        && caster != Some(id)
+        && across::hit(ctx, nova.attack, id, nova.amount, is_shared, now)
+        && caster.is_none()
+    {
+        across::count(ctx, |n| n.novas += 1);
     }
 }
 
@@ -505,12 +510,11 @@ pub fn land(
     now: i64,
 ) {
     let from = Vec3::new(a.x, a.y, a.z);
-    let Some(t) = resolve_target(ctx, row).filter(|t| t.view.alive && t.view.connected) else {
+    let t = resolve_target(ctx, row).filter(|t| t.view.alive && t.view.connected);
+    let Some(t) = t.filter(|t| reaches(store, from, a.range_m, t).is_ok()) else {
+        across::count(ctx, |n| n.refused += 1);
         return;
     };
-    if reaches(store, from, a.range_m, &t).is_err() {
-        return;
-    }
     if a.speed_mps > 0.0 {
         let damage = Damage::Fixed(a.amount);
         launch_at(
@@ -526,6 +530,9 @@ pub fn land(
         );
     } else if hits_target(cfg, store, from, &t) {
         damage_entity(ctx, row, a.amount, now);
+        across::count(ctx, |n| n.strikes += 1);
+    } else {
+        across::count(ctx, |n| n.refused += 1);
     }
 }
 
@@ -735,16 +742,17 @@ fn hit_by_flight(ctx: &ReducerContext, flight: Flight, step: u32, hit: HitKind, 
         HitKind::World { .. } => None,
     };
     if let Some((entity_id, amount)) = somebody.zip(flight.amount(ctx)) {
-        across::hit(
-            ctx,
-            flight.attack,
-            entity_id,
-            amount,
-            flight.is_shared(),
-            now,
-        );
+        bolt_hits(ctx, &flight, entity_id, amount, flight.is_shared(), now);
     }
     end_flight(ctx, flight, step, somebody.is_some(), None);
+}
+
+fn bolt_hits(ctx: &ReducerContext, flight: &Flight, id: u64, amount: f32, shared: bool, now: i64) {
+    if across::hit(ctx, flight.attack, id, amount, shared, now)
+        && row_of_character(ctx, flight.caster).is_none()
+    {
+        across::count(ctx, |n| n.bolts += 1);
+    }
 }
 
 /// All who have it are told, but for the zone that told this one.
@@ -777,6 +785,7 @@ pub fn flight_from(ctx: &ReducerContext, theirs: Flight, zone: u32, now: i64) {
         }
         (None, over) => {
             if now - theirs.launched_at_micros > FLIGHT_KEPT_MICROS {
+                across::count(ctx, |n| n.late += 1);
                 return;
             }
             let flight = Flight {
@@ -840,7 +849,7 @@ pub fn catch_up_with_flights(
                 // It flew on to the ground behind them.
                 Some(_) => {
                     if let Some(amount) = flight.amount(ctx) {
-                        across::hit(ctx, flight.attack, entity_id, amount, true, now);
+                        bolt_hits(ctx, &flight, entity_id, amount, true, now);
                     }
                 }
             }

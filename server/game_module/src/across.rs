@@ -114,6 +114,29 @@ pub struct AttackOutbox {
     attacks: Vec<Vec<u8>>,
 }
 
+/// For the load test: what there was of attacks between this zone and others since the
+/// database began. Written only when something happens.
+#[table(accessor = attack_counts)]
+#[derive(Default)]
+pub struct AttackCounts {
+    #[primary_key]
+    id: u32, // always 0
+    /// To neighbours, and the attacks in them.
+    pub calls: u64,
+    pub sent: u64,
+    /// Those of casters in other zones that hit somebody here.
+    pub strikes: u64,
+    pub bolts: u64,
+    pub novas: u64,
+    /// The target was dead, too far away or behind something.
+    pub refused: u64,
+    pub late: u64,
+    /// No zone that this one knows has the target, or it does not answer.
+    pub lost: u64,
+    /// Somebody was hit already, in this zone or another one.
+    pub twice: u64,
+}
+
 /// See [`dev_hold_attacks`].
 #[table(accessor = held_attacks)]
 pub struct HeldAttacks {
@@ -175,6 +198,18 @@ fn find(ctx: &ReducerContext, target: &Target, now: i64) -> Option<Result<u64, N
 // ---------------------------------------------------------------------------
 // Telling the others
 // ---------------------------------------------------------------------------
+
+pub fn count(ctx: &ReducerContext, change: impl FnOnce(&mut AttackCounts)) {
+    let table = ctx.db.attack_counts();
+    let old = table.id().find(0);
+    let is_new = old.is_none();
+    let mut counts = old.unwrap_or_default();
+    change(&mut counts);
+    match is_new {
+        true => table.insert(counts),
+        false => table.id().update(counts),
+    };
+}
 
 fn queue(ctx: &ReducerContext, to_zone: Option<u32>, attack: Attack) {
     ctx.db.attack_queue().insert(Queued {
@@ -250,7 +285,10 @@ pub fn send(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, now: i
     {
         let to_zone = match &mut attack {
             Attack::Aimed(aimed) => match find(ctx, &aimed.target, now) {
-                _ if now - aimed.at_micros > OLDEST_MICROS => None,
+                _ if now - aimed.at_micros > OLDEST_MICROS => {
+                    count(ctx, |n| n.late += 1);
+                    None
+                }
                 Some(Err(Next::Wait)) => continue,
                 Some(Err(Next::Zone(zone))) => {
                     aimed.target.zone_id = zone;
@@ -261,7 +299,10 @@ pub fn send(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, now: i
                     attacks::land(ctx, cfg, store, aimed, row, now);
                     None
                 }
-                None => None,
+                None => {
+                    count(ctx, |n| n.lost += 1);
+                    None
+                }
             },
             _ => to_zone,
         };
@@ -276,13 +317,17 @@ pub fn send(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, now: i
     for (zone_id, attacks) in calls {
         // Later it would be too late.
         let zone = ctx.db.zone().zone_id().find(zone_id);
+        let many = attacks.len() as u64;
         if let Some(zone) = zone.filter(|_| handoff::answers(ctx, zone_id)) {
+            count(ctx, |n| (n.calls, n.sent) = (n.calls + 1, n.sent + many));
             ctx.db.attack_outbox().insert(AttackOutbox {
                 msg_id: 0,
                 target: neighbour::Identity(zone.database),
                 world,
                 attacks,
             });
+        } else {
+            count(ctx, |n| n.lost += many);
         }
     }
 }
@@ -308,16 +353,18 @@ pub fn attacks_from_neighbour(
         match attack {
             Ok(Attack::Aimed(aimed)) => {
                 if now - aimed.at_micros > OLDEST_MICROS {
+                    count(ctx, |n| n.late += 1);
                     continue;
                 }
                 match way(ctx, &aimed.target, now) {
                     Way::Here(row) => attacks::land(ctx, &cfg, &store, &aimed, row, now),
                     Way::Elsewhere => aim(ctx, aimed),
-                    Way::Lost => {}
+                    Way::Lost => count(ctx, |n| n.lost += 1),
                 }
             }
             Ok(Attack::Nova(nova)) => {
                 if now - nova.at_micros > OLDEST_MICROS {
+                    count(ctx, |n| n.late += 1);
                     continue;
                 }
                 ctx.db.recent_nova().insert(nova.clone());
@@ -349,6 +396,7 @@ pub fn was_hit(ctx: &ReducerContext, attack: u64, entity_id: u64) -> bool {
 }
 
 /// `is_shared` is whether another zone has this attack too.
+/// Returns whether it did: nobody is hit twice.
 pub fn hit(
     ctx: &ReducerContext,
     attack: u64,
@@ -356,10 +404,11 @@ pub fn hit(
     amount: f32,
     is_shared: bool,
     now: i64,
-) {
+) -> bool {
     if is_shared {
         if was_hit(ctx, attack, entity_id) {
-            return;
+            count(ctx, |n| n.twice += 1);
+            return false;
         }
         // An NPC is in one zone only.
         if let Some(p) = ctx.db.player().entity_id().find(entity_id) {
@@ -372,6 +421,7 @@ pub fn hit(
         }
     }
     damage_entity(ctx, entity_id, amount, now);
+    true
 }
 
 /// Somebody is in this zone from now on whom no zone could hit since `since`. What got to

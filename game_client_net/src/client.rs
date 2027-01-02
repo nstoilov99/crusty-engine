@@ -28,7 +28,7 @@ use spacetimedb_sdk::{credentials, DbContext, Table};
 
 use crate::clock::NetClock;
 use crate::flights::Flights;
-use crate::link::{player_row, take, Interest, Link, HANDSHAKE_TIMEOUT};
+use crate::link::{player_row, player_state, take, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{
     self as rows, cast_ability, connected_to, despawn_npc, dev_damage, dev_teleport, enter_world,
     run_parity_trace, submit_inputs, take_over, AbilityCooldownTableAccess, AbilityTableAccess,
@@ -91,6 +91,7 @@ pub struct OnlinePlayer {
     /// The same in every zone that has a row of them.
     pub actor: ActorId,
     pub alive: bool,
+    pub pos: [f32; 3],
     /// When the server last moved this player.
     pub server_time_us: u64,
 }
@@ -603,12 +604,13 @@ impl SpacetimeNetClient {
                 .filter(|(p, _)| p.session.is_some());
             online
                 .map(|(p, pos)| {
-                    let row = player_row(zone_id, &p);
+                    let state = player_state(zone_id, &p, &pos);
                     OnlinePlayer {
-                        row,
-                        actor: ActorId::of_row(row, p.character_id),
-                        alive: p.alive,
-                        server_time_us: pos.at_micros.max(0) as u64,
+                        row: state.row,
+                        actor: state.actor,
+                        alive: state.alive,
+                        pos: state.pos,
+                        server_time_us: state.server_time_us,
                     }
                 })
                 .filter(|p| Some(p.actor) != me)
