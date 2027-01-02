@@ -117,14 +117,12 @@ pub(crate) fn paint_circle(ui: &mut Ui, rect: Rect, on: f32, hover: f32, focused
     let style = ui.style();
     let p = &style.palette;
     let size = rect.width();
-    let outline = if focused {
-        p.focus_ring
-    } else {
-        let off_outline = p.stroke_strong.lerp(p.text_disabled, hover);
-        off_outline.lerp(p.accent_active, on)
-    };
+    let outline = super::checkbox::off_outline(p, hover).lerp(p.accent_active, on);
     let outer = RectShape::fill(rect, Rounding::same(size * 0.5), p.input)
         .with_stroke(style.metrics.border, outline);
+    if focused {
+        ui.painter().focus_ring(rect, size * 0.5, &style);
+    }
     let paint = &mut ui.ctx_mut().paint;
     paint.push(PaintCmd::Rrect(outer));
 

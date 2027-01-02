@@ -90,6 +90,10 @@ impl AreaState {
     pub fn rect(&self) -> Rect {
         Rect::from_min_size(self.pos, self.size)
     }
+
+    fn is_open_modal(&self) -> bool {
+        self.seen_this_frame && self.order == Order::Modal
+    }
 }
 
 #[derive(Default)]
@@ -122,11 +126,19 @@ pub struct Memory {
     /// just-clicked widget gets to re-claim it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focused_widget: Option<Id>,
-    /// Was an [`Order::Modal`] area drawn last frame? Areas are known only
+    /// The list that has the keyboard and leaves the host its shortcuts. Cleared at the start of
+    /// every frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) list_focus: Option<Id>,
+    /// The mouse was used last, and not a key that goes from widget to widget or presses one.
+    /// The widget that was clicked has the keyboard, but nobody asks where that is.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) focus_by_mouse: bool,
+    /// The [`Order::Modal`] areas drawn last frame. Areas are known only
     /// once drawn, so this is one frame behind; read through
     /// [`Context::input_blocked_by_modal`](super::Context::input_blocked_by_modal).
     #[cfg_attr(feature = "serde", serde(skip))]
-    modal_window_open: bool,
+    modal_windows: Vec<Id>,
     /// Is the focused widget a *text* field? `focused_widget` alone can't say —
     /// buttons and sliders take focus too — and single-key shortcuts must not
     /// fire mid-typing. Text widgets set this every frame they hold focus;
@@ -138,6 +150,11 @@ pub struct Memory {
     /// that asks for each field clears it, too.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub took_typed: bool,
+    /// What the text field with the keyboard holds in this frame, before it is taken: its
+    /// owner can show it elsewhere, and asks right after the field is drawn. Cleared at the
+    /// start of every frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub typed_now: Option<String>,
     /// This text field lets go of the keyboard once it has taken this frame's input:
     /// [`Context::leave_text_first`](super::Context::leave_text_first).
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -157,6 +174,9 @@ pub struct Memory {
     /// area, so Tab inside a floating window/popup cycles that surface only.
     #[cfg_attr(feature = "serde", serde(skip))]
     focusable: Vec<(Id, Option<Id>)>,
+    /// Disabled menu rows explain why when reached with the arrows.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) skip_on_entry: Vec<Id>,
     /// Those of them that somebody can type in.
     #[cfg_attr(feature = "serde", serde(skip))]
     text_fields: Vec<Id>,
@@ -164,10 +184,50 @@ pub struct Memory {
     /// `true` = backward. Handled at end_frame like Tab.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focus_move_requested: Option<bool>,
+    /// How many widgets had registered when [`Self::tab_starts_here`] was called.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    tab_start: Option<usize>,
+    /// The toolbars of this frame: each is one stop for Tab.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    tab_groups: Vec<TabGroup>,
+    /// The one that is being drawn.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    tab_group_open: Option<TabGroup>,
+    /// Of each toolbar, the widget that had the keyboard last: Tab comes back to it.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    tab_group_last: HashMap<Id, Id>,
     /// Request to focus the first focusable registered under this scope
     /// (e.g. ComboBox ArrowDown enters its dropdown list).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focus_scope_requested: Option<Id>,
+    /// What [`Ui::scroll_to`](crate::context::Ui::scroll_to) asked for in this frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) scroll_to: Option<Rect>,
+    /// While a list opens: its current row comes into view, and with `true` it takes the
+    /// keyboard. The row that did takes this away.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) list_opens: Option<bool>,
+    /// What [`Ui::mark_row_field`](crate::context::Ui::mark_row_field) said in the row that is
+    /// drawn now. The row clears it before its field and takes it after, and puts back what
+    /// the row around it had.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) field_of_row: Option<Rect>,
+    /// The same for [`Ui::report_invalid_entry`](crate::context::Ui::report_invalid_entry).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) wrong_of_row: Option<(String, String)>,
+    /// A key moved the keyboard to another widget at the end of the last frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) focus_moved: bool,
+}
+
+/// A run of [`Memory::focusable`] that Tab stops at once: the widgets of `scope`
+/// that registered `from` one index up to another.
+#[derive(Clone, Copy, Debug)]
+struct TabGroup {
+    id: Id,
+    scope: Option<Id>,
+    from: usize,
+    to: usize,
 }
 
 /// Serde adapter: persist a `HashMap<Id, V>` as a `Vec<(Id, V)>` so it works
@@ -212,6 +272,39 @@ impl Memory {
         self.focusable.push((id, scope));
     }
 
+    /// How many widgets have registered: a place in the order of Tab, for
+    /// [`Self::register_focusable_at`].
+    pub fn tab_place(&self) -> usize {
+        self.focusable.len()
+    }
+
+    /// Gives the keyboard to the first widget that registered at or after `place`, a
+    /// [`tab_place`](Self::tab_place) of this frame. For a link that leads to a field: where the
+    /// keyboard is shows, as after Tab.
+    pub fn focus_from(&mut self, place: usize) {
+        if let Some(&(id, _)) = self.focusable.get(place) {
+            self.move_focus(id);
+            self.focus_by_mouse = false;
+        }
+    }
+
+    /// [`Self::register_focusable`] at a `place` that was taken earlier in the frame, for
+    /// what is drawn late and is further up on the screen. What registered since then
+    /// comes after it.
+    pub fn register_focusable_at(&mut self, place: usize, id: Id, scope: Option<Id>) {
+        let place = place.min(self.focusable.len());
+        self.focusable.insert(place, (id, scope));
+        // The toolbars behind it are one further on.
+        let groups = self.tab_groups.iter_mut().chain(&mut self.tab_group_open);
+        for group in groups {
+            group.from += usize::from(group.from >= place);
+            group.to += usize::from(group.to > place);
+        }
+        if let Some(start) = self.tab_start.as_mut().filter(|start| **start >= place) {
+            *start += 1;
+        }
+    }
+
     /// The same for a text field.
     pub(crate) fn register_text_field(&mut self, id: Id, scope: Option<Id>) {
         self.register_focusable(id, scope);
@@ -231,37 +324,115 @@ impl Memory {
     /// With nothing focused, cycles `fallback_scope` (the hovered area)
     /// starting at its first (or last) entry.
     pub fn focus_next(&mut self, backward: bool, fallback_scope: Option<Id>) {
-        let scope = self
-            .focused_widget
+        let focused = self.focused_widget;
+        let scope = focused
             .and_then(|f| self.focusable.iter().find(|(i, _)| *i == f))
             .map(|(_, s)| *s)
             .unwrap_or(fallback_scope);
-        let list: Vec<Id> = self
-            .focusable
-            .iter()
-            .filter(|(_, s)| *s == scope)
-            .map(|(i, _)| *i)
+        // A toolbar is one stop: the widget of it that has the keyboard, or
+        // had it last, or its first.
+        let stop_of = |group: &TabGroup| {
+            let has = |id: &Id| self.tab_group_members(group).any(|member| member == *id);
+            let last = self.tab_group_last.get(&group.id).copied();
+            let kept = focused.filter(has).or_else(|| last.filter(has));
+            kept.or_else(|| self.tab_group_members(group).next())
+        };
+        let is_stop = |at: usize, id: Id| {
+            let mut groups = self.tab_groups.iter();
+            let group = groups.find(|g| g.scope == scope && (g.from..g.to).contains(&at));
+            group.is_none_or(|group| stop_of(group) == Some(id))
+        };
+        let in_scope = self.focusable.iter().enumerate();
+        let in_scope = in_scope.filter(|(_, (_, s))| *s == scope);
+        let stops: Vec<(usize, Id)> = in_scope
+            .filter(|(at, (id, _))| is_stop(*at, *id))
+            .map(|(at, (id, _))| (at, *id))
             .collect();
-        let n = list.len();
+        let n = stops.len();
         if n == 0 {
             return;
         }
-        let cur = self
-            .focused_widget
-            .and_then(|f| list.iter().position(|&i| i == f));
-        let next = match cur {
-            Some(i) if backward => (i + n - 1) % n,
-            Some(i) => (i + 1) % n,
-            None if backward => n - 1,
-            None => 0,
+        let cur = focused.and_then(|f| stops.iter().position(|&(_, id)| id == f));
+        // Of the scope's stops, the first that registered after the call.
+        let start = self.tab_start.map(|from| {
+            let after = stops.iter().position(|&(at, _)| at >= from);
+            after.unwrap_or(0)
+        });
+        let next = match (cur, start) {
+            (Some(i), _) if backward => (i + n - 1) % n,
+            (Some(i), _) => (i + 1) % n,
+            (None, Some(start)) => start,
+            (None, None) if backward => n - 1,
+            (None, None) => 0,
         };
-        self.move_focus(list[next]);
+        self.move_focus(stops[next].1);
+    }
+
+    fn tab_group_members(&self, group: &TabGroup) -> impl Iterator<Item = Id> + '_ {
+        let scope = group.scope;
+        let run = &self.focusable[group.from..group.to.min(self.focusable.len())];
+        run.iter()
+            .filter(move |(_, s)| *s == scope)
+            .map(|(id, _)| *id)
+    }
+
+    /// From here to [`Self::tab_group_ends`], what registers under `scope` is one
+    /// stop for Tab: a toolbar. `false` inside another, which it is a part of then.
+    pub(crate) fn tab_group_starts(&mut self, id: Id, scope: Option<Id>) -> bool {
+        if self.tab_group_open.is_some() {
+            return false;
+        }
+        let from = self.focusable.len();
+        let to = from;
+        self.tab_group_open = Some(TabGroup {
+            id,
+            scope,
+            from,
+            to,
+        });
+        true
+    }
+
+    /// Returns the widgets of the toolbar, in their order.
+    pub(crate) fn tab_group_ends(&mut self) -> Vec<Id> {
+        let Some(mut group) = self.tab_group_open.take() else {
+            return Vec::new();
+        };
+        group.to = self.focusable.len();
+        let members: Vec<Id> = self.tab_group_members(&group).collect();
+        if let Some(focused) = self.focused_widget.filter(|id| members.contains(id)) {
+            self.tab_group_last.insert(group.id, focused);
+        }
+        self.tab_groups.push(group);
+        members
+    }
+
+    /// While nothing has the keyboard, Tab goes first to the widget that
+    /// registers next in this frame: the part under the pointer calls this
+    /// before its own widgets, so that Tab starts with them.
+    pub fn tab_starts_here(&mut self) {
+        self.tab_start = Some(self.focusable.len());
     }
 
     /// Focus the first focusable widget registered under `scope`.
     pub fn focus_first_in_scope(&mut self, scope: Id) {
-        let first = self.focusable.iter().find(|(_, s)| *s == Some(scope));
-        if let Some((id, _)) = first.copied() {
+        let mut inside = self.focusable.iter().filter(|(_, s)| *s == Some(scope));
+        // A menu of only disabled actions can still explain them.
+        let first = inside.clone().next();
+        let usable = inside.find(|(id, _)| !self.skip_on_entry.contains(id));
+        if let Some(&(id, _)) = usable.or(first) {
+            self.move_focus(id);
+        }
+    }
+
+    /// How many widgets have registered in this frame.
+    pub(crate) fn focusable_count(&self) -> usize {
+        self.focusable.len()
+    }
+
+    /// The first widget that registered after so many gets the keyboard.
+    pub(crate) fn focus_first_after(&mut self, count: usize) {
+        if let Some((id, _)) = self.focusable.get(count).copied() {
             self.move_focus(id);
         }
     }
@@ -369,6 +540,12 @@ impl Memory {
                 frames_unseen: 0,
             }
         });
+        // A dialog that opens again is over the window that it is about.
+        let opens = !entry.seen_this_frame && !self.modal_windows.contains(&id);
+        if order == Order::Modal && opens {
+            entry.z = *next_z;
+            *next_z += 1;
+        }
         entry.order = order;
         entry.seen_this_frame = true;
         entry
@@ -395,7 +572,28 @@ impl Memory {
     }
 
     pub(super) fn modal_window_open(&self) -> bool {
-        self.modal_window_open
+        !self.modal_windows.is_empty()
+    }
+
+    /// How many modal windows were drawn in the last frame, one over the other.
+    pub fn modal_windows_open(&self) -> usize {
+        self.modal_windows.len()
+    }
+
+    /// The modal window in front of those that are drawn in this frame, which may have opened
+    /// in it.
+    pub(super) fn front_modal(&self) -> Option<Id> {
+        let open = self.areas.iter().filter(|(_, area)| area.is_open_modal());
+        open.max_by_key(|(_, area)| area.z).map(|(id, _)| *id)
+    }
+
+    /// Has one been drawn in the frame that just ended, and not in the one before? Must be
+    /// called before [`begin_frame`](Self::begin_frame), as [`hovered_area`](Self::hovered_area).
+    /// One that is a surface of the stack itself, as `on_stack` tells, does not count: it would
+    /// close itself.
+    pub(super) fn modal_window_opened(&self, on_stack: impl Fn(Id) -> bool) -> bool {
+        let mut open = self.areas.iter().filter(|(_, area)| area.is_open_modal());
+        open.any(|(id, _)| !self.modal_windows.contains(id) && !on_stack(*id))
     }
 
     /// Topmost interactable area at `pointer` using last-frame rects, or
@@ -426,7 +624,8 @@ impl Memory {
         }
         match (top, front_modal) {
             (Some((order, _, id)), Some((_, modal_id))) => {
-                if order >= Order::Modal {
+                // One modal window over another blocks that, too.
+                if order > Order::Modal {
                     Some(id)
                 } else {
                     Some(modal_id)
@@ -462,17 +661,27 @@ impl Memory {
     /// Marks every entry as not-yet-seen so we can detect dead widgets.
     pub fn begin_frame(&mut self) {
         self.focusable.clear();
+        self.skip_on_entry.clear();
         self.text_fields.clear();
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
+        self.scroll_to = None;
+        self.list_opens = None;
+        self.tab_start = None;
+        self.tab_groups.clear();
+        self.tab_group_open = None;
         self.text_focus_before = std::mem::take(&mut self.text_focus);
         self.took_typed = false;
+        self.list_focus = None;
+        self.typed_now = None;
         for entry in self.widgets.values_mut() {
             entry.seen_this_frame = false;
         }
-        self.modal_window_open = false;
-        for area in self.areas.values_mut() {
-            self.modal_window_open |= area.seen_this_frame && area.order == Order::Modal;
+        self.modal_windows.clear();
+        for (id, area) in &mut self.areas {
+            if area.is_open_modal() {
+                self.modal_windows.push(*id);
+            }
             area.seen_this_frame = false;
         }
         for entry in self.data.values_mut() {
@@ -514,6 +723,46 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_starts_on_a_command_but_arrows_can_reach_its_disabled_neighbours() {
+        let mut mem = Memory::default();
+        let menu = Id::new("edit");
+        let undo = menu.with("undo");
+        let preferences = menu.with("preferences");
+        mem.register_focusable(undo, Some(menu));
+        mem.skip_on_entry.push(undo);
+        mem.focus_first_in_scope(menu);
+        assert_eq!(mem.focused_widget, Some(undo));
+        mem.register_focusable(preferences, Some(menu));
+        mem.focus_first_in_scope(menu);
+        assert_eq!(mem.focused_widget, Some(preferences));
+        mem.focus_next(true, None);
+        assert_eq!(mem.focused_widget, Some(undo));
+    }
+
+    /// The document tabs are drawn with the dock, after the toolbar that is below them.
+    #[test]
+    fn a_stop_that_registers_late_goes_to_its_place_and_a_toolbar_stays_whole() {
+        let mut mem = Memory::default();
+        let id = |name: &str| Id::ROOT.with(name);
+        mem.register_focusable(id("menu"), None);
+        let place = mem.tab_place();
+        mem.tab_group_starts(id("toolbar"), None);
+        mem.register_focusable(id("add"), None);
+        mem.register_focusable(id("play"), None);
+        mem.tab_group_ends();
+        mem.register_focusable(id("panel"), None);
+        mem.register_focusable_at(place, id("tabs"), None);
+
+        let mut order = Vec::new();
+        for _ in 0..5 {
+            mem.focus_next(false, None);
+            order.extend(mem.focused_widget);
+        }
+        let names = ["menu", "tabs", "add", "panel", "menu"];
+        assert_eq!(order, names.map(id));
+    }
 
     #[test]
     fn typed_store_round_trip() {

@@ -6,6 +6,7 @@ use game_shared::net::protocol::ModuleAddr;
 use game_shared::table::types;
 use rust_engine::engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::engine::assets::{import, MeshImportSettings};
+use rust_engine::engine::utils::stoppable::Stop;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -171,9 +172,10 @@ fn package(args: &[String]) -> Result<(), String> {
     let (package, profile) = parse(args)?;
     // Before the game is built, which takes minutes.
     let log = |line| println!("{line}");
+    let never = Stop::never();
     cook::check(&package, &log)?;
-    let game = cook::build(profile, &cook::features(Path::new("."))?, &log)?;
-    cook::pack(&package, &game, &log)?;
+    let game = cook::build(profile, &cook::features(Path::new("."))?, &log, &never)?;
+    cook::pack(&package, &game, &log, &never)?;
     Ok(())
 }
 

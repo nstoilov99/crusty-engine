@@ -121,39 +121,19 @@ impl ShapeBuilder {
         })
     }
 
-    pub(crate) fn arrow(&self, from: DVec3, to: DVec3, stroke: impl Into<Stroke>) -> Mesh {
-        let stroke = stroke.into();
-        let arrow_start = world_to_screen(self.viewport, self.mvp, from);
-        let arrow_end = world_to_screen(self.viewport, self.mvp, to);
-
-        self.tessellate_shape(if let Some((start, end)) = arrow_start.zip(arrow_end) {
-            let cross = (end - start).normalized().rot90() * stroke.width / 2.0;
-
-            Shape::convex_polygon(
-                vec![start - cross, start + cross, end],
-                stroke.color,
-                Stroke::NONE,
-            )
-        } else {
-            Shape::Noop
+    /// What is inside of a convex outline on the screen.
+    pub(crate) fn filled(&self, points: Vec<Pos2>, fill: Color32) -> Mesh {
+        self.tessellate_shape(match points.len() {
+            0..=2 => Shape::Noop,
+            _ => Shape::convex_polygon(points, fill, Stroke::NONE),
         })
     }
 
-    pub(crate) fn polygon(
-        &self,
-        points: &[DVec3],
-        fill: impl Into<Color32>,
-        stroke: impl Into<PathStroke>,
-    ) -> Mesh {
-        let points = points
-            .iter()
-            .filter_map(|pos| world_to_screen(self.viewport, self.mvp, *pos))
-            .collect::<Vec<_>>();
-
-        self.tessellate_shape(if points.len() > 2 {
-            Shape::convex_polygon(points, fill, stroke)
-        } else {
-            Shape::Noop
+    /// A line around points of the screen.
+    pub(crate) fn outline(&self, points: &[Pos2], stroke: impl Into<PathStroke>) -> Mesh {
+        self.tessellate_shape(match points.len() {
+            0..=2 => Shape::Noop,
+            _ => Shape::closed_line(points.to_vec(), stroke),
         })
     }
 

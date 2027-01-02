@@ -4,7 +4,7 @@ use crate::subgizmo::{SubGizmoConfig, SubGizmoKind};
 use crate::{GizmoDrawData, GizmoResult, config::PreparedGizmoConfig, gizmo::Ray};
 use ecolor::Color32;
 
-use super::common::PickResult;
+use super::handles::PickResult;
 
 pub(crate) type ArcballSubGizmo = SubGizmoConfig<Arcball>;
 
@@ -22,7 +22,7 @@ impl SubGizmoKind for Arcball {
     type State = ArcballState;
     type PickPreview = PickResult;
 
-    fn pick_preview(subgizmo: &SubGizmoConfig<Self>, ray: Ray) -> super::common::PickResult
+    fn pick_preview(subgizmo: &SubGizmoConfig<Self>, ray: Ray) -> PickResult
     where
         Self: Sized,
     {

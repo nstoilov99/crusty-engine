@@ -3,19 +3,48 @@ use std::collections::HashMap;
 use crate::context::{Context, CursorIcon, Direction, Ui, UiOptions};
 use crate::dock::tree::{DockNode, DropTarget, Leaf, Split, SplitDirection, TabId};
 use crate::id::Id;
+use crate::input::Key;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId, scale_alpha};
-use crate::text::TextRenderer;
+use crate::text::{Elide, TextRenderer};
+use crate::widgets::{Button, Popup, SelectableValue, show_tooltip_for, splitter_color};
 
-const SPLITTER_THICKNESS: f32 = 5.0;
+/// The room between two panels, which a splitter fills.
+pub const SPLITTER_THICKNESS: f32 = 5.0;
 /// What a panel with no minimum width of its own keeps beside one that has.
 const MIN_LEAF_WIDTH: f32 = 48.0;
 const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
-/// Extra tab width reserved for the × close button when enabled.
-const CLOSE_BUTTON_W: f32 = 14.0;
+/// What a click on the cross of a tab has to hit, which is more than is drawn.
+const CLOSE_BUTTON_W: f32 = 22.0;
+/// From it to the end of the tab.
+const CLOSE_INSET: f32 = 3.0;
+/// Before the name of a tab, and after it. Where tabs can be closed, the room of the cross is
+/// after the name instead, always: it never lies over a letter.
+const TAB_PAD: f32 = 12.0;
 const TAB_ICON: f32 = 16.0;
 const TAB_ICON_GAP: f32 = 6.0;
+/// The dot of a tab with unsaved changes. It is between the name and the cross, so that it is
+/// still there for somebody who is about to close the tab.
+const DIRTY_DOT: f32 = 6.0;
+/// Before it in a list, and in a tab without a cross.
+const DIRTY_GAP: f32 = 5.0;
+/// Before it where the cross follows, whose own edge keeps it away.
+const DIRTY_BESIDE_CROSS: f32 = 3.0;
+/// How strong the icons of the tabs behind are: that of the one in front stands out.
+const ICON_BEHIND: f32 = 0.6;
+/// Before the first tab of a bar, and between two.
+const BAR_PAD: f32 = 6.0;
+const TAB_GAP: f32 = 4.0;
+/// What the host puts after the tabs, or at the end of the bar.
+const BAR_END: f32 = 34.0;
+/// The same for the host's button behind the last tab of the strip.
+const STRIP_END: f32 = 32.0;
+/// A full bar cuts names to this, but no shorter one. Then the last tabs go into the list
+/// behind [`MORE_W`].
+const NAME_LEAST: f32 = 160.0;
+/// The button with the list of the tabs that a bar has no room for: "12 more".
+const MORE_W: f32 = 76.0;
 
 /// Persistent dock state — drag-in-progress info that has to survive
 /// across frames. Construct once in your app, pass `&mut` to
@@ -144,6 +173,10 @@ pub struct TabBarSlot {
     pub end_x: f32,
     /// The full tab-bar rect of the leaf.
     pub bar_rect: Rect,
+    /// The keyboard is at its tabs.
+    pub has_keys: bool,
+    /// The tabs that have no room in it. [`DockArea::show_in`] has a button for them.
+    hidden: Vec<TabId>,
 }
 
 /// What [`DockArea::show`] reports back to the host after a frame.
@@ -158,13 +191,15 @@ pub struct DockResponse {
     /// A tab's × close button was clicked. The tree is *not* mutated — the
     /// host decides (veto point) and calls [`DockNode::close_tab`] to accept.
     pub close_requested: Option<TabId>,
-    /// A tab was right-clicked this frame, at this pointer position. The
-    /// host can open a context menu there.
+    /// A tab was right-clicked this frame, and the place below it where the
+    /// host can open a context menu.
     pub tab_right_clicked: Option<(TabId, Pos2)>,
     /// One entry per leaf: where its tab bar ends, for trailing widgets.
     pub tab_bar_slots: Vec<TabBarSlot>,
     /// The panel with the text field that somebody types in.
     pub typing_in: Option<TabId>,
+    /// The tab under the pointer whose name is cut, and that name.
+    cut_tab: Option<(Rect, String)>,
 }
 
 /// Per-show options threaded through layout, so tab geometry (width math in
@@ -179,6 +214,9 @@ struct LayoutOpts<'t> {
     dirty_color: Color,
     min_panel_width: Option<&'t dyn Fn(&str) -> f32>,
     strip: Option<Rect>,
+    strip_tab_place: Option<usize>,
+    menu_tab: Option<&'t str>,
+    work_tab: Option<&'t str>,
     can_join: Option<&'t dyn Fn(&str, Option<&str>) -> bool>,
     /// [`DockState::maximized`].
     maximized: Option<TabId>,
@@ -225,6 +263,15 @@ impl LayoutOpts<'_> {
             .map_or(tab, String::as_str)
     }
 
+    fn is_dirty(&self, tab: &str) -> bool {
+        self.dirty_tabs.is_some_and(|dirty| dirty.contains(tab))
+    }
+
+    /// Its tab has the room of the dot: a document, which is what has an icon.
+    fn can_be_dirty(&self, tab: &str) -> bool {
+        self.icon(tab).is_some() || self.is_dirty(tab)
+    }
+
     fn icon(&self, tab: &str) -> Option<TextureId> {
         self.icons?.get(tab).copied()
     }
@@ -257,16 +304,107 @@ impl LayoutOpts<'_> {
     }
 }
 
-/// Single source of truth for a tab's width.
-fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -> f32 {
-    let icon_w = opts.icon(tab).map_or(0.0, |_| TAB_ICON + TAB_ICON_GAP);
-    let close_w = if opts.close_buttons {
-        CLOSE_BUTTON_W
-    } else {
-        0.0
+/// The tabs of a bar that show, each with its place in `tabs` and its width. Where there is no
+/// room for all, the last ones are left out, but never the one in front.
+fn tabs_shown(
+    text: &mut TextRenderer,
+    (tabs, active): (&[TabId], usize),
+    bar: Rect,
+    font: f32,
+    opts: &LayoutOpts,
+    strip: bool,
+) -> Vec<(usize, f32)> {
+    let needs: Vec<TabNeeds> = tabs
+        .iter()
+        .map(|tab| tab_needs(text, tab, font, opts))
+        .collect();
+    let end = BAR_END + if strip { STRIP_END } else { 0.0 };
+    fit_tabs(&needs, active, bar.width() - BAR_PAD - end)
+}
+
+/// How wide a tab is, with the room of its cross.
+#[derive(Clone, Copy)]
+struct TabNeeds {
+    /// With its whole name.
+    whole: f32,
+    /// With the least that its name is cut to.
+    least: f32,
+}
+
+/// [`tabs_shown`] for tabs with these `needs` in `room`.
+fn fit_tabs(needs: &[TabNeeds], active: usize, room: f32) -> Vec<(usize, f32)> {
+    let room_for = |count: usize| room - TAB_GAP * count.saturating_sub(1) as f32;
+    let least = |places: &[usize]| places.iter().map(|i| needs[*i].least).sum::<f32>();
+    let mut places: Vec<usize> = (0..needs.len()).collect();
+    let mut room_left = room_for(places.len());
+    if least(&places) > room_left {
+        // The one in front is the last one that shows, when it is further back than that.
+        let mut count = needs.len();
+        while count > 1 && least(&places) > room_left {
+            count -= 1;
+            places = (0..count).collect();
+            if active >= count {
+                places[count - 1] = active;
+            }
+            room_left = room_for(count) - MORE_W - TAB_GAP;
+        }
+    }
+    // One alone has no more than there is, however long its name.
+    let is_alone = places.len() == 1;
+    let limit = width_limit(places.iter().map(|i| needs[*i].whole), room_left);
+    let width = |i: usize| match is_alone {
+        true => needs[i].whole.min(room_left.max(0.0)),
+        false => needs[i].whole.min(limit).max(needs[i].least),
     };
-    let title_w = text.measure(opts.title(tab), font, None).x;
-    (icon_w + title_w + 18.0 + close_w).max(opts.min_tab_width)
+    places.into_iter().map(|i| (i, width(i))).collect()
+}
+
+/// The width that the widest of `widths` are cut to, so that all of them fit in `room`.
+fn width_limit(widths: impl Iterator<Item = f32>, room: f32) -> f32 {
+    let mut sorted: Vec<f32> = widths.collect();
+    sorted.sort_by(f32::total_cmp);
+    let mut left = room;
+    for (i, width) in sorted.iter().enumerate() {
+        let share = left / (sorted.len() - i) as f32;
+        if *width > share {
+            return share.floor();
+        }
+        left -= width;
+    }
+    f32::INFINITY
+}
+
+/// What is in a tab beside its name: what stands before it, and after it.
+fn tab_sides(tab: &str, opts: &LayoutOpts) -> (f32, f32) {
+    let icon = opts.icon(tab).map_or(0.0, |_| TAB_ICON + TAB_ICON_GAP);
+    let end = match (opts.close_buttons, opts.can_be_dirty(tab)) {
+        (true, true) => DIRTY_BESIDE_CROSS + DIRTY_DOT + CLOSE_BUTTON_W + CLOSE_INSET,
+        (true, false) => CLOSE_BUTTON_W + CLOSE_INSET,
+        (_, true) => 2.0 * DIRTY_GAP + DIRTY_DOT,
+        _ => TAB_PAD,
+    };
+    (TAB_PAD + icon, end)
+}
+
+fn tab_needs(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -> TabNeeds {
+    let name = text.measure(opts.title(tab), font, None).x.ceil();
+    needs_of(name, tab, opts)
+}
+
+/// `name`: how wide the name of the tab is.
+fn needs_of(name: f32, tab: &str, opts: &LayoutOpts) -> TabNeeds {
+    let (before, after) = tab_sides(tab, opts);
+    let width = |name: f32| (before + name + after).max(opts.min_tab_width);
+    TabNeeds {
+        whole: width(name),
+        least: width(name.min(NAME_LEAST)),
+    }
+}
+
+/// Whether a tab of this `width` has room for its whole name, and for its cross no more: one
+/// alone in a narrow panel. Its menu closes it.
+fn gives_up_cross(name: f32, (before, after): (f32, f32), width: f32) -> bool {
+    before + name + after > width && before + name + TAB_PAD <= width
 }
 
 pub struct DockArea<'a> {
@@ -283,6 +421,9 @@ pub struct DockArea<'a> {
     dirty_color: Color,
     min_panel_width: Option<&'a dyn Fn(&str) -> f32>,
     strip: Option<Rect>,
+    strip_tab_place: Option<usize>,
+    menu_tab: Option<&'a str>,
+    work_tab: Option<&'a str>,
     can_join: Option<&'a dyn Fn(&str, Option<&str>) -> bool>,
 }
 
@@ -302,6 +443,9 @@ impl<'a> DockArea<'a> {
             dirty_color: Color::rgb(0.9, 0.75, 0.31),
             min_panel_width: None,
             strip: None,
+            strip_tab_place: None,
+            menu_tab: None,
+            work_tab: None,
             can_join: None,
         }
     }
@@ -312,6 +456,28 @@ impl<'a> DockArea<'a> {
     /// empty rect leaves the bar where it is.
     pub fn strip(mut self, rect: Rect) -> Self {
         self.strip = Some(rect);
+        self
+    }
+
+    /// Where the bar of the [`strip`](Self::strip) is in the order of Tab: a
+    /// [`Memory::tab_place`](crate::context::Memory::tab_place), taken where its row is
+    /// on the screen. Without one it comes where the dock is drawn, after the rows
+    /// between the two.
+    pub fn strip_tab_place(mut self, place: usize) -> Self {
+        self.strip_tab_place = Some(place);
+        self
+    }
+
+    /// The tab whose menu is open: it is lit as under the pointer, to show what the menu is for.
+    pub fn menu_tab(mut self, tab: Option<&'a str>) -> Self {
+        self.menu_tab = tab;
+        self
+    }
+
+    /// The document that the host works in: of several documents beside each other only its tab has
+    /// the line. Without it the one in front in the [`Leaf::strip`] has it.
+    pub fn work_tab(mut self, tab: Option<&'a str>) -> Self {
+        self.work_tab = tab;
         self
     }
 
@@ -357,8 +523,8 @@ impl<'a> DockArea<'a> {
         self
     }
 
-    /// Tabs with unsaved changes: each shows a 5px dot (in `dirty_color`)
-    /// in its close-button slot, swapping back to × while hovered.
+    /// Tabs with unsaved changes: each shows a dot (in `dirty_color`) before
+    /// its name. The cross keeps its place at the end.
     pub fn dirty_tabs(mut self, tabs: &'a std::collections::HashSet<TabId>, color: Color) -> Self {
         self.dirty_tabs = Some(tabs);
         self.dirty_color = color;
@@ -392,16 +558,105 @@ impl<'a> DockArea<'a> {
     /// [`show`](DockArea::show) from inside an existing `Ui` (e.g. a host
     /// that drives its whole frame through one root closure), reusing its
     /// context and text renderer.
-    pub fn show_in<F>(self, ui: &mut Ui, rect: Rect, f: F) -> DockResponse
+    pub fn show_in<F>(mut self, ui: &mut Ui, rect: Rect, f: F) -> DockResponse
     where
         F: FnMut(&mut Ui, &str),
     {
         let Ui { ctx, text, .. } = ui;
-        self.show(ctx, text, rect, f)
+        let mut response = self.lay_out(ctx, text, rect, f);
+        if let Some((tab, title)) = response.cut_tab.take() {
+            show_tooltip_for(ui, tab, &title);
+        }
+        for slot in &response.tab_bar_slots {
+            let chosen = (!slot.hidden.is_empty())
+                .then(|| self.more_tabs(ui, slot))
+                .flatten();
+            if let Some(tab) = chosen {
+                self.root.activate_tab(&tab);
+                self.state.focused_tab = Some(tab);
+            }
+        }
+        response
+    }
+
+    /// The button at the end of a bar that has no room for all of its tabs: how many do not
+    /// show, and under it the list of those with their whole names. Returns the chosen one.
+    fn more_tabs(&self, ui: &mut Ui, slot: &TabBarSlot) -> Option<TabId> {
+        let anchor = slot.anchor.as_deref()?;
+        let leaf = self.root.leaf_of(anchor)?;
+        let bar = slot.bar_rect;
+        let id = Id::ROOT.with(("dock_more_tabs", anchor));
+        let popup = id.with("list");
+        let hidden = leaf.tabs.iter().enumerate();
+        let hidden: Vec<_> = hidden
+            .filter(|(_, tab)| slot.hidden.contains(tab))
+            .collect();
+        ui.named_in(&[DOCK_SCOPE, "more tabs"], |ui| {
+            let is_open = Popup::is_open(ui, popup);
+            let words = format!("{} more", slot.hidden.len());
+            let button = Button::new(words).open(is_open).takes_focus(false);
+            let size = button.desired_size(ui);
+            let end = bar.max.x - BAR_END;
+            let y = (bar.center().y - size.y * 0.5 + 0.5).round();
+            let rect = Rect::from_min_size(Pos2::new((end - size.x).round(), y), size);
+            ui.name_next(anchor);
+            let button = button.tooltip("Tabs without room").at(rect).show(ui);
+            if button.clicked {
+                Popup::toggle(ui, popup);
+            }
+            let mut picked = leaf.active;
+            Popup::new(popup, rect, 180.0)
+                .opener(button.id)
+                .show(ui, |ui| {
+                    ui.menu_list(hidden, |ui, (i, tab)| {
+                        self.listed_tab(ui, tab, (i, &mut picked));
+                    });
+                });
+            (picked != leaf.active).then(|| leaf.tabs[picked].clone())
+        })
+    }
+
+    /// One of the list: its icon, its whole name, and a dot while it is not saved.
+    fn listed_tab(&self, ui: &mut Ui, tab: &TabId, (at, picked): (usize, &mut usize)) {
+        let name = self.titles.and_then(|it| it.get(tab)).unwrap_or(tab);
+        let icon = self.icons.and_then(|icons| icons.get(tab)).copied();
+        ui.name_next(tab);
+        let leading = icon.map_or(0.0, |_| TAB_ICON + TAB_ICON_GAP);
+        let row = SelectableValue::new(picked, at, name).leading(leading);
+        let row = row.show(ui).rect;
+        let style = ui.style();
+        let x = row.min.x + 8.0;
+        let mut center = Pos2::new(x + TAB_ICON * 0.5, row.center().y);
+        if let Some(icon) = icon {
+            let at = ui.ctx().snap_square(center, TAB_ICON);
+            ui.painter().image(at, icon, Color::WHITE);
+        }
+        if self.dirty_tabs.is_some_and(|dirty| dirty.contains(tab)) {
+            let name_w = ui.painter().measure_text(name, style.fonts.body, None).x;
+            let end = leading + name_w + DIRTY_GAP + DIRTY_DOT;
+            ui.menu_asks(end, false);
+            center.x = x + end - DIRTY_DOT * 0.5;
+            let dot = Rect::from_center_size(center, Vec2::splat(DIRTY_DOT));
+            let round = DIRTY_DOT * 0.5;
+            ui.painter().rect_filled(dot, round, self.dirty_color);
+        }
     }
 
     pub fn show<F>(
-        self,
+        mut self,
+        ctx: &mut Context,
+        text: &mut TextRenderer,
+        rect: Rect,
+        f: F,
+    ) -> DockResponse
+    where
+        F: FnMut(&mut Ui, &str),
+    {
+        self.lay_out(ctx, text, rect, f)
+    }
+
+    fn lay_out<F>(
+        &mut self,
         ctx: &mut Context,
         text: &mut TextRenderer,
         rect: Rect,
@@ -436,6 +691,9 @@ impl<'a> DockArea<'a> {
             dirty_color: self.dirty_color,
             min_panel_width: self.min_panel_width,
             strip: self.strip,
+            strip_tab_place: self.strip_tab_place,
+            menu_tab: self.menu_tab,
+            work_tab: self.work_tab,
             can_join: self.can_join,
             maximized: self.state.maximized.clone(),
         };
@@ -831,6 +1089,8 @@ fn show_leaf<F>(
 ) where
     F: FnMut(&mut Ui, &str),
 {
+    // A layout file can name a tab in front that is not there.
+    leaf.active = leaf.active.min(leaf.tabs.len().saturating_sub(1));
     let style = ctx.style;
     let strip = opts.strip_of(leaf);
     // A hidden tab bar gives its row back to the content; the corner triangle
@@ -857,10 +1117,11 @@ fn show_leaf<F>(
         // Clip the tabs to their bar so a leaf with more tabs than fit its
         // width can't bleed sideways over the adjacent panel.
         ctx.paint.push(PaintCmd::PushClip(tab_bar));
-        let end_x = draw_tabs(
+        let (end_x, hidden) = draw_tabs(
             ctx,
             text,
             tab_bar,
+            node_id.with("tab_bar"),
             leaf.strip,
             &mut leaf.tabs,
             &mut leaf.active,
@@ -878,6 +1139,8 @@ fn show_leaf<F>(
                 strip: leaf.strip,
                 end_x,
                 bar_rect: tab_bar,
+                has_keys: ctx.memory.focused_widget == Some(node_id.with("tab_bar")),
+                hidden,
             });
         }
     }
@@ -1071,37 +1334,40 @@ fn splitter_drag(
 }
 
 fn draw_splitter(ctx: &mut Context, splitter_rect: Rect, splitter_id: Id) {
-    let style = ctx.style;
     let hovered = ctx.pointer_over(None, splitter_rect);
     let is_active = ctx.memory.active_widget == Some(splitter_id);
-    let highlight = if is_active {
-        1.0
-    } else if hovered {
-        0.55
-    } else {
-        0.0
-    };
-    let color = style
-        .palette
-        .stroke
-        .lerp(style.palette.accent_active, highlight);
-    let shape = RectShape::fill(splitter_rect, Rounding::ZERO, color);
+    let color = splitter_color(ctx, splitter_id, hovered, is_active);
+    let rest = ctx.style.palette.stroke;
+    let shape = RectShape::fill(splitter_rect, Rounding::ZERO, rest);
     ctx.paint.push(PaintCmd::Rrect(shape));
+    if color != rest {
+        // Only a line in the middle of the gap: a whole bar of it is loud.
+        let half = Vec2::splat(if is_active { 1.0 } else { 0.5 });
+        let (center, size) = (splitter_rect.center(), splitter_rect.size());
+        let line = match size.x < size.y {
+            true => Vec2::new(half.x * 2.0, size.y),
+            false => Vec2::new(size.x, half.y * 2.0),
+        };
+        let line = Rect::from_center_size(center, line);
+        let shape = RectShape::fill(line, Rounding::ZERO, color);
+        ctx.paint.push(PaintCmd::Rrect(shape));
+    }
 }
 
-/// Returns the x just past the last tab.
+/// Returns the x just past the last tab, and how many tabs have no room.
 #[allow(clippy::too_many_arguments)]
 fn draw_tabs(
     ctx: &mut Context,
     text: &mut TextRenderer,
     tab_bar_rect: Rect,
+    bar: Id,
     strip: bool,
     tabs: &mut Vec<TabId>,
     active: &mut usize,
     state: &mut DockState,
     opts: &LayoutOpts,
     response: &mut DockResponse,
-) -> f32 {
+) -> (f32, Vec<TabId>) {
     let style = ctx.style;
 
     // ── Reorder-within-bar: if an active drag owns one of these tabs and the
@@ -1124,15 +1390,16 @@ fn draw_tabs(
             drag.home_bar = in_bar;
         }
         if let (true, Some(px)) = (in_bar, ctx.input.pointer_pos.map(|p| p.x)) {
-            let mut cx = tab_bar_rect.min.x + 6.0;
-            let mut to = tabs.len() - 1;
-            for (i, tab) in tabs.iter().enumerate() {
-                let w = tab_width(text, tab, style.fonts.body, opts);
+            let mut cx = tab_bar_rect.min.x + BAR_PAD;
+            let shown = (tabs.as_slice(), *active);
+            let shown = tabs_shown(text, shown, tab_bar_rect, style.fonts.body, opts, strip);
+            let mut to = shown.last().map_or(from, |(i, _)| *i);
+            for (i, w) in shown {
                 if px < cx + w * 0.5 {
                     to = i;
                     break;
                 }
-                cx += w + 4.0;
+                cx += w + TAB_GAP;
             }
             if to != from {
                 let t = tabs.remove(from);
@@ -1142,13 +1409,52 @@ fn draw_tabs(
         }
     }
 
-    let mut x = tab_bar_rect.min.x + 6.0;
+    // One stop for Tab, as a segmented control: Left and Right choose the tab.
+    // A click leaves the keyboard where it is.
+    match opts.strip_tab_place.filter(|_| strip) {
+        Some(place) => ctx.memory.register_focusable_at(place, bar, None),
+        None => ctx.memory.register_focusable(bar, None),
+    }
+    let node = ctx.memory.get_or_default(bar);
+    (node.seen_this_frame, node.last_rect) = (true, tab_bar_rect);
+    let has_keys = ctx.memory.focused_widget == Some(bar);
+    if has_keys {
+        let to = if ctx.input.key_pressed(Key::ArrowRight) {
+            Some(*active + 1).filter(|to| *to < tabs.len())
+        } else if ctx.input.key_pressed(Key::ArrowLeft) {
+            active.checked_sub(1)
+        } else {
+            None
+        };
+        if let Some(to) = to {
+            *active = to;
+            state.focused_tab = Some(tabs[to].clone());
+        }
+        if ctx.input.key_pressed(Key::Escape) {
+            ctx.memory.focused_widget = None;
+        }
+    }
+
+    let shown = (tabs.as_slice(), *active);
+    let shown = tabs_shown(text, shown, tab_bar_rect, style.fonts.body, opts, strip);
+    let is_hidden = |i: &usize| !shown.iter().any(|(it, _)| it == i);
+    let hidden = (0..tabs.len()).filter(is_hidden);
+    let hidden = hidden.map(|i| tabs[i].clone()).collect();
+    let mut x = tab_bar_rect.min.x + BAR_PAD;
     let bar_h = tab_bar_rect.height();
     let active_was = *active;
-    for (i, tab) in tabs.iter().enumerate() {
+    for (i, tab_w) in shown {
+        let tab = &tabs[i];
         let title = opts.title(tab);
-        let label_size = text.measure(title, style.fonts.body, None);
-        let tab_w = tab_width(text, tab, style.fonts.body, opts);
+        let font = style.fonts.body;
+        let (before, after) = tab_sides(tab, opts);
+        let name_w = text.measure(title, font, None).x.ceil();
+        let has_cross = opts.close_buttons && !gives_up_cross(name_w, (before, after), tab_w);
+        let after = if has_cross || !opts.close_buttons {
+            after
+        } else {
+            TAB_PAD
+        };
         let tab_rect = Rect::from_min_size(
             Pos2::new(x, tab_bar_rect.min.y + 1.0),
             Vec2::new(tab_w, bar_h - 1.0),
@@ -1173,39 +1479,49 @@ fn draw_tabs(
             }
         }
         let hovered = ctx.pointer_over(None, hit_rect);
-        // Inactive tabs sit flat on the bar (no chip fill); the active tab
-        // is filled with the panel color so it merges with the body below,
-        // capped by a line along its top edge: the accent where the keyboard
-        // goes and on the open document, neutral in the other panels.
+        let name = text.elide(title, font, tab_w - before - after, Elide::Middle);
+        if hovered && name != title {
+            response.cut_tab = Some((hit_rect, title.to_string()));
+        }
+        let label_size = text.measure(&name, font, None);
+        // Inactive tabs sit flat on the bar; the one in front has the gray fill. The line along
+        // its top edge is orange for the document one works in and for the panel with the
+        // keyboard, and gray for the others.
+        let is_lit = hovered || opts.menu_tab == Some(tab.as_str());
+        let ground = match (is_active, is_lit) {
+            (true, _) => style.palette.selection_fill,
+            (false, true) => style.palette.hover,
+            (false, false) => style.palette.window,
+        };
+        if is_active || is_lit {
+            let shape = RectShape::fill(tab_rect, style.rounding.small, ground);
+            ctx.paint.push(PaintCmd::Rrect(shape));
+        }
         if is_active {
-            ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                tab_rect,
-                style.rounding.small,
-                style.palette.panel,
-            )));
-            let top_line = Rect::from_min_max(
-                tab_rect.min,
-                Pos2::new(tab_rect.max.x, tab_rect.min.y + 2.0),
-            );
-            let line_color = if strip || state.focused_tab.as_ref() == Some(tab) {
-                style.palette.accent_active
-            } else {
-                style.palette.stroke_strong
+            let is_work = match opts.work_tab {
+                Some(work) => work == tab,
+                None => strip,
             };
-            ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                top_line,
-                Rounding::same(1.0),
-                line_color,
-            )));
-        } else if hovered {
-            ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                tab_rect,
+            let color = match is_work || state.focused_tab.as_ref() == Some(tab) {
+                true => style.palette.accent_active,
+                false => style.palette.stroke_strong,
+            };
+            let end = Pos2::new(tab_rect.max.x, tab_rect.min.y + 2.0);
+            let line = Rect::from_min_max(tab_rect.min, end);
+            let shape = RectShape::fill(line, Rounding::same(1.0), color);
+            ctx.paint.push(PaintCmd::Rrect(shape));
+        }
+        if is_active && has_keys {
+            let ring = RectShape::fill_translucent(
+                tab_rect.shrink(1.0),
                 style.rounding.small,
-                style.palette.hover,
-            )));
+                Color::TRANSPARENT,
+            );
+            let ring = ring.with_stroke(style.metrics.border, style.palette.focus_ring);
+            ctx.paint.push(PaintCmd::Rrect(ring));
         }
 
-        let mut left = tab_rect.min.x + 9.0;
+        let mut left = tab_rect.min.x + TAB_PAD;
         if let Some(texture) = opts.icon(tab) {
             let center = Pos2::new(left + TAB_ICON * 0.5, tab_rect.center().y);
             let rect = ctx.snap_square(center, TAB_ICON);
@@ -1213,10 +1529,26 @@ fn draw_tabs(
                 rect,
                 uv_min: Pos2::new(0.0, 0.0),
                 uv_max: Pos2::new(1.0, 1.0),
-                tint: Color::WHITE,
+                tint: match is_active {
+                    true => Color::WHITE,
+                    false => Color::WHITE.with_alpha(ICON_BEHIND),
+                },
                 texture,
             });
             left += TAB_ICON + TAB_ICON_GAP;
+        }
+        if opts.is_dirty(tab) {
+            let x = match has_cross {
+                true => tab_rect.max.x - CLOSE_INSET - CLOSE_BUTTON_W - DIRTY_DOT * 0.5,
+                false => left + label_size.x + DIRTY_GAP + DIRTY_DOT * 0.5,
+            };
+            let center = Pos2::new(x, tab_rect.center().y);
+            let dot = Rect::from_center_size(center, Vec2::splat(DIRTY_DOT));
+            ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                dot,
+                Rounding::same(DIRTY_DOT * 0.5),
+                opts.dirty_color,
+            )));
         }
         let text_pos = Pos2::new(
             left,
@@ -1227,22 +1559,15 @@ fn draw_tabs(
         } else {
             style.palette.text_secondary
         };
-        text.add_text(
-            &mut ctx.paint,
-            title,
-            style.fonts.body,
-            text_pos,
-            label_color,
-            None,
-        );
+        text.add_text(&mut ctx.paint, &name, font, text_pos, label_color, None);
 
         // × close button, right-aligned inside the tab. Clicks report a
         // close request (host commits) and never start a tab drag.
         let mut over_close = false;
-        if opts.close_buttons {
-            let s = 12.0;
+        if has_cross {
+            let s = CLOSE_BUTTON_W;
             let close_rect = Rect::from_center_size(
-                Pos2::new(tab_rect.max.x - 4.0 - s * 0.5, tab_rect.center().y),
+                Pos2::new(tab_rect.max.x - CLOSE_INSET - s * 0.5, tab_rect.center().y),
                 Vec2::splat(s),
             );
             if ctx.recording() {
@@ -1258,26 +1583,19 @@ fn draw_tabs(
             }
             over_close = ctx.pointer_over(None, close_rect.intersect(tab_bar_rect));
             if over_close {
+                // Lighter than the tab under it, which the pointer has lit too.
+                let lit = match is_active {
+                    true => style.palette.hover,
+                    false => style.palette.active,
+                };
                 ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                    close_rect,
+                    close_rect.shrink(2.0),
                     style.rounding.small,
-                    style.palette.hover,
+                    lit,
                 )));
             }
-            let dirty = opts.dirty_tabs.is_some_and(|d| d.contains(tab));
-            // A dirty tab shows a 5px warning dot in the close slot; hovering
-            // the tab swaps it back to × so the close action stays reachable.
-            if dirty && !hovered {
-                let dot = Rect::from_center_size(close_rect.center(), Vec2::splat(5.0));
-                ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                    dot,
-                    Rounding::same(2.5),
-                    opts.dirty_color,
-                )));
-            }
-            let show_glyph = (is_active || hovered) && !(dirty && !hovered);
-            if show_glyph {
-                let g = close_rect.shrink(3.5);
+            if hovered || (is_active && opts.icon(tab).is_some()) {
+                let g = Rect::from_center_size(close_rect.center(), Vec2::splat(8.0));
                 let col = if over_close {
                     style.palette.text
                 } else {
@@ -1301,12 +1619,10 @@ fn draw_tabs(
             }
         }
 
-        if let Some(p) = ctx
-            .input
-            .pointer_pos
-            .filter(|_| ctx.input.right_pressed && hovered)
-        {
-            response.tab_right_clicked = Some((tab.clone(), p));
+        if ctx.input.right_pressed && hovered {
+            // Its menu opens under it: what the menu is about stays in sight.
+            let below = Pos2::new(hit_rect.min.x, tab_rect.max.y);
+            response.tab_right_clicked = Some((tab.clone(), below));
         }
 
         // Start a drag on press (don't switch yet — switching happens
@@ -1337,10 +1653,10 @@ fn draw_tabs(
             state.focused_tab = Some(tab.clone());
         }
 
-        x += tab_w + 4.0;
+        x += tab_w + TAB_GAP;
     }
 
-    x
+    (x, hidden)
 }
 
 // ─── compass + preview overlay (egui_dock-style) ───────────────────────────
@@ -1771,13 +2087,13 @@ fn tab_drop_index(
     font: f32,
     opts: &LayoutOpts,
 ) -> (usize, f32) {
-    let mut cx = tab_bar.min.x + 6.0;
-    for (i, tab) in leaf.tabs.iter().enumerate() {
-        let w = tab_width(text, tab, font, opts);
+    let mut cx = tab_bar.min.x + BAR_PAD;
+    let shown = (leaf.tabs.as_slice(), leaf.active);
+    for (i, w) in tabs_shown(text, shown, tab_bar, font, opts, leaf.strip) {
         if px < cx + w * 0.5 {
             return (i, cx - 2.0);
         }
-        cx += w + 4.0;
+        cx += w + TAB_GAP;
     }
     (leaf.tabs.len(), cx - 2.0)
 }
@@ -1785,6 +2101,82 @@ fn tab_drop_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tabs that need this much for their whole names.
+    fn needs(names: &[f32]) -> Vec<TabNeeds> {
+        let of = |whole: &f32| TabNeeds {
+            whole: *whole,
+            least: whole.min(100.0),
+        };
+        names.iter().map(of).collect()
+    }
+
+    #[test]
+    fn a_full_bar_cuts_its_widest_tabs_first() {
+        let needs = needs(&[80.0, 200.0, 120.0]);
+        let fitted = |room: f32| -> Vec<f32> {
+            let shown = fit_tabs(&needs, 0, room + 2.0 * TAB_GAP);
+            shown.into_iter().map(|(_, width)| width).collect()
+        };
+        assert_eq!(fitted(500.0), [80.0, 200.0, 120.0]);
+        assert_eq!(fitted(400.0), [80.0, 200.0, 120.0]);
+        assert_eq!(fitted(350.0), [80.0, 150.0, 120.0]);
+        assert_eq!(fitted(300.0), [80.0, 110.0, 110.0]);
+    }
+
+    #[test]
+    fn a_tab_keeps_the_room_of_its_cross_and_a_name_up_to_its_least() {
+        let no_least = |_: &str| 0.0;
+        let opts = LayoutOpts {
+            close_buttons: true,
+            ..opts(&no_least)
+        };
+        let beside = TAB_PAD + CLOSE_BUTTON_W + CLOSE_INSET;
+        let short = needs_of(110.0, "locomotion_demo", &opts);
+        assert_eq!((short.least, short.whole), (beside + 110.0, beside + 110.0));
+        let long = needs_of(300.0, "a long one", &opts);
+        let both = (long.least, long.whole);
+        assert_eq!(both, (beside + NAME_LEAST, beside + 300.0));
+        // A narrow panel: the whole name without the cross, or a cut one with it.
+        let sides = tab_sides("hierarchy", &opts);
+        assert!(!gives_up_cross(53.0, sides, 90.0));
+        assert!(gives_up_cross(53.0, sides, 84.0));
+        assert!(!gives_up_cross(53.0, sides, 70.0));
+    }
+
+    #[test]
+    fn the_dot_of_a_tab_has_its_place_beside_the_cross() {
+        let min_of = |_: &str| 0.0;
+        let unsaved = std::collections::HashSet::from(["scene".to_string()]);
+        let opts = LayoutOpts {
+            close_buttons: true,
+            dirty_tabs: Some(&unsaved),
+            ..opts(&min_of)
+        };
+        let after = |tab| tab_sides(tab, &opts).1;
+        let beside = DIRTY_BESIDE_CROSS + DIRTY_DOT;
+        assert_eq!(after("scene"), after("other") + beside);
+    }
+
+    #[test]
+    fn tabs_without_room_are_left_out_but_never_the_one_in_front() {
+        let needs = needs(&[200.0; 8]);
+        let places = |active: usize, room: f32| -> Vec<usize> {
+            let shown = fit_tabs(&needs, active, room);
+            let wide = shown.iter().map(|(_, width)| width).sum::<f32>();
+            let gaps = TAB_GAP * shown.len() as f32;
+            assert!(wide + gaps + MORE_W <= room);
+            let is_wide = |(_, width): &(usize, f32)| *width >= 100.0;
+            assert!(shown.len() == 1 || shown.iter().all(is_wide));
+            shown.into_iter().map(|(i, _)| i).collect()
+        };
+        assert_eq!(places(0, 520.0), [0, 1, 2, 3]);
+        assert_eq!(places(3, 520.0), [0, 1, 2, 3]);
+        assert_eq!(places(6, 520.0), [0, 1, 2, 6]);
+        assert_eq!(places(6, 150.0), [6], "at least that one, and no wider");
+        let all = fit_tabs(&needs, 6, 8.0 * 100.0 + 7.0 * TAB_GAP);
+        assert_eq!(all.len(), 8, "no button where all of them fit");
+    }
 
     #[test]
     fn closing_a_tab_keeps_the_one_in_front() {
@@ -1814,6 +2206,9 @@ mod tests {
             dirty_color: Color::TRANSPARENT,
             min_panel_width: Some(min_of),
             strip: None,
+            strip_tab_place: None,
+            menu_tab: None,
+            work_tab: None,
             can_join: None,
             maximized: None,
         }

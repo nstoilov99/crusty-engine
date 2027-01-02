@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-const RESTORE: &str = r#"Click(widget: "Unsaved Work Found/Restore")"#;
-const NOT_ASKED: &str = r#"AssertWidget(widget: "Unsaved Work Found/Restore", exists: false)"#;
+const RESTORE: &str = r#"Click(widget: "Restore Unsaved Work?/Restore")"#;
+const NOT_ASKED: &str = r#"AssertWidget(widget: "Restore Unsaved Work?/Restore", exists: false)"#;
 const ALL: &str = r#"Tap(key: KeyA, with: [ControlLeft])"#;
 const ENTER: &str = r#"Tap(key: Enter)"#;
 const DUPLICATE_THE_DUCK: [&str; 3] = [
@@ -77,10 +77,12 @@ fn originals(project: &Path) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
-fn open(file: &str) -> [String; 4] {
+/// From the scene: beside the documents Assets is hidden.
+fn open(file: &str) -> [String; 5] {
     let (_, name) = file.rsplit_once('/').unwrap_or(("", file));
     let item = file.replace('/', "|");
     [
+        r#"Click(widget: "dock/tabs/viewport:0")"#.into(),
         r#"Click(widget: "dock/assets/search")"#.into(),
         ALL.into(),
         format!("Type({name:?})"),
@@ -108,14 +110,15 @@ fn work_of_each_kind_comes_back_after_a_crash() {
     let edits: [&[&str]; 6] = [
         &[r#"Drag(from: Widget("dock/curve:curves|duck_hop.curve/keys/2"), to: At(640, 300))"#],
         &[r#"Drag(from: Widget("dock/graph:graphs|demo.graph/nodes/calc"), to: At(640, 300))"#],
-        &[r#"Click(widget: "dock/blendspace:blendspaces|locomotion.blendspace/samples/1/delete")"#],
+        &[r#"Click(widget: "dock/blendspace:blendspaces|locomotion.blendspace/samples/1/remove")"#],
         &[
             r#"Click(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")"#,
             r#"Type("90")"#,
             ENTER,
         ],
         &[
-            r#"Click(widget: "dock/mesh:Defeated.fbx/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3/None")"#,
         ],
         &[
             r#"Click(widget: "dock/inspector/Transform/Position/x")"#,
@@ -133,15 +136,15 @@ fn work_of_each_kind_comes_back_after_a_crash() {
         r#"Click(widget: "dock/new tab")"#,
         r#"Click(widget: "dock/hierarchy/add")"#,
         ENTER,
-        r#"Click(widget: "menu/Edit")"#,
-        r#"Click(widget: "menu/Edit/Project Settings…")"#,
-        r#"Click(widget: "Project Settings/categories/Physics")"#,
-        r#"DoubleClick(widget: "Project Settings/Gravity Z")"#,
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Project Settings…")"#,
+        r#"Click(widget: "Project Settings/categories/World")"#,
+        r#"DoubleClick(widget: "Project Settings/Gravity")"#,
         ALL,
         r#"Type("40")"#,
         ENTER,
         r#"Click(widget: "Project Settings/categories/Input")"#,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("fly")"#,
         ENTER,
     ];
@@ -167,8 +170,12 @@ fn work_of_each_kind_comes_back_after_a_crash() {
     assert_eq!(places, expected);
 
     // It crashes again before anything is saved.
-    let unsaved = r#"AssertWidget(widget: "status/unsaved", text: "9 unsaved")"#;
-    run(&dir, &[RESTORE, unsaved]);
+    // Project Settings and Input each have a file and count separately.
+    let unsaved = format!(
+        r#"AssertWidget(widget: "status/unsaved", text: "{} unsaved")"#,
+        expected.len()
+    );
+    run(&dir, &[RESTORE, &unsaved]);
     assert!(originals(&dir) == before, "a file of the project changed");
     for (place, text) in copies(&dir) {
         assert_eq!(first[&place], text, "{place}");
@@ -182,7 +189,7 @@ fn work_of_each_kind_comes_back_after_a_crash() {
         ALL,
         r#"Type("new")"#,
         ENTER,
-        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+        r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
     ];
     run(&dir, &save);
     for (place, text) in &first {
@@ -209,21 +216,26 @@ fn work_of_each_kind_comes_back_after_a_crash() {
 }
 
 #[test]
-fn animation_markers_come_back_in_their_dialog() {
+fn animation_markers_come_back_in_their_tab() {
     if vulkan_support().is_none() {
         return;
     }
     let dir = project("autosave-markers", &["Defeated.fbx", "Defeated.fbx.import"]);
     let steps = [
         r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
-        r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Animation Events")"#,
-        r#"Click(widget: "Anim Events/Add Marker")"#,
+        r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Open Animation")"#,
+        r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add Marker")"#,
     ];
     run(&dir, &steps);
     assert!(content(&dir, "Defeated.fbx.import").contains("events: []"));
-    let save = r#"Click(widget: "Anim Events/Save")"#;
-    let closed = r#"AssertWidget(widget: "Anim Events/Save", exists: false)"#;
-    run(&dir, &[RESTORE, save, closed]);
+    let steps = [
+        RESTORE,
+        r#"AssertWidget(widget: "dock/clip:Defeated.fbx/Markers/markers/1/time")"#,
+        r#"Click(widget: "status/unsaved")"#,
+        r#"Click(widget: "status/unsaved/Save All")"#,
+        r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
+    ];
+    run(&dir, &steps);
     assert!(!content(&dir, "Defeated.fbx.import").contains("events: []"));
     assert_eq!(copies(&dir), BTreeMap::new());
 }
@@ -270,12 +282,12 @@ fn the_newer_of_two_copies_is_offered_first() {
     let clear = [
         r#"Click(widget: "menu/File")"#,
         r#"Click(widget: "menu/File/Exit")"#,
-        r#"Click(widget: "Unsaved Changes/Discard")"#,
+        r#"Click(widget: "Save Changes?/Discard")"#,
     ];
     run(&dir, &[&[RESTORE, fine][..], &clear].concat());
     assert!(older.exists(), "nobody was asked about it");
     assert_eq!(edited.len(), 1);
-    let delete = r#"Click(widget: "Unsaved Work Found/Delete Copies")"#;
+    let delete = r#"Click(widget: "Restore Unsaved Work?/Delete Copies")"#;
     run(&dir, &[delete]);
     assert_eq!(copies(&dir), BTreeMap::new());
 }
@@ -290,7 +302,7 @@ fn the_copy_in_play_is_the_scene_from_before() {
     run(&dir, &DUPLICATE_THE_DUCK);
     let edited = copies(&dir);
     assert_eq!(edited.len(), 1);
-    let unsaved = r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#;
+    let unsaved = r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#;
     run(
         &dir,
         &[
@@ -310,8 +322,8 @@ fn the_user_can_wait_with_it_or_delete_it() {
     }
     let dir = project("autosave-answers", &[]);
     let answer = |button: &str| {
-        let click = format!("Click(widget: \"Unsaved Work Found/{button}\")");
-        let clean = r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#;
+        let click = format!("Click(widget: \"Restore Unsaved Work?/{button}\")");
+        let clean = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
         run(&dir, &[&click, clean]);
         copies(&dir).len()
     };
@@ -324,7 +336,7 @@ fn the_user_can_wait_with_it_or_delete_it() {
     let discard = [
         r#"Click(widget: "menu/File")"#,
         r#"Click(widget: "menu/File/Exit")"#,
-        r#"Click(widget: "Unsaved Changes/Discard")"#,
+        r#"Click(widget: "Save Changes?/Discard")"#,
     ];
     run(&dir, &[&DUPLICATE_THE_DUCK[..], &discard].concat());
     assert_eq!(copies(&dir).len(), 0);

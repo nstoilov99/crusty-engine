@@ -76,6 +76,8 @@ pub struct EditorPrefs {
 
     // Viewport — camera
     pub camera_speed: f32,
+    // Older files stored an unused camera_speed_scalar of 1, which would disable Shift.
+    #[serde(rename = "fly_shift_multiplier")]
     pub camera_speed_scalar: f32,
     pub mouse_sensitivity: f32,
     pub invert_y: bool,
@@ -100,6 +102,7 @@ pub struct EditorPrefs {
 
     // Graph editor (Task 40) — canvas zoom limits and wire routing.
     pub graph: GraphPrefs,
+    pub profiler: super::profiler::ProfilerSettings,
     /// Pre-Phase-3 flat zoom fields. Read once on load, folded into `graph`
     /// by [`EditorPrefs::normalize`], never written back — so an existing
     /// prefs file keeps its canvas limits across the nesting change. `0.0`
@@ -115,9 +118,6 @@ pub struct EditorPrefs {
 
     // Console
     pub console_max_lines: usize,
-    pub console_show_info: bool,
-    pub console_show_warning: bool,
-    pub console_show_error: bool,
 
     // Play (migrated from `CrustyDockLayout.play_settings`)
     pub play: PlaySettings,
@@ -138,12 +138,12 @@ impl Default for EditorPrefs {
             popover_translucent: true,
             ui_scale: 1.0,
             camera_speed: 1.0,
-            camera_speed_scalar: 1.0,
+            camera_speed_scalar: 4.0,
             mouse_sensitivity: 0.003,
             invert_y: false,
             fov_deg: 45.0,
             grid_visible: true,
-            gizmo_size: 75.0,
+            gizmo_size: super::viewport::GIZMO_SIZE,
             grid_snap_enabled: false,
             rotation_snap_enabled: false,
             scale_snap_enabled: false,
@@ -153,13 +153,11 @@ impl Default for EditorPrefs {
             undo_limit: 100,
             autosave_minutes: 5,
             graph: GraphPrefs::default(),
+            profiler: Default::default(),
             legacy_graph_zoom_min: 0.0,
             legacy_graph_zoom_max: 0.0,
             thumbnail_size: 96.0,
             console_max_lines: 2000,
-            console_show_info: true,
-            console_show_warning: true,
-            console_show_error: true,
             play: PlaySettings::default(),
             show_start_screen: true,
             recent_scenes: Vec::new(),
@@ -204,6 +202,13 @@ impl EditorPrefs {
     /// Repair values a stored file may hold that the current build no longer
     /// offers. Never fails — a pref file is not worth a crash.
     fn normalize(&mut self) {
+        let wires = &mut self.graph.wires;
+        if std::mem::take(&mut wires.disable_pin_offset) {
+            wires.horizontal_offset = 0.0;
+        }
+        if !self.profiler.valid() {
+            self.profiler = Default::default();
+        }
         if !self.theme_preset.user_selectable() {
             // Rusty was pickable before it became brand-demo-only.
             println!(
@@ -268,6 +273,17 @@ impl EditorPrefs {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn legacy_offset() {
+        let mut p: EditorPrefs =
+            ron::from_str("(graph: (wires: (disable_pin_offset: true)))").unwrap();
+        p.normalize();
+        assert_eq!(p.graph.wires.horizontal_offset, 0.0);
+        p.graph.wires.horizontal_offset = 12.0;
+        assert_eq!(p.graph.wires.offset(), 12.0);
+    }
+
     use super::*;
 
     #[test]
@@ -317,6 +333,19 @@ mod tests {
     }
 
     #[test]
+    fn profiler_budget_survives_reload_and_invalid_settings_are_repaired() {
+        let mut prefs = EditorPrefs::default();
+        prefs.profiler.slow_threshold_ms = 33.33;
+        let text = ron::to_string(&prefs).expect("write preferences");
+        let mut read: EditorPrefs = ron::from_str(&text).expect("reload preferences");
+        read.normalize();
+        assert_eq!(read.profiler, prefs.profiler);
+        read.profiler.warning_threshold_ms = 45.0;
+        read.normalize();
+        assert_eq!(read.profiler, EditorPrefs::default().profiler);
+    }
+
+    #[test]
     fn stored_rusty_falls_back_to_steel() {
         let mut p = EditorPrefs {
             theme_preset: ThemePreset::Rusty,
@@ -343,5 +372,24 @@ mod tests {
         assert_eq!(p.snap_translate, 1.0);
         assert_eq!(p.snap_rotate, 180.0);
         assert_eq!(p.snap_scale, 0.25, "one that is fine stays");
+    }
+
+    #[test]
+    fn legacy_speed_does_not_disable_shift() {
+        let mut prefs: EditorPrefs =
+            ron::from_str("(camera_speed_scalar: 1.0, camera_speed: 7.0)").unwrap();
+        assert_eq!(prefs.camera_speed, 7.0);
+        assert_eq!(prefs.camera_speed_scalar, 4.0);
+        let viewport: super::super::viewport::ViewportSettings =
+            ron::from_str("(camera_speed_scalar: 1.0)").unwrap();
+        assert_eq!(viewport.effective_camera_speed(), 4.0);
+        prefs.camera_speed_scalar = 2.5;
+        let text = ron::to_string(&prefs).unwrap();
+        assert_eq!(
+            ron::from_str::<EditorPrefs>(&text)
+                .unwrap()
+                .camera_speed_scalar,
+            2.5
+        );
     }
 }

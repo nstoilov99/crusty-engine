@@ -26,6 +26,7 @@
 //! | `Type` | N | The text, into whichever field has focus |
 //! | `MoveTo`, `MouseDown`, `MouseUp`, `Scroll` | N | One pointer event |
 //! | `DropFiles` | N | The files, dropped on the window as from a file manager |
+//! | `ShowBuild` | N | The Build Game window as in a build (`Running`, `Stopping`, `Stopped`, `Ready`, `Failed`); a headless editor only |
 //! | `Replace` | N | Nothing: `file` gets what is in `with`, as when another program saves it |
 //! | `Delete` | N | Nothing: another program deletes `file` |
 //! | `Click`, `RightClick`, `ViewportClick` | N to N+2 | Move, press, release |
@@ -40,6 +41,8 @@
 //! key types follow a US layout, and no text is sent while Ctrl, Alt or
 //! Super is held, as with a real keyboard.
 
+#[cfg(feature = "editor")]
+use rust_engine::engine::editor::build_dialog::BuildSample;
 use rust_engine::engine::input::action::{KeyCode, MouseButton};
 use rust_engine::engine::input::key_convert::{to_winit_keycode, to_winit_mouse_button};
 use rust_engine::engine::input::HostInput;
@@ -91,6 +94,11 @@ pub trait Host {
     /// Another program has written this file. A headless run does not watch any.
     fn file_changed(&mut self, _path: &Path) -> Result<(), String> {
         Err("this app watches no files".into())
+    }
+    /// Show the Build Game window as it is in a build, which a headless run does not start.
+    #[cfg(feature = "editor")]
+    fn show_build(&mut self, _sample: BuildSample) -> Result<(), String> {
+        Err("this app builds no game".into())
     }
     /// What the frame just finished did that a headless run cannot do (a
     /// tab dropped where a window would open). It stops the run. Taking it
@@ -334,6 +342,9 @@ enum Action {
     Delete {
         file: String,
     },
+    /// `Running`, `Ready` or `Failed`: the Build Game window in that state.
+    #[cfg(feature = "editor")]
+    ShowBuild(BuildSample),
     Click {
         widget: String,
     },
@@ -450,8 +461,15 @@ enum Op {
     Button(winit::event::MouseButton, bool),
     Scroll(f32),
     DropFile(String),
-    Replace { file: String, with: String },
-    Delete { file: String },
+    #[cfg(feature = "editor")]
+    ShowBuild(BuildSample),
+    Replace {
+        file: String,
+        with: String,
+    },
+    Delete {
+        file: String,
+    },
 }
 
 /// A parsed replay and where it is in its run.
@@ -560,6 +578,8 @@ impl Replay {
                     let file = file.clone();
                     (vec![(0, Op::Delete { file })], 0)
                 }
+                #[cfg(feature = "editor")]
+                Action::ShowBuild(sample) => (vec![(0, Op::ShowBuild(*sample))], 0),
                 Action::Click { widget } => (click(widget_target(widget), MouseButton::Left, 1), 3),
                 Action::RightClick { widget } => {
                     (click(widget_target(widget), MouseButton::Right, 1), 3)
@@ -734,6 +754,8 @@ impl Replay {
                 std::fs::copy(&with, &file).map_err(|e| format!("'{with}' to '{file}': {e}"))?;
                 host.file_changed(Path::new(&file))?;
             }
+            #[cfg(feature = "editor")]
+            Op::ShowBuild(sample) => host.show_build(sample)?,
             Op::Delete { file } => {
                 std::fs::remove_file(&file).map_err(|e| format!("'{file}': {e}"))?;
                 host.file_changed(Path::new(&file))?;

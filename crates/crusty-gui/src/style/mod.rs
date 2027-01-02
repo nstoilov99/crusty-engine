@@ -69,6 +69,11 @@ pub struct Palette {
     /// Destructive *actions* (Remove/Delete buttons) — preset-invariant.
     /// Status/error *information* colors stay engine-side.
     pub danger: Color,
+    /// The words of such an action where it has no red ground: a second button, a row of a
+    /// menu. `danger` itself is too dark to be read.
+    pub danger_text: Color,
+    /// Something is wrong here, and the user can fix it. Preset-invariant.
+    pub warning: Color,
     // --- Preset-invariant selection ---------------------------------------
     /// Hierarchy rows, asset tiles, dropdown current value.
     pub selection_fill: Color,
@@ -86,6 +91,14 @@ pub struct Palette {
     pub popover_alpha: f32,
     /// Scrim behind modals.
     pub scrim_alpha: f32,
+}
+
+impl Palette {
+    /// The label of a field that has its default: quieter than one that was changed, and
+    /// not as gray as what cannot be used.
+    pub fn label(&self) -> Color {
+        self.text_secondary.lerp(self.text, 0.45)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -151,6 +164,18 @@ pub struct Motion {
 }
 
 impl Style {
+    /// Below a value that can only be read: lighter than the panel, where a field is darker and
+    /// has an edge. So nobody has to try whether it can be changed.
+    pub fn read_ground(&self) -> Color {
+        self.palette.panel.lerp(Color::WHITE, 0.015)
+    }
+
+    /// Behind selected text in a field: the grey of everything that is selected, and lighter,
+    /// because a field is darker than a list.
+    pub fn text_selection(&self) -> Color {
+        self.palette.stroke_strong
+    }
+
     /// Steel — the design system's default preset. Cool neutral surfaces,
     /// orange accent.
     pub fn steel() -> Self {
@@ -170,11 +195,13 @@ impl Style {
                 accent_soft: rgb(242, 132, 48).with_alpha(0.15),
                 accent_text: rgb(0, 0, 0),
                 danger: rgb(179, 56, 47),
+                danger_text: rgb(255, 133, 133),
+                warning: rgb(230, 192, 79),
                 selection_fill: rgb(58, 60, 66),
                 selection_text: Color::WHITE,
                 text: rgb(232, 234, 237),
                 text_secondary: rgb(170, 176, 182),
-                text_disabled: rgb(116, 122, 128),
+                text_disabled: rgb(130, 136, 142),
                 text_mono: rgb(198, 203, 211),
                 popover_alpha: 0.96,
                 scrim_alpha: 0.45,
@@ -197,7 +224,7 @@ impl Style {
             fonts: Fonts {
                 body: 12.0,
                 title: 18.0,
-                small: 10.5,
+                small: 11.0,
                 mono: 12.0,
             },
             rounding: RoundingSet {
@@ -214,11 +241,11 @@ impl Style {
             },
             motion: Motion {
                 // Editor rows / buttons want near-instant hover/press
-                // feedback. Smooth state transitions (check, collapse)
-                // stay slower for polish.
+                // feedback. A box that is being checked must not look half
+                // checked for longer than a blink.
                 hover_half_life: 0.012,
                 press_half_life: 0.012,
-                state_half_life: 0.06,
+                state_half_life: 0.025,
             },
             slot_fields: false,
         }

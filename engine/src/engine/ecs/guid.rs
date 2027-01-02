@@ -20,12 +20,20 @@ pub fn ids_in(world: &World) -> HashSet<Uuid> {
     query.iter().map(|(_, id)| id.0).collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`objects_by_id`] looked at a whole scene.
+    pub(crate) static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The objects of the scene with the ids that are wanted, without
 /// [`shared_ids`].
 pub fn objects_by_id(
     world: &World,
     wanted: impl Fn(&EntityGuid) -> bool,
 ) -> HashMap<EntityGuid, Entity> {
+    #[cfg(test)]
+    LOOKS.set(LOOKS.get() + 1);
     let mut query = world.query::<&EntityGuid>();
     let found: Vec<_> = query.iter().filter(|(_, id)| wanted(id)).collect();
     let shared = shared_ids(found.iter().map(|&(_, id)| id));

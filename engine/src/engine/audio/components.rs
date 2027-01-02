@@ -5,12 +5,12 @@ use schema::Schema;
 /// Which mixer bus an emitter routes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Schema)]
 pub enum AudioBus {
-    /// With the volume of the music.
+    /// Follows the music volume.
     Music,
-    /// With the volume of the effects.
+    /// Follows the effects volume.
     #[default]
     SFX,
-    /// With the volume of the surroundings.
+    /// Follows the ambience volume.
     Ambient,
 }
 
@@ -34,26 +34,25 @@ pub struct AudioEmitter {
     /// The sound file.
     #[schema(asset = "audio")]
     pub clip_path: String,
-    /// Which volume of the game it goes by. A spatial sound goes by the main volume
-    /// only.
+    /// Which volume setting controls it. Spatial sounds follow only the main volume.
     pub bus: AudioBus,
-    /// How loud it is. 0 is as in the file, less than 0 is quieter.
+    /// Loudness. 0 plays the file as it is, below 0 is quieter.
     #[schema(range(-80.0..=12.0), unit = "dB")]
     pub volume_db: f32,
-    /// How fast it plays, and so how high it sounds. 1 is as in the file.
+    /// Playback speed, which also changes the pitch. 1 plays the file as it is.
     #[schema(range(0.1..=4.0))]
     pub pitch: f32,
-    /// Starts again when it ends.
+    /// Starts over when it ends.
     pub looping: bool,
-    /// Starts with the game. Off, something in the game has to start it.
+    /// Plays as soon as the game starts. Turn off if a script starts it.
     pub auto_play: bool,
-    /// Comes from where the object is, and is quieter from afar. It has to be an
-    /// object that is not below another one: the position of that one is not added.
+    /// Heard from the entity's position, and quieter from far away. Does not work on a
+    /// child entity: the parent's position is ignored.
     pub spatial: bool,
-    /// From this far away nobody hears it.
+    /// Silent beyond this distance.
     #[schema(range(1.0..=1000.0), unit = "m")]
     pub max_distance: f32,
-    /// Does not draw the lines that show how far it reaches while the game runs.
+    /// Hides the lines that show its range while the game runs.
     pub hide_range_in_game: bool,
 }
 
@@ -73,13 +72,12 @@ impl Default for AudioEmitter {
     }
 }
 
-/// The ears of the game: what is spatial is heard from here. A scene uses the first
-/// that is on, and without any the camera. It has to be on an object that is not below
-/// another one.
+/// The ears of the game: spatial sounds are heard from here. A scene uses the first one
+/// that is active, or the camera if there is none. Does not work on a child entity.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(group = "Audio")]
 pub struct AudioListener {
-    /// Whether it is on.
+    /// Turn off to stop listening from here.
     pub active: bool,
 }
 

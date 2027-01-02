@@ -12,45 +12,53 @@
 //! (`variables_panel`) drawn docked. The strip and these panels share the
 //! document state, so they cannot disagree.
 
+use std::collections::BTreeSet;
+
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::unique_segments;
-use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
+use crusty_gui::widgets::{
+    Button, ComboBox, EmptyState, ReadSlot, ScrollArea, SelectableValue, TextEdit,
+};
 
 use super::anim_preview::AnimPreview;
 use super::graph_bone_figure::{moved_bones, paint_figure};
 use super::graph_editor::{
-    alias_name, pin_type_label, prop_display, variable_use_nodes, DetailsRename, GraphDomain,
-    GraphEditorState,
+    alias_name, name_matches, pin_type_label, variable_matches, CanvasScope, DetailsRename,
+    GraphDomain, GraphEditorState, Renamed,
 };
 use super::graph_editor_crusty::{
     anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
-    shown_label, start_values, variables_panel, DocResolvers, InlineKind, PendingField, TEXT_MID,
+    shown_label, start_values, variables_bar, variables_panel, DocResolvers, ErrorIndex,
+    InlineKind, PendingField, TEXT_MID,
 };
 use super::graph_node_look::node_icon;
 use super::graph_pickers::Pick;
-use super::graph_problems::{problems, Problem};
-use super::icons::paint_icon;
-use super::object_values::may_be_per_object;
+use super::graph_problems::{problems, quoted, Problem};
+use super::graph_variable_crusty::{in_field, variable_body};
+use super::icons::{own_colors, paint_icon};
+use super::pick_list::found_text;
+use super::property_panel::{field_edges, Bar, BAR_H, BODY_X};
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
 use super::theme::Palette;
 use crate::engine::animation::graph::machine::ParamValue;
 use crate::engine::animation::graph::plan::{
-    ANIM_ENTRY_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID,
+    StateSource, ANIM_ENTRY_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID,
+    ANIM_TRANSITION_TYPE_ID,
 };
-use crate::engine::animation::graph::{ANIM_CATEGORY, ANIM_FLOW_DOMAIN};
+use crate::engine::animation::graph::{
+    ANIM_CATEGORY, ANIM_FLOW_DOMAIN, ANIM_PIPE_MACHINE_TYPE_ID, ANIM_PIPE_OUTPUT_TYPE_ID,
+};
 use crate::engine::assets::import::asset_label;
 use crate::engine::node_graph::{
-    CurveResolver, DocDescriptors, GraphDoc, GraphResolver, NodeInst, NodeRegistry, PinType,
-    REROUTE_TYPE_ID,
+    label_of_slug, CurveResolver, DocDescriptors, GraphDoc, GraphResolver, NodeInst, NodeRegistry,
+    PinType, REROUTE_TYPE_ID, TIMELINE_TYPE_ID,
 };
 
-/// Label column of a Details row, at UI scale 1.
-const DETAILS_LABEL_W: f32 = 92.0;
 /// The row pitch the label column is scaled against.
 const BASE_ROW_H: f32 = 22.0;
 /// The icon at the top of the panel, on its tile, at UI scale 1.
@@ -72,7 +80,7 @@ pub struct GraphDetailsPanelCtx<'a> {
     /// (per-document layouts ticket 03).
     pub mesh_assets: &'a [String],
     /// The mesh the Preview panel auto-picked for this graph, when the
-    /// document names none — spelled in the dropdown as "(auto) name".
+    /// document names none — spelled in the dropdown as "Automatic: name".
     pub auto_mesh: Option<&'a str>,
     /// The graph as it plays now, for the values its parameters have.
     pub anim: Option<&'a AnimPreview>,
@@ -83,8 +91,86 @@ pub struct GraphVariablesPanelCtx<'a> {
     pub registry: &'a NodeRegistry,
 }
 
-/// The Variables panel: the tab's strip, docked. A locate raised here has no
-/// canvas to frame on, so it is parked on the state for the tab's next draw.
+fn destination(
+    node: &NodeInst,
+    domain: GraphDomain,
+    registry: &NodeRegistry,
+) -> Option<&'static str> {
+    match (domain, node.type_id.as_str()) {
+        (GraphDomain::Animation, ANIM_PIPE_MACHINE_TYPE_ID | ANIM_PIPE_OUTPUT_TYPE_ID) => {
+            Some("Pose")
+        }
+        (GraphDomain::Animation, ANIM_STATE_TYPE_ID | ANIM_STATE_ALIAS_TYPE_ID) => Some("States"),
+        (GraphDomain::Script, TIMELINE_TYPE_ID) => Some("Timelines"),
+        (GraphDomain::Script, ty) if ty != REROUTE_TYPE_ID => {
+            // Like the canvas, count flow sources, including plugin events.
+            let d = registry.get(ty)?;
+            (d.outputs.iter().any(|p| p.ty == PinType::Exec)
+                && !d.inputs.iter().any(|p| p.ty == PinType::Exec))
+            .then_some("Events")
+        }
+        _ => None,
+    }
+}
+
+/// The name at the top of Details.
+const TITLE: f32 = 15.0;
+/// The blue among the tones of the nodes.
+const AZURE: u8 = 7;
+
+/// Where the names in the Outline begin, those of variables too.
+pub(super) const OUTLINE_X: f32 = BODY_X + 8.0;
+
+type OutlineGroup = (&'static str, Vec<(u64, String)>);
+
+fn outline(state: &GraphEditorState, registry: &NodeRegistry) -> Vec<OutlineGroup> {
+    let groups = if state.domain.is_animation() {
+        ["Pose", "States"]
+    } else {
+        ["Events", "Timelines"]
+    };
+    let docd = DocDescriptors::new(&state.doc, registry);
+    let mut rows = groups.map(|title| (title, Vec::new()));
+    for node in &state.doc.nodes {
+        if let Some(group) = destination(node, state.domain, registry) {
+            let (name, kind) = node_identity(state, registry, node, &docd);
+            // "Timeline: duck_hop" stands under Timelines.
+            let own = name.strip_prefix(&format!("{kind}: "));
+            let name = own.map_or(name.clone(), str::to_string);
+            rows[usize::from(group == groups[1])]
+                .1
+                .push((node.id, name));
+        }
+    }
+    let mut rows: Vec<_> = rows
+        .into_iter()
+        .filter(|(_, group)| !group.is_empty())
+        .collect();
+    for (_, group) in &mut rows {
+        group.sort_by_key(|(id, _)| *id);
+        let names = unique_segments(group.iter().map(|(_, name)| name.as_str()));
+        for ((_, name), unique) in group.iter_mut().zip(names) {
+            *name = unique;
+        }
+    }
+    rows
+}
+
+/// Enter the right canvas before its next draw. A jump preserves the zoom
+/// even on the first visit, when a scope would normally fit all its nodes.
+fn jump(state: &mut GraphEditorState, registry: &NodeRegistry, node: u64) {
+    if state.doc.node(node).is_none() {
+        return;
+    }
+    state.close_rule_scope(registry);
+    let zoom = state.view.zoom;
+    state.reveal(node, registry);
+    state.view.zoom = zoom;
+    state.frame_all_on_open = false;
+    state.locate_request = Some(node);
+}
+
+/// Variables stay at the top. Each list owns its scroll and keyboard focus.
 pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCtx) {
     let GraphVariablesPanelCtx { state, registry } = ctx;
     // Same beat as the tab: a default drag closes when the pointer does,
@@ -92,19 +178,118 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
     if !ui.ctx().input.pointer_down {
         state.flush_var_default_edit(registry);
     }
+    let groups = outline(state, registry);
+    let root = Id::new(("graph_vars_dock", state.path.as_str()));
+    let mut vars = rect;
+    let query = state.vars.filter.trim().to_string();
+    let found = (state.doc.variables.iter()).filter(|v| variable_matches(v, &query));
+    let found = found.count();
+    if !groups.is_empty() || !query.is_empty() {
+        let style = ui.style();
+        // As high as its rows, or as what is said without any: the rest follows right below.
+        let rows = match (query.is_empty(), found) {
+            (true, 0) => 4.0,
+            _ => found as f32,
+        };
+        let bar = ui.ctx().memory.get(variables_bar(root));
+        let is_folded = bar.is_some_and(|bar| !bar.bool_state);
+        let filter = style.metrics.control_height + style.spacing.padding;
+        let wanted = match (rows == 0.0, is_folded) {
+            (true, _) => filter,
+            (_, true) => filter + BAR_H,
+            _ => filter + BAR_H + style.spacing.padding + rows * style.metrics.row_height,
+        };
+        let half = (rect.height() * 0.5).floor();
+        vars.max.y = vars.min.y
+            + if state.vars.new_var.is_some() {
+                half
+            } else {
+                wanted.min(half)
+            };
+    }
     let mut locate = None;
-    variables_panel(
-        ui,
-        rect,
-        state,
-        registry,
-        Id::new("graph_vars_dock"),
-        true,
-        &mut locate,
-    );
+    variables_panel(ui, vars, state, registry, root, true, &mut locate);
     if locate.is_some() {
         state.locate_request = locate;
     }
+    let groups: Vec<OutlineGroup> = groups
+        .into_iter()
+        .map(|(title, rows)| {
+            let rows = rows
+                .into_iter()
+                .filter(|(_, name)| name_matches(name, &query));
+            (title, rows.collect::<Vec<_>>())
+        })
+        .filter(|(_, rows)| !rows.is_empty())
+        .collect();
+    let area = Rect::from_min_max(Pos2::new(rect.min.x, vars.max.y), rect.max);
+    if groups.is_empty() {
+        if found == 0 && !query.is_empty() {
+            let none = EmptyState::nothing_matches(&query)
+                .hint("Variables, events and states are searched by name.");
+            if none.show(ui, area) {
+                state.vars.filter.clear();
+            }
+        }
+        return;
+    }
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    // As the variables have it: without the edges of the panel beside the rows.
+    let ground = ui.style().palette.panel;
+    ui.painter().rect_filled(area, 0.0, ground);
+    ui.run_at(
+        area,
+        Direction::TopDown,
+        root.with("outline"),
+        options,
+        |ui| {
+            let mut left = groups.len();
+            for (title, rows) in groups {
+                let bar = Bar {
+                    id: Some(root.with(title)),
+                    ..Bar::new(None, title)
+                };
+                let section = bar.show(ui);
+                let room = ui.available_size().y - BAR_H * (left - 1) as f32;
+                let height = (room / left as f32 - 2.0).max(0.0);
+                left -= 1;
+                section.list(ui, |ui| {
+                    let style = ui.style();
+                    let h = style.metrics.control_height;
+                    let scroll = ScrollArea::new(height.min(rows.len() as f32 * h))
+                        .inset(0.0)
+                        .spacing(0.0);
+                    scroll.show(ui, |ui| {
+                        for (node, name) in rows {
+                            let mut selected = state.selection.contains(&node);
+                            let room = (ui.available().width() - OUTLINE_X - 8.0).max(0.0);
+                            ui.name_next(&name);
+                            // The row without its text: a search marks the letters it found.
+                            let hit = SelectableValue::new(&mut selected, true, "").show(ui);
+                            found_text(
+                                ui,
+                                hit.rect.min.x + OUTLINE_X,
+                                hit.rect,
+                                room,
+                                &name,
+                                &query,
+                                style.palette.text,
+                            );
+                            if hit.hovered {
+                                ui.tooltip_for(hit.rect, &name);
+                            }
+                            if hit.clicked {
+                                jump(state, registry, node);
+                            }
+                        }
+                    });
+                });
+            }
+        },
+    );
 }
 
 /// The Details panel: the selection's properties, or the document's summary.
@@ -120,6 +305,16 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     } = ctx;
     if !ui.ctx().input.pointer_down {
         state.flush_prop_edit(registry);
+        state.flush_var_default_edit(registry);
+    }
+    // A name that was typed for what is not shown any more goes to that, as
+    // it does on a click elsewhere.
+    let shown = shown_here(state);
+    if let Some(d) = state
+        .details_rename
+        .take_if(|d| Some(&d.of) != shown.as_ref())
+    {
+        commit_name(state, registry, &d.of, &d.buf);
     }
     let st = ui.style();
     let pad = st.spacing.padding;
@@ -127,6 +322,7 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     // the same-numbered node of the next graph that takes the document focus.
     let root = Id::new(("graph_details_dock", state.path.as_str()));
     let ctx = BodyCtx {
+        errors: ErrorIndex::of(state),
         registry,
         resolvers: DocResolvers {
             graphs: resolver,
@@ -139,7 +335,6 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     };
     // The node to show on the canvas, when a row that names one is clicked.
     let mut locate = None;
-    ui.ctx_mut().style.slot_fields = true;
     ui.heavier_text(|ui| {
         ui.run_at(
             rect,
@@ -151,7 +346,8 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
             },
             |ui| {
                 let h = ui.available().height();
-                ScrollArea::new(h).inset(0.0).show(ui, |ui| {
+                let area = ScrollArea::new(h).keep_gutter().inset(0.0);
+                area.show(ui, |ui| {
                     let selected: Vec<u64> = state
                         .selection
                         .iter()
@@ -175,8 +371,7 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
                         }
                         many => {
                             let title = format!("{} nodes", many.len());
-                            let icon = state.library.icon("select");
-                            header(ui, icon, &neutral_tone(), &title, Some("Selected"), &st);
+                            header(ui, None, &neutral_tone(), &title, Some("Selected"), &st);
                             node_list(ui, state, &ctx, "Nodes", many, &st, &mut locate);
                         }
                     }
@@ -190,14 +385,25 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     }
 }
 
+/// The one thing that the panel is about, if it is about one.
+fn shown_here(state: &GraphEditorState) -> Option<Renamed> {
+    let mut nodes = (state.selection.iter()).filter(|id| state.doc.node(**id).is_some());
+    match (nodes.next(), nodes.next()) {
+        (Some(id), None) => Some(Renamed::Node(*id)),
+        (None, _) => state.vars.selected.clone().map(Renamed::Variable),
+        _ => None,
+    }
+}
+
 /// The read-only inputs the bodies draw against.
-struct BodyCtx<'a> {
-    registry: &'a NodeRegistry,
+pub(super) struct BodyCtx<'a> {
+    errors: ErrorIndex,
+    pub registry: &'a NodeRegistry,
     resolvers: DocResolvers<'a>,
     mesh_assets: &'a [String],
     auto_mesh: Option<&'a str>,
-    anim: Option<&'a AnimPreview>,
-    root: Id,
+    pub anim: Option<&'a AnimPreview>,
+    pub root: Id,
 }
 
 impl BodyCtx<'_> {
@@ -212,7 +418,7 @@ impl BodyCtx<'_> {
 }
 
 /// A section that names nodes, each once.
-fn node_list(
+pub(super) fn node_list(
     ui: &mut Ui,
     state: &GraphEditorState,
     ctx: &BodyCtx,
@@ -239,8 +445,18 @@ fn summary_body(
     st: &Style,
     locate: &mut Option<u64>,
 ) {
+    // A script graph has the icon that it has in Assets and on its tab.
     let (icon, tone) = match state.domain {
-        GraphDomain::Script => ("script", node_tone("Flow", None)),
+        GraphDomain::Script => {
+            let icon = Color::WHITE;
+            (
+                "graph",
+                NodeTone {
+                    icon,
+                    ..node_tone("", Some(AZURE))
+                },
+            )
+        }
         _ => ("anim-graph", node_tone(ANIM_CATEGORY, None)),
     };
     let icon = state.library.icon(icon);
@@ -250,28 +466,67 @@ fn summary_body(
         1 => format!("1 {one}"),
         n => format!("{n} {one}s"),
     };
+    // The nodes of this canvas first: a count of all of them names more than
+    // can be seen, without a word on where the others are.
+    let (here, elsewhere) = state.nodes_here_and_elsewhere();
+    let elsewhere = match (elsewhere, state.scope) {
+        (0, _) => String::new(),
+        (n, CanvasScope::Pipeline) => format!(" \u{b7} {n} in State Machine"),
+        (n, CanvasScope::Machine) => format!(" \u{b7} {n} outside State Machine"),
+    };
     let size = format!(
-        "{} \u{b7} {}",
-        count(state.doc.nodes.len(), "node"),
+        "{}{elsewhere} \u{b7} {}",
+        count(here, "node"),
         count(state.doc.variables.len(), "variable"),
     );
     paragraph(ui, &size, st.palette.text_secondary, st);
 
+    use crate::engine::node_graph::GraphRealm;
+    let runs_on = match state.doc.realm {
+        GraphRealm::Shared => "Client and server",
+        GraphRealm::Server => "Server",
+        GraphRealm::Client => "Client",
+        GraphRealm::Editor => "Editor",
+    };
+    let cell = labelled_row(ui, "Runs on", st);
+    ui.run_at(
+        cell,
+        Direction::LeftToRight,
+        ctx.root.with("runs on"),
+        UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        },
+        |ui| ReadSlot::new(runs_on).show(ui),
+    );
+    ui.name_next("realm");
+    ui.record(
+        ctx.root.with("realm"),
+        crusty_gui::ui_tree::WidgetKind::Label,
+        runs_on,
+        cell,
+    );
     let found = ctx.problems(state);
-    section(ui, "Problems", st);
     if found.is_empty() {
-        caption(ui, "None. This graph is ready to run.", st);
-    }
-    for (i, mut p) in found.into_iter().enumerate() {
-        if let Some(node) = p.node {
-            p.text = format!("{}: {}", ctx.link(state, node).name, p.text);
+        if let Some(now) = &state.running_on {
+            paragraph(ui, now, st.palette.text, st);
         }
+    } else {
+        section(ui, "Problems", st);
+    }
+    let (missing, rest): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .enumerate()
+        .partition(|(_, p)| p.missing.is_some());
+    missing_variables(ui, state, ctx, &missing, st, locate);
+    for (i, p) in rest {
+        let name = p.node.map(|node| ctx.link(state, node).name);
         let id = ctx.root.with(("graph_details_problem", i));
         let go = p.node.is_some().then_some((id, &mut *locate));
         if go.is_some() {
             ui.name_next(&format!("problem {}", i + 1));
         }
-        problem_row(ui, state, &p, go, st);
+        problem_row(ui, state, &p, name.as_deref(), go, st);
     }
     let entry = |n: &NodeInst| n.type_id == ANIM_ENTRY_TYPE_ID;
     if state.doc.nodes.iter().any(entry) {
@@ -279,55 +534,62 @@ fn summary_body(
     }
 }
 
-/// The strip's selected variable, read back as a declaration. Read-only on
-/// purpose: its editor is the Variables panel's footer, and a third rename
-/// surface would be one more thing to keep from fighting.
-fn variable_body(
+/// The variables that nodes name and that are not there, each once with those nodes and a
+/// button that adds it.
+fn missing_variables(
     ui: &mut Ui,
-    state: &GraphEditorState,
+    state: &mut GraphEditorState,
     ctx: &BodyCtx,
-    slug: &str,
+    problems: &[(usize, Problem)],
     st: &Style,
     locate: &mut Option<u64>,
 ) {
-    let Some(decl) = state.doc.variable(slug) else {
-        return;
-    };
-    let icon = state.library.icon("node-variable");
-    let kind = format!("Variable \u{b7} {}", pin_type_label(&decl.ty));
-    header(
-        ui,
-        icon,
-        &node_tone("Data", None),
-        &decl.label,
-        Some(&kind),
-        st,
-    );
-    section(ui, "Value", st);
-    let default = decl
-        .default
-        .as_ref()
-        .map(prop_display)
-        .unwrap_or_else(|| "\u{2014}".to_string());
-    read_row(ui, "Default", &default, st, st.palette.text_mono);
-    if decl.per_object && may_be_per_object(state.domain, &decl.ty) {
-        read_row(ui, "Set on", "Each object", st, st.palette.text);
+    let slugs: BTreeSet<&str> = problems
+        .iter()
+        .filter_map(|(_, p)| p.missing.as_deref())
+        .collect();
+    for slug in slugs {
+        let its = || {
+            let of = move |it: &&(usize, Problem)| it.1.missing.as_deref() == Some(slug);
+            problems.iter().filter(of)
+        };
+        let all = Problem {
+            node: None,
+            text: match its().count() {
+                1 => "A node uses it.".to_string(),
+                n => format!("{n} nodes use it."),
+            },
+            warning: false,
+            missing: None,
+        };
+        let name = format!("No variable {}", quoted(&label_of_slug(slug)));
+        problem_row(ui, state, &all, Some(&name), None, st);
+        for (i, node) in its().filter_map(|(i, p)| Some((*i, p.node?))) {
+            let id = ctx.root.with(("graph_details_problem", i));
+            ui.name_next(&format!("problem {}", i + 1));
+            ctx.link(state, node).show(ui, id, "", None, st, locate);
+        }
+        add_variable_button(ui, state, ctx.registry, slug);
     }
-    value_now(ui, ctx.anim, slug, st);
-    if let Some(group) = &decl.group {
-        read_row(ui, "Group", group, st, st.palette.text);
+}
+
+/// `Add “Steps”`, which declares the variable that is missing.
+fn add_variable_button(
+    ui: &mut Ui,
+    state: &mut GraphEditorState,
+    registry: &NodeRegistry,
+    slug: &str,
+) {
+    ui.add_space(4.0);
+    ui.name_next(&format!("add {slug}"));
+    let name = quoted(&label_of_slug(slug));
+    let ty = pin_type_label(&state.missing_variable_type(slug, registry));
+    let button = Button::new(format!("Add {name} ({ty})"));
+    let button = button.tooltip("Adds the variable, with the type that its wires need.");
+    if button.show(ui).clicked {
+        state.add_missing_variable(slug, registry);
     }
-    if decl.slug != decl.label {
-        read_row(ui, "Saved as", &decl.slug, st, st.palette.text_mono);
-    }
-    let mut uses = variable_use_nodes(&state.doc, slug);
-    uses.dedup();
-    if uses.is_empty() {
-        section(ui, "Used by", st);
-        caption(ui, "No node uses it.", st);
-    } else {
-        node_list(ui, state, ctx, "Used by", &uses, st, locate);
-    }
+    ui.add_space(6.0);
 }
 
 /// One node: what it is and what it does, its values in groups, and what it
@@ -352,11 +614,17 @@ fn node_body(
     header(ui, icon, &tone, &title, kind, st);
     if let Some(doc) = node_doc(registry, &ctx.resolvers, state, n.id) {
         // Some descriptions are written without their full stop.
-        let doc = format!("{}.", doc.trim_end_matches('.'));
+        let mut doc = format!("{}.", doc.trim_end_matches('.'));
+        if n.type_id == ANIM_STATE_TYPE_ID {
+            doc = format!("{doc} {}", what_it_plays(state, n));
+        }
         paragraph(ui, &doc, st.palette.text_secondary, st);
     }
     for p in ctx.problems(state).iter().filter(|p| p.node == Some(n.id)) {
-        problem_row(ui, state, p, None, st);
+        problem_row(ui, state, p, None, None, st);
+        if let Some(slug) = &p.missing {
+            add_variable_button(ui, state, registry, slug);
+        }
     }
     // The ENTRY node carries the document's preview mesh (ticket 03): the
     // one row the Preview panel is configured from, so it lives where the
@@ -376,7 +644,8 @@ fn node_body(
         ANIM_STATE_TYPE_ID | ANIM_STATE_ALIAS_TYPE_ID
     ) {
         let cell = labelled_row(ui, "Name", st);
-        name_row(ui, state, registry, n, cell, ctx.root);
+        let of = Renamed::Node(n.id);
+        name_row(ui, state, registry, of, &shown_name(n), cell, ctx.root);
     }
     if n.type_id == ANIM_TRANSITION_TYPE_ID {
         let rule = state.doc.regions.get(&n.id).map_or(0, |r| r.nodes.len());
@@ -402,7 +671,16 @@ fn node_body(
         if title == BODY_GROUP {
             bone_figure(ui, state, n, &tone, st);
         }
+        let source = match title == "Animation" && plays_a_file(state, n) {
+            true => Some(plays_row(ui, state, ctx, n, st)),
+            false => None,
+        };
         for (key, label, row) in rows {
+            // Only the field of what it plays: the others do nothing.
+            let of = StateSource::of_key(&key);
+            if source.is_some() && of.is_some() && of != source {
+                continue;
+            }
             let pick = pick_of(n, &key);
             value_row(ui, state, ctx, n, &key, &label, &row, pick, st);
             if pick == Some(Pick::Limb) {
@@ -419,6 +697,53 @@ fn node_body(
             link.show(ui, id, label, Some(arrow), st, locate);
         }
     }
+}
+
+/// What a state plays now, as a sentence.
+fn what_it_plays(state: &GraphEditorState, n: &NodeInst) -> String {
+    if !plays_a_file(state, n) {
+        return "Plays the blend tree in it.".to_string();
+    }
+    let source = StateSource::of(n);
+    let kind = source.label().to_lowercase();
+    match source.file(n) {
+        Some(path) => format!("Plays the {kind} {}.", quoted(asset_label(path))),
+        None => format!("Plays nothing until a {kind} is chosen."),
+    }
+}
+
+/// A state without a tree of its own plays one file.
+fn plays_a_file(state: &GraphEditorState, n: &NodeInst) -> bool {
+    let tree = state.doc.regions.get(&n.id);
+    n.type_id == ANIM_STATE_TYPE_ID && tree.is_none_or(|it| it.nodes.is_empty())
+}
+
+/// The kind of file that a state plays, as a list. Returns the kind whose field is to be shown.
+fn plays_row(
+    ui: &mut Ui,
+    state: &mut GraphEditorState,
+    ctx: &BodyCtx,
+    n: &NodeInst,
+    st: &Style,
+) -> StateSource {
+    let now = StateSource::of(n);
+    let mut picked = now;
+    let cell = labelled_row(ui, "Plays", st);
+    in_field(ui, cell, ctx.root.with(("plays", n.id)), |ui| {
+        ui.name_next("Plays");
+        ComboBox::new("graph_state_plays")
+            .selected_text(now.label())
+            .width(cell.width())
+            .show_ui(ui, |ui| {
+                for it in StateSource::ALL {
+                    SelectableValue::new(&mut picked, it, it.label()).show(ui);
+                }
+            });
+    });
+    if picked != now {
+        state.choose_state_source(n.id, picked, ctx.registry);
+    }
+    picked
 }
 
 /// The skeleton with the bones this node moves in the color of its kind.
@@ -458,7 +783,7 @@ fn bone_figure(ui: &mut Ui, state: &GraphEditorState, n: &NodeInst, tone: &NodeT
 /// The mesh the Preview panel shows the graph on.
 fn preview_section(ui: &mut Ui, state: &mut GraphEditorState, ctx: &BodyCtx, st: &Style) {
     section(ui, "Preview", st);
-    let cell = labelled_row(ui, "Preview Mesh", st);
+    let cell = labelled_row(ui, "Preview mesh", st);
     preview_mesh_row(
         ui,
         state,
@@ -557,6 +882,11 @@ fn value_row(
             ui.named_field(label, |ui| {
                 inline_widget(ui, state, ctx.registry, n.id, &field, 1.0, id)
             });
+            if ctx.errors.is_field_wrong(n.id, key) {
+                let (round, width) = (st.rounding.widget, st.metrics.border);
+                let red = st.palette.danger_text;
+                ui.painter().rect_stroke(cell, round, width, red);
+            }
         }
         InlineKind::Chip(text) => plain_value(ui, cell, text, st, st.palette.text_secondary),
         InlineKind::Raw(text) => {
@@ -596,7 +926,7 @@ fn limb_rows(
 }
 
 /// What the variable `slug` is at this moment, while the graph plays.
-fn value_now(ui: &mut Ui, anim: Option<&AnimPreview>, slug: &str, st: &Style) {
+pub(super) fn value_now(ui: &mut Ui, anim: Option<&AnimPreview>, slug: &str, st: &Style) {
     let Some(param) = anim.and_then(|a| a.params.iter().find(|p| p.slug == slug)) else {
         return;
     };
@@ -653,6 +983,11 @@ fn connections(
             }
             .to_string();
             for end in ends_of(&state.doc, n.id, &pin.slug, output) {
+                // Of a transition the state that is at its other end: this one is known.
+                let end = match step && n.type_id != ANIM_TRANSITION_TYPE_ID {
+                    true => far_state(&state.doc, end, output).unwrap_or(end),
+                    false => end,
+                };
                 let link = NodeLink::to(state, ctx.registry, &docd, end);
                 let arrow = if output { "\u{2192}" } else { "\u{2190}" };
                 // Several wires of one pin are under one label.
@@ -661,6 +996,18 @@ fn connections(
         }
     }
     out
+}
+
+/// The state that the transition `node` leads to, or with `!to` comes from.
+fn far_state(doc: &GraphDoc, node: u64, to: bool) -> Option<u64> {
+    if doc.node(node)?.type_id != ANIM_TRANSITION_TYPE_ID {
+        return None;
+    }
+    let mut edges = doc.edges.iter();
+    match to {
+        true => edges.find(|e| e.from_node == node).map(|e| e.to_node),
+        false => edges.find(|e| e.to_node == node).map(|e| e.from_node),
+    }
 }
 
 /// The nodes a pin is wired to. A reroute is only a bend in the wire: what
@@ -697,11 +1044,17 @@ fn ends_of(doc: &GraphDoc, node: u64, pin: &str, output: bool) -> Vec<u64> {
 }
 
 /// A row with its label drawn; the rest of it, for the value.
-fn labelled_row(ui: &mut Ui, label: &str, st: &Style) -> Rect {
+pub(super) fn labelled_row(ui: &mut Ui, label: &str, st: &Style) -> Rect {
     let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
     row_label(ui, row, label, st);
-    let x = row.min.x + DETAILS_LABEL_W * ui_scale(st);
-    Rect::from_min_max(Pos2::new(x, row.min.y), row.max)
+    let (left, right) = edges_of(row, st);
+    Rect::from_min_max(Pos2::new(left, row.min.y), Pos2::new(right, row.max.y))
+}
+
+/// Where the value of a row begins and ends: where it does in every other panel.
+fn edges_of(row: Rect, st: &Style) -> (f32, f32) {
+    let pad = st.spacing.padding;
+    field_edges(row.min.x - pad, row.max.x + pad + ScrollArea::GUTTER)
 }
 
 /// What sets an input of a node.
@@ -749,7 +1102,7 @@ fn has_wire(state: &GraphEditorState, node: u64, input: &str) -> bool {
     edges.iter().any(|e| e.to_node == node && e.to_pin == input)
 }
 
-/// "(auto)" + every `.mesh` in the project; a pick is one undoable
+/// "Automatic" + every `.mesh` in the project; a pick is one undoable
 /// `SetProperty` on the ENTRY node (`set_preview_mesh`) — the blend space
 /// tab's Mesh row, one document kind over.
 #[allow(clippy::too_many_arguments)]
@@ -767,8 +1120,8 @@ fn preview_mesh_row(
     let current = state.preview_mesh();
     let shown = if current.is_empty() {
         match auto_mesh {
-            Some(m) => format!("(auto) {}", asset_label(m)),
-            None => "(auto)".to_string(),
+            Some(m) => format!("Automatic: {}", asset_label(m)),
+            None => "Automatic".to_string(),
         }
     } else {
         asset_label(&current).to_string()
@@ -790,7 +1143,7 @@ fn preview_mesh_row(
                 .popup_width(cell.width().max(260.0 * s))
                 .show_ui(ui, |ui| {
                     let mut auto = current.is_empty();
-                    if SelectableValue::new(&mut auto, true, "(auto)")
+                    if SelectableValue::new(&mut auto, true, "Automatic")
                         .show(ui)
                         .clicked
                     {
@@ -825,76 +1178,65 @@ fn preview_mesh_row(
 
 /// The Name entry: one text field over a draft that lives on the state, so
 /// typing survives frames; committed on Enter or on losing a focus it had,
-/// as one `SetNodeTitle` (never per keystroke). Until edited, the field
-/// shows the name as the canvas spells it.
-fn name_row(
+/// as one edit (never per keystroke). Until edited, the field shows the name
+/// that the thing has.
+pub(super) fn name_row(
     ui: &mut Ui,
     state: &mut GraphEditorState,
     registry: &NodeRegistry,
-    n: &NodeInst,
+    of: Renamed,
+    shown: &str,
     cell: Rect,
     root: Id,
 ) {
-    let shown = shown_name(n);
-    let mut draft = None;
-    if let Some(d) = state.details_rename.take() {
-        if d.node == n.id {
-            draft = Some(d);
-        } else if d.seen_focus {
-            // Selecting another node while typing is a blur: the text goes
-            // to the node it was typed for, exactly as clicking away would.
-            commit_title(state, registry, d.node, &d.buf);
-        }
-    }
-    let seen_focus = draft.as_ref().is_some_and(|d| d.seen_focus);
-    let mut buf = draft.map(|d| d.buf).unwrap_or_else(|| shown.clone());
+    let draft = state.details_rename.take_if(|d| d.of == of);
+    let had_focus = draft.is_some();
+    let mut buf = draft.map_or_else(|| shown.to_string(), |d| d.buf);
     let (mut submitted, mut cancelled, mut focused) = (false, false, false);
     let field_bg = ui.style().palette.input;
-    ui.run_at(
-        cell,
-        Direction::TopDown,
-        root.with(("graph_details_name", n.id)),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| {
-            ui.name_next("name");
-            let out = TextEdit::new(&mut buf)
-                .width(cell.width())
-                .fill(field_bg)
-                .show_full(ui);
-            submitted = out.submitted;
-            cancelled = out.cancelled;
-            focused = out.focused;
-        },
-    );
+    let id = match &of {
+        Renamed::Node(id) => root.with(("graph_details_name", *id)),
+        Renamed::Variable(slug) => root.with(("graph_details_name", slug.as_str())),
+    };
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    ui.run_at(cell, Direction::TopDown, id, options, |ui| {
+        ui.name_next("name");
+        let out = TextEdit::new(&mut buf)
+            .width(cell.width())
+            .fill(field_bg)
+            .show_full(ui);
+        submitted = out.submitted;
+        cancelled = out.cancelled;
+        focused = out.focused;
+    });
     if cancelled {
         return;
     }
-    if submitted || (seen_focus && !focused) {
-        commit_title(state, registry, n.id, &buf);
-        return;
-    }
-    if focused {
-        state.details_rename = Some(DetailsRename {
-            node: n.id,
-            buf,
-            seen_focus: true,
-        });
+    if submitted || (had_focus && !focused) {
+        commit_name(state, registry, &of, &buf);
+    } else if focused {
+        state.details_rename = Some(DetailsRename { of, buf });
     }
 }
 
-/// Apply a typed name to `node` as one undo entry — unless it is blank or
-/// already what the canvas shows for that node.
-fn commit_title(state: &mut GraphEditorState, registry: &NodeRegistry, node: u64, buf: &str) {
+/// Give what `of` says the typed name, as one undo entry — unless it is blank,
+/// already its name, or the thing is gone.
+fn commit_name(state: &mut GraphEditorState, registry: &NodeRegistry, of: &Renamed, buf: &str) {
     let text = buf.trim();
-    let Some(current) = state.doc.node(node).map(shown_name) else {
-        return;
+    let now = match of {
+        Renamed::Node(id) => state.doc.node(*id).map(shown_name),
+        Renamed::Variable(slug) => state.doc.variable(slug).map(|v| v.label.clone()),
     };
-    if !text.is_empty() && text != current {
-        state.set_node_title(node, Some(text.to_string()), registry);
+    if text.is_empty() || now.is_none_or(|now| now == text) {
+        return;
     }
+    match of {
+        Renamed::Node(id) => state.set_node_title(*id, Some(text.to_string()), registry),
+        Renamed::Variable(slug) => state.rename_variable(slug, text, registry),
+    };
 }
 
 /// The name the canvas spells for a state or alias — the Name row's baseline.
@@ -919,7 +1261,8 @@ fn node_identity(
         .unwrap_or_else(|| n.type_id.clone());
     if state.domain.is_animation() {
         if n.type_id == ANIM_STATE_TYPE_ID {
-            return (shown_name(n), "State".to_string());
+            // The preview names the state that plays, which often is another one.
+            return (shown_name(n), "Selected state".to_string());
         }
         if n.type_id == ANIM_STATE_ALIAS_TYPE_ID {
             return (shown_name(n), "State Alias".to_string());
@@ -960,19 +1303,19 @@ fn node_identity(
 
 fn domain_label(domain: GraphDomain) -> &'static str {
     match domain {
-        GraphDomain::Script => "Script graph",
-        GraphDomain::Animation => "Animation graph",
-        GraphDomain::AnimationRule { .. } => "Transition rule",
+        GraphDomain::Script => "Script Graph",
+        GraphDomain::Animation => "Animation Graph",
+        GraphDomain::AnimationRule { .. } => "Transition Rule",
     }
 }
 
-fn ui_scale(st: &Style) -> f32 {
+pub(super) fn ui_scale(st: &Style) -> f32 {
     (st.metrics.row_height / BASE_ROW_H).max(0.1)
 }
 
-/// What the panel is about: its icon on a tile in the colors of its kind, its
-/// name, and under it what kind of thing it is.
-fn header(
+/// What the panel is about: its icon on a tile in the colors of its kind, if it
+/// is of one kind, its name, and under it what kind of thing it is.
+pub(super) fn header(
     ui: &mut Ui,
     icon: Option<TextureId>,
     tone: &NodeTone,
@@ -986,19 +1329,25 @@ fn header(
         Pos2::new(row.min.x, row.center().y - TILE * s * 0.5),
         Vec2::splat(TILE * s),
     );
-    ui.painter().rect_filled(tile, 7.0 * s, tone.deep);
+    let mut x = row.min.x;
     if let Some(icon) = icon {
+        ui.painter().rect_filled(tile, 7.0 * s, tone.deep);
         paint_icon(ui, icon, tile.center(), TILE_ICON * s, tone.icon);
+        x = tile.max.x + 10.0 * s;
     }
-    let x = tile.max.x + 10.0 * s;
     let room = row.max.x - x;
-    let (big, small) = (st.fonts.title, st.fonts.small);
+    let (big, small) = (TITLE, st.fonts.body);
     let title_y = match kind {
-        Some(_) => tile.min.y - 4.0 * s,
+        Some(_) => tile.min.y - 3.0 * s,
         None => tile.center().y - big * TEXT_MID,
     };
     let color = st.palette.text;
-    line(ui, Pos2::new(x, title_y), title, big, color, room);
+    let bold = FontFamily::Medium;
+    let title = ui
+        .text_mut()
+        .elide_family(title, big, room.max(1.0), Elide::End, bold);
+    let at = Pos2::new(x, title_y);
+    ui.painter().text_family(at, &title, big, color, None, bold);
     if let Some(kind) = kind {
         let at = Pos2::new(x, tile.max.y - small * 1.1);
         line(ui, at, kind, small, st.palette.text_secondary, room);
@@ -1006,7 +1355,7 @@ fn header(
 }
 
 /// The start of a group of rows: a hairline, and what they are about.
-fn section(ui: &mut Ui, title: &str, st: &Style) {
+pub(super) fn section(ui: &mut Ui, title: &str, st: &Style) {
     let s = ui_scale(st);
     let row = ui.allocate(Vec2::new(ui.available().width(), 30.0 * s));
     let line = Rect::from_min_size(
@@ -1093,7 +1442,7 @@ impl NodeLink {
             row_label(ui, row, label, st);
         }
         let start = match arrow {
-            Some(_) => row.min.x + DETAILS_LABEL_W * s,
+            Some(_) => edges_of(row, st).0,
             None => row.min.x,
         };
         let cell = Rect::from_min_max(Pos2::new(start, row.min.y), row.max);
@@ -1102,6 +1451,7 @@ impl NodeLink {
             let round = st.rounding.small;
             let mut p = ui.painter();
             p.rect_filled(cell, round, st.palette.hover);
+            ui.tooltip_for(cell, "Show this node");
         }
         if hit.clicked {
             *locate = Some(self.node);
@@ -1124,26 +1474,24 @@ impl NodeLink {
     }
 }
 
-/// One problem: its sign, and what to do about it. With a `go`, a click shows
-/// the node it is about.
+/// One problem: its sign, what it is about if that is not the node shown here, and what to do.
+/// With a `go`, a click shows the node.
 fn problem_row(
     ui: &mut Ui,
     state: &GraphEditorState,
     problem: &Problem,
+    name: Option<&str>,
     go: Option<(Id, &mut Option<u64>)>,
     st: &Style,
 ) {
     let s = ui_scale(st);
-    let status = Palette::invariant_status();
-    let (sign, color) = if problem.warning {
-        ("warning", status.warning)
-    } else {
-        ("error", status.error)
-    };
+    let sign = if problem.warning { "warning" } else { "error" };
     let inset = (ROW_ICON + 7.0) * s;
-    let (w, px) = (ui.available().width(), st.fonts.small);
+    let (w, px) = (ui.available().width(), st.fonts.body);
     let text_w = Some((w - inset).max(1.0));
     let h = ui.painter().measure_text(&problem.text, px, text_w).y;
+    let name_h = name.map_or(0.0, |_| (px * 1.5).round());
+    let h = h + name_h;
     let pad = 4.0 * s;
     let row = ui.allocate(Vec2::new(w, h + pad * 2.0));
     if let Some((id, locate)) = go {
@@ -1159,10 +1507,16 @@ fn problem_row(
     let first_line = row.min.y + pad + px * TEXT_MID;
     if let Some(icon) = state.library.icon(sign) {
         let at = Pos2::new(row.min.x + ROW_ICON * s * 0.5, first_line);
-        paint_icon(ui, icon, at, ROW_ICON * s, color);
+        paint_icon(ui, icon, at, ROW_ICON * s, own_colors(false));
     }
     let at = Pos2::new(row.min.x + inset, row.min.y + pad);
-    ui.painter().text(at, &problem.text, px, color, text_w);
+    // The sign has the colour, and not the words.
+    let text = st.palette.text;
+    if let Some(name) = name {
+        line(ui, at, name, px, text, w - inset);
+    }
+    let at = Pos2::new(at.x, at.y + name_h);
+    ui.painter().text(at, &problem.text, px, text, text_w);
 }
 
 /// Wrapped text over the whole width: what a node does, what is wrong with it.
@@ -1173,20 +1527,21 @@ fn paragraph(ui: &mut Ui, text: &str, color: Color, st: &Style) {
     ui.painter().text(row.min, text, px, color, Some(w));
 }
 
-fn caption(ui: &mut Ui, text: &str, st: &Style) {
+/// A note in place of what is not there. It is read, so it is not dimmer than a label.
+pub(super) fn caption(ui: &mut Ui, text: &str, st: &Style) {
     let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.row_height));
     ui.painter().text(
-        Pos2::new(row.min.x, row.center().y - st.fonts.small * TEXT_MID),
+        Pos2::new(row.min.x, row.center().y - st.fonts.body * TEXT_MID),
         text,
-        st.fonts.small,
-        st.palette.text_disabled,
+        st.fonts.body,
+        st.palette.text_secondary,
         Some(row.width()),
     );
 }
 
 fn row_label(ui: &mut Ui, row: Rect, label: &str, st: &Style) {
-    let s = ui_scale(st);
-    let (px, room) = (st.fonts.body, DETAILS_LABEL_W * s - st.spacing.item);
+    let (px, left) = (st.fonts.body, edges_of(row, st).0);
+    let room = left - row.min.x - st.spacing.item;
     let at = Pos2::new(row.min.x, row.center().y - px * TEXT_MID);
     line(ui, at, label, px, st.palette.text_secondary, room);
 }
@@ -1241,6 +1596,69 @@ mod tests {
     }
 
     #[test]
+    fn a_transition_knows_the_state_at_each_end() {
+        let doc = GraphDoc {
+            nodes: vec![
+                node(1, "state"),
+                node(2, ANIM_TRANSITION_TYPE_ID),
+                node(3, "state"),
+            ],
+            edges: vec![wire(1, 2), wire(2, 3)],
+            ..GraphDoc::default()
+        };
+        assert_eq!(far_state(&doc, 2, false), Some(1));
+        assert_eq!(far_state(&doc, 2, true), Some(3));
+        assert_eq!(far_state(&doc, 1, true), None, "it is a state");
+    }
+
+    #[test]
+    fn outline_numbers_duplicate_events_in_id_order_and_omits_empty_groups() {
+        let mut reg = NodeRegistry::new();
+        node_graph_types::register_std_nodes(&mut reg).unwrap();
+        node_graph_types::register_std_events(&mut reg).unwrap();
+        let mut state = super::super::graph_editor::test_state("graphs/test.graph");
+        state.doc.nodes = vec![
+            node(7, "event_tick"),
+            node(2, "event_tick"),
+            node(3, "print"),
+        ];
+        assert_eq!(
+            outline(&state, &reg),
+            vec![("Events", vec![(2, "Tick".into()), (7, "Tick#2".into())])]
+        );
+        state.doc.nodes.push(node(8, TIMELINE_TYPE_ID));
+        assert_eq!(outline(&state, &reg)[1].0, "Timelines");
+    }
+
+    #[test]
+    fn outline_jumps_between_canvases_without_zooming_or_editing() {
+        let mut state = super::super::graph_editor::test_state("graphs/test.animgraph");
+        let reg = NodeRegistry::new();
+        state.doc.nodes = vec![
+            node(1, ANIM_PIPE_MACHINE_TYPE_ID),
+            node(2, ANIM_STATE_TYPE_ID),
+        ];
+        assert_eq!(outline(&state, &reg).len(), 2);
+        state.view.zoom = 0.75;
+        for (node, scope) in [
+            (2, CanvasScope::Machine),
+            (1, CanvasScope::Pipeline),
+            (2, CanvasScope::Machine),
+        ] {
+            jump(&mut state, &reg, node);
+            assert_eq!(state.scope, scope);
+            assert_eq!(state.view.zoom, 0.75);
+            assert_eq!(state.locate_request.take(), Some(node));
+            assert!(!state.frame_all_on_open);
+        }
+        state.doc.nodes.clear();
+        assert!(outline(&state, &reg).is_empty());
+        jump(&mut state, &reg, 1);
+        assert!(state.locate_request.is_none());
+        assert_eq!(state.stack.undo_len(), 0);
+    }
+
+    #[test]
     fn a_connection_names_the_node_behind_a_bend_in_the_wire() {
         let mut doc = GraphDoc {
             nodes: vec![
@@ -1260,5 +1678,27 @@ mod tests {
         doc.edges.remove(0);
         doc.edges.push(wire(1, 3));
         assert_eq!(ends_of(&doc, 1, "out", true), [5, 3]);
+    }
+    #[test]
+    fn details_show_what_was_chosen_last_and_take_a_typed_name() {
+        let mut reg = NodeRegistry::new();
+        node_graph_types::register_std_nodes(&mut reg).unwrap();
+        let mut state = super::super::graph_editor::test_state("graphs/test.graph");
+        state.doc.nodes.push(node(7, "print"));
+        let score = state.add_variable("Score", PinType::Int, &reg);
+        state.select_only(7);
+        assert_eq!(shown_here(&state), Some(Renamed::Node(7)));
+        state.choose_variable(Some(score.clone()));
+        let shown = Renamed::Variable(score.clone());
+        assert_eq!(shown_here(&state).as_ref(), Some(&shown));
+        assert!(state.vars.asks_details, "opens Details");
+
+        let depth = state.stack.undo_len();
+        commit_name(&mut state, &reg, &shown, " Points ");
+        // The same again, or nothing, is no edit.
+        commit_name(&mut state, &reg, &shown, "Points");
+        commit_name(&mut state, &reg, &shown, "  ");
+        assert_eq!(state.doc.variable(&score).unwrap().label, "Points");
+        assert_eq!(state.stack.undo_len(), depth + 1);
     }
 }

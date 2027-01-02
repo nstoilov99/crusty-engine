@@ -25,8 +25,24 @@ use crate::input::{Event, Key, Modifiers, MouseButton, RawInput};
 use crate::layer::Order;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::PaintCmd;
+use crate::paint::TextureId;
 use crate::style::Style;
 use crate::ui_tree::{Recorder, UiTree};
+
+/// Pictures for the buttons that widgets have of their own: [`Context::icons`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WidgetIcons {
+    /// Of a [`SearchField`](crate::widgets::SearchField).
+    pub search: Option<TextureId>,
+    /// Back to the value from before: at the end of a [`FormRow`](crate::widgets::FormRow).
+    pub reset: Option<TextureId>,
+    /// Before the text of a warning.
+    pub warning: Option<TextureId>,
+    /// Before the text of what stops a save.
+    pub error: Option<TextureId>,
+    /// Of [`Button::add`](crate::widgets::Button::add).
+    pub add: Option<TextureId>,
+}
 
 #[derive(Default)]
 pub struct Context {
@@ -44,6 +60,9 @@ pub struct Context {
     /// Active style; read by widgets every frame. Swap freely between
     /// frames to retheme the UI.
     pub style: Style,
+    /// The pictures on the buttons that widgets have of their own. The host
+    /// sets them once; without them those buttons are drawn with lines.
+    pub icons: WidgetIcons,
     /// In-flight drag-and-drop payload (type-erased).
     pub dnd: DragDrop,
 
@@ -81,6 +100,9 @@ pub struct Context {
     /// flyouts). Dismissal is resolved here once per frame — see
     /// [`modal`](self::modal).
     modals: ModalStack,
+    /// See [`escape_is_for`](Self::escape_is_for), and the frame in which it was said.
+    escape: Option<(Id, u64)>,
+    escaped: Option<Id>,
     /// Input for the next frames: see [`next_step`](Self::next_step).
     waiting: VecDeque<InputStep>,
     /// The next frame gets none of it.
@@ -110,6 +132,9 @@ pub(crate) struct TooltipState {
     pub pending: Option<u64>,
     /// Guards against double paint if two widgets share an anchor hash.
     pub shown_this_frame: bool,
+    /// The panel whose rows are being drawn, and the area it is in: see
+    /// [`Ui::rows_of_panel`].
+    pub rows: Option<(Option<Id>, Rect)>,
 }
 
 /// What one frame gets of the input.
@@ -174,13 +199,30 @@ impl Context {
                 }
                 self.unfocused = !*now;
             }
+            match ev {
+                Event::PointerButton { pressed: true, .. } => self.memory.focus_by_mouse = true,
+                Event::Key {
+                    key, pressed: true, ..
+                } if key.moves_focus() => self.memory.focus_by_mouse = false,
+                _ => {}
+            }
             self.input.apply_event(ev);
         }
         self.input.detect_double_press(step.time);
         // Rule 1: transient surfaces die here, before any widget reads the
         // input, so the dismissing press can be consumed on the way through.
-        self.modals
-            .resolve(&mut self.input, self.focus_lost, self.frame_index);
+        let window_opened = (self.memory).modal_window_opened(|id| self.modals.is_open(id));
+        self.modals.resolve(
+            &mut self.input,
+            self.focus_lost,
+            window_opened,
+            self.frame_index,
+        );
+        let escape = self.escape.take();
+        self.escaped = escape
+            .filter(|(_, frame)| self.frame_index.saturating_sub(*frame) <= 1)
+            .map(|(id, _)| id)
+            .filter(|_| self.input.consume_key(Key::Escape));
         self.paint.clear();
         self.overlay_paint.clear();
         self.layers.clear();
@@ -290,6 +332,16 @@ impl Context {
         now
     }
 
+    /// Where Tab begins while nothing has the keyboard: the surface under the pointer, unless a
+    /// modal window is over that.
+    fn area_for_tab(&self) -> Option<Id> {
+        let area = self.hovered_area.and_then(|id| self.memory.area(id));
+        match self.memory.front_modal() {
+            Some(front) if area.is_none_or(|it| it.order <= Order::Modal) => Some(front),
+            _ => self.hovered_area,
+        }
+    }
+
     pub fn end_frame(&mut self) -> FrameOutput {
         debug_assert!(self.inside_frame, "end_frame called without begin_frame");
         if self.input.pointer_released {
@@ -301,16 +353,20 @@ impl Context {
         // Tab / Shift-Tab moves keyboard focus among widgets that registered
         // as focusable this frame. Handled here, after the whole UI has been
         // built, so the focus order is complete; the change lands next frame.
+        let mut focus_moved = false;
         if let Some(tab) = self.input.key_presses.iter().find(|k| k.key == Key::Tab) {
             let backward = tab.modifiers.contains(Modifiers::SHIFT);
-            self.memory.focus_next(backward, self.hovered_area);
+            self.memory.focus_next(backward, self.area_for_tab());
+            focus_moved = true;
         }
         // Widget-requested focus moves (arrow-key list navigation, combo
         // "enter the dropdown"); same deferred handling as Tab.
         if let Some(scope) = self.memory.focus_scope_requested.take() {
             self.memory.focus_first_in_scope(scope);
+            focus_moved = true;
         } else if let Some(backward) = self.memory.focus_move_requested.take() {
-            self.memory.focus_next(backward, self.hovered_area);
+            self.memory.focus_next(backward, self.area_for_tab());
+            focus_moved = true;
         }
         // The engine seam: does the UI claim this frame's pointer/keyboard,
         // or may the host route them to the scene underneath?
@@ -319,11 +375,13 @@ impl Context {
             || self.memory.active_widget.is_some()
             || self.dnd.is_dragging();
         let wants_pointer = owns_pointer || self.memory.any_widget_contains(self.input.pointer_pos);
-        let wants_keyboard = self.memory.focused_widget.is_some();
+        let focused = self.memory.focused_widget;
+        let wants_keyboard = focused.is_some() && focused != self.memory.list_focus;
         if let Some(tree) = &mut self.tree {
             tree.end_frame();
         }
         self.memory.end_frame(8);
+        self.memory.focus_moved = focus_moved;
         self.inside_frame = false;
         self.frame_index = self.frame_index.wrapping_add(1);
         debug_assert!(
@@ -544,6 +602,18 @@ impl Context {
         self.modals.top()
     }
 
+    /// The next press of Escape is for `id` alone, and no other widget sees it. For a surface
+    /// that leaves the other keys and the pointer to the host, and so is not on the modal stack:
+    /// it says so in each frame in which it is there.
+    pub fn escape_is_for(&mut self, id: Id) {
+        self.escape = Some((id, self.frame_index));
+    }
+
+    /// Whether Escape was pressed for `id` in this frame.
+    pub fn is_escaped(&self, id: Id) -> bool {
+        self.escaped == Some(id)
+    }
+
     /// Is any transient surface open? Hosts gate single-key shortcuts on this.
     #[inline]
     pub fn modal_any_open(&self) -> bool {
@@ -620,6 +690,14 @@ impl Context {
         self.memory.text_focus
     }
 
+    /// Does a text field have the keys, or did one have them last frame?
+    /// Use for shortcuts before all fields have been drawn. The field that
+    /// releases focus this frame still owns the key that ended the edit.
+    #[inline]
+    pub fn text_has_keys(&self) -> bool {
+        self.text_focused() || self.text_was_focused()
+    }
+
     /// Take the keyboard from a widget that was not drawn this frame. Call it
     /// at the end of a frame in which a key hid something; a click takes the
     /// keyboard away by itself. Not done on every frame: a list does not draw
@@ -665,9 +743,8 @@ impl Context {
         !self.waiting.is_empty()
     }
 
-    /// Did a text field hold the keyboard last frame? For a question asked
-    /// before this frame's widgets are drawn, when
-    /// [`text_focused`](Self::text_focused) is not known yet.
+    /// Did a text field hold the keyboard last frame? For shortcut handling
+    /// before drawing the widgets, use [`text_has_keys`](Self::text_has_keys).
     #[inline]
     pub fn text_was_focused(&self) -> bool {
         self.memory.text_focus_before
@@ -733,6 +810,18 @@ impl Context {
         self.predicted_dt
     }
     #[inline]
+    /// No tooltip appears while this is called in each frame: for a window
+    /// that took the keyboard and left the pointer on something behind it.
+    pub fn hold_tooltips(&mut self) {
+        self.tooltip.hover_start = self.time;
+    }
+
+    /// Something that is drawn by now has a tooltip for the place of the pointer. One that asks
+    /// for its own after it takes that one away.
+    pub fn wants_tooltip(&self) -> bool {
+        self.tooltip.pending.is_some()
+    }
+
     pub fn time(&self) -> f64 {
         self.time
     }

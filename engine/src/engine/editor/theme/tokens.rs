@@ -557,6 +557,8 @@ pub struct Status {
     pub info: Color,    //
     /// Destructive ACTIONS (Remove/Delete buttons). Not for messages.
     pub danger: Color,
+    /// The words of one that has no red ground: 6.7:1 on `elevated`.
+    pub danger_text: Color,
     pub mixed: Color,      // mixed multi-selection values
     pub overridden: Color, // prefab/asset override marker
 }
@@ -573,9 +575,9 @@ pub struct Axis {
 pub struct TextColors {
     pub primary: Color,
     pub secondary: Color,
-    /// ~3.6-3.8:1 on header/elevated: RECORDED decision, disabled text is
-    /// allowed below AA (see DESIGN.md contrast table); never for essential
-    /// information, never legal on `hover`/`active`.
+    /// At least 3.6:1 on every surface up to `hover`: RECORDED decision, disabled
+    /// text is allowed below AA (see DESIGN.md contrast table); never for
+    /// essential information, never legal on `active`.
     pub disabled: Color,
     /// Numeric values, paths, logs.
     pub mono: Color,
@@ -624,7 +626,7 @@ pub struct Metrics {
     /// Alpha for transient surfaces (menus, dropdowns, tooltips) ONLY.
     /// 1.0 disables translucency globally. Simple alpha — no blur.
     pub popover_alpha: f32, // 0.96
-    pub scrim_alpha: f32,   // 0.45 — behind modals
+    pub scrim_alpha: f32,   // 0.55 — behind modals
 }
 
 impl Metrics {
@@ -640,7 +642,7 @@ impl Metrics {
             spacing: [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0],
             indent: 18.0,
             popover_alpha: 0.96,
-            scrim_alpha: 0.45,
+            scrim_alpha: 0.55,
         }
     }
 }
@@ -821,6 +823,7 @@ impl Palette {
                 success: rgb(95, 200, 117),
                 info: rgb(110, 168, 232),
                 danger: rgb(179, 56, 47),
+                danger_text: rgb(255, 133, 133),
                 mixed: rgb(171, 130, 255),
                 overridden: rgb(255, 167, 38),
             },
@@ -832,7 +835,7 @@ impl Palette {
             text: TextColors {
                 primary: rgb(232, 234, 237),
                 secondary: rgb(170, 176, 182),
-                disabled: rgb(116, 122, 128),
+                disabled: rgb(130, 136, 142),
                 mono: rgb(198, 203, 211),
             },
         }
@@ -1038,7 +1041,7 @@ mod tests {
             (
                 "disabled",
                 p.text.disabled,
-                [4.4, 4.3, 4.1, 3.8, 3.6, 3.0, 2.5],
+                [5.4, 5.2, 4.9, 4.6, 4.4, 3.6, 3.0],
             ),
         ];
 
@@ -1232,6 +1235,6 @@ mod tests {
         assert_eq!([m.row_height, m.control_height], [22.0, 24.0]);
         assert_eq!(m.spacing, [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0]);
         assert_eq!(m.indent, 18.0);
-        assert_eq!([m.popover_alpha, m.scrim_alpha], [0.96, 0.45]);
+        assert_eq!([m.popover_alpha, m.scrim_alpha], [0.96, 0.55]);
     }
 }

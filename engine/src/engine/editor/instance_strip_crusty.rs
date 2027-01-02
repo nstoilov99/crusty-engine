@@ -9,25 +9,35 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
-use crusty_gui::widgets::{show_tooltip_for, Button, Popup};
+use crusty_gui::widgets::{show_tooltip_for, Button, Note, Popup};
+use schema::Kind;
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
-use super::asset_field_crusty::AssetField;
+use super::asset_field_crusty::{asset_name, AssetField};
 use super::edits::Targets;
 use super::icons::{own_colors, paint_icon};
-use super::inspector_crusty::{chevron, ground, BODY_X, CHEVRON_X};
-use super::instance_look::{changes, line_of, Line};
+use super::instance_look::{line_of, overrides, Line};
 use super::instances::Target;
+use super::object_values_crusty::SceneObjects;
 use super::pick_list::line_text;
 use super::prefab_apply::{part_there, Applied};
-use super::row_layout::{draw_label, label_width, END_W, FIELD_H, GAP};
+use super::property_panel::{chevron, section, Bar, SMALL_H};
+use super::read_rows::{read_out, slot, word, ReadRows};
+use super::row_layout::{END_W, FIELD_H, GAP, LABEL_ABOVE_H};
 use super::theme::Palette;
 use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Override;
+
+/// Between two small buttons.
+const BUTTON_GAP: f32 = 6.0;
+/// Of the mark that opens the list, before the count.
+const FOLD_W: f32 = 14.0;
+/// What a change says that the prefab has no place for.
+const NOT_THERE: &str = "not in prefab";
 
 /// What the user does with an instance as a whole, by the id of its root.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,36 +75,33 @@ pub(super) fn instance_strip(
         [] => (&*instance.link.prefab, ""),
         at => instance.prefab_at(at)?,
     };
+    let root = targets.scene.id_of(outer)?;
     let all = instance.link.overrides.iter();
+    let all = all.filter(|it| it.at.starts_with(&at));
+    // Whether it is applied, and waits for that to be saved: the prefab has it already.
+    let waits = |it: &&Override| waiting.iter().any(|own| own.is_of(root, &instance, it));
+    let (applied, changes): (Vec<_>, Vec<_>) = all.partition(waits);
     let mut strip = Strip {
-        root: targets.scene.id_of(outer)?,
-        changes: all.filter(|it| it.at.starts_with(&at)).collect(),
+        root,
+        changes,
+        has_applied: !applied.is_empty(),
         at: &at,
         prefab,
         instance: &instance,
         registry: targets.registry,
-        waiting,
+        objects: SceneObjects::new(targets.scene, targets.registry, icons),
         icons,
         asked: None,
     };
-    let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
-    ui.add_space(6.0);
-    ui.named("Instance", |ui| {
-        ui.horizontal(|ui| {
-            ui.add_space(BODY_X);
-            ui.vertical(|ui| {
-                match strip.at {
-                    [] => strip.prefab(ui, assets),
-                    _ => strip.prefab_inside(ui, around),
-                }
-                strip.trouble(ui);
-                strip.changes(ui, is_open);
-            });
-        });
+    section(ui, Bar::new(strip.icon("prefab"), "Instance"), |ui| {
+        match strip.at {
+            [] => strip.prefab(ui, assets),
+            _ => strip.prefab_inside(ui, around, assets),
+        }
+        strip.trouble(ui);
+        strip.changes(ui, is_open);
     });
-    let asked = strip.asked;
-    ground(ui, top, below, ui.style().palette.header);
-    asked
+    strip.asked
 }
 
 struct Strip<'a> {
@@ -104,11 +111,12 @@ struct Strip<'a> {
     /// Where the one that is shown is in it.
     at: &'a [Uuid],
     prefab: &'a str,
-    /// Of this one and all in it.
+    /// Of this one and all in it, as far as the prefab does not have them.
     changes: Vec<&'a Override>,
+    /// The prefab has some, and has to be saved.
+    has_applied: bool,
     registry: &'a ComponentRegistry,
-    /// What waits for a save of its prefab.
-    waiting: &'a [Applied],
+    objects: SceneObjects<'a>,
     icons: &'a HashMap<String, TextureId>,
     asked: Option<InstanceEdit>,
 }
@@ -122,74 +130,28 @@ impl Strip<'_> {
         Id::new(what).with(self.root).with(self.at)
     }
 
-    /// Whether it is applied, and waits for that to be saved.
-    fn waits(&self, it: &Override) -> bool {
-        let mut waiting = self.waiting.iter();
-        waiting.any(|own| own.is_of(self.root, self.instance, it))
-    }
-
     /// Which one it is of.
     fn prefab(&mut self, ui: &mut Ui, assets: &mut AssetBrowserPanel) {
         let field = AssetField {
-            id: self.id("prefab of"),
-            label: "Prefab",
             help: "What this is an instance of. Another one keeps the changes that fit it.",
-            indent: 0.0,
-            types: &[AssetType::Prefab],
             can_be_none: false,
-            mixed: false,
-            is_own: false,
-            end: None,
+            ..AssetField::new(self.id("prefab of"), "Prefab", &[AssetType::Prefab])
         };
-        let line = Vec2::new(ui.available_size().x, FIELD_H);
-        let line = Rect::from_min_size(ui.cursor(), line);
         let (_, new) = field.show(ui, self.prefab, assets, self.icons);
         // Somebody can paste nothing.
         let new = new.filter(|new| !new.is_empty() && new != self.prefab);
         self.asked = new.map(|new| InstanceEdit::Relink(self.root, new));
-        self.open(ui, line);
-    }
-
-    /// The button at the end of `line` that leads to the prefab itself.
-    fn open(&mut self, ui: &mut Ui, line: Rect) {
-        let at = Pos2::new(line.max.x - END_W + 2.0, line.min.y);
-        let at = Rect::from_min_size(at, Vec2::new(END_W - 4.0, FIELD_H));
-        // A variant opens without the prefab that it is made from.
-        let trouble = self.instance.trouble_at(self.at);
-        let file = file_name(self.prefab);
-        let open = Button::new("").icon(self.icon("arrow-right")).ghost();
-        let open = open.icon_tint(ui.style().palette.text_secondary);
-        let open = open.tooltip(format!("Open {file} in a tab of its own"));
-        let open = open.takes_focus(false).at(at);
-        let open = open.enabled(trouble.is_none_or(|it| it.path() != self.prefab));
-        let options = UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        };
-        let id = self.id("open");
-        let (is_clicked, _) = ui.run_at(line, Direction::LeftToRight, id, options, |ui| {
-            ui.name_next("open");
-            open.show(ui).clicked
-        });
-        if is_clicked {
-            self.asked = Some(InstanceEdit::Open(self.prefab.to_string()));
-        }
     }
 
     /// The same, where only the prefab around it can change that.
-    fn prefab_inside(&mut self, ui: &mut Ui, around: &str) {
-        let width = ui.available_size().x;
-        let row = ui.allocate(Vec2::new(width, FIELD_H));
-        let start = label_width(width);
-        let help = format!("What this is an instance of. It is set in {around}.");
-        draw_label(ui, row, "Prefab", &help, start, false);
-        let (left, font) = (row.min.x + start, ui.style().fonts.body);
-        let room = row.max.x - END_W - left;
-        let path = ui.painter().elide(self.prefab, font, room, Elide::Start);
-        line_text(ui, left, row, room, &path, ui.style().palette.text);
-        ui.name_next("Prefab");
-        ui.record(self.id("prefab"), WidgetKind::Label, self.prefab, row);
-        self.open(ui, row);
+    fn prefab_inside(&mut self, ui: &mut Ui, around: &str, assets: &mut AssetBrowserPanel) {
+        let field = AssetField {
+            help: "What this is an instance of.",
+            parent: Some(file_name(around)),
+            is_read_only: true,
+            ..AssetField::new(self.id("prefab of"), "Prefab", &[AssetType::Prefab])
+        };
+        field.show(ui, self.prefab, assets, self.icons);
     }
 
     /// Why it has nothing of its prefab.
@@ -218,61 +180,67 @@ impl Strip<'_> {
     /// How many there are, and a line for each if that is open.
     fn changes(&mut self, ui: &mut Ui, is_open: &mut bool) {
         let count = self.changes.len();
-        let row = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
         let options = UiOptions {
             padding: Vec2::ZERO,
             spacing: GAP,
         };
         let across = Direction::LeftToRight;
-        let text = match count {
-            0 => "No changes".to_string(),
-            count => changes(count),
-        };
-        // No button here has the keys after a click: Ctrl+Z must still undo.
-        let revert = Button::new("Revert all").ghost().takes_focus(false);
-        let revert = revert.tooltip("Make all of it as it is in the prefab");
-        let revert_w = revert.desired_size(ui).x;
         // Into the prefab around it, if it is inside one.
         let file = file_name(&self.instance.link.prefab);
-        let apply = Button::new("Apply all").ghost().takes_focus(false);
-        let apply = apply.tooltip(format!("Make {file} as this is"));
         let unused = self.unused();
         let can_apply = |it: &&Override| {
             let is_unused = unused.contains(&std::ptr::from_ref(*it));
-            part_there(it, is_unused, file).is_ok() && !self.waits(it)
+            part_there(it, is_unused, file).is_ok()
         };
-        let apply = apply.enabled(self.changes.iter().any(can_apply));
-        let apply_w = apply.desired_size(ui).x;
+        let can_apply = self.changes.iter().any(can_apply);
+        // No button here has the keys after a click: Ctrl+Z must still undo.
+        let revert = Button::new("Revert All").takes_focus(false);
+        let revert = revert.tooltip("Revert All\nMakes this as it is in the prefab again");
+        let apply = Button::new("Apply All").takes_focus(false);
+        let apply = apply.enabled(can_apply);
+        let apply = apply.tooltip(format!("Applies all to {file}"));
+        let width_of = |ui: &mut Ui, button: &Button| button.desired_size(ui).x.ceil();
+        let (revert_w, apply_w) = (width_of(ui, &revert), width_of(ui, &apply));
+        let width = ui.available_size().x;
+        let font = ui.style().fonts.body;
+        let room = width - END_W - revert_w - apply_w - BUTTON_GAP - 2.0 * GAP - FOLD_W;
+        let text = overrides(count);
+        let is_below = count > 0 && ui.painter().measure_text(&text, font, None).x > room;
+        let lines = if is_below { 2.0 } else { 1.0 };
+        let all = ui.allocate(Vec2::new(width, lines * FIELD_H + (lines - 1.0) * GAP));
+        let row = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
         let end = row.max.x - END_W;
         let more = Pos2::new(end + 2.0, row.min.y);
         let more = Rect::from_min_size(more, Vec2::new(END_W - 4.0, FIELD_H));
-        let revert_at = Pos2::new(end - revert_w, row.min.y);
-        let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
-        let apply_at = Pos2::new(revert_at.min.x - apply_w, row.min.y);
-        let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, FIELD_H));
-        // Left of the words, as in the title of a section.
-        let fold = Pos2::new(row.min.x - BODY_X, row.min.y);
+        let buttons_y = all.max.y - (FIELD_H + SMALL_H) * 0.5;
+        let revert_at = Pos2::new(end - revert_w, buttons_y);
+        let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, SMALL_H));
+        let apply_at = Pos2::new(revert_at.min.x - BUTTON_GAP - apply_w, buttons_y);
+        let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, SMALL_H));
         let buttons_x = match count {
             0 => end,
+            _ if is_below => end,
             _ => apply_at.min.x,
         };
-        let fold = Rect::from_min_max(fold, Pos2::new(buttons_x - GAP, row.max.y));
+        let fold = Rect::from_min_max(row.min, Pos2::new(buttons_x - GAP, row.max.y));
 
         ui.name_next("changes");
         let fold_id = self.id("changes of");
         let resp = ui.interact(fold_id, fold);
         let style = ui.style();
-        let color = match (count, resp.hovered) {
-            (0, _) => style.palette.text_disabled,
-            (_, true) => style.palette.text,
-            (_, false) => style.palette.text_secondary,
+        let color = match count {
+            0 => style.palette.text_secondary,
+            _ => style.palette.text,
         };
+        let mut text_x = row.min.x;
         if count > 0 {
-            let at = Pos2::new(row.min.x - BODY_X + CHEVRON_X, fold.center().y);
+            let at = Pos2::new(row.min.x + 5.0, fold.center().y);
             chevron(ui, at, *is_open, resp.hovered);
+            text_x += FOLD_W;
         }
-        line_text(ui, row.min.x, fold, fold.max.x - row.min.x, &text, color);
-        if let Some(node) = ui.record(fold_id, WidgetKind::Header, &text, fold) {
+        line_text(ui, text_x, fold, fold.max.x - text_x, &text, color);
+        // For scripts the same in a wide panel and in a narrow one.
+        if let Some(node) = ui.record(fold_id, WidgetKind::Header, &overrides(count), fold) {
             node.checked = Some(*is_open);
         }
         if resp.clicked {
@@ -280,10 +248,8 @@ impl Strip<'_> {
         }
 
         let buttons = self.id("buttons");
-        let ((applies, does_revert), _) = ui.run_at(row, across, buttons, options, |ui| {
-            if self.at.is_empty() {
-                self.more(ui, more);
-            }
+        let ((applies, does_revert), _) = ui.run_at(all, across, buttons, options, |ui| {
+            self.more(ui, more);
             if count == 0 {
                 return (false, false);
             }
@@ -294,18 +260,38 @@ impl Strip<'_> {
         });
         if applies {
             // Also what cannot be: the user is told why.
-            let new = self.changes.iter().filter(|it| !self.waits(it));
-            let targets = new.map(|it| Target::of(it)).collect();
+            let targets = self.changes.iter().map(|it| Target::of(it)).collect();
             self.asked = Some(InstanceEdit::Apply(self.root, targets));
         }
         if does_revert {
             let targets = self.changes.iter().map(|it| Target::of(it)).collect();
             self.asked = Some(InstanceEdit::Revert(self.root, targets));
         }
+        self.save_prefab(ui, asset_name(file));
         if *is_open && count > 0 {
             self.lines(ui);
         }
+        // Their arrows lead to zero, and they are not in the list.
+        if self.at.is_empty() && *is_open && count > 0 {
+            ui.named("place", |ui| {
+                Note::new("Position and rotation belong to this instance").show(ui)
+            });
+        }
         ui.add_space(4.0);
+    }
+
+    /// What was applied is in the open prefab and not in its file: the other instances still
+    /// have the old one.
+    fn save_prefab(&mut self, ui: &mut Ui, prefab: &str) {
+        if !self.has_applied {
+            return;
+        }
+        let text = format!("{prefab} has unsaved changes");
+        let save = format!("Save {prefab}");
+        let note = Note::new(&text).button(Some(&save));
+        if ui.named("applied", |ui| note.show(ui)) {
+            self.asked = Some(InstanceEdit::Save(self.root));
+        }
     }
 
     /// What is done once, and should not be next to what is done often.
@@ -317,13 +303,26 @@ impl Strip<'_> {
         if button.tooltip("More").at(at).show(ui).clicked {
             Popup::toggle(ui, popup);
         }
+        const NOT_THERE: &str = "The file of the prefab is not there";
+        // A variant opens without the prefab that it is made from.
+        let trouble = self.instance.trouble_at(self.at);
+        let is_gone = trouble.is_some_and(|it| it.path() == self.prefab);
         let can_unlink = self.instance.base.is_some();
-        let mut unlinks = false;
+        let (mut unlinks, mut opens) = (false, false);
         ui.named("more", |ui| {
-            Popup::new(popup, at, 160.0).show(ui, |ui| {
-                unlinks = ui.menu_item_enabled("Unlink Prefab", can_unlink);
+            Popup::new(popup, at, 0.0).show(ui, |ui| {
+                opens = ui.menu_item_blocked("Open Prefab", None, is_gone.then_some(NOT_THERE));
+                // One inside another belongs to the prefab around it.
+                if self.at.is_empty() {
+                    ui.separator();
+                    let why = (!can_unlink).then_some(NOT_THERE);
+                    unlinks = ui.menu_item_blocked("Unlink Prefab", None, why);
+                }
             });
         });
+        if opens {
+            self.asked = Some(InstanceEdit::Open(self.prefab.to_string()));
+        }
         if unlinks {
             self.asked = Some(InstanceEdit::Unlink(self.root));
         }
@@ -351,93 +350,127 @@ impl Strip<'_> {
         self.asked = asked.or(self.asked.take());
     }
 
-    fn line(&self, ui: &mut Ui, line: &Line, of: &Override) -> Option<InstanceEdit> {
+    /// The name of what is changed, with where it is, and below that its value to read, at the end
+    /// of which is what can be done with it.
+    fn line(&self, ui: &mut Ui, line: &Line<'_>, of: &Override) -> Option<InstanceEdit> {
         // Not by its place in the list, which another one can have by the end of a click.
         let id = self.id("change").with(&of.at);
         let id = id.with(format!("{:?} {:?}", of.part, of.path));
-        let row = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
-        let style = ui.style();
-        let (place, value) = match line.is_used {
-            true => (style.palette.text_secondary, style.palette.text),
-            false => (style.palette.text_disabled, style.palette.text_disabled),
+        let prefab = file_name(&self.instance.link.prefab);
+        let (back, tip) = match line.is_used {
+            true => ("Revert", "Revert\nBack to the prefab"),
+            false => ("Remove", "Remove this override"),
         };
-        let shown = match line.is_used {
-            true => &*line.value,
-            false => "not in prefab",
+        // A click leaves the keys where they are: Ctrl+Z must still undo.
+        let small = |label: &str, tip: &str| {
+            let button = Button::new(label).tooltip(tip);
+            button.takes_focus(false).tab_stop()
         };
-        let end = row.max.x - 2.0 * END_W;
-        let room = (end - row.min.x).max(0.0);
-        let font = style.fonts.body;
-        let value_w = ui.painter().measure_text(shown, font, None).x.ceil();
-        let value_w = value_w.min(room * 0.45);
-        line_text(ui, end - GAP - value_w, row, value_w + 1.0, shown, value);
-        let room = room - value_w - 3.0 * GAP;
-        let words = place_in(line, ui, room);
-        line_text(ui, row.min.x, row, room + 1.0, &words, place);
+        let back = small(back, tip);
+        let apply = small("Apply", &format!("Applies to {prefab}"));
+        let can_apply = part_there(of, !line.is_used, prefab).is_ok();
 
-        let slot = |place: f32| {
-            let at = Pos2::new(end + 2.0 + place * END_W, row.min.y);
-            Rect::from_min_size(at, Vec2::new(END_W - 4.0, FIELD_H))
+        let width = ui.available_size().x;
+        let name = ui.allocate(Vec2::new(width, LABEL_ABOVE_H));
+        let style = ui.style();
+        let font = style.fonts.body;
+        let (place, whole) = (line.place(), width - END_W);
+        let shown = match ui.painter().measure_text(&place, font, None).x <= whole {
+            true => place.clone(),
+            false => words_in(&line.words(), ui, font, whole),
         };
-        let whole = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
-        if ui.contains_pointer(whole) {
-            let mut tip = line.text();
-            if !line.is_used {
-                tip += ". The prefab does not have this any more.";
-            }
-            show_tooltip_for(ui, whole, &tip);
+        let first = name.min.x;
+        line_text(ui, first, name, whole, &shown, style.palette.text);
+        if shown != place && ui.contains_pointer(name) {
+            show_tooltip_for(ui, name, &place);
         }
-        ui.name_next("change");
-        ui.record(id, WidgetKind::Label, shown, whole);
-        let (icon, color, tip) = match line.is_used {
-            true => ("undo", style.palette.accent_active, "Back to the prefab"),
-            false => ("close", place, "Remove this change"),
+
+        // The buttons end where the fields do.
+        let row = Rect::from_min_size(ui.cursor(), Vec2::new(width, FIELD_H));
+        let mut end = row.max.x - END_W;
+        let mut place = |ui: &mut Ui, button: &Button| {
+            let width = button.desired_size(ui).x.ceil();
+            let at = Pos2::new(end - width, row.min.y + (FIELD_H - SMALL_H) * 0.5);
+            end = at.x - BUTTON_GAP;
+            Rect::from_min_size(at, Vec2::new(width, SMALL_H))
         };
-        let button = Button::new("").icon(self.icon(icon)).ghost().at(slot(1.0));
-        let button = button.icon_tint(color).tooltip(tip).takes_focus(false);
-        let options = UiOptions {
+        let back_at = place(ui, &back);
+        let apply_at = can_apply.then(|| place(ui, &apply));
+        let value = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
+        let options = || UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
         };
-        let prefab = file_name(&self.instance.link.prefab);
-        let waits = self.waits(of);
-        let quiet = style.palette.text_secondary;
-        let (icon, color, tip) = match waits {
-            true => (
-                "save-changes",
-                Palette::invariant_status().warning,
-                format!("Applied. Save {prefab} to update the others."),
-            ),
-            false => ("arrow-up", quiet, format!("Apply to {prefab}")),
+        ui.allocate(Vec2::new(width, FIELD_H));
+        ui.run_at(
+            value,
+            Direction::TopDown,
+            id.with("value"),
+            options(),
+            |ui| self.value(ui, line),
+        );
+        ui.name_next("change");
+        let shown = match line.is_used {
+            true => &*line.value,
+            false => NOT_THERE,
         };
-        let apply = Button::new("").icon(self.icon(icon)).ghost().at(slot(0.0));
-        let apply = apply.icon_tint(color);
-        let apply = apply.tooltip(tip).takes_focus(false);
-        let can_apply = part_there(of, !line.is_used, prefab).is_ok();
-        let (asked, _) = ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
-            let targets = || vec![Target::of(of)];
-            if can_apply {
+        let whole = Rect::from_min_max(name.min, row.max);
+        ui.record(id, WidgetKind::Label, shown, whole);
+
+        let across = Direction::LeftToRight;
+        let (asked, _) = ui.run_at(row, across, id.with("buttons"), options(), |ui| {
+            let applies = apply_at.is_some_and(|at| {
                 ui.name_next("apply");
-                if apply.show(ui).clicked {
-                    return Some(match waits {
-                        true => InstanceEdit::Save(self.root),
-                        false => InstanceEdit::Apply(self.root, targets()),
-                    });
-                }
-            }
+                apply.at(at).show(ui).clicked
+            });
             ui.name_next("reset");
-            let is_clicked = button.show(ui).clicked;
-            is_clicked.then(|| InstanceEdit::Revert(self.root, targets()))
+            let reverts = back.at(back_at).show(ui).clicked;
+            let all = || vec![Target::of(of)];
+            match (applies, reverts) {
+                (true, _) => Some(InstanceEdit::Apply(self.root, all())),
+                (_, true) => Some(InstanceEdit::Revert(self.root, all())),
+                _ => None,
+            }
         });
+        ui.add_space(GAP);
         asked
+    }
+
+    /// The value, to read: a colour with its swatch, a vector with its axes, and what has rows of
+    /// its own in words.
+    fn value(&self, ui: &mut Ui, line: &Line<'_>) {
+        let has_rows = |kind: &Kind| {
+            matches!(
+                kind,
+                Kind::Type(_) | Kind::List(_) | Kind::Array(..) | Kind::Map(_)
+            )
+        };
+        let field = line.field.filter(|(field, _)| !has_rows(&field.kind));
+        if let Some((field, value)) = field.filter(|_| line.is_used) {
+            let mut rows = ReadRows::new(&self.objects, &[]);
+            rows.is_bare = true;
+            rows.called(ui, &line.name, field, value);
+            return;
+        }
+        let palette = ui.style().palette;
+        let (text, color) = match line.is_used {
+            true => (&*line.value, palette.text),
+            false => (NOT_THERE, palette.text_secondary),
+        };
+        let room = slot(ui, ui.available());
+        if !line.is_used {
+            show_tooltip_for(ui, room, "The prefab does not have this any more");
+        }
+        ui.named_field(&line.name, |ui| {
+            read_out(ui, room, &[word(text, color)], text);
+        });
     }
 }
 
-/// The place of `line`, without the first words where there is no room for them.
-fn place_in(line: &Line, ui: &mut Ui, room: f32) -> String {
-    let font = ui.style().fonts.body;
-    for start in 0..line.words.len() {
-        let mut text = line.words[start..].join(" / ");
+/// `Bulb / Point Light`, without the first words where there is no room for them.
+fn words_in(words: &[&str], ui: &mut Ui, font: f32, room: f32) -> String {
+    for start in 0..words.len() {
+        let mut text = words[start..].join(" / ");
         if start > 0 {
             text.insert_str(0, "\u{2026} / ");
         }
@@ -445,6 +478,6 @@ fn place_in(line: &Line, ui: &mut Ui, room: f32) -> String {
             return text;
         }
     }
-    let last = line.words.last().map_or("", |last| last);
-    ui.painter().elide(last, font, room, Elide::End)
+    let last = words.last().map_or("", |last| last);
+    ui.painter().elide(last, font, room, Elide::Middle)
 }

@@ -103,7 +103,7 @@ impl ProjectConfig {
     }
 
     pub fn text(&self) -> ron::Result<String> {
-        ron::ser::to_string_pretty(self, Default::default())
+        ron::ser::to_string_pretty(self, crate::engine::utils::project_ron::pretty())
     }
 
     /// Write `project.ron`, and refresh any exported `net_config.ron` in

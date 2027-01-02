@@ -159,3 +159,26 @@ fn a_scroll_area_reveals_a_row() {
         assert_eq!(show(&mut h, reveal), offset, "{reveal:?}");
     }
 }
+
+/// A text drawn line by line has the lines and the height of one that is drawn whole.
+#[test]
+fn the_lines_of_a_text_are_those_it_is_drawn_with() {
+    let mut h = harness_or_skip!([400, 100]);
+    h.frame(Vec::new(), |ui| {
+        let text = ui.text_mut();
+        let note = "A name  with two spaces, Gr\u{f6}\u{df}e and averyveryverylongwordwithoutanend";
+        let lines = text.wrap(note, 13.0, 90.0);
+        assert!(lines.len() > 3, "{lines:?}");
+        for line in &lines {
+            assert!(text.measure(&line.text, 13.0, None).x <= 91.0, "{line:?}");
+        }
+        let last = lines.last().expect("some");
+        let height = last.top + text.measure(&last.text, 13.0, None).y;
+        let whole = text.measure(note, 13.0, Some(90.0)).y;
+        assert!((height - whole).abs() <= 1.0, "{height} {whole}");
+        let letters = |text: &str| text.split_whitespace().collect::<String>();
+        let all: String = lines.iter().map(|line| letters(&line.text)).collect();
+        assert_eq!(all, letters(note));
+        assert_eq!(text.wrap("One", 13.0, 90.0)[0].top, 0.0);
+    });
+}

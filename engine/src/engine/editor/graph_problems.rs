@@ -5,7 +5,7 @@
 //! here names things as the canvas does and ends in what to do.
 
 use super::graph_editor::{pin_type_label, GraphEditorState};
-use crate::engine::node_graph::{DocDescriptors, ErrorAnchor, GraphError};
+use crate::engine::node_graph::{label_of_slug, DocDescriptors, ErrorAnchor, GraphError};
 
 /// One problem, as the error list and the Details panel show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +14,38 @@ pub(super) struct Problem {
     pub node: Option<u64>,
     pub text: String,
     pub warning: bool,
+    /// The name in the file of the variable that is not there.
+    pub missing: Option<String>,
+}
+
+/// A name in a sentence.
+pub(super) fn quoted(name: &str) -> String {
+    format!("\u{201c}{name}\u{201d}")
+}
+
+/// `text` with the straight quotes around its names curled: a message of the compiler is for
+/// logs too. An apostrophe stays.
+fn curled(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut is_open = false;
+    let mut letters = text.chars().peekable();
+    let mut before = ' ';
+    while let Some(letter) = letters.next() {
+        let after = letters.peek().is_some_and(|it| it.is_alphanumeric());
+        let shown = match letter {
+            '\'' if is_open && !after => '\u{201d}',
+            '\'' if !is_open && !before.is_alphanumeric() => '\u{201c}',
+            _ => letter,
+        };
+        is_open = match shown {
+            '\u{201c}' => true,
+            '\u{201d}' => false,
+            _ => is_open,
+        };
+        before = letter;
+        out.push(shown);
+    }
+    out
 }
 
 /// The node an anchor belongs to. A wire belongs to the node it arrives at.
@@ -34,11 +66,16 @@ pub(super) fn problems(state: &GraphEditorState, docd: &DocDescriptors) -> Vec<P
             node: anchor_node(&e.anchor()),
             text: explain(e, docd),
             warning: false,
+            missing: match e {
+                GraphError::UnknownVariable { slug, .. } if !slug.is_empty() => Some(slug.clone()),
+                _ => None,
+            },
         })
         .chain(state.domain_errors.iter().map(|e| Problem {
             node: e.node,
             text: plain_message(&e.message),
             warning: e.warning,
+            missing: None,
         }))
         .collect()
 }
@@ -66,10 +103,15 @@ pub(super) fn property_of(message: &str) -> Option<&str> {
 /// `trigger`)" is "No trigger is set." The property is the name in the file;
 /// the row on the node has its own.
 pub(super) fn plain_message(message: &str) -> String {
+    curled(&unquoted_message(message))
+}
+
+/// [`plain_message`] with the quotes of the compiler, by which it is taken apart.
+fn unquoted_message(message: &str) -> String {
     if let Some((file, inner)) = nested(message) {
         let node = inner.split_once("' names no ").map(|(node, _)| node);
         let node = node.map_or(String::new(), |node| format!(", {node}'"));
-        return format!("In {file}{node}: {}", plain_message(inner));
+        return format!("In {file}{node}: {}", unquoted_message(inner));
     }
     let mut text = message.to_string();
     while let Some(start) = text.find(" (property `") {
@@ -96,9 +138,29 @@ pub(super) fn named_message(message: &str, node: Option<&str>) -> String {
     }
 }
 
+/// What to do about `message`, for a view that shows nothing until it is done: "Choose a Blend
+/// Space for Jump". The name of the field is that of its row.
+pub(super) fn what_to_do(message: &str, node: Option<&str>) -> String {
+    let missing = property_of(message).and_then(|property| match property {
+        "clip" => Some("a Clip"),
+        "space" => Some("a Blend Space"),
+        "graph" => Some("a Graph"),
+        "trigger" => Some("a Trigger"),
+        _ => None,
+    });
+    match (missing, node, nested(message)) {
+        (Some(what), Some(node), None) => format!("Choose {what} for {node}"),
+        _ => named_message(message, node),
+    }
+}
+
 /// `error` in plain words. The node it is about is not named: the text is
 /// always shown with that node.
 pub(super) fn explain(error: &GraphError, docd: &DocDescriptors) -> String {
+    curled(&explained(error, docd))
+}
+
+fn explained(error: &GraphError, docd: &DocDescriptors) -> String {
     let pin = |node: u64, slug: &str, output: bool| {
         let d = docd.descriptor(node);
         d.as_ref()
@@ -194,8 +256,8 @@ pub(super) fn explain(error: &GraphError, docd: &DocDescriptors) -> String {
             "No variable is chosen. Pick one in the Variable row.".to_string()
         }
         GraphError::UnknownVariable { slug, .. } => format!(
-            "This graph has no variable '{slug}'. Pick another in the Variable row, or add it \
-             again."
+            "The variable '{}' is missing. Choose another one, or add it.",
+            label_of_slug(slug)
         ),
         GraphError::InterfaceNodeInvalid { output, .. } => format!(
             "This graph has no {}s for the node to show. Declare one, or delete the node.",
@@ -224,7 +286,7 @@ mod tests {
         assert_eq!(property_of(&message), None);
         let text = plain_message(&message);
         assert!(
-            text.starts_with("In graphs/loco.animgraph, state 'Run': No clip"),
+            text.starts_with("In graphs/loco.animgraph, state \u{201c}Run\u{201d}: No clip"),
             "{text}"
         );
         assert_eq!(
@@ -268,7 +330,7 @@ mod tests {
         );
         assert_eq!(
             text,
-            "'Text' needs a String, but the wire from Tick carries a Float."
+            "\u{201c}Text\u{201d} needs a String, but the wire from Tick carries a Float."
         );
     }
 
@@ -294,6 +356,11 @@ mod tests {
         }
         assert_eq!(property_of("x (property `clip`: y)"), Some("clip"));
         assert_eq!(property_of("no Output Pose"), None);
+        let space = "state 'Jump' names no blend space (property `space`)";
+        let told = what_to_do(space, Some("Jump"));
+        assert_eq!(told, "Choose a Blend Space for Jump");
+        let bones = "layer 'Upper' names no bones (property `bones`)";
+        assert_eq!(what_to_do(bones, Some("Upper")), "Upper: No bones are set.");
     }
 
     /// `property_of` and `plain_message` read the compiler's text. Its real
@@ -308,11 +375,7 @@ mod tests {
         );
         let doc = crate::engine::node_graph::load_graph(std::path::Path::new(file)).unwrap();
         for (title, property, shown) in [
-            (
-                "Idle",
-                "clip",
-                "No clip, nested graph or blend space is set.",
-            ),
+            ("Idle", "clip", "No clip is set."),
             ("Upper idle", "clip", "No clip is set."),
             ("Upper body", "bones", "No bones are set."),
             ("Upper body", "weight_param", "No weight parameter is set."),
@@ -333,6 +396,15 @@ mod tests {
             assert_eq!(property_of(&error.message), Some(property));
             assert_eq!(plain_message(&error.message), shown);
         }
+    }
+
+    #[test]
+    fn quotes_are_curled_and_apostrophes_stay() {
+        assert_eq!(
+            curled("'Text' of 'a.graph' can't"),
+            "\u{201c}Text\u{201d} of \u{201c}a.graph\u{201d} can't"
+        );
+        assert_eq!(curled("The graph's output"), "The graph's output");
     }
 
     #[test]

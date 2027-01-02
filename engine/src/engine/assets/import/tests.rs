@@ -183,6 +183,18 @@ fn a_source_is_added_with_all_that_it_needs() {
     let added = add(&files, &from, "", &settings).expect("added");
     assert_eq!(added.source, "b.obj");
 
+    // One can be called something else.
+    let from = project.write("elsewhere/c.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    let added = add_as(&files, &from, Some("tree.obj"), "", &settings).expect("added");
+    assert_eq!(added.source, "tree.obj");
+    assert!(!files.exists("c.obj"));
+    // Another one there is not written over, nor is this one called `tree_1`.
+    project.write("content/rock.obj", TRIANGLE);
+    let refused = add_as(&files, &from, Some("rock.obj"), "", &settings).expect_err("taken");
+    assert!(refused.to_string().contains("rock.obj"), "{refused}");
+    assert_eq!(project.text("content/rock.obj"), TRIANGLE);
+    assert!(!files.exists("rock_1.obj") && !files.exists("rock.obj.import"));
+
     let from = project.write("elsewhere/c.obj", TRIANGLE.replace("sub/", "../"));
     project.write("paint.mtl", RED);
     let refused = add(&files, &from, "models", &settings).expect_err("outside its folder");
@@ -596,4 +608,69 @@ fn a_clip_is_labelled_by_its_own_name() {
     assert_eq!(asset_label("anims/moves.fbx#Walk"), "Walk");
     assert_eq!(asset_label("anims/moves.fbx"), "moves");
     assert_eq!(asset_label("anims/Idle.anim"), "Idle");
+}
+
+#[test]
+fn replacement_is_bound_to_the_reviewed_file_and_settings() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("replace");
+    let root = project.dir.join("content");
+    let input = project.write("tree.obj", TRIANGLE);
+    let old = project.write("content/tree.obj", "old");
+    let review = Replacement::review(&root, &input, &old)?;
+    let replace = || review.model(&project.files(), &Default::default());
+    project.write("content/tree.obj", "another editor's work");
+    assert!(replace().is_err());
+    assert_eq!(project.text("content/tree.obj"), "another editor's work");
+    project.write("content/tree.obj", "old");
+    project.write("content/tree.obj.import", "new settings");
+    assert!(replace().is_err());
+    assert_eq!(project.text("content/tree.obj.import"), "new settings");
+    assert_eq!(project.text("content/tree.obj"), "old");
+    assert!(Replacement::review(&root, &old, &old).is_err());
+    assert!(Replacement::review(&root, &old, &input).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn replacement_refuses_links_out_of_content() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("replace_link");
+    let root = project.dir.join("content");
+    let input = project.write("tree.ron", "new");
+    let target = project.write("content/tree.ron", "old");
+    let other = project.write("other.ron", "other");
+    let review = Replacement::review(&root, &input, &target)?;
+    std::fs::remove_file(&target)?;
+    std::os::unix::fs::symlink(&other, &target)?;
+    assert!(review.copy().is_err());
+    assert!(Replacement::review(&root, &input, &target).is_err());
+    assert_eq!(project.text("other.ron"), "other");
+    Ok(())
+}
+
+#[test]
+fn failed_model_replacement_restores_settings() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("restore_settings");
+    let root = project.dir.join("content");
+    let input = project.write("tree.obj", TRIANGLE);
+    project.write("sub/paint.mtl", RED);
+    let old = project.write("content/tree.obj", "original");
+    let files = project.files();
+    ImportFile::edit(&files, "tree.obj", |_| {})?;
+    let saved = project.text("content/tree.obj.import");
+    let review = Replacement::review(&root, &input, &old)?;
+    let permissions = old.metadata()?.permissions();
+    let mut readonly = permissions.clone();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&old, readonly)?;
+    let result = review.model(&files, &Default::default());
+    std::fs::set_permissions(&old, permissions)?;
+    let error = result.expect_err("the source is read-only");
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+        Some(std::io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(project.text("content/tree.obj"), "original");
+    assert_eq!(project.text("content/tree.obj.import"), saved);
+    Ok(())
 }

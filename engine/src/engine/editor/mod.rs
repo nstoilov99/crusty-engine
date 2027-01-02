@@ -17,7 +17,8 @@ pub mod toasts;
 pub mod widgets;
 
 #[cfg(feature = "editor")]
-pub mod anim_events_dialog;
+mod add_list_crusty;
+#[cfg(feature = "editor")]
 /// Per-document layouts ticket 03: the Anim Preview dock panel's CPU half —
 /// the focused graph's compiled plan on a skeleton of its own.
 #[cfg(feature = "editor")]
@@ -31,6 +32,9 @@ pub mod anim_preview_crusty;
 pub mod asset_browser;
 #[cfg(feature = "editor")]
 pub mod asset_browser_crusty;
+/// The tabs of assets that need no other panel: materials.
+#[cfg(feature = "editor")]
+pub mod asset_docs;
 #[cfg(feature = "editor")]
 mod asset_field_crusty;
 mod asset_toolbar_crusty;
@@ -44,6 +48,7 @@ pub mod blend_space_editor_crusty;
 /// Ticket 08: the tab's embedded 3D preview — skeleton, clock and pose.
 pub mod blend_space_preview;
 pub mod build_dialog;
+pub mod build_window_crusty;
 #[cfg(feature = "editor")]
 pub mod command_palette_crusty;
 pub mod commands;
@@ -69,12 +74,19 @@ pub mod dialogs_crusty;
 #[cfg(feature = "editor")]
 pub mod dock_crusty;
 mod dock_layout;
+#[cfg(feature = "editor")]
+mod dock_sizes;
 pub mod document;
+#[cfg(feature = "editor")]
+pub mod document_frame;
 /// Generic doc-local undo/redo stack shared by the curve and blend space editors.
 pub mod edit_stack;
 pub mod editor_prefs;
 #[cfg(feature = "editor")]
 mod edits;
+#[cfg(feature = "editor")]
+pub mod field_errors;
+pub mod file_menu;
 #[cfg(feature = "editor")]
 mod form_row_crusty;
 pub mod graph_anim_chip;
@@ -103,6 +115,7 @@ pub mod graph_prefs;
 #[cfg(feature = "editor")]
 mod graph_problems;
 pub mod graph_state_store;
+mod graph_variable_crusty;
 /// The 45-A P6b variables model: declarations, their edits and their undo
 /// behavior. Test-only — the panel that drives them is P6c.
 #[cfg(test)]
@@ -114,11 +127,25 @@ pub mod hierarchy_crusty;
 #[cfg(all(test, feature = "editor"))]
 mod hierarchy_crusty_tests;
 mod hierarchy_panel;
+#[cfg(feature = "editor")]
+pub mod hints;
 pub mod import_dialog;
+mod import_name;
+#[cfg(feature = "editor")]
+mod import_settings;
+#[cfg(feature = "editor")]
+mod input_binding;
 #[cfg(feature = "editor")]
 mod input_editors_crusty;
+#[cfg(feature = "editor")]
+mod input_errors;
 mod input_labels;
+#[cfg(feature = "editor")]
+mod input_modifiers;
+#[cfg(feature = "editor")]
+mod input_names;
 mod input_page;
+pub use input_page::InputRename;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;
 mod inspector_panel;
@@ -147,18 +174,29 @@ mod object_values;
 #[cfg(feature = "editor")]
 mod object_values_crusty;
 pub mod paint_edits;
+#[cfg(all(test, feature = "editor"))]
+mod panel_input_tests;
+pub mod path_field;
 #[cfg(feature = "editor")]
 mod pick_list;
 mod picture;
+pub mod play_changes_crusty;
+pub mod play_edits;
 pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]
 pub mod plugin_manager;
 pub mod prefab_apply;
+mod prefs_pages;
+#[cfg(feature = "editor")]
+mod preview_stage;
 pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;
 pub mod project_config;
+mod project_pages;
+#[cfg(feature = "editor")]
+mod property_panel;
 #[cfg(feature = "editor")]
 mod read_rows;
 pub mod recent_scenes;
@@ -176,6 +214,10 @@ pub mod secondary_kind;
 mod selection;
 #[cfg(feature = "editor")]
 pub mod settings_crusty;
+mod settings_history;
+mod settings_rows;
+mod shortcuts_page;
+mod snap;
 #[cfg(feature = "editor")]
 pub mod start_screen_crusty;
 #[cfg(feature = "editor")]
@@ -192,8 +234,12 @@ mod table_editor_crusty_tests;
 mod table_editor_tests;
 #[cfg(feature = "editor")]
 pub mod table_samples;
+#[cfg(all(test, feature = "editor"))]
+mod test_screen;
 #[cfg(feature = "editor")]
 pub mod toasts_crusty;
+#[cfg(feature = "editor")]
+mod value_chip;
 pub mod viewport;
 #[cfg(feature = "editor")]
 pub mod viewport_compass_crusty;
@@ -232,7 +278,7 @@ pub use profiler::ProfilerPanel;
 pub use scene_tab::{
     DormantScene, SaveAsCommit, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry,
 };
-pub use secondary_kind::SecondaryWindowKind;
+pub use secondary_kind::{AssetDocKind, SecondaryWindowKind};
 pub use selection::*;
 pub use services::EditorServices;
 pub use toasts::{Toast, ToastKind, ToastStack};

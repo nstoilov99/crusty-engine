@@ -1,4 +1,6 @@
-//! Audio debug draw — orange cross + wireframe sphere for spatial emitters.
+//! The range of the sounds that show it while the game runs: an orange cross and a sphere.
+//! While a scene is edited, the viewport shows that of the selected sound instead
+//! (`editor::viewport::reach_of`).
 
 use crate::engine::audio::components::AudioEmitter;
 use crate::engine::debug_draw::DebugDrawBuffer;
@@ -7,21 +9,10 @@ use crate::engine::ecs::components::Transform;
 /// Orange color for audio debug visualization.
 const AUDIO_COLOR: [f32; 4] = [1.0, 0.55, 0.2, 1.0];
 
-/// Submit debug draw primitives for all spatial AudioEmitters.
-///
-/// Draws an orange cross at the emitter position and a wireframe sphere
-/// showing the `max_distance` attenuation radius.
-pub fn submit_audio_debug_draws(
-    world: &hecs::World,
-    buffer: &mut DebugDrawBuffer,
-    is_playing: bool,
-) {
+/// For a game that runs: each spatial [`AudioEmitter`] that does not hide its range there.
+pub fn submit_audio_debug_draws(world: &hecs::World, buffer: &mut DebugDrawBuffer) {
     for (_entity, (transform, emitter)) in world.query::<(&Transform, &AudioEmitter)>().iter() {
-        if !emitter.spatial || emitter.clip_path.is_empty() {
-            continue;
-        }
-        // Hide in play mode when toggle is on (default)
-        if is_playing && emitter.hide_range_in_game {
+        if !emitter.spatial || emitter.clip_path.is_empty() || emitter.hide_range_in_game {
             continue;
         }
 
@@ -51,5 +42,30 @@ pub fn submit_audio_debug_draws(
 
         // Wireframe sphere showing max_distance
         buffer.sphere_wireframe(pos, emitter.max_distance, AUDIO_COLOR);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_running_game_shows_only_the_ranges_that_ask_for_it() {
+        let drawn = |spatial: bool, hide_range_in_game: bool| {
+            let mut world = hecs::World::new();
+            let sound = AudioEmitter {
+                clip_path: "hit.ogg".into(),
+                spatial,
+                hide_range_in_game,
+                ..AudioEmitter::default()
+            };
+            world.spawn((Transform::default(), sound));
+            let mut lines = DebugDrawBuffer::new();
+            submit_audio_debug_draws(&world, &mut lines);
+            !lines.drain().0.is_empty()
+        };
+        assert!(drawn(true, false));
+        assert!(!drawn(true, true));
+        assert!(!drawn(false, false));
     }
 }

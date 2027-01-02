@@ -1,5 +1,5 @@
 //! The commands that start a game server on this machine and publish to one,
-//! for Listen Server, the table editor and the build dialog.
+//! for "Host a Game", the table editor and the build dialog.
 
 use std::process::Command;
 

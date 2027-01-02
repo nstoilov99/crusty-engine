@@ -152,19 +152,7 @@ impl AssetMetadata {
 
     /// Format file size for display (e.g., "2.4 MB")
     pub fn formatted_size(&self) -> String {
-        const KB: u64 = 1024;
-        const MB: u64 = KB * 1024;
-        const GB: u64 = MB * 1024;
-
-        if self.file_size >= GB {
-            format!("{:.1} GB", self.file_size as f64 / GB as f64)
-        } else if self.file_size >= MB {
-            format!("{:.1} MB", self.file_size as f64 / MB as f64)
-        } else if self.file_size >= KB {
-            format!("{:.1} KB", self.file_size as f64 / KB as f64)
-        } else {
-            format!("{} B", self.file_size)
-        }
+        size_in_words(self.file_size)
     }
 
     /// Check if the source file has been modified since metadata was created
@@ -207,6 +195,20 @@ impl Eq for AssetMetadata {}
 impl std::hash::Hash for AssetMetadata {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.id.hash(state);
+    }
+}
+
+/// How large a file is, as people read it: `2.4 MB`.
+pub fn size_in_words(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+    let of = |unit: u64| bytes as f64 / unit as f64;
+    match bytes {
+        GB.. => format!("{:.1} GB", of(GB)),
+        MB.. => format!("{:.1} MB", of(MB)),
+        KB.. => format!("{:.1} KB", of(KB)),
+        _ => format!("{bytes} B"),
     }
 }
 

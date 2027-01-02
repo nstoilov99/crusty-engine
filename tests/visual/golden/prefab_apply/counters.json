@@ -4,7 +4,7 @@
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 165017413,
+      "gpu_memory_bytes": 160462207,
       "has_last_frame": 1,
       "lights": 5,
       "lights_in_view": 5,
@@ -28,9 +28,9 @@
         144,
         72
       ],
-      "triangles": 1320,
-      "visible_entities": 15,
-      "visible_fingerprint": 1800414036530104375
+      "triangles": 1068,
+      "visible_entities": 13,
+      "visible_fingerprint": 6813851006545604307
     }
   },
   {
@@ -38,7 +38,7 @@
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 165017413,
+      "gpu_memory_bytes": 160462207,
       "has_last_frame": 1,
       "lights": 5,
       "lights_in_view": 5,
@@ -62,9 +62,9 @@
         144,
         72
       ],
-      "triangles": 1320,
-      "visible_entities": 15,
-      "visible_fingerprint": 1800414036530104375
+      "triangles": 1068,
+      "visible_entities": 13,
+      "visible_fingerprint": 6813851006545604307
     }
   },
   {
@@ -72,7 +72,7 @@
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 165017413,
+      "gpu_memory_bytes": 160462207,
       "has_last_frame": 1,
       "lights": 5,
       "lights_in_view": 5,
@@ -96,9 +96,9 @@
         144,
         72
       ],
-      "triangles": 1320,
-      "visible_entities": 15,
-      "visible_fingerprint": 38133994966857540
+      "triangles": 1068,
+      "visible_entities": 13,
+      "visible_fingerprint": 5051570964982357472
     }
   }
 ]

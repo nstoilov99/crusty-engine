@@ -29,8 +29,9 @@ use crate::engine::assets::import::asset_label;
 
 /// Default share of the right-hand column the preview pane takes.
 pub const DEFAULT_SPLIT: f32 = 0.55;
-/// Minimum height of either pane at UI scale 1.0.
-pub const MIN_PANE: f32 = 160.0;
+/// Minimum height of either pane at UI scale 1.0: the picture gives what a low tab needs
+/// for three rows of samples.
+pub const MIN_PANE: f32 = 140.0;
 
 /// Clamp the preview-pane fraction so both panes keep `min_px` of
 /// `total_px`; halfway when the column cannot fit both minimums.
@@ -88,13 +89,13 @@ pub fn arm_clips_to_skeleton(
     }
 }
 
-/// The input the preview evaluates at: the preview point, else the axis
-/// minimums.
+/// The input the preview evaluates at: the preview point, else 0 of each axis, or the end
+/// of its range that is nearest to 0.
 pub fn preview_input(doc: &BlendSpaceDoc, point: Option<[f32; 2]>) -> [f32; 2] {
     point.unwrap_or_else(|| {
         let mut v = [0.0; 2];
         for (k, a) in doc.active_axes().iter().enumerate() {
-            v[k] = a.min.min(a.max);
+            v[k] = 0.0_f32.clamp(a.min.min(a.max), a.max.max(a.min));
         }
         v
     })
@@ -112,11 +113,15 @@ pub(super) fn shows_any(
 }
 
 pub struct BlendSpacePreview {
-    /// Preview pane share of the right-hand column (session state).
+    /// The share of the picture above the line of one axis (session state).
     pub split: f32,
+    /// The same beside the map of two axes.
+    pub split_wide: f32,
     /// A dragged splitter in flight.
     pub split_drag: bool,
     pub playing: bool,
+    pub looping: bool,
+    pub length: f32,
     /// The mesh being previewed — the document's choice or the auto-pick;
     /// `None` = nothing matched.
     pub mesh: Option<String>,
@@ -142,8 +147,11 @@ impl Default for BlendSpacePreview {
         let plan = Arc::new(AnimGraphPlan::default());
         Self {
             split: DEFAULT_SPLIT,
+            split_wide: DEFAULT_SPLIT,
             split_drag: false,
             playing: true,
+            looping: true,
+            length: 0.0,
             mesh: None,
             status: None,
             skeleton: None,
@@ -162,7 +170,21 @@ impl Default for BlendSpacePreview {
 impl BlendSpacePreview {
     /// Seconds into the preview's clock.
     pub fn time(&self) -> f32 {
-        self.machine.time()
+        let t = self.machine.time();
+        if self.looping && self.length > 0.0 && t > self.length {
+            t % self.length
+        } else {
+            t
+        }
+    }
+
+    /// Seeking restarts the single preview state so a backwards jump also
+    /// clears its old smoothing history.
+    pub fn seek(&mut self, time: f32, input: [f32; 2]) {
+        self.machine = AnimMachine::new(&self.plan);
+        self.playing = true;
+        self.advance(time.clamp(0.0, self.length), input);
+        self.playing = false;
     }
 
     /// Forget what was read from the models and clips in `changed`, by their
@@ -222,6 +244,19 @@ impl BlendSpacePreview {
         }
         self.params = AnimParams::from_decls(&self.plan.parameters);
         self.status = self.diagnose(doc, compiled);
+        // The first cyclic clip sets the runtime blend space's reference period.
+        self.length = doc
+            .samples
+            .iter()
+            .find_map(|s| {
+                let clip = self
+                    .clips
+                    .get(&s.clip)?
+                    .as_ref()?
+                    .select(s.clip_name.as_deref())?;
+                (clip.duration_seconds > 0.0).then_some(clip.duration_seconds)
+            })
+            .unwrap_or_default();
     }
 
     /// Load (once) every clip container the samples name.
@@ -279,6 +314,12 @@ impl BlendSpacePreview {
         doc: &BlendSpaceDoc,
         compiled: &Result<BlendSpace, String>,
     ) -> Option<String> {
+        if doc.samples.is_empty() {
+            return Some("Add a sample and choose its clip to see it here".into());
+        }
+        if let Some(i) = doc.samples.iter().position(|sample| sample.clip.is_empty()) {
+            return Some(format!("Choose a clip for sample {}", i + 1));
+        }
         let Some(mesh) = &self.mesh else {
             return Some(if doc.preview_mesh.is_empty() {
                 "No skinned mesh matches these clips \u{2014} set Preview Mesh".into()
@@ -297,12 +338,16 @@ impl BlendSpacePreview {
         }
         let mesh_bones: Vec<String> = skel.bones.iter().map(|b| b.name.clone()).collect();
         for (i, s) in doc.samples.iter().enumerate() {
+            let number = i + 1;
             let Some(set) = self.clips.get(&s.clip).and_then(Option::as_ref) else {
-                return Some(format!("sample {i}: clip '{}' could not be loaded", s.clip));
+                return Some(format!(
+                    "Sample {number} · Clip '{}' could not be loaded",
+                    s.clip
+                ));
             };
             if set.select(s.clip_name.as_deref()).is_none() {
                 return Some(format!(
-                    "sample {i}: clip '{}' not in {}",
+                    "Sample {number} · Clip '{}' not in {}",
                     s.clip_name.clone().unwrap_or_default(),
                     s.clip
                 ));
@@ -332,11 +377,14 @@ impl BlendSpacePreview {
         for (k, decl) in self.plan.parameters.iter().enumerate() {
             self.params.set_float(&decl.slug, input[k.min(1)]);
         }
-        self.machine.tick(
-            &self.plan,
-            &mut self.params,
-            if self.playing { dt } else { 0.0 },
-        );
+        // Preserve the unwrapped clock in loop mode. A fractional rate
+        // must continue across the reference clip's cycle boundary.
+        let mut step = if self.playing { dt } else { 0.0 };
+        if !self.looping && self.machine.time() + step >= self.length {
+            step = (self.length - self.machine.time()).max(0.0);
+            self.playing = false;
+        }
+        self.machine.tick(&self.plan, &mut self.params, step);
         let clips = &self.clips;
         let clip_for = |c: &PlanClip| clips.get(&c.clip)?.as_ref()?.select(c.clip_name.as_deref());
         evaluate_pose(
@@ -578,6 +626,11 @@ mod tests {
             p.status
         );
         doc.preview_mesh.clear();
+        doc.samples[0].clip.clear();
+        assert_eq!(
+            built(&doc).status.as_deref(),
+            Some("Choose a clip for sample 1")
+        );
         doc.samples[0].clip = "missing.anim".into();
         let p = built(&doc);
         assert!(
@@ -631,6 +684,26 @@ mod tests {
         p.rebuild(&doc, &BlendSpace::compile(&doc), &mesh_list(), &assets());
         p.advance(0.25, [0.0, 0.0]);
         assert!((bone0_x(&p) - 0.5).abs() < 1e-4, "0.5 s at rate 1");
+    }
+
+    #[test]
+    fn seeking_updates_the_pose_and_play_once_stops_at_the_end() {
+        let mut doc = walk_run();
+        doc.samples = vec![BlendSample::new(0.0, 0.0, "slide.anim")];
+        let mut p = built(&doc);
+        assert_eq!(p.length, 1.0);
+        p.advance(1.25, [0.0; 2]);
+        assert_eq!(p.time(), 0.25);
+        p.seek(p.length, [0.0; 2]);
+        assert_eq!(p.time(), p.length);
+        p.looping = false;
+        p.seek(0.125, [0.0; 2]);
+        assert!(!p.playing);
+        assert!((bone0_x(&p) - 0.125).abs() < 1e-4);
+        p.playing = true;
+        p.advance(2.0, [0.0; 2]);
+        assert_eq!(p.time(), 1.0);
+        assert!(!p.playing);
     }
 
     #[test]

@@ -235,7 +235,7 @@ impl PreparedGizmoConfig {
             -1.0,
         );
 
-        self.focus_distance = self.scale_factor * (self.config.visuals.stroke_width / 2.0 + 5.0);
+        self.focus_distance = self.scale_factor * (self.config.visuals.stroke_width / 2.0 + 6.5);
 
         self.eye_to_model_dir = (gizmo_view_near - self.translation).normalize_or_zero();
     }
@@ -476,8 +476,16 @@ pub struct GizmoVisuals {
     pub highlight_alpha: f32,
     /// Color to use for highlighted and active axes. By default, the axis color is used with `highlight_alpha`
     pub highlight_color: Option<Color32>,
+    /// How much of `highlight_color` is in a highlighted axis, the rest is its own color
+    pub highlight_mix: f32,
     /// Width (thickness) of the gizmo strokes
     pub stroke_width: f32,
+    /// Color of the line around the strokes, so that they are seen on any ground
+    pub outline_color: Color32,
+    /// Width of the line around the strokes. Zero for none
+    pub outline_width: f32,
+    /// How much of the color of its normal a plane handle has
+    pub plane_alpha: f32,
     /// Gizmo size in pixels
     pub gizmo_size: f32,
 }
@@ -494,7 +502,11 @@ impl Default for GizmoVisuals {
             inactive_alpha: 0.7,
             highlight_alpha: 1.0,
             highlight_color: None,
+            highlight_mix: 1.0,
             stroke_width: 4.0,
+            outline_color: Color32::TRANSPARENT,
+            outline_width: 0.0,
+            plane_alpha: 1.0,
             gizmo_size: 75.0,
         }
     }

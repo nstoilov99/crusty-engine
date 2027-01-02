@@ -15,9 +15,9 @@ pub enum ButtonVariant {
     Primary,
     /// Filled destructive action (Remove) — confirm dialogs.
     Danger,
-    /// Quiet destructive action: no fill, danger border + text (inline
+    /// Quiet destructive action: a neutral button with red words (inline
     /// Remove / Reset All — filled danger stays in confirm dialogs).
-    DangerOutline,
+    QuietDanger,
     /// No fill/border at rest; neutral hover fill (Cancel, menu-ish).
     Ghost,
 }
@@ -31,12 +31,15 @@ const CARET_HALF: f32 = 3.0;
 
 pub struct Button {
     text: String,
+    name: Option<&'static str>,
     icon: Option<TextureId>,
     icon_tint: Option<Color>,
     caret: bool,
     tooltip: Option<String>,
+    tip_right_of: Option<Rect>,
     rect: Option<Rect>,
     takes_focus: bool,
+    tab_stop: bool,
     size: Option<f32>,
     min_size: Option<Vec2>,
     exact_size: Option<Vec2>,
@@ -44,6 +47,7 @@ pub struct Button {
     text_color: Option<Color>,
     variant: ButtonVariant,
     toggled: bool,
+    is_open: bool,
     enabled: bool,
 }
 
@@ -51,12 +55,15 @@ impl Button {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            name: None,
             icon: None,
             icon_tint: None,
             caret: false,
             tooltip: None,
+            tip_right_of: None,
             rect: None,
             takes_focus: true,
+            tab_stop: false,
             size: None,
             min_size: None,
             exact_size: None,
@@ -64,8 +71,15 @@ impl Button {
             text_color: None,
             variant: ButtonVariant::Standard,
             toggled: false,
+            is_open: false,
             enabled: true,
         }
+    }
+
+    /// What scripts call it, for one whose text changes: `Keep 2 of 3`.
+    pub fn name(mut self, name: &'static str) -> Self {
+        self.name = Some(name);
+        self
     }
 
     pub fn size(mut self, font_size: f32) -> Self {
@@ -92,6 +106,12 @@ impl Button {
     pub fn icon(mut self, icon: Option<TextureId>) -> Self {
         self.icon = icon;
         self
+    }
+
+    /// It makes something new: `+ Add` in the bar of a panel, and `+ Add Track` below the
+    /// list that gets one more, at its left edge. In both it is as wide as its words.
+    pub fn add(ui: &Ui, label: impl Into<String>) -> Self {
+        Self::new(label).icon(ui.ctx().icons.add)
     }
 
     /// Override the icon's colour: white for one with colours of its own.
@@ -127,6 +147,21 @@ impl Button {
         self
     }
 
+    /// Its tooltip is at the right of `item`, see [`Tooltip::right_of`](super::Tooltip::right_of),
+    /// and not under the button.
+    pub fn tooltip_right_of(mut self, item: Rect) -> Self {
+        self.tip_right_of = Some(item);
+        self
+    }
+
+    /// For a button of a toolbar, with [`takes_focus(false)`](Self::takes_focus):
+    /// Tab still reaches it, and Enter or Space presses it then. Its tooltip is
+    /// under it, also while it has the keyboard.
+    pub fn tab_stop(mut self) -> Self {
+        self.tab_stop = true;
+        self
+    }
+
     /// Override the background fill (hover/press lighten it slightly).
     pub fn fill(mut self, color: Color) -> Self {
         self.fill = Some(color);
@@ -152,23 +187,39 @@ impl Button {
         self.variant(ButtonVariant::Danger)
     }
 
-    pub fn danger_outline(self) -> Self {
-        self.variant(ButtonVariant::DangerOutline)
+    pub fn quiet_danger(self) -> Self {
+        self.variant(ButtonVariant::QuietDanger)
     }
 
     pub fn ghost(self) -> Self {
         self.variant(ButtonVariant::Ghost)
     }
 
-    /// The button is on: the selection surface, with an accent line under the
-    /// label or, without a label, an accent icon.
+    /// The button is on: the gray ground of what is chosen, with the accent line
+    /// at its bottom. The same with and without a label.
     pub fn toggled(mut self, on: bool) -> Self {
         self.toggled = on;
         self
     }
 
+    /// Its menu or list is open: only the gray of what is chosen, since nothing is.
+    pub fn open(mut self, is_open: bool) -> Self {
+        self.is_open = is_open;
+        self
+    }
+
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Off while there is a reason, which its tooltip then says:
+    /// `Select one object to rename it`.
+    pub fn blocked(mut self, why: Option<impl Into<String>>) -> Self {
+        if let Some(why) = why {
+            self.enabled = false;
+            self.tooltip = Some(why.into());
+        }
         self
     }
 
@@ -201,7 +252,11 @@ impl Button {
         let min = self.min_size.unwrap_or(Vec2::ZERO);
         let size = self.exact_size.unwrap_or(Vec2::new(
             (content_w + style.spacing.button_padding.x * 2.0).max(min.x),
-            (text.y + style.spacing.button_padding.y * 2.0).max(min.y),
+            match self.size {
+                // As high as the fields beside it.
+                None => style.metrics.control_height.max(min.y),
+                Some(_) => (text.y + style.spacing.button_padding.y * 2.0).max(min.y),
+            },
         ));
         Measured {
             font_size,
@@ -214,7 +269,7 @@ impl Button {
 
     pub fn show(self, ui: &mut Ui) -> Response {
         let style = ui.style();
-        let id = ui.alloc_id(&self.text);
+        let id = ui.alloc_id(self.name.unwrap_or(&self.text));
 
         let Measured {
             font_size,
@@ -242,6 +297,8 @@ impl Button {
         }
         let (focused, activated) = if self.takes_focus {
             crate::widgets::focus_interact(ui, id, clicked)
+        } else if self.tab_stop {
+            crate::widgets::tab_stop_interact(ui, id)
         } else {
             (false, false)
         };
@@ -307,11 +364,7 @@ impl Button {
                 press: p.selection_fill,
                 border: Color::TRANSPARENT,
                 border_hover: Color::TRANSPARENT,
-                text: if self.text.is_empty() {
-                    p.accent_active
-                } else {
-                    p.selection_text
-                },
+                text: p.selection_text,
             }
         } else {
             match self.variant {
@@ -339,13 +392,13 @@ impl Button {
                     border_hover: lighten(p.danger, 0.07),
                     text: Color::WHITE,
                 },
-                ButtonVariant::DangerOutline => Colors {
-                    base: Color::TRANSPARENT,
-                    hover: p.danger.with_alpha(0.12),
-                    press: p.danger.with_alpha(0.20),
-                    border: p.danger.with_alpha(0.55),
-                    border_hover: p.danger,
-                    text: p.danger,
+                ButtonVariant::QuietDanger => Colors {
+                    base: p.header,
+                    hover: p.hover,
+                    press: p.panel,
+                    border: p.stroke,
+                    border_hover: p.stroke_strong,
+                    text: p.danger_text,
                 },
                 ButtonVariant::Ghost => Colors {
                     base: p.hover.with_alpha(0.0),
@@ -358,39 +411,37 @@ impl Button {
             }
         };
 
+        let is_open = self.is_open && self.enabled;
         let mut fill = c.base.lerp(c.hover, hover_anim);
         fill = fill.lerp(c.press, press_anim);
-        let stroke = if focused && self.enabled {
-            p.focus_ring
-        } else {
-            c.border.lerp(c.border_hover, hover_anim)
-        };
-        // A plain fill is opaque whatever its alpha says: these two show what is
-        // under them.
-        let see_through = matches!(
-            self.variant,
-            ButtonVariant::Ghost | ButtonVariant::DangerOutline
-        ) && !self.toggled;
+        if is_open {
+            fill = p.selection_fill;
+        }
+        let stroke = c.border.lerp(c.border_hover, hover_anim);
+        // A plain fill is opaque whatever its alpha says: this one shows what is
+        // under it.
+        let see_through = self.variant == ButtonVariant::Ghost && !self.toggled && !is_open;
         let shape = if see_through {
             RectShape::fill_translucent(rect, style.rounding.widget, fill)
         } else {
             RectShape::fill(rect, style.rounding.widget, fill)
         }
         .with_stroke(style.metrics.border, stroke);
-        if self.toggled && self.enabled && !self.text.is_empty() {
+        if self.toggled && self.enabled {
             let rounding = style.rounding.widget;
             ui.painter().selected_segment(rect, rounding, &style);
-            if focused {
-                let width = style.metrics.border;
-                ui.painter().rect_stroke(rect, rounding, width, stroke);
-            }
         } else {
             ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
+        }
+        // One of a toolbar shows where the keyboard is even while it is off:
+        // its tooltip says why.
+        if focused && !is_open && (self.enabled || self.tab_stop) {
+            ui.painter().focus_ring(rect, style.rounding.widget, &style);
         }
 
         let text_color = self.text_color.unwrap_or(
             if self.enabled && self.variant == ButtonVariant::Ghost && !self.toggled {
-                c.text.lerp(p.text, hover_anim)
+                c.text.lerp(p.text, if is_open { 1.0 } else { hover_anim })
             } else {
                 c.text
             },
@@ -403,17 +454,23 @@ impl Button {
                 rect: ui.ctx().snap_square(center, ICON),
                 uv_min: Pos2::new(0.0, 0.0),
                 uv_max: Pos2::new(1.0, 1.0),
-                tint: self.icon_tint.unwrap_or(text_color),
+                tint: match self.toggled {
+                    true => text_color,
+                    false => self.icon_tint.unwrap_or(text_color),
+                },
                 texture,
             };
             ui.ctx_mut().paint.push(icon);
         }
         if self.caret {
             let c = Pos2::new(left + content_w - CARET_HALF, mid_y);
-            ui.painter().triangle(
-                Pos2::new(c.x - CARET_HALF, c.y - CARET_HALF * 0.5),
-                Pos2::new(c.x + CARET_HALF, c.y - CARET_HALF * 0.5),
-                Pos2::new(c.x, c.y + CARET_HALF * 0.5),
+            // As in a field with a list.
+            super::paint_chevron(
+                &mut ui.ctx_mut().paint,
+                c,
+                CARET_HALF,
+                style.fonts.body * 0.11,
+                super::ChevronDirection::Down,
                 text_color,
             );
         }
@@ -437,12 +494,27 @@ impl Button {
             Some(tooltip) if self.text.is_empty() => tooltip,
             _ => &self.text,
         };
+        if let Some(name) = self.name {
+            ui.name_next(name);
+        }
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Button, label, rect) {
             node.enabled = self.enabled;
             node.checked = self.toggled.then_some(true);
         }
-        if let Some(tooltip) = self.tooltip.filter(|_| pointed_at) {
-            super::show_tooltip_for(ui, rect, &tooltip);
+        match (self.tooltip, self.tip_right_of) {
+            (Some(tooltip), Some(item)) if pointed_at => {
+                super::Tooltip::new(tooltip)
+                    .right_of(item)
+                    .show_for(ui, rect);
+            }
+            (Some(tooltip), _) if self.tab_stop && pointed_at => {
+                super::Tooltip::new(tooltip).under(rect).show_for(ui, rect);
+            }
+            (Some(tooltip), _) if self.tab_stop && focused => {
+                super::Tooltip::new(tooltip).show_focused(ui, rect);
+            }
+            (Some(tooltip), _) if pointed_at => super::show_tooltip_for(ui, rect, &tooltip),
+            _ => {}
         }
         Response {
             id,

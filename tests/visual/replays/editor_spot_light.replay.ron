@@ -1,10 +1,10 @@
 // A spot light from the Add menu, made bright, and then turned. Then the camera
 // jumps to it: the light stays where it is, also in the frame of the jump.
 (steps: [
-    (frame: 3, do: Click(widget: "toolbar/add")),
-    (frame: 7, do: Click(widget: "toolbar/add/Spot Light")),
+    (frame: 3, do: Click(widget: "dock/hierarchy/add")),
+    (frame: 7, do: Click(widget: "dock/hierarchy/add/Spot Light")),
     (frame: 12, do: AssertWidget(widget: "dock/hierarchy/entities/Spot Light", checked: true)),
-    (frame: 12, do: AssertWidget(widget: "dock/inspector/Transform/Rotation/y", value: "90°")),
+    (frame: 12, do: AssertWidget(widget: "dock/inspector/Transform/Rotation/y", value: "90.0")),
     (frame: 13, do: Click(widget: "dock/inspector/Spot Light/Intensity")),
     (frame: 17, do: Type("60")),
     (frame: 19, do: Tap(key: Enter)),
@@ -14,7 +14,7 @@
     (frame: 31, do: Tap(key: Enter)),
     (frame: 36, do: Capture("turned")),
     (frame: 37, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
-    (frame: 42, do: Type("Focus Selection")),
+    (frame: 42, do: Type("Frame Selection")),
     (frame: 46, do: Tap(key: Enter)),
     (frame: 46, do: Capture("jump")),
     (frame: 48, do: Capture("after")),

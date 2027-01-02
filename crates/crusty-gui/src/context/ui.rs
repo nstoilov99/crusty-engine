@@ -59,6 +59,8 @@ pub struct Ui<'a> {
     cursor: Pos2,
     direction: Direction,
     spacing: f32,
+    /// In a [`row`](Self::row): how high it is.
+    row_h: Option<f32>,
     /// Salt for child Ids — every widget gets `parent_id.with(index)`.
     next_index: u64,
     /// Tracks the bounding box of all child widgets so callers can know
@@ -106,6 +108,7 @@ impl<'a> Ui<'a> {
             cursor,
             direction,
             spacing: opts.spacing,
+            row_h: None,
             next_index: 0,
             used: Rect::from_min_size(cursor, Vec2::ZERO),
             root_id,
@@ -199,14 +202,54 @@ impl<'a> Ui<'a> {
     /// space.
     pub fn painter(&mut self) -> crate::paint::Painter<'_> {
         let clip = self.clip;
-        crate::paint::Painter::new(&mut self.ctx.paint, &mut *self.text, clip)
+        let rings = self.shows_focus();
+        crate::paint::Painter::new(&mut self.ctx.paint, &mut *self.text, clip).with_rings(rings)
+    }
+
+    /// Whether a widget that has the keyboard shows it. After a click it does not: the ring
+    /// would look as if the widget were on. A field that is typed in shows it always.
+    pub fn shows_focus(&self) -> bool {
+        !self.ctx.memory.focus_by_mouse
     }
 
     /// Like [`painter`](Self::painter) but targets the overlay buffer, so the
     /// drawing renders above the regular UI (tooltips, drag previews).
     pub fn overlay_painter(&mut self) -> crate::paint::Painter<'_> {
-        let clip = self.clip;
+        // No panel cuts it: a tooltip above or below its panel keeps its words.
+        let clip = self.ctx.screen_rect();
+        let rings = self.shows_focus();
         crate::paint::Painter::new(&mut self.ctx.overlay_paint, &mut *self.text, clip)
+            .with_rings(rings)
+    }
+
+    /// Brings `rect`, which is drawn now, into view: the [`ScrollArea`]
+    /// (crate::widgets::ScrollArea) around it scrolls as little as needed. For the frame in
+    /// which a key or a link leads there.
+    pub fn scroll_to(&mut self, rect: Rect) {
+        self.ctx.memory.scroll_to = Some(rect);
+    }
+
+    /// Tells the [`FormRow`](crate::widgets::FormRow) around the widget that `rect` is the
+    /// field itself, and buttons are beside it: the sign of a warning goes into this alone.
+    /// For the widget that a row's field closure draws; outside a row it does nothing.
+    pub fn mark_row_field(&mut self, rect: Rect) {
+        self.ctx.memory.field_of_row = Some(rect);
+    }
+
+    /// Tells the [`FormRow`](crate::widgets::FormRow) around the widget that what is typed in
+    /// the field now cannot stay: `why`, and what it becomes when the field is left, as
+    /// `Use 1000`. The row says it as any other warning. Outside a row it does nothing.
+    pub fn report_invalid_entry(&mut self, why: String, becomes: String) {
+        self.ctx.memory.wrong_of_row = Some((why, becomes));
+    }
+
+    /// Gives the keyboard to the first widget in `body` that can have it: for a link that
+    /// leads to a field.
+    pub fn focus_first<R>(&mut self, body: impl FnOnce(&mut Ui) -> R) -> R {
+        let before = self.ctx.memory.focusable_count();
+        let result = body(self);
+        self.ctx.memory.focus_first_after(before);
+        result
     }
 
     /// Raw-rect interaction for custom-drawn widgets (tree rows, plot
@@ -271,6 +314,53 @@ impl<'a> Ui<'a> {
         let (focused, activated) = crate::widgets::focus_interact(self, id, response.clicked);
         response.clicked |= activated;
         (response, focused)
+    }
+
+    /// [`interact`](Self::interact) for a widget of a toolbar: Tab reaches it
+    /// and Enter or Space is a click, but a click with the pointer does not
+    /// give it the keyboard, which the host's shortcuts need. Also says
+    /// whether it has the keyboard, which the widget shows.
+    pub fn interact_tab_stop(&mut self, id: Id, rect: Rect) -> (crate::response::Response, bool) {
+        let mut response = self.interact(id, rect);
+        let (focused, activated) = crate::widgets::tab_stop_interact(self, id);
+        response.clicked |= activated;
+        (response, focused)
+    }
+
+    /// Draws a toolbar: Tab stops at it once, at the widget of it that had the
+    /// keyboard last, and Left and Right go through its widgets. A toolbar
+    /// inside another is a part of it.
+    pub fn tab_group<R>(
+        &mut self,
+        id_source: impl std::hash::Hash,
+        f: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        use crate::input::Key;
+        // Not `alloc_id`: the widgets after it keep their ids.
+        let id = self.root_id.with(&("tab_group", id_source));
+        let scope = self.area();
+        let is_outer = self.ctx_mut().memory.tab_group_starts(id, scope);
+        let result = f(self);
+        if !is_outer {
+            return result;
+        }
+        let members = self.ctx_mut().memory.tab_group_ends();
+        let focused = self.ctx().memory.focused_widget;
+        let Some(at) = members.iter().position(|id| Some(*id) == focused) else {
+            return result;
+        };
+        let input = &self.ctx().input;
+        let to = if input.key_pressed(Key::ArrowRight) {
+            members.get(at + 1)
+        } else if input.key_pressed(Key::ArrowLeft) {
+            at.checked_sub(1).and_then(|at| members.get(at))
+        } else {
+            None
+        };
+        if let Some(&to) = to {
+            self.ctx_mut().memory.focused_widget = Some(to);
+        }
+        result
     }
 
     /// Draw `f` inside the name scope `name`: every widget in it gets
@@ -525,9 +615,11 @@ impl<'a> Ui<'a> {
     }
 
     /// Reserve a rect of the given `size` at the current cursor and
-    /// advance the cursor by that amount plus spacing.
+    /// advance the cursor by that amount plus spacing. In a [`row`](Self::row)
+    /// the rect is in the middle of its height.
     pub fn allocate(&mut self, size: Vec2) -> Rect {
-        let rect = Rect::from_min_size(self.cursor, size);
+        let down = self.row_h.map_or(0.0, |h| ((h - size.y) * 0.5).max(0.0));
+        let rect = Rect::from_min_size(self.cursor + Vec2::new(0.0, down.floor()), size);
         match self.direction {
             Direction::TopDown => {
                 self.cursor.y += size.y + self.spacing;
@@ -611,19 +703,49 @@ impl<'a> Ui<'a> {
         self.spacing = spacing;
     }
 
+    /// `rows` draws rows, one below the other, that fill `panel`: their tooltips are beside it.
+    /// The outermost panel counts, as a list in it has no room around it.
+    pub fn rows_of_panel<R>(&mut self, panel: Rect, rows: impl FnOnce(&mut Ui) -> R) -> R {
+        let before = self.ctx.tooltip.rows;
+        if self.panel_of_rows().is_none() {
+            self.ctx.tooltip.rows = Some((self.area, panel));
+        }
+        let result = rows(self);
+        self.ctx.tooltip.rows = before;
+        result
+    }
+
+    pub(crate) fn panel_of_rows(&self) -> Option<Rect> {
+        let (area, panel) = self.ctx.tooltip.rows?;
+        (area == self.area).then_some(panel)
+    }
+
     /// Run `f` in a nested left-to-right layout starting at the current
     /// cursor. The cursor advances in the parent direction by the bounding
     /// box of whatever the children produced.
     pub fn horizontal<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
-        self.run_nested(Direction::LeftToRight, f)
+        self.run_nested(Direction::LeftToRight, None, f)
+    }
+
+    /// [`horizontal`](Self::horizontal) for things that are not equally high:
+    /// each one is in the middle of `height`. The row is that high, whatever
+    /// is in it.
+    pub fn row<R>(&mut self, height: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
+        self.run_nested(Direction::LeftToRight, Some(height), f)
     }
 
     /// Run `f` in a nested top-down layout starting at the current cursor.
     pub fn vertical<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
-        self.run_nested(Direction::TopDown, f)
+        self.run_nested(Direction::TopDown, None, f)
     }
 
-    fn run_nested<R>(&mut self, new_dir: Direction, f: impl FnOnce(&mut Ui) -> R) -> R {
+    fn run_nested<R>(
+        &mut self,
+        new_dir: Direction,
+        row_h: Option<f32>,
+        f: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        let saved_row = std::mem::replace(&mut self.row_h, row_h);
         let saved_cursor = self.cursor;
         let saved_direction = self.direction;
         let saved_used = self.used;
@@ -634,7 +756,12 @@ impl<'a> Ui<'a> {
 
         let result = f(self);
 
-        let child_used = self.used;
+        let mut child_used = self.used;
+        if let Some(height) = row_h {
+            let row = Rect::from_min_size(saved_cursor, Vec2::new(1.0, height));
+            child_used = child_used.union(row);
+        }
+        self.row_h = saved_row;
 
         // Restore parent layout state.
         self.cursor = saved_cursor;

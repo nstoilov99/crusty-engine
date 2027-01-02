@@ -54,7 +54,13 @@ impl AssetSelection {
 
     /// Keeps only what is among `shown`. Returns whether that took any away.
     pub fn keep(&mut self, shown: &[AssetId]) -> bool {
-        let gone: Vec<AssetId> = self.all().filter(|id| !shown.contains(id)).collect();
+        let gone: Vec<AssetId> = match self.selected.len() {
+            0 | 1 => self.all().filter(|id| !shown.contains(id)).collect(),
+            _ => {
+                let shown: HashSet<&AssetId> = shown.iter().collect();
+                self.all().filter(|id| !shown.contains(id)).collect()
+            }
+        };
         for &id in &gone {
             self.remove(id);
         }

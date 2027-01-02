@@ -12,12 +12,14 @@ use game_shared::painting::{PaintStroke, Painting};
 use game_shared::terrain::Terrain;
 use game_shared::world_manifest::SectorEntry;
 use glam::{DVec2, IVec2};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::commands::Command;
 use super::document::SceneDocument;
+use super::sculpt_mode::material_name;
 use crate::engine::assets::asset_source;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::collision::{paint_list_rel, scene_name};
@@ -223,6 +225,9 @@ impl PaintEdits {
             for (_, entry) in new.filter(|(at, _)| !unsaved.contains(at)) {
                 let weights = self.read_file(entry, &materials);
                 let used = weights.map_err(|why| (CHANGED, why))?.layers();
+                if is_any(used, moved_layers(&materials, &self.now.materials)) {
+                    return Err((MOVED, MOVED.into()));
+                }
                 for (layer, material) in materials.iter().enumerate().filter(|it| used[it.0]) {
                     if own[layer].is_none() {
                         return Err((LACKING, LACKING.into()));
@@ -452,6 +457,93 @@ impl PaintEdits {
         Ok(MaterialsCommand { before, after })
     }
 
+    /// The material of a layer is to go, with all that is painted with it. It is a step of the
+    /// history. The first one stays: it is where nothing is painted.
+    pub fn without_material(&self, layer: usize) -> Result<RemoveMaterialCommand, String> {
+        let before = self.now.materials.clone();
+        if layer == 0 {
+            return Err("the first material is the ground where nothing is painted".into());
+        }
+        let gone = before.get(layer).ok_or("there is no such material")?;
+        let what = format!("Remove Ground Material {}", material_name(&gone.material));
+        Ok(RemoveMaterialCommand {
+            layer,
+            before,
+            what,
+            sectors: Vec::new(),
+            did_all: true,
+        })
+    }
+
+    /// Reads all that can have something from the number `layer` on, and `others`.
+    fn read_from(&mut self, layer: usize, others: &[SectorWithout]) -> Result<(), String> {
+        let is_other = |at: &IVec2| others.iter().any(|it| it.at == *at);
+        let files = self.files.iter();
+        let files = files.filter(|(at, file)| file.layers > layer || is_other(at));
+        let unread = files.filter(|(at, _)| self.now.weights.is_unread(**at));
+        self.read(unread.map(|(at, _)| *at).collect())
+    }
+
+    /// Whether the materials are these, and nothing else goes on that is about them.
+    fn check_materials(&self, wanted: &[PaintMaterial]) -> Result<(), String> {
+        self.check()?;
+        if self.stroke.is_some() || self.resized.is_some() {
+            return Err("the ground is being painted".into());
+        }
+        match self.now.materials == wanted {
+            true => Ok(()),
+            false => Err(MATERIALS.into()),
+        }
+    }
+
+    /// All of it or, with an error, nothing.
+    fn take_out(&mut self, step: &mut RemoveMaterialCommand) -> Result<(), String> {
+        self.check_materials(&step.before)?;
+        self.read_from(step.layer, &[])?;
+        let painted = self.now.weights.painted();
+        let painted = painted.filter(|(_, weights)| weights.uses_from(step.layer));
+        let sectors = painted.map(|(at, old)| SectorWithout {
+            at,
+            old: old.clone(),
+            new: Arc::new(old.without(step.layer)),
+        });
+        step.sectors = sectors.collect();
+        for SectorWithout { at, new, .. } in &step.sectors {
+            self.now.weights.insert(*at, (**new).clone());
+        }
+        self.now.materials = step.after();
+        step.did_all = true;
+        self.has_changed();
+        Ok(())
+    }
+
+    /// The same. What somebody else painted since stays, with the numbers from before.
+    fn put_back(&mut self, step: &mut RemoveMaterialCommand) -> Result<(), String> {
+        self.check_materials(&step.after())?;
+        self.read_from(step.layer, &step.sectors)?;
+        let known: BTreeSet<_> = step.sectors.iter().map(|it| (it.at.y, it.at.x)).collect();
+        let painted = self.now.weights.painted();
+        let others = painted.filter(|(at, weights)| {
+            !known.contains(&(at.y, at.x)) && weights.uses_from(step.layer)
+        });
+        let others = others.map(|(at, weights)| (at, weights.with_gap(step.layer)));
+        let mut all: Vec<(IVec2, Weights)> = others.collect();
+        step.did_all = true;
+        for SectorWithout { at, old, new } in &step.sectors {
+            let now = self.now.weights.sector(*at).cloned().unwrap_or_default();
+            let (weights, is_all) = now.put_back(step.layer, old, new);
+            step.did_all &= is_all;
+            all.push((*at, weights));
+        }
+        for (at, weights) in all {
+            // The world may have lost it.
+            step.did_all &= self.now.weights.insert(at, weights);
+        }
+        self.now.materials = step.before.clone();
+        self.has_changed();
+        Ok(())
+    }
+
     /// Whether some of a material after the first `count` is in `weights`, or in a file that
     /// is not read there.
     fn is_painted_after(&self, count: usize, weights: &Paint) -> Result<bool, String> {
@@ -552,8 +644,7 @@ impl PaintEdits {
         list.sectors = entries.into_values().collect();
         list.sectors.sort_by_key(|it| (it.coord[1], it.coord[0]));
         list.check(&name)?;
-        // The same on Windows, where it would have other line ends.
-        let pretty = ron::ser::PrettyConfig::default().new_line("\n".to_string());
+        let pretty = crate::engine::utils::project_ron::pretty();
         let text = ron::ser::to_string_pretty(&list, pretty).map_err(|e| e.to_string())?;
         files.push((path, text.into_bytes()));
         Ok(Some(PaintSave { files, gone, list }))
@@ -617,8 +708,28 @@ impl PaintEdits {
         let around = around.into_iter().map(|(y, x)| IVec2::new(x, y));
         let unread = around.filter(|at| self.now.weights.is_unread(*at));
         self.read(unread.collect())?;
-        let is_other = |it: &CopiedSector| self.file_hash(it.at) != it.saved;
-        let was_changed = copy.sectors.iter().any(is_other);
+        // The copy has each place that had some of a material with another number now. One that
+        // it does not have was painted since, and means what the files mean.
+        let is_other = |it: &&CopiedSector| self.file_hash(it.at) != it.saved;
+        let moved = moved_layers(&self.saved.materials, &materials.now);
+        if let Some(first) = moved.iter().position(|it| *it) {
+            let same = copy.sectors.iter().filter(|it| !is_other(it));
+            let same: HashSet<IVec2> = same.map(|it| it.at).collect();
+            let places = copy.sectors.iter().flat_map(|it| &it.texels);
+            let places: HashSet<IVec2> = places.map(|(at, _)| *at).collect();
+            let files = self.files.iter().filter(|(_, file)| file.layers > first);
+            for (at, file) in files.filter(|(at, _)| !same.contains(at)) {
+                let weights = self.read_file(&file.entry, &self.saved.materials)?;
+                let mut theirs = weights.texels().iter().enumerate();
+                if theirs.any(|(i, texel)| {
+                    let is_kept = || places.contains(&(*at * SECTOR_METRES + place_of(i)));
+                    is_any(texel.map(|it| it > 0), moved) && !is_kept()
+                }) {
+                    return Err(MOVED.into());
+                }
+            }
+        }
+        let was_changed = copy.sectors.iter().any(|it| is_other(&it));
         let mut weights = self.now.weights.clone();
         for sector in copy.sectors {
             weights.set(&sector.texels);
@@ -643,10 +754,32 @@ const CHANGED: &str = "was painted by somebody else on disk; keeping your unsave
 const GONE: &str = "has fewer sectors on disk; your unsaved paint there cannot be saved now";
 const LACKING: &str =
     "is painted on disk with a material that you took away; add that again to save";
+const MOVED: &str =
+    "was painted by somebody else since you removed a material; undo that to take their paint in";
 const REPLACED: &str =
     "was painted by somebody else with a material that you replaced; it has yours \
                         there now";
 const MATERIALS: &str = "has other paint materials on disk now than the ones you painted with";
+
+/// Which numbers mean a material on disk that has another number in `own`, or stand for one in
+/// `own` that has another number on disk.
+fn moved_layers(on_disk: &[PaintMaterial], own: &[PaintMaterial]) -> [bool; LAYERS] {
+    let place = |list: &[PaintMaterial], wanted: Option<&PaintMaterial>| {
+        let wanted = wanted?;
+        list.iter().position(|it| it.material == wanted.material)
+    };
+    std::array::from_fn(|layer| {
+        let [there, here] = [
+            place(own, on_disk.get(layer)),
+            place(on_disk, own.get(layer)),
+        ];
+        [there, here].iter().flatten().any(|it| *it != layer)
+    })
+}
+
+fn is_any(used: [bool; LAYERS], of: [bool; LAYERS]) -> bool {
+    used.iter().zip(of).any(|(used, is_it)| *used && is_it)
+}
 
 /// The list of a scene as it is on disk, or as it would be if there were one.
 struct OnDisk {
@@ -731,6 +864,11 @@ fn runs(now: &[Texel], saved: &[Texel]) -> Vec<u8> {
     bytes
 }
 
+/// Where a texel is in its sector, in metres.
+fn place_of(texel: usize) -> IVec2 {
+    IVec2::new((texel % SIDE) as i32, (texel / SIDE) as i32)
+}
+
 /// The places of [`runs`] in the world.
 fn read_runs(sector: IVec2, mut bytes: &[u8]) -> Result<Vec<(IVec2, Texel)>, String> {
     const CUT: &str = "a sector is cut off";
@@ -750,8 +888,7 @@ fn read_runs(sector: IVec2, mut bytes: &[u8]) -> Result<Vec<(IVec2, Texel)>, Str
             if texel.iter().map(|it| u32::from(*it)).sum::<u32>() != 255 {
                 return Err(format!("the weights {texel:?} are not 255"));
             }
-            let place = IVec2::new((i % SIDE) as i32, (i / SIDE) as i32);
-            texels.push((sector * SECTOR_METRES + place, *texel));
+            texels.push((sector * SECTOR_METRES + place_of(i), *texel));
         }
         bytes = &rest[count * 4..];
     }
@@ -900,6 +1037,55 @@ impl Command for MaterialsCommand {
             true => "Change Ground Material",
             false => "Add Ground Material",
         }
+    }
+}
+
+/// What the removal of a material made of a sector.
+struct SectorWithout {
+    at: IVec2,
+    old: Arc<Weights>,
+    new: Arc<Weights>,
+}
+
+/// A material of the ground went, and what was painted with it.
+pub struct RemoveMaterialCommand {
+    layer: usize,
+    before: Vec<PaintMaterial>,
+    what: String,
+    /// Those that had some of it, or of one after it.
+    sectors: Vec<SectorWithout>,
+    did_all: bool,
+}
+
+impl RemoveMaterialCommand {
+    fn after(&self) -> Vec<PaintMaterial> {
+        let mut after = self.before.clone();
+        after.remove(self.layer);
+        after
+    }
+}
+
+impl Command for RemoveMaterialCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        doc.roots.paint_mut().take_out(self)?;
+        Ok(Vec::new())
+    }
+
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        doc.roots.paint_mut().put_back(self)?;
+        Ok(Vec::new())
+    }
+
+    fn did_all(&self) -> bool {
+        self.did_all
+    }
+
+    fn is_of_ground(&self) -> bool {
+        true
+    }
+
+    fn description(&self) -> &str {
+        &self.what
     }
 }
 
@@ -1513,5 +1699,282 @@ mod tests {
             let error = CopiedPaint::read(&bad).err().expect("a bad copy");
             assert!(error.contains("its paint"), "{error}");
         }
+    }
+
+    /// The one with the number `layer` goes, with what was painted with it.
+    fn remove(paint: &mut PaintEdits, layer: usize) -> RemoveMaterialCommand {
+        let mut command = paint.without_material(layer).expect("it can go");
+        paint.take_out(&mut command).expect("all is read");
+        command
+    }
+
+    /// A world on disk with three materials. The second one is in the first sector alone, the
+    /// third one on the edge of the first two, over some of the second one, and in the third.
+    fn three() -> PaintEdits {
+        let mut paint = opened();
+        add(&mut paint, "b.material");
+        add(&mut paint, "c.material");
+        stroke_of(&mut paint, 1, INSIDE).expect("something");
+        stroke_of(&mut paint, 2, INSIDE + 8.0).expect("something");
+        stroke_of(&mut paint, 2, EDGE).expect("something");
+        stroke_of(&mut paint, 2, THIRD).expect("something");
+        save(&mut paint);
+        opened()
+    }
+
+    /// All that is painted, once it is read.
+    fn all_weights(paint: &mut PaintEdits) -> Vec<Weights> {
+        let sectors: Vec<_> = (0..3).map(|x| IVec2::new(x, 0)).collect();
+        let unread = sectors
+            .iter()
+            .filter(|at| paint.now.weights.is_unread(**at));
+        paint
+            .read(unread.copied().collect())
+            .expect("the files are there");
+        let of = |at: &IVec2| paint.now.weights.sector(*at).map(|it| (**it).clone());
+        sectors
+            .iter()
+            .map(|at| of(at).unwrap_or_default())
+            .collect()
+    }
+
+    fn names(paint: &PaintEdits) -> Vec<&str> {
+        paint.materials().iter().map(|it| &*it.material).collect()
+    }
+
+    const BLUE: Texel = [0, 0, 255, 0];
+    /// Of the first stroke, away from the others.
+    const LEFT: DVec2 = DVec2::new(92.0, 100.0);
+
+    #[test]
+    fn a_material_goes_with_its_paint_and_an_undo_brings_all_back() {
+        let before = all_weights(&mut three());
+        let files = DISK.with_borrow(HashMap::clone);
+        let mut paint = opened();
+        assert_eq!(texel(&paint, INSIDE), None, "nobody read it");
+        let left = LEFT.as_ivec2();
+        assert_eq!(before[0].texel(left), GREEN);
+        let mut command = remove(&mut paint, 1);
+        assert_eq!(names(&paint), ["a.material", "c.material"]);
+        // Where there was nothing else the first one is, and the third one is the second now.
+        assert_eq!(texel(&paint, LEFT), Some(BASE));
+        assert_eq!(texel(&paint, INSIDE + 8.0), Some(GREEN));
+        assert_eq!(texel(&paint, THIRD), Some(GREEN));
+        assert_eq!(paint.now.weights.check_edges(), Ok(()));
+        assert!(paint.is_unsaved());
+        let without = all_weights(&mut paint);
+
+        paint.put_back(&mut command).expect("undone");
+        assert!(command.did_all);
+        assert_eq!(names(&paint), ["a.material", "b.material", "c.material"]);
+        assert_eq!(all_weights(&mut paint), before);
+        assert!(!paint.is_unsaved(), "it is as in the files");
+
+        paint.take_out(&mut command).expect("done again");
+        assert_eq!(all_weights(&mut paint), without);
+        save(&mut paint);
+        assert_eq!(all_weights(&mut opened()), without);
+        assert_eq!(names(&opened()), ["a.material", "c.material"]);
+
+        // Also of what was saved without it: the files are those from before, byte for byte.
+        paint.put_back(&mut command).expect("undone");
+        save(&mut paint);
+        assert_eq!(DISK.with_borrow(HashMap::clone), files);
+    }
+
+    /// As much of each other one as was there beside it, and never a place without any.
+    #[test]
+    fn what_was_beside_a_material_takes_its_place() {
+        let mut paint = opened();
+        add(&mut paint, "b.material");
+        add(&mut paint, "c.material");
+        for (at, texel) in [(10, [100, 55, 100, 0]), (12, [0, 200, 55, 0])] {
+            paint.now.weights.set(&[(IVec2::splat(at), texel)]);
+        }
+        let mut last = paint.without_material(2).expect("it can go");
+        paint.take_out(&mut last).expect("done");
+        assert_eq!(
+            paint.now.weights.texel(IVec2::splat(10)),
+            Some([165, 90, 0, 0])
+        );
+        paint.put_back(&mut last).expect("undone");
+        remove(&mut paint, 1);
+        let weights = &paint.now.weights;
+        assert_eq!(weights.texel(IVec2::splat(10)), Some([128, 127, 0, 0]));
+        assert_eq!(weights.texel(IVec2::splat(12)), Some(GREEN));
+        assert_eq!(weights.texel(IVec2::splat(14)), Some(BASE));
+    }
+
+    #[test]
+    fn the_first_material_stays_and_so_does_one_whose_paint_cannot_be_read() {
+        let mut paint = three();
+        assert!(paint.without_material(0).is_err());
+        assert!(paint.without_material(3).is_err());
+        let file = "paint/a/b/2_0.weights".to_string();
+        let bytes = DISK.with_borrow_mut(|disk| disk.insert(file.clone(), Vec::new()));
+        let mut command = paint.without_material(1).expect("it can go");
+        assert!(paint.take_out(&mut command).is_err());
+        assert_eq!(paint.materials().len(), 3);
+        assert!(!paint.is_unsaved(), "nothing of it was done");
+        write(vec![(file, bytes.expect("it was there"))]);
+        paint.take_out(&mut command).expect("done");
+
+        // Not in the middle of something else.
+        let mut paint = opened();
+        let mut command = paint.without_material(1).expect("it can go");
+        begin(&mut paint, 1, INSIDE).expect("all is read");
+        assert!(paint.take_out(&mut command).is_err());
+        paint.cancel_stroke();
+        paint.resize(1, 3.0);
+        assert!(paint.take_out(&mut command).is_err());
+        paint.end_resize();
+        // It has another size than when it was asked for.
+        assert!(paint.take_out(&mut command).is_err());
+        assert_eq!(paint.materials().len(), 3);
+    }
+
+    /// Its numbers are those without the material, and mean others after the undo.
+    #[test]
+    fn an_undo_leaves_what_somebody_else_painted_since() {
+        let before = all_weights(&mut three());
+        let mut paint = opened();
+        let mut command = remove(&mut paint, 1);
+        save(&mut paint);
+        let mut other = opened();
+        stroke(&mut other, THIRD + 60.0);
+        stroke(&mut other, INSIDE + 60.0);
+        save(&mut other);
+        assert_eq!(load(&mut paint), [""; 0]);
+        paint.put_back(&mut command).expect("undone");
+        all_weights(&mut paint);
+        assert_eq!(texel(&paint, THIRD + 60.0), Some(BLUE), "still the third");
+        assert_eq!(texel(&paint, INSIDE + 60.0), Some(BLUE));
+        assert_eq!(texel(&paint, LEFT), Some(GREEN), "it is back");
+        assert_eq!(
+            texel(&paint, THIRD),
+            Some(before[2].texel(IVec2::new(100, 100)))
+        );
+        assert_eq!(paint.now.weights.check_edges(), Ok(()));
+        save(&mut paint);
+    }
+
+    /// The same materials, and paint of both in the first sector alone.
+    fn three_in_one_sector() {
+        DISK.with_borrow_mut(HashMap::clear);
+        let mut paint = opened();
+        add(&mut paint, "b.material");
+        add(&mut paint, "c.material");
+        stroke_of(&mut paint, 1, INSIDE).expect("something");
+        stroke_of(&mut paint, 2, INSIDE + 8.0).expect("something");
+        save(&mut paint);
+    }
+
+    /// What it means by the second material is not what this one means now.
+    #[test]
+    fn paint_of_somebody_else_does_not_become_another_material() {
+        for layer in [1, 2] {
+            three_in_one_sector();
+            let (mut paint, mut other) = (opened(), opened());
+            let mut command = remove(&mut paint, 1);
+            // A sector that is not saved here either: this one keeps its own, and is told.
+            stroke_of(&mut other, layer, INSIDE + 40.0).expect("something");
+            save(&mut other);
+            let list = list_on_disk();
+            let told = paint.read_again(Ok(list.as_ref()), &ground(), &sectors());
+            assert_eq!(told, Ok(vec![CHANGED]));
+            assert_eq!(texel(&paint, INSIDE + 8.0), Some(GREEN));
+
+            // One that this one would only take over.
+            stroke_of(&mut other, layer, THIRD).expect("something");
+            save(&mut other);
+            let list = list_on_disk();
+            let told = paint.read_again(Ok(list.as_ref()), &ground(), &sectors());
+            assert_eq!(told, Err(MOVED.into()), "{layer}");
+            assert_eq!(load(&mut paint), [MOVED]);
+            // An undo solves it, as the text says.
+            paint.put_back(&mut command).expect("undone");
+            let told = paint.read_again(Ok(list.as_ref()), &ground(), &sectors());
+            assert!(told.is_ok());
+            all_weights(&mut paint);
+            let wanted = [GREEN, BLUE][layer - 1];
+            assert_eq!(texel(&paint, THIRD), Some(wanted));
+        }
+    }
+
+    #[test]
+    fn a_copy_after_a_crash_has_the_paint_without_the_material() {
+        let copy_of = |paint: &mut PaintEdits| {
+            let text = format!("()\n{}", paint.to_text());
+            CopiedPaint::read(&text).expect("as it was written")
+        };
+        let mut paint = three();
+        remove(&mut paint, 1);
+        let mut restored = opened();
+        assert_eq!(restored.restore(copy_of(&mut paint)), Ok(None));
+        assert_eq!(names(&restored), ["a.material", "c.material"]);
+        assert_eq!(all_weights(&mut restored), all_weights(&mut paint));
+
+        // Somebody painted a sector since that the copy does not have.
+        for layer in [1, 2] {
+            three_in_one_sector();
+            let (mut paint, mut other) = (opened(), opened());
+            remove(&mut paint, 1);
+            let copy = copy_of(&mut paint);
+            stroke_of(&mut other, layer, THIRD).expect("something");
+            save(&mut other);
+            let mut restored = opened();
+            assert_eq!(restored.restore(copy), Err(MOVED.into()), "{layer}");
+            assert!(!restored.is_unsaved() && restored.materials().len() == 3);
+        }
+
+        // Or a place that it does not have, in a sector that it has.
+        for (layer, at, wanted) in [
+            (1, INSIDE + 40.0, Err(MOVED.into())),
+            (2, INSIDE + 40.0, Err(MOVED.into())),
+            (1, INSIDE, Ok(Some(CHANGED))),
+            (2, INSIDE, Ok(Some(CHANGED))),
+        ] {
+            three_in_one_sector();
+            let (mut paint, mut other) = (opened(), opened());
+            remove(&mut paint, 1);
+            let copy = copy_of(&mut paint);
+            stroke_of(&mut other, layer, at).expect("something");
+            save(&mut other);
+            assert_eq!(opened().restore(copy), wanted, "{layer} at {at}");
+        }
+    }
+
+    /// The steps before it are about its numbers, and are only undone after it is.
+    #[test]
+    fn strokes_and_the_material_they_used_are_undone_one_after_another() {
+        let registry = ComponentRegistry::engine();
+        let (mut world, mut roots) = (hecs::World::new(), Roots::default());
+        *roots.paint_mut() = three();
+        let mut doc = SceneDocument {
+            world: &mut world,
+            roots: &mut roots,
+            registry: &registry,
+            files: &AssetFiles::game(),
+            path: "",
+        };
+        let mut history = CommandHistory::default();
+        let before = all_weights(doc.roots.paint_mut());
+        let step = stroke_of(doc.roots.paint_mut(), 2, INSIDE - 40.0).expect("something");
+        history.execute(Box::new(step), &mut doc).expect("done");
+        let command = doc.roots.paint_mut().without_material(1).expect("it can");
+        assert_eq!(command.description(), "Remove Ground Material b");
+        history.execute(Box::new(command), &mut doc).expect("done");
+        let step = stroke_of(doc.roots.paint_mut(), 1, INSIDE + 40.0).expect("something");
+        history.execute(Box::new(step), &mut doc).expect("done");
+        let after = all_weights(doc.roots.paint_mut());
+        for _ in 0..3 {
+            history.undo(&mut doc).expect("undone").expect("a step");
+        }
+        assert_eq!(all_weights(doc.roots.paint_mut()), before);
+        assert!(!doc.roots.paint().is_unsaved());
+        for _ in 0..3 {
+            history.redo(&mut doc).expect("done again").expect("a step");
+        }
+        assert_eq!(all_weights(doc.roots.paint_mut()), after);
     }
 }

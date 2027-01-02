@@ -7,9 +7,17 @@
 //! teardown. The crusty analog lives in `asset_browser_crusty`. This module
 //! now only exports the panel state + supporting types.
 
+mod duplicate;
+pub(crate) use duplicate::Duplicate;
 mod events;
+mod import;
+pub use import::{copy_destination, COPY_EXTENSIONS};
 mod registry;
 mod selection;
+mod used_by;
+pub use used_by::{UsedBy, UserOf};
+mod uses;
+pub use uses::{file_ref, files_with_links, AssetUses};
 pub mod templates;
 mod thumbnail;
 pub mod thumbnail_renderer;
@@ -59,9 +67,9 @@ pub struct DeleteConfirmation {
     pub target: DeleteTarget,
     /// Number of files in folder (for non-empty folder warnings)
     pub file_count: usize,
-    /// The scenes and prefabs that lose a prefab by it. The question is not shown before
-    /// somebody has looked for them.
-    pub users: Option<Vec<String>>,
+    /// Do not show the question until direct references have been checked.
+    pub users: Option<AssetUses>,
+    pub(crate) shown: bool,
 }
 
 impl DeleteConfirmation {
@@ -70,6 +78,7 @@ impl DeleteConfirmation {
             target,
             file_count,
             users: None,
+            shown: false,
         }
     }
 
@@ -114,10 +123,72 @@ pub enum DragPayload {
     Folder { path: PathBuf, name: String },
 }
 
+/// What the browser lists and filters. A source may supply a mesh or only
+/// animations. Its original type still controls opening, import and dragging.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BrowserKind {
+    pub ty: AssetType,
+    pub name: &'static str,
+    pub icon: &'static str,
+}
+
+impl BrowserKind {
+    pub(super) fn of_type(ty: AssetType) -> Self {
+        Self {
+            ty,
+            name: ty.display_name(),
+            icon: ty.icon(),
+        }
+    }
+
+    pub(super) fn material(path: &str) -> Self {
+        Self {
+            ty: AssetType::Material,
+            name: AssetType::name_of(path),
+            icon: AssetType::icon_of(path),
+        }
+    }
+
+    pub(super) fn all() -> impl Iterator<Item = Self> {
+        AssetType::all()
+            .iter()
+            .copied()
+            .filter(|ty| *ty != AssetType::Model)
+            .flat_map(|ty| {
+                let instance =
+                    (ty == AssetType::Material).then(|| Self::material("instance.matinst"));
+                std::iter::once(Self::of_type(ty)).chain(instance)
+            })
+    }
+
+    pub(super) fn of_file(registry: &AssetRegistry, asset: &AssetMetadata) -> Self {
+        match asset.asset_type {
+            AssetType::Material => Self::material(&asset.path.to_string_lossy()),
+            AssetType::Model
+                if registry.has_mesh(&asset.path) == Some(false)
+                    && registry.has_clips(&asset.path) =>
+            {
+                Self::of_type(AssetType::Animation)
+            }
+            AssetType::Model => Self::of_type(AssetType::Mesh),
+            ty => Self::of_type(ty),
+        }
+    }
+}
+
 /// Main asset browser panel
 pub struct AssetBrowserPanel {
+    pub(crate) import_path: Option<String>,
+    pub(crate) import_folder: String,
+    pub(super) import_check: Option<super::asset_toolbar_crusty::ImportCheck>,
+    /// What the user called the copy, without its ending. `None`: as the source file.
+    pub(crate) import_name: Option<String>,
+    pub(crate) replace: super::import_name::ReplacePrompt,
+    wants_to_show: bool,
     /// Asset registry with metadata
     pub registry: AssetRegistry,
+    /// For the tabs of assets, which all have this panel.
+    pub used_by: UsedBy,
     /// Thumbnail cache
     pub thumbnails: ThumbnailCache,
     /// Current asset selection
@@ -131,7 +202,7 @@ pub struct AssetBrowserPanel {
     /// Search text filter
     pub search_text: String,
     /// The types that are shown; none for all of them
-    pub type_filter: Vec<AssetType>,
+    pub type_filter: Vec<BrowserKind>,
     /// Grid item size (zoom)
     pub grid_item_size: f32,
     /// Asset or folder being renamed
@@ -152,11 +223,18 @@ pub struct AssetBrowserPanel {
     pub folder_panel_width: f32,
     /// Needs rescan flag
     needs_rescan: bool,
-    /// Registry-relative path of a just-created asset to select and put into
-    /// inline rename once the pending rescan has registered it.
-    pending_select_rename: Option<PathBuf>,
+    /// Path to select after a rescan, and whether to start renaming it.
+    pending_select: Option<(PathBuf, bool)>,
     /// The asset that the panel scrolls to when it is next drawn.
     pub(crate) scrolls_to: Option<AssetId>,
+    /// How many tiles are beside each other, as of the last frame: one in the list.
+    pub(crate) columns: usize,
+    /// The view that was drawn last.
+    pub(crate) shown_mode: ViewMode,
+    /// A key opened another folder: if nothing is chosen in it, that is its first one.
+    pub(crate) chooses_first: bool,
+    /// The search field: Down leads from it to what it found.
+    pub(crate) search_id: Option<crusty_gui::id::Id>,
 }
 
 impl AssetBrowserPanel {
@@ -168,12 +246,19 @@ impl AssetBrowserPanel {
         let _ = registry.scan_directory();
 
         Self {
+            import_path: None,
+            import_folder: String::new(),
+            import_check: None,
+            import_name: None,
+            replace: Default::default(),
+            wants_to_show: false,
             registry,
+            used_by: UsedBy::default(),
             thumbnails: ThumbnailCache::new(assets_root, gpu_ctx),
             selection: AssetSelection::new(),
             view_mode: ViewMode::Grid,
             current_folder: PathBuf::new(),
-            folder_expanded: HashSet::new(),
+            folder_expanded: HashSet::from([PathBuf::new()]),
             search_text: String::new(),
             type_filter: Vec::new(),
             grid_item_size: 96.0,
@@ -186,8 +271,12 @@ impl AssetBrowserPanel {
             show_folders: true,
             folder_panel_width: 180.0,
             needs_rescan: false,
-            pending_select_rename: None,
+            pending_select: None,
             scrolls_to: None,
+            columns: 1,
+            shown_mode: ViewMode::Grid,
+            chooses_first: false,
+            search_id: None,
         }
     }
 
@@ -200,7 +289,12 @@ impl AssetBrowserPanel {
     /// after the next rescan registers it (the Create menu's Unreal-style
     /// "name it now" flow). Requests the rescan.
     pub fn select_and_rename_after_rescan(&mut self, path: PathBuf) {
-        self.pending_select_rename = Some(path);
+        self.pending_select = Some((path, true));
+        self.request_rescan();
+    }
+
+    pub(crate) fn select_copy(&mut self, path: PathBuf) {
+        self.pending_select = Some((path, false));
         self.request_rescan();
     }
 
@@ -211,22 +305,26 @@ impl AssetBrowserPanel {
             self.thumbnails.retry_missing();
             let _ = self.registry.scan_directory();
         }
-        if let Some(path) = self.pending_select_rename.take() {
+        self.thumbnails.sync_meshes(&self.registry);
+        if let Some((path, rename)) = self.pending_select.take() {
             if let Some(meta) = self.registry.get_by_path(&path) {
                 let (id, name) = (meta.id, meta.display_name.clone());
                 // A search that does not find it would leave the field for its name unseen.
                 self.search_text.clear();
-                if !self.type_filter.contains(&meta.asset_type) {
+                if !self
+                    .type_filter
+                    .contains(&BrowserKind::of_file(&self.registry, meta))
+                {
                     self.type_filter.clear();
                 }
                 let folder = path.parent().unwrap_or(Path::new(""));
-                if !path.starts_with(&self.current_folder) {
+                if folder != self.current_folder {
                     self.current_folder = folder.to_path_buf();
                 }
                 self.selection.select(id);
                 self.scrolls_to = Some(id);
                 self.events.push(AssetBrowserEvent::AssetSelected { id });
-                self.renaming = Some(RenameTarget::Asset {
+                self.renaming = rename.then_some(RenameTarget::Asset {
                     id,
                     current_name: name,
                 });
@@ -237,20 +335,19 @@ impl AssetBrowserPanel {
     /// Build an `AssetFilter` from the panel's current search / type / folder
     /// state. Used by the crusty view to run registry queries.
     pub(crate) fn build_filter(&self) -> AssetFilter {
+        let finds = !self.search_text.is_empty() || !self.type_filter.is_empty();
         AssetFilter {
             search_text: if self.search_text.is_empty() {
                 None
             } else {
                 Some(self.search_text.clone())
             },
-            asset_types: (!self.type_filter.is_empty()).then(|| self.type_filter.clone()),
+            // The browser filters the displayed kind, including material instances.
+            asset_types: None,
             tags: None,
-            folder: if self.current_folder.as_os_str().is_empty() {
-                None
-            } else {
-                Some(self.current_folder.clone())
-            },
-            include_subfolders: true,
+            // A search and a filter are for all of the project, whatever folder is open.
+            folder: (!finds).then(|| self.current_folder.clone()),
+            include_subfolders: finds,
             sort_by: SortCriteria::Name,
             sort_ascending: true,
         }
@@ -271,9 +368,7 @@ impl AssetBrowserPanel {
         // Expand parent folders
         let mut current = folder.as_path();
         while let Some(parent) = current.parent() {
-            if !parent.as_os_str().is_empty() {
-                self.folder_expanded.insert(parent.to_path_buf());
-            }
+            self.folder_expanded.insert(parent.to_path_buf());
             current = parent;
         }
     }
@@ -305,11 +400,25 @@ impl AssetBrowserPanel {
         }
     }
 
-    /// The same, also if the search or the filter is for something else.
+    /// The same, also if the search or the filter is for something else, or the panel is
+    /// hidden.
     pub fn show_asset(&mut self, id: AssetId) {
         self.search_text.clear();
         self.type_filter.clear();
         self.focus_asset(id);
+        self.wants_to_show = true;
+    }
+
+    /// Asks for the panel itself, for the user to select something in it. What was searched
+    /// for before would only be in the way.
+    pub fn show_panel(&mut self) {
+        self.search_text.clear();
+        self.wants_to_show = true;
+    }
+
+    /// Whether the panel is to come into view. Asked once.
+    pub fn take_wants_to_show(&mut self) -> bool {
+        std::mem::take(&mut self.wants_to_show)
     }
 
     /// Get drag payload for viewport drop
@@ -366,6 +475,54 @@ mod tests {
             .drain()
             .any(|e| matches!(e, AssetBrowserEvent::AssetSelected { id: e } if e == id)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Show in Assets finds a file that the search and the filter hide, and asks once for the
+    /// panel, which may be hidden.
+    #[test]
+    fn an_asset_that_is_shown_is_selected_in_its_folder_and_asks_for_the_panel() {
+        let root = std::env::temp_dir().join(format!("ab_shown_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let file = PathBuf::from("sub").join("hop.curve");
+        std::fs::create_dir_all(root.join("sub")).expect("writable");
+        std::fs::write(root.join(&file), "(version: 1, tracks: [])").expect("writable");
+        let mut panel = AssetBrowserPanel::new(root.clone(), None);
+        panel.process_rescan();
+        assert!(!panel.take_wants_to_show());
+
+        let id = panel.registry.get_by_path(&file).expect("registered").id;
+        panel.search_text = "duck".into();
+        panel.type_filter.extend(BrowserKind::all().next());
+        panel.show_asset(id);
+
+        assert!(panel.search_text.is_empty() && panel.type_filter.is_empty());
+        assert_eq!(panel.selection.primary(), Some(id));
+        assert_eq!(panel.current_folder, Path::new("sub"));
+        assert!(panel.take_wants_to_show());
+        assert!(!panel.take_wants_to_show(), "only once");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn filter_choices_match_the_types_shown_for_files() {
+        let registry = AssetRegistry::new(PathBuf::new());
+        let choices: Vec<_> = BrowserKind::all().collect();
+        let unique: HashSet<_> = choices.iter().map(|kind| kind.name).collect();
+        assert_eq!(unique.len(), choices.len());
+        for (path, name) in [
+            ("hero.fbx", "Mesh"),
+            ("hero.mesh", "Mesh"),
+            ("red.matinst", "Material Instance"),
+            ("red.material", "Material"),
+            ("go.graph", "Script Graph"),
+            ("hit.wav", "Sound"),
+        ] {
+            let ty = AssetType::from_path(Path::new(path));
+            let asset = AssetMetadata::new(path.into(), ty, "test".into(), 0);
+            let kind = BrowserKind::of_file(&registry, &asset);
+            assert_eq!(kind.name, name);
+            assert!(choices.contains(&kind));
+        }
     }
 
     #[test]

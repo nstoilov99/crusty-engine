@@ -15,6 +15,10 @@ pub enum AssetBrowserEvent {
     /// Asset selection was cleared
     SelectionCleared,
 
+    /// Import through the same path as a file dropped on the browser. `name`: what the copy
+    /// is called, if not as the file.
+    ImportFile { path: PathBuf, name: Option<String> },
+
     /// An asset was imported or reimported
     AssetImported { id: AssetId, path: PathBuf },
 
@@ -42,6 +46,9 @@ pub enum AssetBrowserEvent {
 
     /// Request to reveal an asset in the system file explorer
     RevealInExplorer { path: PathBuf },
+
+    /// Open the file in the program that the system has for it
+    OpenInSystem { path: PathBuf },
 
     /// Request to make the import of a source again
     Reimport { path: PathBuf },
@@ -102,8 +109,9 @@ impl AssetBrowserEvent {
             AssetBrowserEvent::FocusAsset { id } => Some(*id),
             AssetBrowserEvent::AssetOpened { id } => Some(*id),
             AssetBrowserEvent::TagsModified { id, .. } => Some(*id),
-            AssetBrowserEvent::SelectionCleared => None,
+            AssetBrowserEvent::SelectionCleared | AssetBrowserEvent::ImportFile { .. } => None,
             AssetBrowserEvent::RevealInExplorer { .. } => None,
+            AssetBrowserEvent::OpenInSystem { .. } => None,
             AssetBrowserEvent::Reimport { .. } => None,
             AssetBrowserEvent::ClipsOpened { .. } => None,
             AssetBrowserEvent::FolderChanged { .. } => None,

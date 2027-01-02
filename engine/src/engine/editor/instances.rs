@@ -152,7 +152,7 @@ impl ListEdit {
         let root = self.entity(doc).ok_or(GONE)?;
         match doc.world.satisfies::<&Instance>(root) {
             Ok(true) => Ok(root),
-            _ => Err("the object is no instance of a prefab any more".into()),
+            _ => Err("the entity is no instance of a prefab any more".into()),
         }
     }
 

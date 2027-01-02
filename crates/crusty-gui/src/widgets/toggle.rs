@@ -103,13 +103,10 @@ impl<'a> Toggle<'a> {
                 p.stroke_strong,
             )
         } else {
-            let stroke = if focused {
-                p.focus_ring
-            } else {
-                p.stroke
-                    .lerp(p.stroke_strong, hover_anim)
-                    .lerp(p.accent_active, on_anim)
-            };
+            let stroke = p
+                .stroke
+                .lerp(p.stroke_strong, hover_anim)
+                .lerp(p.accent_active, on_anim);
             (
                 p.hover.lerp(p.accent_active, on_anim),
                 stroke,
@@ -120,6 +117,10 @@ impl<'a> Toggle<'a> {
         let shape = RectShape::fill(track, Rounding::same(track_size.y * 0.5), track_fill)
             .with_stroke(style.metrics.border, track_stroke);
         ui.ctx_mut().paint.push(PaintCmd::Rrect(shape));
+        if focused && self.enabled {
+            let round = Rounding::same(track_size.y * 0.5);
+            ui.painter().focus_ring(track, round, &style);
+        }
 
         let knob_d = 11.0;
         let knob_x = track.min.x + 2.0 + (track_size.x - 4.0 - knob_d) * on_anim;

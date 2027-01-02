@@ -2,6 +2,8 @@
 
 use super::enhanced_action::InputActionSet;
 use crate::engine::assets::asset_source;
+#[cfg(feature = "asset-disk")]
+use crate::engine::assets::asset_source::AssetFiles;
 
 /// The project's actions and mapping contexts, below the content folder. Project
 /// Settings ▸ Input edits it.
@@ -30,15 +32,16 @@ pub fn load_or_new() -> Result<InputActionSet, String> {
     }
 }
 
-/// An error names the file.
+/// Into the folder of `files`. An error names the file.
 #[cfg(feature = "asset-disk")]
-pub fn save(set: &InputActionSet) -> Result<(), String> {
-    write(set).map_err(|e| format!("{INPUT_FILE_SHOWN}: {e}"))
+pub fn save(files: &AssetFiles, set: &InputActionSet) -> Result<(), String> {
+    write(files, set).map_err(|e| format!("{INPUT_FILE_SHOWN}: {e}"))
 }
 
 #[cfg(feature = "asset-disk")]
-fn write(set: &InputActionSet) -> Result<(), Box<dyn std::error::Error>> {
-    let path = asset_source::resolve(INPUT_FILE);
+fn write(files: &AssetFiles, set: &InputActionSet) -> Result<(), Box<dyn std::error::Error>> {
+    let root = files.folder().ok_or("the game files are packed")?;
+    let path = root.join(INPUT_FILE);
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -49,7 +52,7 @@ fn write(set: &InputActionSet) -> Result<(), Box<dyn std::error::Error>> {
 /// What the file has of it.
 #[cfg(feature = "asset-disk")]
 pub fn text_of(set: &InputActionSet) -> ron::Result<String> {
-    Ok(ron::ser::to_string_pretty(set, Default::default())? + "\n")
+    Ok(ron::ser::to_string_pretty(set, crate::engine::utils::project_ron::pretty())? + "\n")
 }
 
 #[cfg(test)]

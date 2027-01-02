@@ -59,6 +59,14 @@ pub enum FontFamily {
     Mono,
 }
 
+/// One of the lines that [`TextRenderer::wrap`] makes of a text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrappedLine {
+    pub text: String,
+    /// How far it is below the top of the whole text, in points.
+    pub top: f32,
+}
+
 /// Where [`TextRenderer::elide`] takes characters from a string too wide for
 /// its room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +75,8 @@ pub enum Elide {
     Start,
     /// The end goes; the start stays.
     End,
+    /// Both ends stay: names of assets differ at either.
+    Middle,
 }
 
 // Bundled fonts (SIL OFL 1.1 — licenses alongside in fonts/).
@@ -272,7 +282,19 @@ impl TextRenderer {
     /// not one per character. Empty when there is no room at all. Uses the UI
     /// family.
     pub fn elide(&mut self, text: &str, size_px: f32, max_width: f32, from: Elide) -> String {
-        if self.measure(text, size_px, None).x <= max_width {
+        self.elide_family(text, size_px, max_width, from, FontFamily::Ui)
+    }
+
+    /// [`elide`](Self::elide) with an explicit font family.
+    pub fn elide_family(
+        &mut self,
+        text: &str,
+        size_px: f32,
+        max_width: f32,
+        from: Elide,
+        family: FontFamily,
+    ) -> String {
+        if self.measure_family(text, size_px, None, family).x <= max_width {
             return text.to_string();
         }
         if max_width <= 0.0 {
@@ -289,13 +311,19 @@ impl TextRenderer {
         let shown = |keep: usize| match from {
             Elide::End => format!("{}{ELLIPSIS}", &text[..bounds[keep]]),
             Elide::Start => format!("{ELLIPSIS}{}", &text[bounds[chars - keep]..]),
+            Elide::Middle => {
+                let (start, end) = (keep.div_ceil(2), keep / 2);
+                let (start, end) = (&text[..bounds[start]], &text[bounds[chars - end]..]);
+                format!("{start}{ELLIPSIS}{end}")
+            }
         };
         // The most characters that fit: fitting is monotone in `keep`, and
         // all of them (`keep == chars`) did not fit above.
         let (mut lo, mut hi) = (0, chars.saturating_sub(1));
         while lo < hi {
             let mid = (lo + hi).div_ceil(2);
-            if self.measure(&shown(mid), size_px, None).x <= max_width {
+            let width = self.measure_family(&shown(mid), size_px, None, family).x;
+            if width <= max_width {
                 lo = mid;
             } else {
                 hi = mid - 1;
@@ -314,6 +342,24 @@ impl TextRenderer {
     ) -> Vec2 {
         let hash = self.ensure_shaped(text, font_size, max_width, family);
         self.shape_cache[&hash].size
+    }
+
+    /// The lines that `text` has in `max_width`, in the UI family: to draw each by itself,
+    /// where [`add_text`](Self::add_text) would have drawn it.
+    pub fn wrap(&mut self, text: &str, font_size: f32, max_width: f32) -> Vec<WrappedLine> {
+        let hash = self.ensure_shaped(text, font_size, Some(max_width), FontFamily::Ui);
+        let k = self.pixels_per_point;
+        let runs = self.shape_cache[&hash].buffer.layout_runs();
+        runs.map(|run| {
+            let start = run.glyphs.iter().map(|glyph| glyph.start).min();
+            let end = run.glyphs.iter().map(|glyph| glyph.end).max();
+            let text = &run.text[start.unwrap_or(0)..end.unwrap_or(0)];
+            WrappedLine {
+                text: text.trim_end().into(),
+                top: run.line_top / k,
+            }
+        })
+        .collect()
     }
 
     /// Shape `text` at `font_size` and append a [`PaintCmd::Glyph`] for

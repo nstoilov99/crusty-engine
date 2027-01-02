@@ -164,7 +164,7 @@ pub fn resolve_materials<'a>(
         let materials = mr.materials().iter();
         materials.filter(|p| !p.is_empty()).for_each(|it| want(it));
     }
-    others.for_each(want);
+    others.filter(|p| !p.is_empty()).for_each(want);
     let fallback = store.fallback().clone();
     for path in &paths {
         let mut files = Vec::new();
