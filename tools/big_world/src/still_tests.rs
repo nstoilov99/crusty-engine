@@ -26,7 +26,7 @@ impl Folder {
 
     pub fn read(&self, cells: &[IVec2]) -> still::Still {
         let files = AssetFiles::in_folder(self.0.join("content"));
-        let still = still::read(&files, SCENE, cells).expect("readable");
+        let still = still::read(&files, SCENE, cells, true).expect("readable");
         assert!(still.missing.is_empty(), "{:?}", still.missing);
         still
     }

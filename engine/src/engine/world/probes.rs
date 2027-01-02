@@ -46,12 +46,7 @@ pub fn of_scene(
         }
         false => Vec::new(),
     };
-    let mut still = still::read(files, scene, &read)?;
-    if !has_props {
-        still
-            .triangles
-            .truncate(still.of_entities + still.of_ground);
-    }
+    let mut still = still::read(files, scene, &read, has_props)?;
     if offset != Vec2::ZERO {
         for corner in still.triangles.iter_mut().flat_map(|it| &mut it.corners) {
             *corner += offset.extend(0.0);
@@ -134,7 +129,8 @@ fn see(all: Vec<(IVec2, Near, Sites)>) -> Vec<Arc<Packed>> {
     let sites = |cell: IVec2| sites.get(&cell).copied();
     let packed = all.par_iter().map(|(near, it)| {
         let seen_by = it.seen_by(near, sites);
-        Arc::new(Packed::new(it, near, &seen_by, sites))
+        let open = it.sites.open(near, |beside| sites(it.cell + beside));
+        Arc::new(Packed::new(it, &open, &seen_by, sites))
     });
     packed.collect()
 }

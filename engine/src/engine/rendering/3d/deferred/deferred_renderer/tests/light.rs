@@ -51,7 +51,7 @@ impl Scene {
         let file = read_scene_with(&registry, file, path, read).expect("readable");
         let mut world = hecs::World::new();
         spawn_scene(&registry, &mut world, file);
-        let still = still::read(&files, path, &[]).expect("readable");
+        let still = still::read(&files, path, &[], true).expect("readable");
         assert!(still.missing.is_empty(), "{:?}", still.missing);
         let sky = sky::sky(&world).expect("a sky");
         let sun = lights::sun(&world).expect("a sun");

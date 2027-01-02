@@ -60,6 +60,22 @@ impl DebugView {
         (Self::Lights, "lights", "Lights per Cluster"),
         (Self::Indirect, "indirect", "Indirect Light"),
     ];
+
+    /// The digit that shows it in the viewport. 1 came last.
+    pub const fn key(self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::Normal => 2,
+            Self::Albedo => 3,
+            Self::Material => 4,
+            Self::Depth => 5,
+            Self::Velocity => 6,
+            Self::Occlusion => 7,
+            Self::Cascades => 8,
+            Self::Lights => 9,
+            Self::Indirect => 1,
+        }
+    }
 }
 
 impl std::str::FromStr for DebugView {

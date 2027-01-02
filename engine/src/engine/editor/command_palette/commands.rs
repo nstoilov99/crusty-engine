@@ -37,9 +37,6 @@ impl Keys {
     }
 }
 
-/// The keys of [`DebugView::ALL`] in the viewport, in its order.
-const VIEW_KEYS: [&str; DebugView::ALL.len()] = ["0", "2", "3", "4", "5", "6", "7", "8", "9", "1"];
-
 /// In the order that they are listed in before anybody types: the menus from left to right, then
 /// what has its place elsewhere. Those of one group are one after the other.
 /// `save` is what Ctrl+S saves now: "Save Scene", or the document in front.
@@ -97,14 +94,14 @@ pub(super) fn commands(save: &str) -> Vec<Command> {
         command("render.toggle_collision", "View", "Toggle Collision", "render colliders shapes", none, Do::ToggleCollision),
         command("render.toggle_wireframe", "View", "Toggle Wireframe", "render lines shading", none, Do::ToggleWireframe),
     ];
-    let views = DebugView::ALL.iter().zip(VIEW_KEYS);
-    all.extend(views.map(|((view, name, label), keys)| Command {
+    const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    all.extend(DebugView::ALL.map(|(view, name, label)| Command {
         id: format!("render.debug_{name}"),
         group: "View",
         name: format!("Debug View: {label}"),
         keywords: "render",
-        keys: Keys::Fixed(keys),
-        action: Do::SwitchDebugView(*view),
+        keys: Keys::Fixed(DIGITS[view.key()]),
+        action: Do::SwitchDebugView(view),
     }));
     #[rustfmt::skip]
     all.extend([

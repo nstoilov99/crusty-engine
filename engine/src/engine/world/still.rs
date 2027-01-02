@@ -45,8 +45,13 @@ pub struct Still {
 }
 
 /// All of a scene's file that stands still. Of the world that it streams, if it has one, the
-/// ground and the props of these cells.
-pub fn read(files: &AssetFiles, scene: &str, cells: &[IVec2]) -> Result<Still, String> {
+/// ground and, if they are wanted, the props of these cells.
+pub fn read(
+    files: &AssetFiles,
+    scene: &str,
+    cells: &[IVec2],
+    has_props: bool,
+) -> Result<Still, String> {
     let scene = clean(scene);
     // The scene, its ground and its paint are to be of one save, and an editor that saves waits
     // for this.
@@ -59,7 +64,9 @@ pub fn read(files: &AssetFiles, scene: &str, cells: &[IVec2]) -> Result<Still, S
     let streamed = match streamed_by(files, &scene).filter(|_| !cells.is_empty()) {
         Some(path) => {
             let missing = &mut surfaces.still.missing;
-            Some(Streamed::read(files, &scene, &path, cells, missing)?)
+            Some(Streamed::read(
+                files, &scene, &path, cells, has_props, missing,
+            )?)
         }
         None => None,
     };
@@ -96,6 +103,7 @@ impl Streamed {
         scene: &str,
         manifest: &str,
         cells: &[IVec2],
+        has_props: bool,
         missing: &mut BTreeSet<String>,
     ) -> Result<Self, String> {
         let world: WorldManifest = files.read_content(manifest)?;
@@ -131,7 +139,7 @@ impl Streamed {
         let cells: HashSet<IVec2> = cells.iter().copied().collect();
         let mut props = Vec::new();
         let lists = near.iter().filter_map(|it| it.props.as_ref());
-        for list in lists.chain(&world.large_props) {
+        for list in lists.chain(&world.large_props).filter(|_| has_props) {
             match read(&list.path).and_then(|file| props::read(&file, &list.counts)) {
                 Ok(all) => {
                     let all = all.into_iter();
@@ -683,7 +691,7 @@ mod tests {
         assert!(made.expect("it runs").success());
         let files = folder.files();
         let still = std::thread::scope(|scope| {
-            let reader = scope.spawn(|| read(&files, "a.scene", &[]));
+            let reader = scope.spawn(|| read(&files, "a.scene", &[], true));
             let mut pipe = std::fs::File::create(&slow).expect("the reader is at it");
             drop(Saving::start(&content).expect("nobody reads what it writes"));
             let material = std::fs::read(content.join("ready.material")).expect("there");

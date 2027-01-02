@@ -43,7 +43,8 @@ impl Fixture {
             "/../../tests/visual/project/content"
         );
         let files = AssetFiles::in_folder(project);
-        let still = still::read(&files, &format!("scenes/{name}.scene"), &[]).expect("readable");
+        let still =
+            still::read(&files, &format!("scenes/{name}.scene"), &[], true).expect("readable");
         assert!(still.missing.is_empty(), "{name}: {:?}", still.missing);
         let mut it = Self {
             name,
@@ -336,8 +337,9 @@ fn the_worlds_have_room_in_the_pool() {
             .map(|it| (*it, sites_of(&scene, *it, Apart::of(*it, CAMERA))));
         let sites: HashMap<IVec2, Sites> = sites.collect();
         let pack = |(cell, it): (&IVec2, &Sites)| {
-            it.pack(&scene.around(*cell), |beside| sites.get(&(*cell + beside)))
-                .len()
+            let beside = |beside| sites.get(&(*cell + beside));
+            let open = it.open(&scene.around(*cell), beside);
+            it.pack(&open, beside).len()
         };
         let words: usize = sites.par_iter().map(pack).sum();
         println!("{name}: {all} probes, {words} words");
@@ -425,7 +427,8 @@ fn a_cell_is_ready_in_time() {
         let all = |cell: IVec2| cells.iter().find(|it| it.0 == cell).map(|it| &it.1);
         let by = probes.seen_by(&near, all);
         let seen_by = step();
-        Packed::new(&probes, &near, &by, all);
+        let open = probes.sites.open(&near, all);
+        Packed::new(&probes, &open, &by, all);
         let packed = step();
         probes.sun(&near, to_sun, true);
         let all = step();

@@ -799,7 +799,9 @@ fn a_packed_cell_says_the_same_as_its_places() {
         .map(|it| (it, Sites::new(&scene.around(it), Apart::One)))
         .collect();
     let sites = &all[&IVec2::ZERO];
-    let words = sites.pack(&scene.around(IVec2::ZERO), |it| all.get(&it));
+    let near = scene.around(IVec2::ZERO);
+    let open = sites.open(&near, |it| all.get(&it));
+    let words = sites.pack(&open, |it| all.get(&it));
     let (lowest, layers) = sites.heights();
     let side = CELL / BLOCK;
     let filled = |at: IVec3, size: i32| {
@@ -810,7 +812,7 @@ fn a_packed_cell_says_the_same_as_its_places() {
         let apart = sites.apart(at);
         apart.is_some_and(|it| it as i32 <= size)
     };
-    let mut inside = [0; 2];
+    let (mut inside, mut opened) = ([0; 2], [0; 2]);
     for i in 0..CELL * CELL * BLOCK * layers as i32 {
         let at = IVec3::new(i % CELL, i / CELL % CELL, i / CELL.pow(2)) + IVec3::Z * lowest * BLOCK;
         let (block, within) = (
@@ -835,6 +837,19 @@ fn a_packed_cell_says_the_same_as_its_places() {
         let (is_there, before) = has(1);
         assert_eq!(sites.find(at), is_there.then(|| record[0] + before), "{at}");
         assert_eq!(has(3).0, filled(at, 1), "{at}");
+        let corners = (0..8).map(|i| at + IVec3::new(i & 1, i >> 1 & 1, i >> 2));
+        let has_probe = |it: &IVec3| {
+            let cell = it.truncate().div_euclid(IVec2::splat(CELL));
+            all[&cell].find(it - (cell * CELL).extend(0)).is_some()
+        };
+        let corners = corners.filter(has_probe).map(|it| it.as_vec3());
+        let corners: Vec<_> = corners.collect();
+        // Each tenth one, as this asks for its rays again.
+        if i % 10 == 0 {
+            let is_open = filled(at, 1) && near.is_open(at.as_vec3(), 1.0, &corners);
+            assert_eq!(has(10).0, is_open, "{at}");
+            opened[usize::from(is_open)] += i32::from(filled(at, 1));
+        }
         // One that is deep inside has nothing but such cubes two metres around it, but for what
         // is under the ground.
         let (is_inside, is_deep) = (has(5).0, has(8).0);
@@ -851,6 +866,7 @@ fn a_packed_cell_says_the_same_as_its_places() {
         inside[1] += i32::from(is_deep);
     }
     assert!(inside[1] > 1000 && inside[0] > inside[1], "{inside:?}");
+    assert!(opened.iter().all(|it| *it > 10), "{opened:?}");
 }
 
 /// A cube is open unless it has a place that is shut off from its probes.
