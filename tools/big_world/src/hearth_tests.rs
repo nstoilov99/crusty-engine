@@ -11,11 +11,14 @@ use light_trace::{Tree, Triangle};
 use rayon::prelude::*;
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::world::still::{self, Still};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Instant;
 
 /// The pool of ADR 0009.
 const POOL: usize = 262_144;
+/// Its tables and records, as `hearth_pass.rs` has them.
+const WORDS: usize = 1 << 21;
 /// Where the camera of the bench starts is in this cell, near enough.
 const CAMERA: Vec2 = Vec2::new(8.0, 8.0);
 
@@ -327,8 +330,15 @@ fn the_worlds_have_room_in_the_pool() {
                 .sum()
         };
         let all = sum(&wanted);
-        println!("{name}: {all}");
-        assert!(all <= most, "{name}: {all}");
+        let sites = cells
+            .par_iter()
+            .map(|it| (*it, sites_of(&scene, *it, Apart::of(*it, CAMERA))));
+        let sites: HashMap<IVec2, Sites> = sites.collect();
+        let pack =
+            |(cell, it): (&IVec2, &Sites)| it.pack(|beside| sites.get(&(*cell + beside))).len();
+        let words: usize = sites.par_iter().map(pack).sum();
+        println!("{name}: {all} probes, {words} words");
+        assert!(all <= most && words <= WORDS / 2, "{name}: {all} {words}");
         assert_eq!(share_out(&cells, CAMERA, POOL, count), wanted);
         if village {
             for pool in [all - 1, 131_072, 65_536] {
@@ -359,7 +369,7 @@ fn a_cell_of_a_world_has_the_same_bytes_on_every_system() {
         format!("{hash:x}")
     };
     let found = [of("village", Apart::Two), of("flight", Apart::Four)];
-    assert_eq!(found, ["685c476eea77a929", "aa66b2fb80902efe"]);
+    assert_eq!(found, ["8d07b41469a6b3e8", "7e7f2aebfffa0a1d"]);
 }
 
 /// Where the time of one cell goes, on one thread.

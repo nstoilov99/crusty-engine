@@ -4769,6 +4769,7 @@ dependencies = [
  "glam 0.29.3",
  "glslc",
  "gltf",
+ "hearth",
  "hecs",
  "image",
  "inventory",

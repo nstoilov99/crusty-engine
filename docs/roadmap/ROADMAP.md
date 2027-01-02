@@ -841,7 +841,7 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 | 4 m | 0.6 s | 0.08 s, 992 | 0.09 s |
 
 Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third. With those that get wider and those that stay and look again that is some 9 s of work until all of them show. Three threads have 13.5 s, and read the cells in it too.
-The sun at all places takes another 11 s, so at 20 m/s it falls behind, and near the camera it comes only where the camera stays a while. M20.7 makes that work smaller. The village has 211,747 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
+The sun at all places takes another 11 s, so at 20 m/s it falls behind, and near the camera it comes only where the camera stays a while. M20.7 makes that work smaller. The village had 211,747 probes after M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground. It has 233,780 since M20.6, which put the 2 m probes farther around what is built.
 
 **The room with a window has a line of its own in M20,** as the owner said on 2027-01-02. No density of probes that fits holds "95% of its points off by at most 25% of the reference's mean". Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
 and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. So from 9 to 15 h 75% of its points have to be that close, and the sum within 15%; at 7, at 17:30 and under the sky alone half of the points, and the sum within 50%. The 95% are for M22, with ray tracing.
@@ -862,7 +862,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 
 **Scope:**
 - The pool on the GPU, with a fixed size and in parts that lavapipe can bind, and how a place finds its probes: a table of blocks of 4 m. The lighting pass has all four descriptor sets that Vulkan guarantees, so the pool goes into the frame's own.
-- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over a metre, as the spike jumped by up to 17% there. The light of M20.4 is only for what lies outside
+- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over two metres, as the spike jumped by up to 17% there. The light of M20.4 is only for what lies outside
   of all loaded cells or above all probes, with a soft passage.
 - The sky's reflection is held back by how much sky the probes see in that direction, so metal and gloss in the closed room do not show it.
 - ✅ M20.4's table of the sky is pictures that the GPU filters. That takes 0.19 ms off the lighting pass, which read up to 12 entries for a pixel and mixed them by hand.
@@ -916,7 +916,8 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 **Goal:** probes come and go with their cells, and nobody sees it.
 
 **Scope:**
-- What leaves the pool is freed before what comes is made.
+- What leaves the pool is freed before what comes is made. A frame copies only so many new cells: since M20.6 it copies all at once, which for the whole village is 120 MB beside the pool.
+- A cell is packed with the neighbours that are in the pool, and again when one of them comes or goes. Otherwise the light ends at a hard edge beside one that has no room.
 - The streamer asks for the probes of a cell one ring early, as it does for collision, after the ground and before the small props. Near the camera they come at the closer density, and pass softly from the wider one.
 - A cell that arrives passes from the light of outside to its own.
 - `fly`, `detail.rs` and `is_loading` know a cell without lit probes, and the counters have the probes, their memory and the time of the start.

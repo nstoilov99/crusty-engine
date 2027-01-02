@@ -6,6 +6,7 @@ pub mod frame_uniforms;
 pub mod gbuffer;
 pub mod geometry_pass;
 pub mod grid_pass;
+pub mod hearth_pass;
 pub mod last_frame;
 pub mod light_clusters;
 pub mod lighting_pass;

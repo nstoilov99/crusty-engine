@@ -195,6 +195,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         // A full run leaves nothing of an earlier one for CI to upload.
         let _ = fs::remove_dir_all(&out_root);
     }
+    let _ = fs::remove_dir_all(out_root.join(SHADER_CACHE));
 
     let mut announced = false;
     // A new driver is recorded once every golden has been blessed on it.
@@ -842,6 +843,11 @@ pub fn use_lavapipe(command: &mut Command) {
     }
 }
 
+/// Where lavapipe keeps what it compiled, beside the folders of the scenarios and for one run of
+/// this. In the one of the user it takes what was compiled for another vector width for its own,
+/// and then each start crashes.
+const SHADER_CACHE: &str = "shader-cache";
+
 /// How often a scenario starts at most while lavapipe [breaks its heap](broke_its_heap).
 const STARTS: u32 = 3;
 
@@ -901,6 +907,7 @@ fn capture(
         ),
     );
     use_lavapipe(&mut command);
+    command.env("MESA_SHADER_CACHE_DIR", out.with_file_name(SHADER_CACHE));
     let mut starts = 1;
     let output = loop {
         let output = command.output().map_err(at(client))?;

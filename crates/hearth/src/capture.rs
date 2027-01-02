@@ -1,8 +1,8 @@
 //! What the probes of a cell see, and how much of that the sun reaches.
 
 use crate::places::{Sites, BLOCK};
-use crate::scene::{cell_of, unpack_normal, Near, CELL};
-use glam::{IVec2, IVec3, Vec3};
+use crate::scene::{cell_of, unfold, unpack_normal, Near, CELL};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::sync::LazyLock;
 
 /// A probe looks in so many directions, the same for all.
@@ -24,21 +24,47 @@ pub fn directions() -> &'static [Vec3; DIRECTIONS] {
     &DIRECTIONS_
 }
 
-/// Each a golden angle on from the last, and a step lower. Turned step by step, as a sine is not
-/// the same on every system.
+/// Rings of four, each lower than the last and turned on by the golden part of a quarter. So they
+/// are the same from four sides: few of them go through a window, and which ones they are decides
+/// how bright the room is. Turned step by step, as a sine is not the same on every system.
 fn spread(count: usize) -> Vec<Vec3> {
-    const COS: f64 = -0.737_368_878_078_319_8;
-    const SIN: f64 = 0.675_490_294_261_523_8;
+    const COS: f64 = 0.825_340_805_389_046_6;
+    const SIN: f64 = 0.564_634_886_417_550_2;
     let mut turned = [1.0, 0.0];
-    (0..count)
-        .map(|i| {
-            let z = 1.0 - (2.0 * i as f64 + 1.0) / count as f64;
+    let rings = count / 4;
+    (0..rings)
+        .flat_map(|i| {
+            let z = 1.0 - (2.0 * i as f64 + 1.0) / rings as f64;
             let side = (1.0 - z * z).sqrt();
             let [x, y] = turned;
             turned = [x * COS - y * SIN, x * SIN + y * COS];
-            Vec3::new((x * side) as f32, (y * side) as f32, z as f32)
+            let (x, y, z) = ((x * side) as f32, (y * side) as f32, z as f32);
+            [[x, y], [-y, x], [-x, -y], [y, -x]].map(|[x, y]| Vec3::new(x, y, z))
         })
         .collect()
+}
+
+/// An unfolded octahedron has so many squares along each side in [`nearest`].
+pub const NEAREST: usize = 32;
+
+/// For each square of an unfolded octahedron the three directions nearest to its middle, 8 bits
+/// each.
+pub fn nearest() -> Vec<u32> {
+    let of_square = |i: usize| {
+        let at = Vec2::new((i % NEAREST) as f32, (i / NEAREST) as f32) + 0.5;
+        let along = unfold(at / NEAREST as f32);
+        let mut near = [(f32::MIN, 0); 3];
+        for (i, direction) in (0..).zip(directions()) {
+            let mut it = (direction.dot(along), i);
+            for near in &mut near {
+                if it.0 > near.0 {
+                    std::mem::swap(near, &mut it);
+                }
+            }
+        }
+        near[0].1 | near[1].1 << 8 | near[2].1 << 16
+    };
+    (0..NEAREST * NEAREST).map(of_square).collect()
 }
 
 /// For each direction some in the piece of all that is nearest to it: five to ten.
@@ -68,7 +94,7 @@ pub type Seen = [u32; 2];
 pub(crate) fn place_of(seen: Seen, from: Vec3, direction: usize) -> Option<(Vec3, Vec3)> {
     let distance = seen[0] & 0xffff;
     (distance != SKY).then(|| {
-        let along = directions()[direction] * (distance as f32 / STEPS * FAR);
+        let along = directions()[direction] * (distance as f32 * (FAR / STEPS));
         (from + along, unpack_normal(seen[0] >> 16))
     })
 }
