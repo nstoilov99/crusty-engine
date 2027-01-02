@@ -327,7 +327,7 @@ Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 
 Panels are tabs in a crusty-gui dock tree (`DockNode` splits/leaves, persisted as
 `editor_layout_crusty.ron` by `dock_crusty::CrustyDockLayout`). Documents (scene viewports,
-graphs, curves, blend spaces, meshes, tables) share one **document strip** leaf, whose tabs
+graphs, curves, blend spaces, meshes, tables, and the tabs of assets below) share one **document strip** leaf, whose tabs
 are a row across the window, below the menus and the play controls (`DockArea::strip`);
 everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
 `Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`, `Table`) and swaps the surrounding
@@ -349,10 +349,27 @@ Scene (default)                          AnimGraph (default)
 ```
 
 `ScriptGraph` is Variables 18% | documents 62% | Details 20% (Details alone on the
-right); `BlendSpace`, `Curve`, `Mesh` and `Table` are documents over Assets | Console (those
+right); `BlendSpace`, `Curve`, `Mesh` (also for the tabs of assets) and `Table` are documents over Assets | Console (those
 tabs embed their own details/preview). Beside a graph or an asset the bottom panel starts hidden.
 In a window of 1200 to 1700 px the side panels of a ready layout have widths in pixels, and each
 panel of the bottom dock has its own height (`dock_sizes`); a layout from an older file keeps its own.
+
+### Asset tabs
+
+A material, a texture, a sound and an animation clip open as documents that need no other panel:
+a picture at the left, details at the right.
+
+| What | Where |
+|---|---|
+| The kinds, and which file opens as which | `AssetDocKind` (`editor/secondary_kind.rs`); `SecondaryWindowKind::Asset(kind)` for saving and closing |
+| State, undo, save, the text of a recovery copy | `AssetDocument` (`editor/asset_docs/mod.rs`) over `MaterialDoc`, `TextureDoc`, `SoundDoc` and `ClipDoc`. Textures and sounds are only looked at: they are never unsaved |
+| Drawing | `asset_doc_panel`, and one `*_crusty.rs` for each kind. `DocumentFrame` (`editor/document_frame.rs`) has the header, the hints and the column of details |
+| Open tabs, GPU pictures, sound, files changed from outside | `AssetDocs` (`game_client/src/app/asset_docs.rs`), by kind and path |
+| Recovery, questions about unsaved work | `app/autosave.rs`, `app/unsaved.rs` in the client |
+
+The id of a tab is `AssetDocKind::prefix()`, a colon and the path below the content folder, as in
+`material:materials/rock.material`. It is in the saved layout, so a prefix never changes. These
+tabs have no layout profile of their own: they use `Mesh`.
 
 ### Graph side panels
 
