@@ -93,9 +93,9 @@ impl DrawnSky {
             fog_base: self.fog.base,
             ozone_absorbs: air.ozone_absorbs.into(),
             fog_falloff: self.fog.falloff,
-            extra: light.extra.to_array().into(),
-            ground: light.below.into(),
+            extra: light.extra.into(),
             brightness: (light.above_air.max_element() / 1024.0).max(1.0),
+            ground: light.below.into(),
         }
     }
 }
