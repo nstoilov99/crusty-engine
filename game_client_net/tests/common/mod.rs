@@ -5,15 +5,16 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use game_client_net::fill_world::Publisher;
 use game_client_net::module_bindings::{
-    Account, AccountTableAccess, Config, ConfigTableAccess, DbConnection, Zone, ZoneTableAccess,
+    dev_fail_results, set_player_limit, Account, AccountTableAccess, Config, ConfigTableAccess,
+    DbConnection, Zone, ZoneTableAccess,
 };
 use game_client_net::SpacetimeNetClient;
-use game_shared::net::protocol::{ClientInput, ModuleAddr, WorldSnapshot};
+use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, WorldSnapshot};
 use game_shared::net::traits::{DisconnectReason, NeighbourEvent, NetClient, NetEvent};
 use spacetimedb_sdk::{DbContext, Table};
 
@@ -356,4 +357,109 @@ impl Player {
             .dev_submit_inputs_raw(epoch, &[seq + 1], [direction, 0.0]);
         self.rest(0.05);
     }
+}
+
+// The four zones of the greybox, which `cargo xtask zones-check` hosts: zone 0 has +x +y,
+// zone 1 -x +y, zone 2 +x -y and zone 3 -x -y.
+
+/// One test after the other, whatever became of the one before.
+pub fn alone() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    own_home();
+    turn
+}
+
+pub fn database(zone: u32) -> String {
+    let world = env("CHECK_DATABASE");
+    match zone {
+        0 => world,
+        _ => format!("{world}-{zone}"),
+    }
+}
+
+pub fn client(name: &str) -> SpacetimeNetClient {
+    let mut client = SpacetimeNetClient::new();
+    client.set_world(env("CHECK_DATABASE"));
+    client.set_net_id(name.to_string());
+    client
+}
+
+pub fn log_in(zone: u32, name: &str) -> Player {
+    Player::connect(client(name), &database(zone)).entered()
+}
+
+pub fn owner(zone: u32) -> Raw {
+    Raw::connect(&database(zone), Some(env("CHECK_LOGIN")))
+}
+
+/// The results of handoffs from that zone get lost, or not any more.
+pub fn lose_results(zone: u32, lose: bool) {
+    assert_eq!(call!(owner(zone), dev_fail_results_then, lose), Ok(()));
+}
+
+pub fn limit(zone: u32, players: u32) {
+    assert_eq!(call!(owner(zone), set_player_limit_then, players), Ok(()));
+}
+
+pub fn actor(player: &Player) -> ActorId {
+    player.client.actor().expect("in the world")
+}
+
+pub fn character(player: &Player) -> u64 {
+    match actor(player) {
+        ActorId::Player(character_id) => character_id,
+        other => panic!("{other} is no player"),
+    }
+}
+
+pub fn is_in(player: &Player, zone: u32) -> bool {
+    player.client.zone_id() == Some(zone)
+}
+
+pub fn at(player: &Player) -> [f32; 2] {
+    let [x, y, _] = player.pos.expect("a position");
+    [x, y]
+}
+
+/// To a place on the ground, in any zone.
+pub fn go(player: &mut Player, [x, y]: [f32; 2]) {
+    let zone = u32::from(x < 0.0) + 2 * u32::from(y < 0.0);
+    player.client.dev_go([x, y, 30.0]);
+    player.wait(&format!("at {x} {y}"), |p| {
+        // It falls from 30 m, and may have been on the ground there before.
+        let near = |at: [f32; 3]| (at[0] - x).hypot(at[1] - y) < 0.5 && at[2] < 20.0;
+        let near = p.pos.is_some_and(near);
+        near && p.grounded && is_in(p, zone)
+    });
+    plays(player);
+}
+
+/// An input that is sent now is used.
+pub fn plays(player: &mut Player) {
+    let ack = player.ack;
+    player.walk([0.0, 0.0], 1);
+    player.wait("an input is used", |p| p.ack.1 > ack.1 && p.all_used());
+    assert_eq!(player.left, None);
+}
+
+/// Walks until that is so.
+pub fn walk_until(player: &mut Player, dir: [f32; 2], what: &str, done: impl Fn(&Player) -> bool) {
+    for _ in 0..200 {
+        if done(player) {
+            return;
+        }
+        player.walk(dir, 1);
+    }
+    panic!(
+        "not {what}, at {:?} in {:?}",
+        at(player),
+        player.client.zone_id()
+    );
+}
+
+pub fn border_is(player: &mut Player, zone: u32, open: bool) {
+    player.wait(&format!("the border to {zone}: {open}"), |p| {
+        p.client.crosses_to(zone) == open
+    });
 }

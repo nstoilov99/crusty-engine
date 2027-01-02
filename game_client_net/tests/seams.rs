@@ -172,7 +172,7 @@ fn the_same_number_in_two_zones() {
     own_home();
     let number = |p: &Player| own(p).row.entity_id;
     let mut here = enter(0, "same-0-0", [3.0, 170.0]);
-    let mut there = enter(1, "same-1-0", [-3.0, 170.0]);
+    let mut there = enter(1, "same-1-0", [-1.5, 170.0]);
     let owner = Raw::connect(&databases()[1], Some(env("CHECK_LOGIN")));
     for n in 1.. {
         assert!(n < 60, "never the same number");
@@ -185,7 +185,7 @@ fn the_same_number_in_two_zones() {
                 let skipped = (a - b - 1) as u32;
                 let seeded = call!(owner, seed_offline_players_then, skipped, 60.0);
                 assert_eq!(seeded, Ok(()));
-                there = enter(1, &format!("same-1-{n}"), [-3.0, 170.0]);
+                there = enter(1, &format!("same-1-{n}"), [-1.5, 170.0]);
             }
             std::cmp::Ordering::Equal => break,
         }
@@ -200,11 +200,13 @@ fn the_same_number_in_two_zones() {
     player
         .client
         .cast_ability(STRIKE.0, Some(there.as_target()));
+    player.wait("a hit there", |p| hp(p, there) < there.hp);
     player.rest(1.0);
-    assert_eq!((hp(&player, here), hp(&player, there)), (here.hp, there.hp));
+    let hurt = hp(&player, there);
+    assert_eq!(hp(&player, here), here.hp);
     player.client.cast_ability(STRIKE.0, Some(here.as_target()));
     player.wait("a hit here", |p| hp(p, here) < here.hp);
-    assert_eq!(hp(&player, there), there.hp);
+    assert_eq!(hp(&player, there), hurt);
 }
 
 /// Whoever is a little outside their zone still belongs to it.
