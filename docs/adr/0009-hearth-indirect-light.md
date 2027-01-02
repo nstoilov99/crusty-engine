@@ -74,7 +74,7 @@ What else was tried, each against the same reference:
 
 - **The room with a window stays off:** the sum by -7 to +5% from 9 to 15 h and by +41% at 17:30, with 52 to 87% of the points within 25%.
   A probe a metre from a wall is nearer to the sunny patch than the wall is, and one of 64 rays covers 0.8 m² at 2 m. Under the sky alone it is 21 to 30% too bright, with 61 to 63% within; with probes 2 m apart 65% too dark. Four times the directions and
-  eight times the probes give 74 to 93%. So no probes that fit hold the 95% of M20.6 and M20.7. What holds there instead is for the owner to say, before M20.6; the proposal is in `ROADMAP.md` ▸ M20. M22's rays start at the surface itself and have neither fault.
+  eight times the probes give 74 to 93%. So no probes that fit hold the 95% of M20.6 and M20.7. What holds there instead the owner has said on 2027-01-02: `ROADMAP.md` ▸ M20. M22's rays start at the surface itself and have neither fault.
 - **Something that moves throws no shadow into the indirect light** before M22. With the shadow map a door would have.
 - **The capture is the narrow place, not the GPU.** The plan had 1 s for a cell of the village near the camera. The trial needs 15 s: 27,278 probes, 2.1 s for what they see and 11.5 s for the sun at
   eight places for each direction. It was built to be right and not fast, with a tree of `f64` that takes one ray at a time, 0.9 million in a second. At 20 m/s across the cells' corners three such cells come each 4.5 s, nine with probes 2 m apart and thirteen with 4 m.

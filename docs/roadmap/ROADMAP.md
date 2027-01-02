@@ -867,8 +867,8 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third. With those that get wider and those that stay and look again that is some 9 s of work until all of them show. Three threads have 13.5 s, and read the cells in it too.
 The sun at all places takes another 11 s, so at 20 m/s it falls behind, and near the camera it comes only where the camera stays a while. M20.7 makes that work smaller. The village has 211,747 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
 
-**Open, for the owner, before M20.6:** the room with a window does not hold "95% of its points off by at most 25% of the reference's mean", with no density that fits. Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
-and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. Proposed: 75% of the points and the sum within 15% from 9 to 15 h; half of the points and the sum within 50% at 7, at 17:30 and under the sky alone; and the line as it was for M22, with ray tracing. Until the owner has said yes, the old line stands.
+**The room with a window has a line of its own in M20,** as the owner said on 2027-01-02. No density of probes that fits holds "95% of its points off by at most 25% of the reference's mean". Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
+and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. So from 9 to 15 h 75% of its points have to be that close, and the sum within 15%; at 7, at 17:30 and under the sky alone half of the points, and the sum within 50%. The 95% are for M22, with ray tracing.
 
 In the package the ground's probes alone would be 6.4 GB for the 8 km world. So probes are captured while a cell loads, as its ground is made, and are not in the package.
 
@@ -900,7 +900,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 
 **Acceptance:**
 - The gate's indoor line under the sky alone.
-- The room with a window under an even sky: 95% of its points off by at most 25% of the reference's mean, or what the owner sets instead (see the budget).
+- The room with a window under an even sky: half of its points off by at most 25% of the reference's mean, and the sum within 50% (see the budget).
 - Along a line over a floor, and across the edge of a cell and of a closer block, no step between two points 10 cm apart is larger than twice the reference's or 1% of the mean.
 - With the setting off, the pictures of M20.4, byte for byte.
 - An upload in a frame that is lost, a place in the pool that is used again, and a changed window size leave the next frame as it is without them.
@@ -926,7 +926,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 
 **Acceptance:**
 - The gate's indoor and outdoor lines. Its time and memory in the closed room and around the start of the village, less the 0.35 ms and 30 MB for the reflections.
-- In the room with a window 95% of the points are off by at most 25% of the reference's mean, and the mean within 15%, or what the owner sets instead (see the budget). The wall beside the red one is red by the reference's share, within 15%.
+- In the room with a window 75% of the points are off by at most 25% of the reference's mean from 9 to 15 h, and the mean within 15%; half of them at 7 and at 17:30, and the mean within 50%. The wall beside the red one is red by the reference's share, within 15%.
 - At 20 places in that room, with the hour moving by a minute at a time from 7 to 17:30, no step is larger than twice the reference's or 1% of the noon value.
 - With a day of 10 minutes at 30 frames each second and a full pool, the light is at no time farther than 5% of the noon value from where it would be if the hour stood still.
 - A closed room with an albedo of 0.8 and a lamp comes within 10% of the reference, and changes by less than 0.1% in the last 5,000 of 10,000 frames.
