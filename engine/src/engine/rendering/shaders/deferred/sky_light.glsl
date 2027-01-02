@@ -36,7 +36,8 @@ vec2 sky_light_place(vec3 towards) {
 
 // `layer` may be between two.
 vec3 sky_light_at(float layer, vec2 place) {
-    return textureLod(sky_light, vec3(place, (layer + 0.5) / float(SKY_LIGHT_LAYERS)), 0.0).rgb;
+    vec3 at = vec3(place, (layer + 0.5) / float(SKY_LIGHT_LAYERS));
+    return textureLod(sky_light, at, 0.0).rgb * sky_frame.brightness;
 }
 
 // What a white surface sends to the eye: the irradiance over pi.

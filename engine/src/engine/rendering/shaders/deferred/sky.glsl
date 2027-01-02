@@ -19,6 +19,7 @@ layout(set = FRAME_SET, binding = SKY_BINDING) uniform Sky {
     float fog_falloff;     // the metres over which it thins to 1/e, from the base up
     vec3 extra;           // what surfaces get more than the sky has, so that one sees at night
     vec3 ground;          // what sunny ground sends up, from below the horizon
+    float brightness;     // the pictures of the sky are to be multiplied with this
 } sky_frame;
 
 // The sky by direction: across, how far around from the sun, half the way; up, from the
@@ -51,7 +52,7 @@ vec3 sky(vec3 towards) {
     vec2 at = vec2(sqrt(around / SKY_PI), pow(up / (SKY_PI / 2.0), 1.0 / 3.0));
     // From the middle of the first texel to that of the last.
     at = (at * vec2(SKY_VIEW - 1) + 0.5) / vec2(SKY_VIEW);
-    return textureLod(sky_view, at, 0.0).rgb;
+    return textureLod(sky_view, at, 0.0).rgb * sky_frame.brightness;
 }
 #endif
 

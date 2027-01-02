@@ -878,7 +878,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 - The gate's indoor line under the sky alone.
 - The room with a window under an even sky: half of its points off by at most 25% of the reference's mean, and the sum within 50% (see the budget).
 - Along a line over a floor, and across the edge of a cell and of a closer block, no step between two points 10 cm apart is larger than twice the reference's or 1% of the mean.
-- With the setting off, the pictures of M20.4, byte for byte.
+- With the setting off, the pictures from before the probes, byte for byte. (Making pictures of the sky's table changed those of M20.4 by one step.)
 - An upload in a frame that is lost, a place in the pool that is used again, and a changed window size leave the next frame as it is without them.
 
 **Verify:** tests on a device; `verify`; `smoke`.

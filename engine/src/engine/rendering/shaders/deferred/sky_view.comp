@@ -94,5 +94,5 @@ void main() {
         left *= passes;
     }
     color = color * sky_frame.above_air + sky_frame.night;
-    imageStore(sky_view, ivec2(gl_GlobalInvocationID.xy), vec4(color, 1.0));
+    imageStore(sky_view, ivec2(gl_GlobalInvocationID.xy), vec4(color / sky_frame.brightness, 1.0));
 }

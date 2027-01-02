@@ -95,6 +95,7 @@ impl DrawnSky {
             fog_falloff: self.fog.falloff,
             extra: light.extra.to_array().into(),
             ground: light.below.into(),
+            brightness: (light.above_air.max_element() / 1024.0).max(1.0),
         }
     }
 }

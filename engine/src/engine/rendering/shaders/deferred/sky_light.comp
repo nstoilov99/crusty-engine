@@ -49,7 +49,7 @@ void main() {
     vec2 side = cos(around) * to_sun + sin(around) * vec2(-to_sun.y, to_sun.x);
     vec3 towards = vec3(cos(up) * side, sin(up));
     if (id.z == 0) {
-        imageStore(sky_light, ivec3(id), vec4(on_white(towards), 1.0));
+        imageStore(sky_light, ivec3(id), vec4(on_white(towards) / sky_frame.brightness, 1.0));
         return;
     }
     vec3 right = vec3(-side.y, side.x, 0.0);
@@ -72,5 +72,5 @@ void main() {
             weights += weight;
         }
     }
-    imageStore(sky_light, ivec3(id), vec4(sum / weights, 1.0));
+    imageStore(sky_light, ivec3(id), vec4(sum / weights / sky_frame.brightness, 1.0));
 }
