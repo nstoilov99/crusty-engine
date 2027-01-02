@@ -917,6 +917,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 
 **Scope:**
 - What leaves the pool is freed before what comes is made. A frame copies only so many new cells: since M20.6 it copies all at once, which for the whole village is 120 MB beside the pool.
+- A cell is packed with the neighbours that are in the pool, and again when one of them comes or goes. Otherwise the light ends at a hard edge beside one that has no room.
 - The streamer asks for the probes of a cell one ring early, as it does for collision, after the ground and before the small props. Near the camera they come at the closer density, and pass softly from the wider one.
 - A cell that arrives passes from the light of outside to its own.
 - `fly`, `detail.rs` and `is_loading` know a cell without lit probes, and the counters have the probes, their memory and the time of the start.

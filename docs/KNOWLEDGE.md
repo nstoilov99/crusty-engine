@@ -2094,7 +2094,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   They stand in rings of four now, the same from all four sides: 13 to 19% too bright from 7 to 12 h, whichever of the four a window faces. Walls at 45° to the axes stay 60 to 90% too bright. Close to a room's own walls nothing but more directions helps.
 - **One look at the sky for each direction** is enough. The mean over each one's piece of the sky changed the room with a window by less than turning the directions did, and made houses up to 19% too bright.
 - **In a white room light from before takes long to go.** A test that changes the light takes the probes away and gives them anew, which lights them 16 rounds at once. After 24 frames the room was still 20% brighter than it ends up.
-- **Small round things of half a metre can have a dark place:** a probe takes what lies 10 cm behind the plane that it met for hidden. In `houses` the worst such place has half of its light.
+- **A probe sees what lies up to 2 cm behind the plane that it met.** With the 10 cm of the spike, walls under 7 cm let in up to 20% of the light outside, as the place asked for is 3 cm inside the room. Now walls of 2 cm hold, but for single spots at their corners (1% of the points). More than 2 cm is not needed: nothing got darker outdoors.
+  Small round things can still have a dark place, as such a plane goes past them.
 
 ## Sky Light Gotchas (M20.4)
 

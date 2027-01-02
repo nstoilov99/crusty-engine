@@ -7,9 +7,9 @@ use crate::engine::camera::Camera3D;
 use crate::engine::rendering::rendering_3d::deferred::supersample::jitter;
 use crate::engine::rendering::rendering_3d::GpuMesh;
 use crate::engine::world::probes::{capture, scene_of};
-use glam::{DVec3, IVec2, Vec3};
-use hearth::{directions, Apart, Packed};
-use light_trace::{luminance, Light, Point};
+use glam::{DVec3, IVec2, Quat, Vec3};
+use hearth::{directions, Apart, Kind, Packed};
+use light_trace::{luminance, Light, Point, Triangle};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ fn captured(scene: &Scene, apart: impl Fn(IVec2) -> Apart) -> Vec<Arc<Packed>> {
 /// Twice the samples change no point by more than this much of the mean. The gate asks for 0.01,
 /// which takes minutes for a room with one window: there it is the worst point of many.
 fn converged(scene: &Scene, light: &Light, points: &[Point], change: f32) -> Vec<Vec3> {
-    let found = scene.tree.reference(light, points, change, 1 << 18);
+    let found = scene.tree.reference(light, points, change, 1 << 21);
     println!("the reference: {} after {}", found.change, found.samples);
     assert!(found.change <= change, "{}", found.change);
     found.indirect
@@ -108,6 +108,86 @@ fn a_closed_room_has_no_light() {
             }
         }
     }
+}
+
+/// Turned against the axes, and with thin walls. At the corners of those, all three planes that a
+/// probe met can miss the wall.
+#[test]
+fn a_turned_room_with_thin_walls_has_hardly_any_light() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let probe = Probe::new(&stage);
+    stage.light.ambient_above = [1.0; 3];
+    stage.light.ambient_below = [1.0; 3];
+    let (middle, half) = (Vec3::new(30.3, 30.3, 1.6), Vec3::new(2.0, 1.7, 1.25));
+    let side = |i: usize| (i / 2, if i % 2 == 0 { -1.0 } else { 1.0 });
+    let floor = (Vec3::new(32.0, 32.0, -0.5), Vec3::new(200.0, 200.0, 0.5));
+    let ground = box_of(floor.0, floor.1, Quat::IDENTITY);
+    for (thick, turn) in [0.2, 0.05, 0.02]
+        .into_iter()
+        .flat_map(|thick| [0f32, 20.0, 45.0].map(|turn| (thick, turn)))
+    {
+        let turned = Quat::from_rotation_z(turn.to_radians());
+        let wall = |i: usize| {
+            let (axis, to) = side(i);
+            let (mut at, mut size) = (Vec3::ZERO, half + thick);
+            at[axis] = to * (half[axis] + thick / 2.0);
+            size[axis] = thick / 2.0;
+            box_of(middle + turned * at, size, turned)
+        };
+        let built: Vec<_> = (0..6).flat_map(wall).collect();
+        let (built, ground) = ((Kind::Built, &built[..]), (Kind::Ground, &ground[..]));
+        let scene = hearth::Scene::of([built, ground, (Kind::Prop, &[])]);
+        let on_wall = |i: usize, j: usize| {
+            let (axis, to) = side(i);
+            let along = |j: usize, axis: usize| (j as f32 / 19.5 - 1.0) * (half[axis] - 0.01);
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            let (mut at, mut normal) = (Vec3::ZERO, Vec3::ZERO);
+            (at[axis], at[u], at[v]) = (to * half[axis], along(j % 40, u), along(j / 40, v));
+            normal[axis] = -to;
+            Point {
+                position: middle + turned * at,
+                normal: turned * normal,
+            }
+        };
+        let points: Vec<_> = (0..6 * 1600).map(|i| on_wall(i / 1600, i % 1600)).collect();
+        for apart in [Apart::One, Apart::Two] {
+            let cells = (0..9).map(|i| (IVec2::new(i % 3, i / 3) - 1, apart));
+            stage.probes = Some(capture(&scene, &cells.collect::<Vec<_>>()));
+            stage.draw(&Camera3D::new(1.0, 1.0).view(), &[]);
+            let light = probe.shades(&stage, &points);
+            let light: Vec<Vec3> = light.iter().map(|it| it.indirect).collect();
+            let most = light.iter().copied().map(luminance).fold(0.0, f32::max);
+            let spots = light.iter().filter(|it| luminance(**it) > 0.05).count();
+            let what = format!("{thick} m, {turn} degrees, {apart:?}");
+            println!(
+                "{what}: {:.4}, {most:.2} at most, {spots} spots",
+                mean(&light)
+            );
+            // Of 9,600.
+            let spots_at_most = if thick < 0.2 { 120 } else { 0 };
+            assert!(mean(&light) < 0.003 && spots <= spots_at_most, "{what}");
+        }
+    }
+}
+
+/// A box by its middle and half of its size, turned around the middle.
+fn box_of(middle: Vec3, half: Vec3, turned: Quat) -> Vec<Triangle> {
+    let side = |i: usize| {
+        let along = Vec3::AXES[i / 2] * if i % 2 == 0 { -1.0 } else { 1.0 };
+        let (u, v) = (Vec3::AXES[(i / 2 + 1) % 3], Vec3::AXES[(i / 2 + 2) % 3]);
+        let at = |a: f32, b: f32| middle + turned * (half * (along + u * a + v * b));
+        let [a, b, c, d] = [at(-1.0, -1.0), at(1.0, -1.0), at(-1.0, 1.0), at(1.0, 1.0)];
+        // The front is where its corners go round clockwise.
+        match i % 2 == 0 {
+            true => [[a, b, c], [b, d, c]],
+            false => [[a, c, b], [b, c, d]],
+        }
+    };
+    let color = Vec3::splat(0.5);
+    let all = (0..6).flat_map(side);
+    all.map(|corners| Triangle { corners, color }).collect()
 }
 
 /// What the owner has said holds here: `ROADMAP.md`, M20.
@@ -194,7 +274,7 @@ fn on_the_floor(scene: &Scene, from: Vec3, to: Vec3) -> Vec<Point> {
         .collect()
 }
 
-/// Along a floor, over the edges of cells, of closer probes, and above all of them.
+/// Along a floor, over the edges of cells and of closer probes.
 #[test]
 fn light_has_no_edges_where_the_reference_has_none() {
     let Some(mut stage) = Stage::new() else {
@@ -219,8 +299,10 @@ fn light_has_no_edges_where_the_reference_has_none() {
     let mut too_large = Vec::new();
     for (i, (scene, line)) in lines.iter().enumerate() {
         let meshes = scene.meshes(&stage);
-        let right = under_the_sky(scene, 12.0, line, 0.03);
+        let right = under_the_sky(scene, 12.0, line, if i < 2 { 0.01 } else { 0.02 });
         let middle = mean(&right);
+        // The gate's. In the patch of light behind the window, probes 1 m apart take up to 2.8.
+        let times = if i < 2 { 2.0 } else { 3.0 };
         for (name, apart) in DENSITIES {
             stage.probes = Some(captured(scene, apart));
             scene.draw(&mut stage, &meshes, 12.0, CAMERA);
@@ -233,13 +315,14 @@ fn light_has_no_edges_where_the_reference_has_none() {
             let pairs = pairs.filter(|i| away(*i, i + 1) < 0.11 && is_free(*i) && is_free(i + 1));
             let pairs: Vec<_> = pairs.collect();
             for &at in &pairs {
-                // The reference's largest step within a metre: the closest probes are that far
-                // apart, and have a shadow's edge anywhere between two of them.
-                let near = pairs.iter().filter(|i| away(**i, at) < 1.05);
+                // The reference's largest step as far around as the probes are apart: they have
+                // a shadow's edge anywhere between two of them.
+                let around = if name == "1 m" { 1.05 } else { 2.05 };
+                let near = pairs.iter().filter(|i| away(**i, at) < around);
                 let most = near.map(|i| (luminance(right[i + 1]) - luminance(right[*i])).abs());
                 let most = most.fold(0.0, f32::max);
                 let step = (luminance(found[at + 1]) - luminance(found[at])).abs();
-                if step > (2.0 * most).max(0.01 * middle) {
+                if step > (times * most).max(0.01 * middle) {
                     let [step, most] = [step, most].map(|it| it / middle);
                     let at = line[at].position;
                     too_large.push(format!(

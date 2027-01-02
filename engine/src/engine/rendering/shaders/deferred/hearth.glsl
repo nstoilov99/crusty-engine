@@ -1,5 +1,5 @@
 // Hearth: the light that the probes around a place have for it (ADR 0009). `hearth_pass.rs`
-// fills the buffers. The includer defines FRAME_SET.
+// fills the buffers. The includer defines FRAME_SET. Needs `normals.glsl`.
 
 // `frame_uniforms::HEARTH_BINDING` and the next two.
 #define HEARTH_BINDING 7
@@ -40,17 +40,8 @@ struct Arrives {
     float sky;      // how much of the sky is to be seen that way
 };
 
-vec2 hearth_fold(vec3 towards) {
-    towards /= abs(towards.x) + abs(towards.y) + abs(towards.z);
-    vec2 signs = vec2(towards.x < 0.0 ? -1.0 : 1.0, towards.y < 0.0 ? -1.0 : 1.0);
-    return (towards.z < 0.0 ? (1.0 - abs(towards.yx)) * signs : towards.xy) * 0.5 + 0.5;
-}
-
 vec3 hearth_normal(uvec2 seen) {
-    vec2 at = vec2(seen.x >> 16 & 255u, seen.x >> 24) / 255.0 * 2.0 - 1.0;
-    float z = 1.0 - abs(at.x) - abs(at.y);
-    vec2 signs = vec2(at.x < 0.0 ? -1.0 : 1.0, at.y < 0.0 ? -1.0 : 1.0);
-    return normalize(vec3(z < 0.0 ? (1.0 - abs(at.yx)) * signs : at, z));
+    return unfolded(vec2(seen.x >> 16 & 255u, seen.x >> 24) / 255.0 * 2.0 - 1.0);
 }
 
 bool hearth_is_sky(uvec2 seen) {
@@ -142,7 +133,7 @@ bool hearth_sees(uint probe, vec3 way, float behind) {
     if (dot(way, way) < 1e-8) {
         return true;
     }
-    ivec2 at = min(ivec2(hearth_fold(way) * float(HEARTH_NEAREST)), HEARTH_NEAREST - 1);
+    ivec2 at = min(ivec2((folded(way) * 0.5 + 0.5) * float(HEARTH_NEAREST)), HEARTH_NEAREST - 1);
     uint three = hearth.nearest[at.y * HEARTH_NEAREST + at.x];
     for (int i = 0; i < 3; ++i) {
         uint direction = three >> (i * 8) & 255u;
@@ -167,7 +158,7 @@ struct Asks {
     float ahead[9];
 };
 
-// What one probe has for it, `before` metres behind the place.
+// What one probe has for it, which is `before` metres in front of the surface.
 Arrives hearth_from(uint probe, Asks asks, float before) {
     uint first = probe * HEARTH_LIGHT;
     // Red, green and blue one after another.
@@ -205,7 +196,7 @@ const float HEARTH_OFF = 0.03;
 Arrives hearth_around(ivec3 cell, vec3 at, int size, Asks asks, int seen_by, out float inside) {
     vec3 cube = floor(at / float(size));
     vec3 within = at / float(size) - cube;
-    float behind = size == 4 ? 0.5 : 0.1;
+    float behind = size == 4 ? 0.5 : 0.02;
     Arrives sum = Arrives(vec3(0.0), vec3(0.0), 0.0);
     float weights = 0.0;
     inside = 0.0;

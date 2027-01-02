@@ -24,10 +24,10 @@ fc79749b4242c3f3 deferred/frame_uniforms.glsl
 6081d8dc01a4c3c4 deferred/gbuffer.vert
 42047f0ad3e5e561 deferred/grid.frag
 d75c58ab5c239f94 deferred/grid.vert
-9721e28d8de9be86 deferred/hearth.glsl
-c702782bbb15b366 deferred/hearth_light.comp
+f32338234f3315f4 deferred/hearth.glsl
+257c714415ecde38 deferred/hearth_light.comp
 a9154e438e66d216 deferred/indirect_light.glsl
-d2483acca7816d8d deferred/light_at_points.comp
+3df3f161a4acc924 deferred/light_at_points.comp
 4f4f908bdc08482a deferred/light_clusters.comp
 3ce82649769cf322 deferred/lighting.frag
 50333aae24c5501f deferred/lighting.vert

@@ -2529,7 +2529,7 @@ Tests draw with them so far. The game gives `DeferredRenderer::render` no list o
 
 **How a place finds its probes.** A grid of 64 × 64 cells goes around: a cell has the entry at the rest of its place, which says which cell it is, and where its table starts. The table has the blocks of 4 m, and a block's record the number of its first probe, a bit for each place, for each filled cube, and for each corner that is inside of such. All of it is in the frame's own descriptor set, as the lighting pass has all four that Vulkan guarantees.
 
-**Where two densities meet.** A corner counts as inside when all eight cubes around it are filled, and the share of the closer probes goes from corner to corner. Of the 1 m probes a corner counts half when one beside it is not inside, so they pass over two metres. The cubes are filled a column of them around what is built, so a wall never stands at the edge.
+**Where two densities meet.** A corner counts as inside when all eight cubes around it are filled, and the share of the closer probes goes from corner to corner. Of the 1 m probes a corner counts half when one beside it is not inside, so they pass over two metres. The cubes are filled a column of them around what is built, so a wall does not stand at the edge. Only at the side of a cell next to one with 4 m probes it can, which is 128 m from the camera.
 
 ### What a cell can carry (M16)
 

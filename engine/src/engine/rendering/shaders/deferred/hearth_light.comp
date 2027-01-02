@@ -7,6 +7,7 @@ layout(local_size_x = 64) in;
 #define FRAME_SET 0
 #include "sky.glsl"
 #include "sky_light.glsl"
+#include "normals.glsl"
 #include "indirect_light.glsl"
 
 // Of each probe its cell in the grid, 12 bits, and how far along x and y it is in that, and its
@@ -27,7 +28,6 @@ layout(push_constant) uniform Round {
 } round_;
 
 const uint NO_PROBE = 0xffffffffu;
-const float PI = 3.14159265359;
 // So far back is what `less` is for.
 const float BACK = 0.5;
 
@@ -41,7 +41,8 @@ vec3 from_outside(vec3 along) {
     if (sky_frame.exists != 0) {
         return from_around(along);
     }
-    // By the cosine this sums up to `two_colors`.
+    // By the cosine this sums up to `two_colors`, as long as neither is more than five times
+    // the other.
     vec3 even = (round_.above + round_.below) * 0.5;
     vec3 more = (round_.above - round_.below) * 0.75 * along.z;
     return max(even + more, vec3(0.0));
@@ -89,7 +90,7 @@ void main() {
         }
         // What a surface makes of each band.
         float band = i == 0 ? 1.0 : i < 4 ? 2.0 / 3.0 : 0.25;
-        numbers[i] = sum * (band * 4.0 * PI / 64.0);
+        numbers[i] = sum * (band * 4.0 * SKY_PI / 64.0);
     } else if (i < 15) {
         // Two for each axis, up and down.
         uint which = i - 9;
