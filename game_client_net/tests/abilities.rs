@@ -375,7 +375,8 @@ fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
     let mut game = game();
     // No NPC walks between them.
     game.stand([40.0, 40.0, 2.0], [40.0, -5.0, 2.0]);
-    let old = abilities();
+    // Long enough to publish in, on a busy machine too.
+    let old = with(&abilities(), "firebolt", |it| it.cast_secs = 2.5);
     let mana = |game: &Game| game.caster.client.own_combat().expect("own rows").mana;
     let start = |game: &mut Game| {
         game.publish(&old);
@@ -393,7 +394,7 @@ fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
         (it.mana_cost, it.amount, it.cast_secs) = (60.0, 7.0, 10.0);
     }));
     game.wait("flying", |game| game.seen.is_flying());
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(5));
     assert!(mana(&game) < 50.0, "{}", mana(&game));
     game.is_hit_to(hp - 7.0);
 

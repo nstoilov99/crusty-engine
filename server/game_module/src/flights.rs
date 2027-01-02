@@ -304,7 +304,7 @@ pub fn from_neighbour(
     match (ours, theirs.over) {
         // Flies here already, or is over.
         (Some(_), None) => {}
-        (Some(ours), Some(over)) => ends_elsewhere(ctx, cfg, ours, over, zone),
+        (Some(ours), Some(over)) => ends_elsewhere(ctx, cfg, ours, over, zone, now),
         (None, None) if across::is_late(ctx, theirs.told_at_micros, now) => {}
         (None, over) => {
             let flight = Flight {
@@ -320,7 +320,14 @@ pub fn from_neighbour(
 }
 
 /// Its next steps here may hit somebody who stood nearer.
-fn ends_elsewhere(ctx: &ReducerContext, cfg: &MotionConfig, ours: Flight, over: Over, zone: u32) {
+fn ends_elsewhere(
+    ctx: &ReducerContext,
+    cfg: &MotionConfig,
+    ours: Flight,
+    over: Over,
+    zone: u32,
+    now: i64,
+) {
     let over = note_end(ctx, ours.clone(), over, Some(zone));
     let rows = ctx.db.projectile();
     let Some(row) = rows.attack().find(ours.attack) else {
@@ -333,7 +340,8 @@ fn ends_elsewhere(ctx: &ReducerContext, cfg: &MotionConfig, ours: Flight, over: 
         true => over.step.saturating_sub(STEPS_APART),
         false => 0,
     };
-    if last >= over.step {
+    // Or this zone stood still, see `fly`.
+    if last >= over.step || now - row.at_micros > OLDEST_MICROS {
         rows.attack().delete(ours.attack);
     } else if last < first {
         rows.attack().update(ours.row(cfg, first));

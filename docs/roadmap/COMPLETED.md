@@ -6122,6 +6122,7 @@ REVIEWS
 - **A bolt can hit two people of two zones** who stand within two ticks of flight along its way (3 m for a Firebolt), until both zones know of the first hit. With late calls between the zones they can stand farther apart.
 - **An attack at somebody is lost if their handoff was refused and the result of that got lost too:** their zone believes for up to a second that the next one has them.
 - **An attack at somebody in another zone costs** even if it turns out to be out of range or behind something: only that zone knows, and the cast has been answered by then.
+- **Nothing reaches over a whole zone:** attacks go to zones that touch. Two people 16 m and 3 m inside a zone of one cell (64 m), from opposite sides, are near enough for a Nova of 47 m and it does not hit. The abilities of today reach 25 m.
 - **With zones on several hosts their clocks have to agree:** how old an attack is, and where a bolt is, goes by the clock of the zone that it comes from. M17.7 has them on one host.
 - **If a zone does not answer for 1 s, attacks at its people are lost.** The same goes for bolts in a zone that stood still for so long.
 - **Abilities that help others** do not go over a border. There are none yet.

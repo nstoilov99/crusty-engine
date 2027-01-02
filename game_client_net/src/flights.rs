@@ -1,18 +1,22 @@
 //! Which row of a projectile a client shows that several zones have: each flies its own copy.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use crate::ProjectileView;
 
-/// The projectiles that are there.
+/// Longer than a zone can be late with its copy.
+const KEPT: Duration = Duration::from_secs(2);
+
+/// The projectiles that are there, or were a moment ago.
 #[derive(Default)]
 pub(crate) struct Flights(BTreeMap<u64, Flight>);
 
-#[derive(Default)]
 struct Flight {
     /// That had a row of it.
     zones: BTreeSet<u32>,
     is_over: bool,
+    seen: Instant,
 }
 
 impl Flights {
@@ -28,10 +32,15 @@ impl Flights {
         for row in rows {
             flights.entry(row.attack).or_default().push(row);
         }
-        self.0.retain(|attack, _| flights.contains_key(attack));
+        self.0.retain(|_, flight| flight.seen.elapsed() < KEPT);
         let mut shown = Vec::new();
         for (attack, rows) in flights {
-            let flight = self.0.entry(attack).or_default();
+            let flight = self.0.entry(attack).or_insert_with(|| Flight {
+                zones: BTreeSet::new(),
+                is_over: false,
+                seen: Instant::now(),
+            });
+            flight.seen = Instant::now();
             flight.zones.extend(rows.iter().map(|row| row.zone_id));
             let Some(newest) = rows.iter().max_by_key(|row| row.server_time_us) else {
                 continue;
@@ -94,7 +103,6 @@ mod tests {
         // It hit somebody in zone 1.
         assert_eq!(shown(&mut flights, &[row(7, 0, -2.0)]), []);
         assert_eq!(shown(&mut flights, &[]), []);
-        assert!(flights.0.is_empty());
     }
 
     #[test]
@@ -104,7 +112,8 @@ mod tests {
         assert_eq!(shown(&mut flights, &both), [(7, 0, 5.0)]);
         // Zone 1 flies on until it hears of it.
         assert_eq!(shown(&mut flights, &[row(7, 1, 3.5)]), []);
-        // Over its own ground it is no new one.
+        // Over its own ground it is no new one, and not after a moment without any row.
+        assert_eq!(shown(&mut flights, &[]), []);
         assert_eq!(shown(&mut flights, &[row(7, 1, -1.0)]), []);
     }
 }
