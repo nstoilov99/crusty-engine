@@ -10,7 +10,7 @@ use spacetimedb::spacetimedb_lib::bsatn;
 use spacetimedb::{reducer, table, ReducerContext, SpacetimeType, Table};
 
 use crate::attacks;
-use crate::flights::{self, Flight};
+use crate::flights::{self, Shot};
 use crate::handoff::InTransit;
 use crate::hits::{self, Nova};
 use crate::neighbour;
@@ -28,7 +28,7 @@ pub enum Attack {
     Aimed(Aimed),
     Nova(Nova),
     /// A projectile comes near, or is over.
-    Flight(Flight),
+    Shot(Shot),
 }
 
 /// An attack at one target, wherever they are by now.
@@ -117,7 +117,24 @@ pub struct AttackCounts {
     told: Vec<u32>,
 }
 
+/// What hit somebody.
+#[derive(Clone, Copy)]
+pub enum AttackKind {
+    Strike,
+    Bolt,
+    Nova,
+}
+
 impl AttackCounts {
+    /// Of a caster in another zone.
+    pub fn hit(&mut self, kind: AttackKind) {
+        *match kind {
+            AttackKind::Strike => &mut self.strikes,
+            AttackKind::Bolt => &mut self.bolts,
+            AttackKind::Nova => &mut self.novas,
+        } += 1;
+    }
+
     pub fn called(&mut self, zone_id: u32, attacks: u64, now: i64) {
         if self.told_at_micros != now {
             self.told_at_micros = now;
@@ -143,12 +160,8 @@ pub fn count(ctx: &ReducerContext, change: impl FnOnce(&mut AttackCounts)) {
 }
 
 /// Whether it is too late for what was done then.
-pub fn is_late(ctx: &ReducerContext, at_micros: i64, now: i64) -> bool {
-    let is_late = now - at_micros > OLDEST_MICROS;
-    if is_late {
-        count(ctx, |n| n.late += 1);
-    }
-    is_late
+pub fn is_late(at_micros: i64, now: i64) -> bool {
+    now - at_micros > OLDEST_MICROS
 }
 
 pub enum Where {
@@ -216,7 +229,10 @@ pub fn send(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, now: i
     for Queued { id, what } in queued {
         let goes = match what {
             Waiting::ForZone(ForZone { zone_id, attack }) => Some((zone_id, attack)),
-            Waiting::Aimed(aimed) if is_late(ctx, aimed.at_micros, now) => None,
+            Waiting::Aimed(aimed) if is_late(aimed.at_micros, now) => {
+                count(ctx, |n| n.late += 1);
+                None
+            }
             Waiting::Aimed(mut aimed) => match find(ctx, &aimed.target) {
                 // It stays in the queue.
                 Where::JustLeft => continue,
@@ -281,14 +297,16 @@ pub fn attacks_from_neighbour(
             form => Err(format!("no attack of the form {ATTACK}: {form:?}")),
         };
         match attack {
+            Ok(Attack::Aimed(aimed)) if is_late(aimed.at_micros, now) => {
+                count(ctx, |n| n.late += 1);
+            }
             Ok(Attack::Aimed(aimed)) => match find(ctx, &aimed.target) {
-                _ if is_late(ctx, aimed.at_micros, now) => {}
                 Where::Here(row) => attacks::land(ctx, &cfg, &store, &aimed, row, now),
                 Where::In(_) | Where::JustLeft => queue(ctx, aimed),
                 Where::Nowhere => count(ctx, |n| n.lost += 1),
             },
             Ok(Attack::Nova(nova)) => hits::nova_from_neighbour(ctx, nova, now),
-            Ok(Attack::Flight(flight)) => flights::from_neighbour(ctx, &cfg, flight, zone, now),
+            Ok(Attack::Shot(shot)) => flights::from_neighbour(ctx, &cfg, shot, zone, now),
             // The others are good.
             Err(why) => log::warn!("an attack from zone {zone} is dropped: {why}"),
         }

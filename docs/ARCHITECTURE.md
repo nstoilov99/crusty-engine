@@ -2442,7 +2442,7 @@ Why it is so is in ADR 0006, decision 9. The server's part has five files, in `s
 | Part | Notes |
 |---|---|
 | `Target` | Who (`character_id`, or the `entity_id` of an NPC), which life, and the zone whose row the client shows. `across::find` says whether they are here, in which zone to ask, that they have just left, or that nobody knows (`Where`) |
-| `Attack` | `Aimed` (Strike, and a Firebolt before its launch), `Nova` and `Flight`. Goes as bytes with a version. With it go the numbers of the caster's zone and where the caster stood |
+| `Attack` | `Aimed` (Strike, and a Firebolt before its launch), `Nova` and `Shot` (a projectile, or its end). They are no tables, so that a new column changes nothing between zones. Goes as bytes with a version. With it go the numbers of the caster's zone and where the caster stood |
 | `projectile`, `flight` | What clients draw, and what zones know of a bolt: its start, its damage, who has a copy, how it ended. Kept after the end, so that a late copy does not fly again |
 | `game_shared::combat::steps_flown` | Which step of 50 ms a bolt has done. The same place in every zone, however late its tick is |
 | `recent_hit`, `recent_nova` | With whom an attack that is in several zones is done, and what somebody who just arrived may still be hit by (`catch_up`) |

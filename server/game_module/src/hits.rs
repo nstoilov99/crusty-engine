@@ -3,7 +3,7 @@
 
 use spacetimedb::{table, ReducerContext, SpacetimeType, Table};
 
-use crate::across::{self, count, is_late, Attack, AttackCounts, OLDEST_MICROS};
+use crate::across::{self, count, is_late, Attack, AttackKind, OLDEST_MICROS};
 use crate::flights::FLIGHT_KEPT_MICROS;
 use crate::targets::{damage_entity, live_targets, resolve_target, row_of_character};
 use crate::*;
@@ -13,12 +13,11 @@ const HIT_KEPT_MICROS: i64 = FLIGHT_KEPT_MICROS;
 /// As long as a handoff can take that is still admitted, and its player may not have met one that
 /// is so old.
 const NOVA_KEPT_MICROS: i64 = handoff::OLDEST_CALL_MICROS + OLDEST_MICROS + 500_000;
+const _: () = assert!(HIT_KEPT_MICROS > NOVA_KEPT_MICROS);
 
-/// One that somebody may be hit by who changes zones. Part of an [`Attack`], see there.
-#[table(accessor = recent_nova)]
-#[derive(Clone)]
+/// One that was cast, as the zones tell each other of it: see [`Attack`].
+#[derive(SpacetimeType, Clone)]
 pub struct Nova {
-    #[primary_key]
     pub attack: u64,
     /// The `character_id`.
     pub caster: u64,
@@ -28,6 +27,14 @@ pub struct Nova {
     pub range_m: f32,
     pub amount: f32,
     pub at_micros: i64,
+}
+
+/// Somebody may be hit by it who changes zones.
+#[table(accessor = recent_nova)]
+pub struct RecentNova {
+    #[primary_key]
+    attack: u64,
+    nova: Nova,
 }
 
 /// Whom an attack that is in several zones has hit, or a Nova has missed. It is done with them:
@@ -49,8 +56,8 @@ pub struct TravellingHit {
     until_micros: i64,
 }
 
-/// The one way in which an attack does damage that another zone may have too. `kind` is where
-/// to count it if its caster is in another zone.
+/// The one way in which an attack does damage that another zone may have too. `kind` is
+/// for the count of those from other zones.
 pub fn hit(
     ctx: &ReducerContext,
     attack: u64,
@@ -58,7 +65,7 @@ pub fn hit(
     entity_id: u64,
     amount: f32,
     now: i64,
-    kind: fn(&mut AttackCounts) -> &mut u64,
+    kind: AttackKind,
 ) {
     if was_hit(ctx, attack, entity_id) {
         count(ctx, |n| n.twice += 1);
@@ -73,7 +80,7 @@ pub fn hit(
         note(ctx, attack, p.character_id, now + HIT_KEPT_MICROS);
     }
     if row_of_character(ctx, caster).is_none() {
-        count(ctx, |n| *kind(n) += 1);
+        count(ctx, |n| n.hit(kind));
     }
 }
 
@@ -115,16 +122,22 @@ pub fn cast_nova(ctx: &ReducerContext, nova: Nova, now: i64) {
     }
     explode(ctx, &nova, now);
     if !near.is_empty() {
-        ctx.db.recent_nova().insert(nova);
+        keep(ctx, nova);
     }
 }
 
 pub fn nova_from_neighbour(ctx: &ReducerContext, nova: Nova, now: i64) {
-    if is_late(ctx, nova.at_micros, now) {
+    if is_late(nova.at_micros, now) {
+        count(ctx, |n| n.late += 1);
         return;
     }
     explode(ctx, &nova, now);
-    _ = ctx.db.recent_nova().try_insert(nova);
+    keep(ctx, nova);
+}
+
+fn keep(ctx: &ReducerContext, nova: Nova) {
+    let attack = nova.attack;
+    _ = (ctx.db.recent_nova()).try_insert(RecentNova { attack, nova });
 }
 
 fn explode(ctx: &ReducerContext, nova: &Nova, now: i64) {
@@ -144,13 +157,13 @@ fn hit_by_nova(ctx: &ReducerContext, nova: &Nova, id: u64, now: i64) {
             amount,
             ..
         } = *nova;
-        hit(ctx, attack, caster, id, amount, now, |n| &mut n.novas);
+        hit(ctx, attack, caster, id, amount, now, AttackKind::Nova);
     }
 }
 
 /// The Novas that the other zone had not heard of when somebody left it. See [`attacks::catch_up`].
 pub fn catch_up(ctx: &ReducerContext, entity_id: u64, since: i64, now: i64) {
-    let novas: Vec<Nova> = (ctx.db.recent_nova().iter())
+    let novas: Vec<Nova> = (ctx.db.recent_nova().iter().map(|recent| recent.nova))
         .filter(|nova| nova.at_micros >= since - OLDEST_MICROS)
         .filter(|nova| !was_hit(ctx, nova.attack, entity_id))
         .collect();
@@ -193,7 +206,7 @@ pub fn forget(ctx: &ReducerContext, now: i64) {
         ctx.db.recent_hit().id().delete(id);
     }
     let novas: Vec<u64> = (ctx.db.recent_nova().iter())
-        .filter(|nova| now - nova.at_micros > NOVA_KEPT_MICROS)
+        .filter(|nova| now - nova.nova.at_micros > NOVA_KEPT_MICROS)
         .map(|nova| nova.attack)
         .collect();
     for attack in novas {

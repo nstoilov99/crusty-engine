@@ -2,7 +2,7 @@
 
 use game_shared::motion::combat::{hitscan, HitKind};
 
-use crate::across::{self, Aimed, Where};
+use crate::across::{self, Aimed, AttackKind, Where};
 use crate::flights::{self, Damage};
 use crate::hits::{self, Nova};
 use crate::targets::{eye, resolve_target, ResolvedTarget};
@@ -274,9 +274,15 @@ pub fn land(
             flights::launch_at(ctx, cfg, a, Damage::Fixed(a.amount), t.pos, now);
         }
         Some(t) if hits_target(cfg, store, from, &t) => {
-            hits::hit(ctx, a.attack, a.caster, row, a.amount, now, |n| {
-                &mut n.strikes
-            });
+            hits::hit(
+                ctx,
+                a.attack,
+                a.caster,
+                row,
+                a.amount,
+                now,
+                AttackKind::Strike,
+            );
         }
         _ => across::count(ctx, |n| n.refused += 1),
     }
