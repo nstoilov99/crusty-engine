@@ -42,7 +42,7 @@ use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, NetId};
 use game_shared::net::schema::WORLD_COLLISION;
 use game_shared::net::traits::{DisconnectReason, NeighbourEvent, NetClient, NetEvent};
 
-use report::{input_slots, Presence, Report, Window, INPUT_INTERVAL};
+use report::{input_slots, Crossings, Presence, Report, Window, INPUT_INTERVAL};
 
 /// What one thread serves at 20 Hz when all bots see each other.
 const BOTS_PER_THREAD: usize = 5;
@@ -273,6 +273,9 @@ struct Bot {
     /// `None` until the bot has arrived where it was put: the client does not
     /// know of the way there.
     compare_after: Option<u32>,
+    crossings: Crossings,
+    /// How many of them have begun.
+    handoffs: u32,
     // The own row, from the server's acks.
     epoch: u32,
     pos: [f32; 3],
@@ -360,6 +363,8 @@ impl Bot {
             outgoing: Vec::new(),
             seq: 0,
             compare_after: None,
+            crossings: Crossings::default(),
+            handoffs: 0,
             epoch: 0,
             pos: [0.0; 3],
             alive: true,
@@ -467,6 +472,7 @@ impl Bot {
     fn poll(&mut self, windows: &mut Windows) {
         let mut events = std::mem::take(&mut self.events);
         self.client.poll(&mut events);
+        self.prediction.set_walls(self.client.walls());
         let (now, own) = (Instant::now(), self.playing_in());
         if self.client.pings_sent() != self.pings_sent {
             self.pings_sent = self.client.pings_sent();
@@ -497,8 +503,11 @@ impl Bot {
                     }
                     if let Some(after) = self.compare_after {
                         let check = check.filter(|_| seq > after);
-                        if let (Some(check), Some(window)) = (check, windows.at(now)) {
-                            window.ack(check);
+                        if let Some(check) = check {
+                            self.crossings.check(now, check);
+                            if let Some(window) = windows.at(now) {
+                                window.ack(check);
+                            }
                         }
                     } else if self
                         .placed
@@ -546,6 +555,17 @@ impl Bot {
             }
         }
         self.events = events;
+        // Also after one that was rolled back.
+        let handoffs = self.client.take_over_count();
+        if handoffs != self.handoffs {
+            self.handoffs = handoffs;
+            self.crossings.handed_over(now);
+        }
+        while let Some((at, off)) = self.crossings.measured(now) {
+            if let Some(window) = windows.at(at) {
+                window.crossing(off);
+            }
+        }
     }
 
     fn lose(ping: Option<Instant>, windows: &mut Windows) {

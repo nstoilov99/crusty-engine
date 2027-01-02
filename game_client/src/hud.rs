@@ -9,6 +9,8 @@ use rust_engine::engine::gui::crusty::{Color, Elide, Painter, Pos2, Rect, Ui, Ve
 const MARGIN: f32 = 10.0;
 const FONT_PX: f32 = 13.0;
 const SMALL_PX: f32 = 11.0;
+const NOTICE_PX: f32 = 16.0;
+const NOTICE_W: f32 = 720.0;
 const SLOT: f32 = 48.0;
 const GAP: f32 = 6.0;
 const FRAME_W: f32 = 190.0;
@@ -38,6 +40,9 @@ pub fn draw(ui: &mut Ui, state: Option<&HudState>) {
     }
     if let Some(t) = &s.target {
         target_frame(&mut p, t, s.abilities.as_deref());
+    }
+    if let Some(text) = &s.notice {
+        notice(&mut p, screen, text);
     }
 }
 
@@ -305,6 +310,17 @@ fn cast_bar(
         Color::WHITE,
         None,
     );
+}
+
+/// Centered below the frames at the top, and above where one looks at while walking.
+fn notice(p: &mut Painter, screen: Rect, text: &str) {
+    let pad = Vec2::new(14.0, 8.0);
+    let width = NOTICE_W.min(screen.width() - 2.0 * (MARGIN + pad.x));
+    let size = p.measure_text(text, NOTICE_PX, Some(width));
+    let center = Pos2::new(screen.center().x, screen.min.y + screen.height() * 0.2);
+    let panel = Rect::from_center_size(center, size + pad * 2.0);
+    p.rect_filled(panel, 4.0, PANEL_BG);
+    p.text(panel.min + pad, text, NOTICE_PX, Color::WHITE, Some(width));
 }
 
 /// Centered notice with the respawn countdown while dead.

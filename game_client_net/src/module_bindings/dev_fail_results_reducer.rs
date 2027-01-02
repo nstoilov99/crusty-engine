@@ -6,42 +6,42 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
-pub(super) struct FailResultsArgs {
+pub(super) struct DevFailResultsArgs {
     pub on: bool,
 }
 
-impl From<FailResultsArgs> for super::Reducer {
-    fn from(args: FailResultsArgs) -> Self {
-        Self::FailResults { on: args.on }
+impl From<DevFailResultsArgs> for super::Reducer {
+    fn from(args: DevFailResultsArgs) -> Self {
+        Self::DevFailResults { on: args.on }
     }
 }
 
-impl __sdk::InModule for FailResultsArgs {
+impl __sdk::InModule for DevFailResultsArgs {
     type Module = super::RemoteModule;
 }
 
 #[allow(non_camel_case_types)]
-/// Extension trait for access to the reducer `fail_results`.
+/// Extension trait for access to the reducer `dev_fail_results`.
 ///
 /// Implemented for [`super::RemoteReducers`].
-pub trait fail_results {
-    /// Request that the remote module invoke the reducer `fail_results` to run as soon as possible.
+pub trait dev_fail_results {
+    /// Request that the remote module invoke the reducer `dev_fail_results` to run as soon as possible.
     ///
     /// This method returns immediately, and errors only if we are unable to send the request.
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
-    /// /// Use [`fail_results:fail_results_then`] to run a callback after the reducer completes.
-    fn fail_results(&self, on: bool) -> __sdk::Result<()> {
-        self.fail_results_then(on, |_, _| {})
+    /// /// Use [`dev_fail_results:dev_fail_results_then`] to run a callback after the reducer completes.
+    fn dev_fail_results(&self, on: bool) -> __sdk::Result<()> {
+        self.dev_fail_results_then(on, |_, _| {})
     }
 
-    /// Request that the remote module invoke the reducer `fail_results` to run as soon as possible,
+    /// Request that the remote module invoke the reducer `dev_fail_results` to run as soon as possible,
     /// registering `callback` to run when we are notified that the reducer completed.
     ///
     /// This method returns immediately, and errors only if we are unable to send the request.
     /// The reducer will run asynchronously in the future,
     ///  and its status can be observed with the `callback`.
-    fn fail_results_then(
+    fn dev_fail_results_then(
         &self,
         on: bool,
 
@@ -51,8 +51,8 @@ pub trait fail_results {
     ) -> __sdk::Result<()>;
 }
 
-impl fail_results for super::RemoteReducers {
-    fn fail_results_then(
+impl dev_fail_results for super::RemoteReducers {
+    fn dev_fail_results_then(
         &self,
         on: bool,
 
@@ -61,6 +61,6 @@ impl fail_results for super::RemoteReducers {
             + 'static,
     ) -> __sdk::Result<()> {
         self.imp
-            .invoke_reducer_with_callback(FailResultsArgs { on }, callback)
+            .invoke_reducer_with_callback(DevFailResultsArgs { on }, callback)
     }
 }

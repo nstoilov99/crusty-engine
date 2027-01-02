@@ -34,6 +34,12 @@ impl NetSession {
         match *self {}
     }
 
+    #[cfg(not(feature = "editor"))]
+    pub fn refuse_world(&mut self) {
+        match *self {}
+    }
+
+    #[cfg(feature = "editor")]
     pub fn disconnect(&mut self) {
         match *self {}
     }

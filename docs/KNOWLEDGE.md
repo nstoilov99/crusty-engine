@@ -2433,13 +2433,31 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   (`dev_damage`, a target by number) has to ask `handoff::in_transit`.
 - **While a result is under way the player is in both zones,** once with a session or an `arrival` and once frozen. Look for the row with more `handoffs`, and never
   for the only one.
-- **The result of a call comes even if its reducer fails, and then it is gone.** To hold a handoff open in a test, call `fail_results(true)` in the old zone as the owner: it
+- **The result of a call comes even if its reducer fails, and then it is gone.** To hold a handoff open in a test, call `dev_fail_results(true)` in the old zone as the owner: it
   asks again each second and never learns the answer, until you turn it off.
 - **Nobody is handed over before their client has said to which zones it is connected** (`connected_to`). A test that calls reducers by itself meets a closed border.
 - **After a handoff that was rolled back the player is where they were before the step over the border,** not where they stood when they were let go.
 - **An empty private table more leaves the clients connected, and to take it away disconnects them.** So one Cargo feature (`another_build`) makes both kinds of publish, as often as
   one likes. A column more can only be had once.
 - **`spacetime sql` starts a program and takes some 50 ms.** To look at something that lasts that long, ask over HTTP (`Asker` in `xtask::spacetime`).
+
+## Crossing Gotchas (M17.5)
+
+- **The two zones' changes come over two connections, in any order.** For a moment there are two rows of a player who crosses, or none. Take people
+  from the snapshot, where `Sight` has chosen, and never from the rows of a `Link`.
+- **Times of two zones must not be compared or mixed.** Whatever keeps samples of somebody starts anew when their row is another zone's.
+- **Code that predicts has to call `set_walls` after each `poll`,** before it handles the events. Without walls it runs through a closed border and is
+  corrected with every answer.
+- **A border that closes while somebody is in the strip before it costs up to 1 m once:** the server lets those past the wall walk on to the line, and the client
+  learns of it later.
+- **The far row of a player who stopped is written again** if it names another cell, within two seconds, and at once when they log out. It is written at most once a
+  second while they walk, so it could name the cell before for good.
+- **For delay use `slow_way` in `game_client_net/tests/common`,** a TCP relay, and not `tc netem`: that needs root and slows the whole machine.
+- **The client tests of a zone's limit restore it in a drop guard** (`Alone` in `crossing.rs`). One that fails would otherwise leave a full zone behind, and all after it fail too.
+- **A zone knows of no connection of a player who just came,** and closes its borders to them. So `take_over` brings the list that `connected_to` brings otherwise,
+  or whoever runs on around a corner hits a wall that their client does not see.
+- **Measure how far a prediction was off with `AckCheck::off()`, never with `error` alone.** If an input comes late, the server makes a step without one. That answer
+  is off the record, and `error` is then the way to the newest state: 1.8 m with a server 450 ms away, of which the player sees 0.2 m.
 
 ## Inter-database Call Gotchas (M17)
 

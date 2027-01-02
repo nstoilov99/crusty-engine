@@ -628,7 +628,7 @@ impl StandaloneApp {
                      disconnecting (client build too old?)"
                 );
                 if let Some(net) = &mut self.net {
-                    net.disconnect();
+                    net.refuse_world();
                 }
                 self.offline_scene.clone()
             }

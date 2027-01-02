@@ -2,6 +2,7 @@
 //! decisions 3 and 5). The server and the client's prediction use the same code.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use glam::{IVec2, Vec2, Vec3};
 
@@ -18,7 +19,7 @@ pub const CLOSED_AT_M: f32 = 3.0;
 pub const EDGE_M: f32 = 1.0;
 
 /// One zone's place in its world.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     own: BTreeSet<(i32, i32)>,
     /// With the margin.
@@ -55,7 +56,7 @@ impl Place {
         }
         near_cells(at_cell)
             .filter(|cell| self.own.contains(&(*cell).into()))
-            .map(|cell| distance(cell, at.truncate()))
+            .map(|cell| axis_distance(cell, at.truncate()))
             .fold(CHUNK_SIZE, f32::min)
     }
 
@@ -68,6 +69,13 @@ impl Place {
     /// Whose cell this is, if it is another zone's.
     pub fn neighbour(&self, at: Vec3) -> Option<u32> {
         self.others.get(&chunk_coord(at).into()).copied()
+    }
+
+    /// Whether another zone has a place so near, along each axis.
+    pub fn near_border(&self, at: Vec3, within: f32) -> bool {
+        near_cells(chunk_coord(at)).any(|cell| {
+            self.others.contains_key(&cell.into()) && axis_distance(cell, at.truncate()) <= within
+        })
     }
 
     /// Where somebody who went from `from` to `to` in one step gets. `open` says whether the
@@ -100,8 +108,39 @@ impl Place {
     fn past_edge(&self, at: Vec3) -> f32 {
         near_cells(chunk_coord(at))
             .filter(|cell| !self.area.contains(&(*cell).into()))
-            .map(|cell| EDGE_M - distance(cell, at.truncate()))
+            .map(|cell| EDGE_M - axis_distance(cell, at.truncate()))
             .fold(0.0, f32::max)
+    }
+}
+
+/// A zone's borders as they are for one player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Walls {
+    place: Arc<Place>,
+    /// The zones that they may go to.
+    open: Vec<u32>,
+}
+
+impl Walls {
+    pub fn new(place: Arc<Place>, open: Vec<u32>) -> Self {
+        Self { place, open }
+    }
+
+    pub fn is_open(&self, zone: u32) -> bool {
+        self.open.contains(&zone)
+    }
+
+    /// See [`Place::hold`].
+    pub fn hold(&self, from: Vec3, to: Vec3) -> Vec3 {
+        self.place.hold(from, to, |zone| self.is_open(zone))
+    }
+
+    /// Whose closed border keeps somebody from walking on, who is at most `within` metres
+    /// before its wall, or beyond it.
+    pub fn closed_near(&self, at: Vec3, within: f32) -> Option<u32> {
+        let zone = self.place.neighbour(at)?;
+        let near = self.place.outside(at) >= CLOSED_AT_M - within;
+        (near && !self.is_open(zone)).then_some(zone)
     }
 }
 
@@ -127,7 +166,7 @@ fn furthest(from: f32, to: f32, limit: f32, allowed: impl Fn(f32) -> bool) -> f3
 }
 
 /// From a cell, seen from above, along the axis where it is more.
-fn distance(cell: IVec2, at: Vec2) -> f32 {
+fn axis_distance(cell: IVec2, at: Vec2) -> f32 {
     let min = chunk_origin(cell);
     (at - at.clamp(min, min + CHUNK_SIZE)).abs().max_element()
 }
@@ -179,6 +218,23 @@ mod tests {
         assert_eq!(place.crossing(at(0.5, -4.1)), Some(2));
         // The world's own edge belongs to nobody.
         assert_eq!(place.crossing(at(260.0, 100.0)), None);
+        assert!(!place.near_border(at(250.0, 100.0), 10.0));
+        assert!(place.near_border(at(10.0, 100.0), 10.0));
+        assert!(!place.near_border(at(10.1, 100.0), 10.0));
+        assert!(place.near_border(at(-7.0, 100.0), 10.0));
+    }
+
+    #[test]
+    fn who_is_held_back_by_which_border() {
+        let walls = Walls::new(Arc::new(corner()), vec![2]);
+        assert_eq!(walls.closed_near(at(-2.5, 100.0), 0.5), Some(1));
+        assert_eq!(walls.closed_near(at(-2.4, 100.0), 0.5), None);
+        // Zone 2 is open.
+        assert_eq!(walls.closed_near(at(100.0, -3.0), 0.5), None);
+        assert_eq!(walls.closed_near(at(-3.0, -3.0), 0.5), Some(3));
+        assert_eq!(walls.closed_near(at(1.0, 100.0), 0.5), None);
+        // The world's own edge is nobody's border.
+        assert_eq!(walls.closed_near(at(258.0, 100.0), 0.5), None);
     }
 
     #[test]

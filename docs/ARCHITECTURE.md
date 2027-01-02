@@ -2383,7 +2383,7 @@ contract, §§ 4.5, 5 and 6.
 | Part | Notes |
 |---|---|
 | `Place` (`game_shared`) | Where a position is for one zone: own cells, margin, whose cell. `hold` keeps a horizontal move behind a wall, `crossing` says to which zone it leads. `motion::step_within` asks it inside the step; a world of one zone has no `Place` |
-| `border`, `neighbour_state`, `report_outbox` | Each second a zone tells its neighbours for how many players it has room, and its oldest open transfer. Silent for 2 s, full, or of another world: closed |
+| `border`, `neighbour_state`, `report_outbox` | Each second a zone tells its neighbours for how many players it has room, and its oldest open transfer. Silent for 2 s, full, or of another world: closed, and `border.state` says which (M17.5) |
 | `crossing` | Which neighbours the player's client is connected to (`connected_to`). To others the border is closed for them |
 | `transit` and `go_offline` | Whoever is let go is not in `held_intent`, so no loop about players meets them, and a restart does not list them again |
 | `Traveller` | Goes as bytes with a version, so a new field changes neither the call nor the outbox. A zone that does not know the version refuses, and the player stays |
@@ -2391,6 +2391,27 @@ contract, §§ 4.5, 5 and 6.
 | `handoff_log` | What happened to each transfer, in both zones, for the audit. Kept for an hour of ticks |
 | `src/neighbour/` | Generated: the module's bindings to another copy of itself |
 | `NetEvent::ZoneChanged` | The client plays in another zone now. The game finds its player's new row by the actor, in the next snapshot |
+
+## Crossing Without Noticing (M17.5)
+
+What a client does so that neither its player nor anybody who watches notices a handoff.
+
+```
+  Links ── rows of all zones ──> Sight ── one row for each player ──> Replication ──> proxies
+    └── border, connections ──> Walls ──> Prediction (each step, predicted or replayed)
+```
+
+| Part | Notes |
+|---|---|
+| `border::Walls` (`game_shared`) | The borders of a zone as they are for one player: its `Place`, and which neighbours are open. `SpacetimeNetClient::pump_walls` works them out by the server's rule (the border is open, and the client is connected), ahead of the server by the time that the call needs which tells it of a connection. In transit they stay as they were |
+| `Prediction::set_walls` | After `poll` and before the frame's answers are handled. A handoff resets nothing: `epoch` and the numbers of the inputs go on |
+| Inputs after a handoff | Go to the new zone right behind `take_over`, before its session row is back. `take_over` names the connected zones too: the inputs may lead over the next border at once |
+| `Sight` (`game_client_net/src/sight.rs`) | One row for each player: the most `handoffs`, then full before far. An older row does not count again when the newer one goes. Somebody last seen within 10 m of a border whose row goes without a tombstone stays for up to 5 s, until the next zone has them |
+| `Replication` | A new row with the same `generation` changes what the proxy shows, and not the proxy. `InterpBuffer::walking_on` starts anew from the pose on the screen, in the time of the new zone |
+| `held_back`, `HudState.notice` | Which border holds the player and why, and why a login or a session ended. Drawn by `hud::notice` |
+| The own connection | Is opened on a thread, like those to neighbours, so a server that never answers does not stop the game. After 15 s it ends with `DisconnectReason::NoAnswer` |
+
+`game_client_net/tests/crossing.rs` has the real prediction at 60 frames a second, with a relay in `tests/common` for the delay.
 
 ## Streamed Worlds and Terrain (M16.8)
 

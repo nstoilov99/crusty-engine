@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Deserialize;
 
 use crate::at;
-use crate::handoffs::{Transfer, Zones, percentile, settled, times};
+use crate::handoffs::{HANDOFF_MS, Transfer, Zones, percentile, settled, times};
 use crate::process::stop;
 use crate::project::{build_tool, cargo, root, target_dir};
 use crate::spacetime::{Asker, Server, Throwaway, check_cli};
@@ -28,23 +28,23 @@ use crate::world::{Division, Filler, publish};
 const USAGE: &str = "usage: cargo xtask handoff-check [--kills <n>]";
 
 const PLAYERS: usize = 50;
+/// For the crowd to come, to get somewhere and to leave, and for a zone to say so.
+const TIMEOUT: Duration = Duration::from_secs(40);
 /// What the roadmap asks for. Fewer are a look.
 const KILLS: u32 = 20;
-/// The kills are spread over this, from when the first player is let go.
-const KILL_WITHIN: Duration = Duration::from_millis(100);
+/// The kills are spread over this, from when the first player is let go. On a calm machine the
+/// last of the 50 handoffs is over after some 60 ms.
+const KILL_WITHIN: Duration = Duration::from_millis(60);
 /// Crossings in peace.
 const CALM: u32 = 6;
 /// How often both zones may get another build, and the first one again, until every case
 /// was hit.
 const PUBLISHES: u32 = 6;
 const HOPPING: Duration = Duration::from_secs(2);
-/// From letting go to the first input in the new zone, for 95 of 100.
-pub const HANDOFF_MS: f64 = 500.0;
 /// With the time in which the server is down.
 const IN_TRANSIT_MS: f64 = 5000.0;
 /// A player who comes back stands where the rows had them, but for a falling centimetre.
 const SAME_PLACE_M: f32 = 0.05;
-const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// As `crowd` tells it.
 #[derive(Deserialize)]
@@ -240,9 +240,10 @@ impl Check<'_> {
         let mut crowd = Crowd::gather(self, from)?;
         self.let_in(to, 0)?;
         self.wait_until("the border is open", || {
-            let query = format!("SELECT open FROM border WHERE zone_id = {to}");
+            let query = format!("SELECT state FROM border WHERE zone_id = {to}");
             let rows = self.ask.rows(self.zones[from as usize], &query)?;
-            Ok(rows.first().is_some_and(|row| row[0] == false))
+            // `BorderState::Full`: the number of the variant, and what is in it.
+            Ok(rows.first().is_some_and(|row| row[0][0] == 1))
         })?;
         crowd.tell("walk")?;
         crowd.wait_for("at the wall")?;
