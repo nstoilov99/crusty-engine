@@ -20,7 +20,7 @@
             name: "Main Camera",
             guid: Some("da80800d-b613-575a-9902-f815fe58be2a"),
             components: [
-                (type: "Transform", position: (2.0, -1.8, 1.6), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+                (type: "Transform", position: (2.3, -2.2, 1.7), rotation: (0.0, 0.0, 0.9426415, 0.3338069), scale: (1.0, 1.0, 1.0)),
                 (type: "Camera", fov: 75.0, near: 0.05, far: 1000.0, active: true, projection: "Perspective", clear_color: (0.0, 0.0, 0.0), priority: 0),
             ],
         ),

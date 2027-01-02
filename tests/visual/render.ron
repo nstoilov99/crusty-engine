@@ -52,13 +52,14 @@
         limits: {"gpu_memory_bytes": 3000000000},
         golden_of: "bench_lights",
     ),
-    // The reference scene with ambient occlusion.
+    // The reference scene with ambient occlusion, and with the sky's light the same everywhere.
     (
         name: "reference_ssao",
         scene: "scenes/locomotion_demo.scene",
         frames: 32,
         capture: [0, 31],
         preset: "floor_ssao",
+        args: ["--no-indirect-light"],
     ),
     // The same 4 km away, against the same image. The offset is a whole number
     // of shadow texels along the scene's light, so that the map falls on the
@@ -69,7 +70,7 @@
         frames: 1,
         capture: [0],
         preset: "floor_ssao",
-        args: ["--offset", "3580.4739,3996.9902"],
+        args: ["--offset", "3580.4739,3996.9902", "--no-indirect-light"],
         golden_of: "reference_ssao",
         tolerance: (channel: 2, fraction: 0.0005),
     ),
@@ -144,6 +145,25 @@
         frames: 134,
         replay: "tests/visual/replays/editor_sky.replay.ron",
         size: (1280, 720),
+    ),
+    // Light from Hearth's probes: into a room through its window, and what of it comes to each
+    // surface.
+    (
+        name: "window_room",
+        scene: "scenes/window_room.scene",
+        project: "tests/visual/project",
+        frames: 30,
+        capture: [0, 29],
+        size: (1280, 720),
+    ),
+    (
+        name: "window_room_indirect",
+        scene: "scenes/window_room.scene",
+        project: "tests/visual/project",
+        frames: 1,
+        capture: [0],
+        size: (1280, 720),
+        args: ["--debug-view", "indirect"],
     ),
     // A debug view, by its flag in the game and by its keys in the editor.
     (
@@ -375,7 +395,7 @@
         frames: 32,
         capture: [31],
         preset: "floor_ssao",
-        args: ["--supersample"],
+        args: ["--supersample", "--no-indirect-light"],
     ),
     (
         name: "greybox_supersampled",
@@ -459,6 +479,7 @@
         frames: 32,
         capture: [31],
         preset: "floor_ssao",
+        args: ["--no-indirect-light"],
         anti_aliasing: true,
         similar_to: (
             scenario: "reference_ssao_supersampled",
@@ -666,6 +687,7 @@
         frames: 32,
         capture: [31],
         preset: "floor_ssao",
+        args: ["--no-indirect-light"],
         anti_aliasing: true,
         render_scale_percent: 67,
         similar_to: (scenario: "reference_ssao_smooth", at_least: 0.999),
