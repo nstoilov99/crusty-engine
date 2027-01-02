@@ -2084,6 +2084,18 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **What is more than 192 m from a cell throws no shadow into it,** also not on a place that a probe sees 190 m away. Every ray ends at that line, and not where a part of the scene happens to end, or a stone beside a tower would change the tower's shadow. In the village and in the flight 2 places in 10,000 at most are lit by that and should not be.
 - **`a_cell_is_ready_in_time` holds the times,** and only runs when asked: `cargo test -p big_world --lib a_cell_is_ready -- --ignored --nocapture`, on a computer that does nothing else.
 
+## Probe Light Gotchas (M20.6)
+
+- **Light needs 24 to 40 frames to stand** after the hour, the sky or the probes have changed: each probe has its turn once in 16 frames, and each turn adds one bounce. What is measured after nine is not yet right. Only new probes get 16 rounds in their first frame.
+- **A frame that is recorded and not submitted never was.** `HearthPass::plan` goes on from the last frame that `frame_submitted` was called for. Whoever adds state to the pass keeps it in `Pool`.
+- **A corner can be inside where no probe is.** In the floor of a room, or under it, no probe has a place, but the cubes over it do. When only places with a probe counted as inside, all of the sky's light came into the closed rooms at the floor. So blocks under the ground have a record too.
+- **The closest probes must not end at a wall.** The ring of 2 m probes goes two columns beyond what is built, and a cube above it, for that reason.
+- **Which directions go through a window decides how bright the room is.** With the golden spiral of the spike, the same room came out 2% too dark to 86% too bright at 7 h, by how the 64 directions were turned against its window. So two houses that face different ways differed by as much.
+  They stand in rings of four now, the same from all four sides: 13 to 19% too bright from 7 to 12 h, whichever of the four a window faces. Walls at 45° to the axes stay 60 to 90% too bright. Close to a room's own walls nothing but more directions helps.
+- **One look at the sky for each direction** is enough. The mean over each one's piece of the sky changed the room with a window by less than turning the directions did, and made houses up to 19% too bright.
+- **In a white room light from before takes long to go.** A test that changes the light takes the probes away and gives them anew, which lights them 16 rounds at once. After 24 frames the room was still 20% brighter than it ends up.
+- **Small round things of half a metre can have a dark place:** a probe takes what lies 10 cm behind the plane that it met for hidden. In `houses` the worst such place has half of its light.
+
 ## Sky Light Gotchas (M20.4)
 
 - **What is mirrored is one patch of the sky,** looked up once. That is off by 2 to 4% of the mean on average, and by as much as the whole mean for a smooth surface that

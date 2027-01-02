@@ -1,0 +1,138 @@
+#version 460
+
+// Gives some probes the light that arrives at them, one in each group: the sky's where they met
+// nothing, and elsewhere what the surface there sends back of what the probes around it have.
+layout(local_size_x = 64) in;
+
+#define FRAME_SET 0
+#include "sky.glsl"
+#include "sky_light.glsl"
+#include "indirect_light.glsl"
+
+// Of each probe its cell in the grid, 12 bits, and how far along x and y it is in that, and its
+// height. The first is `NO_PROBE` where there is none.
+layout(set = 1, binding = 0) readonly buffer HearthPlaces {
+    uvec2 places[];
+};
+// As `hearth_light`, from the first probe of this round on. Beside the pool: this round reads what
+// the last one left there.
+layout(set = 1, binding = 1) writeonly buffer HearthFresh {
+    uint fresh[];
+};
+
+layout(push_constant) uniform Round {
+    vec3 above;     // the scene's two colours, for one without a sky
+    uint first;
+    vec3 below;
+} round_;
+
+const uint NO_PROBE = 0xffffffffu;
+const float PI = 3.14159265359;
+// So far back is what `less` is for.
+const float BACK = 0.5;
+
+shared vec4 arrives[64];    // and the distance, negative for the sky
+shared vec3 normals[64];
+shared vec3 numbers[9];
+shared float less[6];
+
+// What comes from where nothing is.
+vec3 from_outside(vec3 along) {
+    if (sky_frame.exists != 0) {
+        return from_around(along);
+    }
+    // By the cosine this sums up to `two_colors`.
+    vec3 even = (round_.above + round_.below) * 0.5;
+    vec3 more = (round_.above - round_.below) * 0.75 * along.z;
+    return max(even + more, vec3(0.0));
+}
+
+vec3 from_surface(vec3 position, vec3 normal, uint seen_by) {
+    Asks asks;
+    asks.normal = normal;
+    asks.towards = normal;
+    hearth_harmonics(normal, asks.on_white);
+    asks.ahead = asks.on_white;
+    float outside;
+    vec3 light = hearth_at(position, asks, int(seen_by), outside).on_white;
+    return light + outside * outside_on_white(normal, round_.above, round_.below);
+}
+
+void main() {
+    uint probe = round_.first + gl_WorkGroupID.x;
+    uvec2 place = places[probe];
+    if (place.x == NO_PROBE) {
+        return;
+    }
+    uint i = gl_LocalInvocationID.x;
+    uvec2 seen = hearth_seen[probe * HEARTH_DIRECTIONS + i];
+    vec3 along = hearth.directions[i].xyz;
+    if (hearth_is_sky(seen)) {
+        arrives[i] = vec4(from_outside(along), -1.0);
+    } else {
+        uint cell = hearth.cells[place.x & 4095u].x;
+        ivec2 corner = ivec2(cell << 16, cell) >> 16;
+        ivec3 at = ivec3(corner * 64 + ivec2(place.x >> 12 & 63u, place.x >> 18 & 63u), place.y);
+        float distance = hearth_distance(seen);
+        normals[i] = hearth_normal(seen);
+        vec3 light = from_surface(vec3(at) + along * distance, normals[i], seen.y >> 24);
+        arrives[i] = vec4(light * unpackUnorm4x8(seen.y).rgb, distance);
+    }
+    barrier();
+    if (i < 9) {
+        vec3 sum = vec3(0.0);
+        for (uint j = 0; j < 64; ++j) {
+            float all[9];
+            hearth_harmonics(hearth.directions[j].xyz, all);
+            sum += arrives[j].rgb * all[i];
+        }
+        // What a surface makes of each band.
+        float band = i == 0 ? 1.0 : i < 4 ? 2.0 / 3.0 : 0.25;
+        numbers[i] = sum * (band * 4.0 * PI / 64.0);
+    } else if (i < 15) {
+        // Two for each axis, up and down.
+        uint which = i - 9;
+        vec3 axis = vec3(0.0);
+        axis[which / 2] = which % 2 == 0 ? 1.0 : -1.0;
+        float before = 0.0;
+        float after = 0.0;
+        for (uint j = 0; j < 64; ++j) {
+            vec3 along = hearth.directions[j].xyz;
+            float light = dot(arrives[j].rgb, vec3(0.2126, 0.7152, 0.0722));
+            float facing = max(dot(along, axis), 0.0);
+            before += light * facing;
+            float distance = arrives[j].w;
+            if (distance < 0.0) {
+                after += light * facing;
+                continue;
+            }
+            vec3 way = along * distance + axis * BACK;
+            float far = max(length(way), 1e-3);
+            float turned = max(-dot(way, normals[j]) / far, 0.0);
+            float was = max(-dot(along, normals[j]), 0.1);
+            float wide = distance * distance / (far * far) * turned / was;
+            after += light * max(dot(way, axis), 0.0) / far * min(wide, 4.0);
+        }
+        less[which] = before > 1e-9 ? clamp(after / before, 0.0, 1.0) : 1.0;
+    }
+    barrier();
+    uint to = gl_WorkGroupID.x * HEARTH_LIGHT + i;
+    if (i < 14) {
+        uint a = i * 2;
+        float low = numbers[a / 3][a % 3];
+        float high = a + 1 < 27 ? numbers[(a + 1) / 3][(a + 1) % 3] : 0.0;
+        fresh[to] = packHalf2x16(vec2(low, high));
+    } else if (i == 14) {
+        uint all = 0;
+        for (uint j = 0; j < 6; ++j) {
+            all |= uint(clamp(round(less[j] * 32.0 - 1.0), 0.0, 31.0)) << (j * 5);
+        }
+        fresh[to] = all;
+    } else if (i == 15) {
+        vec4 sky = vec4(0.0);
+        for (uint j = 0; j < 64; ++j) {
+            sky += arrives[j].w < 0.0 ? vec4(1.0, hearth.directions[j].xyz) : vec4(0.0);
+        }
+        fresh[to] = packUnorm4x8(sky / 64.0 + vec4(0.0, vec3(128.0 / 255.0)));
+    }
+}

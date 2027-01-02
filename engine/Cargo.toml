@@ -91,6 +91,7 @@ crossbeam-channel = "0.5"
 # Serialization
 ron = "0.8"
 content_format = { path = "../crates/content_format" }
+hearth = { path = "../crates/hearth" }
 light_trace = { path = "../crates/light_trace" }
 
 # crusty-gui — in-house GUI library, workspace member

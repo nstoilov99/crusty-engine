@@ -5,6 +5,7 @@ use super::frame_uniforms::{FrameSetRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
 use super::grid_pass::GridPass;
+use super::hearth_pass::{HearthPass, Work};
 use super::last_frame::{Drawing, LastFrame};
 use super::light_clusters::{DrawnClusters, LightClusterPass};
 use super::lighting_pass::LightingPass;
@@ -45,6 +46,7 @@ use crate::engine::rendering::rendering_3d::{
 };
 use game_shared::paint::{Texel, BASE};
 use glam::{Mat4, UVec2, Vec2, Vec3};
+use hearth::Packed;
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,6 +76,8 @@ pub struct DeferredRenderer {
     still_depth_pass: StillDepthPass,
     light_cluster_pass: LightClusterPass,
     sky_pass: SkyPass,
+    /// There while the scene has its light from probes.
+    hearth_pass: Option<HearthPass>,
     lighting_pass: LightingPass,
     pipeline_registry: Arc<PipelineRegistry>,
     shadow_pass: ShadowPass,
@@ -705,7 +709,8 @@ impl DeferredRenderer {
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
                 // `light_clusters.comp` writes what this reads, and has to find the same place
-                // for a pixel. `sky_view.comp` and `sky_light.comp` share the last two.
+                // for a pixel. `sky_view.comp`, `sky_light.comp` and
+                // `hearth_light.comp` share the last ones.
                 ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag").with_fixed(
                     &[
                         "deferred/local_lights.glsl",
@@ -713,6 +718,7 @@ impl DeferredRenderer {
                         "deferred/normals.glsl",
                         "deferred/sky.glsl",
                         "deferred/sky_light.glsl",
+                        "deferred/hearth.glsl",
                     ],
                 ),
                 #[cfg(feature = "editor")]
@@ -769,6 +775,7 @@ impl DeferredRenderer {
             still_depth_pass,
             light_cluster_pass,
             sky_pass,
+            hearth_pass: None,
             lighting_pass,
             pipeline_registry: Arc::new(pipeline_registry),
             shadow_pass,
@@ -1136,14 +1143,47 @@ impl DeferredRenderer {
         Ok(self.resolve.insert(resolve).begin(has_last))
     }
 
+    /// The work of the frame that gives these probes their light, or `None` without any. Once for
+    /// a frame in samples, which are all of the same light.
+    fn prepare_probes(
+        &mut self,
+        probes: Option<&[Arc<Packed>]>,
+        sample: Option<u32>,
+    ) -> Result<Option<Work>, RenderError> {
+        if probes.is_some() != self.hearth_pass.is_some() {
+            self.hearth_pass = None;
+            self.frame_set.set_probes(None);
+            let sets = &self.descriptor_set_allocator;
+            if probes.is_some() {
+                let frame = &mut self.frame_set;
+                let pass = HearthPass::new(&self.device, &self.allocator, sets, frame)?;
+                self.hearth_pass = Some(pass);
+            }
+            self.lighting_frame_sets =
+                self.frame_set.sets(sets, &self.lighting_pass.layout(), 3)?;
+        }
+        let Some((hearth, probes)) = self.hearth_pass.as_mut().zip(probes) else {
+            return Ok(None);
+        };
+        Ok(Some(match sample.unwrap_or(0) {
+            0 => hearth.plan(probes)?,
+            _ => Work::default(),
+        }))
+    }
+
     /// The GPU got the commands of the last [`render`](Self::render), and nothing about the
     /// frame failed. The next one goes on from it only then.
     pub fn frame_submitted(&mut self) {
         self.last_frame.submit();
+        if let Some(hearth) = &mut self.hearth_pass {
+            hearth.submitted();
+        }
     }
 
     /// Whoever submits the command buffer keeps `materials` until the GPU is
     /// done: the buffer does not hold the textures. The same goes for `meshes`.
+    /// `probes` are the cells that have their light from Hearth, the nearest first; without any
+    /// list the sky's light is everywhere.
     /// With `every_light` a pixel goes through all of `local_lights` rather than those of
     /// its cluster: to compare with.
     ///
@@ -1158,6 +1198,7 @@ impl DeferredRenderer {
         materials: &MaterialTable,
         light: &SceneLight,
         sky: Option<&DrawnSky>,
+        probes: Option<&[Arc<Packed>]>,
         local_lights: &[LocalLight],
         every_light: bool,
         target: RenderTarget,
@@ -1237,6 +1278,17 @@ impl DeferredRenderer {
             )?;
         }
 
+        // A debug view has no sky that they could be lit with. They stay as they are meanwhile.
+        let hearth_work = match debug_view == DebugView::None {
+            true => self.prepare_probes(probes, sample)?,
+            false => {
+                if let Some(hearth) = &mut self.hearth_pass {
+                    hearth.skip();
+                }
+                None
+            }
+        };
+
         let (target_framebuffer, overlay_render_pass, mut builder) = {
             crate::profile_scope!("command_buffer_setup");
             let present = matches!(target, RenderTarget::Swapchain { .. });
@@ -1271,7 +1323,8 @@ impl DeferredRenderer {
             render_size,
             output_size,
         )
-        .with_paint(paint);
+        .with_paint(paint)
+        .with_probes(hearth_work.is_some());
         // Whether the pass that writes the clusters runs, for the picture or the view of
         // them. The shader has to know: without it they are those of an older frame.
         let has_clusters = !local_lights.is_empty()
@@ -1381,6 +1434,7 @@ impl DeferredRenderer {
 
             let light_clusters_res = graph.declare_virtual("light_clusters");
             let sky_res = graph.declare_virtual("sky");
+            let hearth_res = graph.declare_virtual("hearth");
             let shadow_map_res = graph.import_image("shadow_map", self.shadow_pass.shadow_map());
             let hdr_res = graph.import_image("hdr_target", self.hdr_target.clone());
             // The resolved one.
@@ -1527,6 +1581,27 @@ impl DeferredRenderer {
                 );
             }
 
+            let hearth = this.hearth_pass.as_ref().zip(hearth_work.as_ref());
+            if let Some((hearth, work)) = hearth {
+                graph.add_pass_with(
+                    "hearth",
+                    |b| {
+                        if has_sky {
+                            b.read(sky_res);
+                        }
+                        b.write(hearth_res);
+                    },
+                    move |ctx| {
+                        if has_sky {
+                            ctx.mark_read(sky_res);
+                        }
+                        ctx.mark_write(hearth_res);
+                        let (above, below) = (light.ambient_above, light.ambient_below);
+                        hearth.record(ctx.builder, slot, work, above, below)
+                    },
+                );
+            }
+
             graph.add_pass_with(
                 "lighting",
                 |b| {
@@ -1549,6 +1624,9 @@ impl DeferredRenderer {
                     if has_sky {
                         b.read(sky_res);
                     }
+                    if hearth.is_some() {
+                        b.read(hearth_res);
+                    }
                     b.write(hdr_res);
                 },
                 move |ctx| {
@@ -1565,6 +1643,9 @@ impl DeferredRenderer {
                     }
                     if has_sky {
                         ctx.mark_read(sky_res);
+                    }
+                    if hearth.is_some() {
+                        ctx.mark_read(hearth_res);
                     }
                     ctx.mark_write(hdr_res);
                     this.record_lighting_pass(ctx.builder, light, slot, ssao_enabled)
@@ -2878,6 +2959,7 @@ mod tests {
     // Children, so that they reach the renderer's passes and `Stage` as this module does.
     mod far_away;
     mod ground;
+    mod hearth_light;
     mod light;
     mod local_lights;
     mod overlays;
@@ -2954,6 +3036,7 @@ mod tests {
         outline: Outline,
         light: SceneLight,
         sky: Option<DrawnSky>,
+        probes: Option<Vec<Arc<Packed>>>,
         local_lights: Vec<LocalLight>,
         every_light: bool,
         emitters: Vec<PlanktonEmitterFrameData>,
@@ -3026,6 +3109,7 @@ mod tests {
                     ambient_below: [0.0; 3],
                 },
                 sky: None,
+                probes: None,
                 local_lights: Vec::new(),
                 every_light: false,
                 emitters: Vec::new(),
@@ -3163,6 +3247,7 @@ mod tests {
                     self.materials.table(),
                     &self.light,
                     self.sky.as_ref(),
+                    self.probes.as_deref(),
                     &self.local_lights,
                     self.every_light,
                     RenderTarget::Texture {

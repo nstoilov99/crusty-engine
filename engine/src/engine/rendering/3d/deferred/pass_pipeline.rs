@@ -17,7 +17,8 @@
 //! `GraphicsPipelineCreateInfo` blocks — the produced GPU state is identical.
 
 use std::sync::Arc;
-use vulkano::device::Device;
+use vulkano::device::{Device, DeviceOwned};
+use vulkano::pipeline::compute::ComputePipelineCreateInfo;
 use vulkano::pipeline::graphics::{
     color_blend::{AttachmentBlend, ColorBlendAttachmentState, ColorBlendState},
     depth_stencil::{DepthState, DepthStencilState},
@@ -30,10 +31,25 @@ use vulkano::pipeline::graphics::{
 };
 use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
 use vulkano::pipeline::{
-    DynamicState, GraphicsPipeline, PipelineLayout, PipelineShaderStageCreateInfo,
+    ComputePipeline, DynamicState, GraphicsPipeline, PipelineLayout, PipelineShaderStageCreateInfo,
 };
 use vulkano::render_pass::{RenderPass, Subpass};
-use vulkano::shader::EntryPoint;
+use vulkano::shader::{EntryPoint, ShaderModule};
+
+/// A pipeline of a compute shader, with what the shader uses as its layout.
+pub fn compute_pipeline(
+    shader: Arc<ShaderModule>,
+) -> Result<Arc<ComputePipeline>, Box<dyn std::error::Error>> {
+    let device = shader.device().clone();
+    let stage = PipelineShaderStageCreateInfo::new(shader.entry_point("main").ok_or("no shader")?);
+    let layout = PipelineLayout::new(
+        device.clone(),
+        PipelineDescriptorSetLayoutCreateInfo::from_stages([&stage])
+            .into_pipeline_layout_create_info(device.clone())?,
+    )?;
+    let info = ComputePipelineCreateInfo::stage_layout(stage, layout);
+    Ok(ComputePipeline::new(device, None, info)?)
+}
 
 pub struct PassPipelineBuilder {
     device: Arc<Device>,

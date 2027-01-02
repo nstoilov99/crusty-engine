@@ -140,7 +140,7 @@ fn a_cell_gives_the_same_bytes_in_any_order_and_on_any_system() {
     by_many.reverse();
     assert_eq!(in_order, by_many);
     let of_all = hash(in_order.iter().map(|it| (*it ^ *it >> 32) as u32));
-    assert_eq!(of_all, 0x1c1c_7923_640f_3dab, "{of_all:#x}");
+    assert_eq!(of_all, 0xcda2_0d62_6c6e_a2f6, "{of_all:#x}");
 }
 
 /// Not even surfaces that close nothing.
@@ -260,9 +260,11 @@ fn a_floor_in_pieces_is_met_as_the_exact_tree_says() {
     };
     let slabs = [slab(-4096.0, 1.0 / 4096.0), slab(1.0 / 4096.0, 10.0)].concat();
     let from = Vec3::new(0.0, 32.0, 4.0);
+    // Goes through the edges by less than an `f32` can tell.
+    let close = Vec3::new(-0.17577513, -0.8185541, -0.546875);
     for (floor, from, along) in [
-        (split, from, directions()[49]),
-        (short, from, directions()[49]),
+        (split, from, close),
+        (short, from, close),
         (
             slabs,
             from - Vec3::Z * 3.0,
@@ -742,6 +744,7 @@ fn what_sees_a_place_is_looked_up_again_where_probes_changed() {
     let sides = [
         [-9.0, 20.0],
         [20.0, -9.0],
+        [20.0, 60.0],
         [-9.0, -9.0],
         [60.0, -9.0],
         [-9.0, 60.0],
@@ -784,6 +787,70 @@ fn what_sees_a_place_is_looked_up_again_where_probes_changed() {
             );
         }
     }
+}
+
+/// What `hearth.glsl` makes of a record is what the places say.
+#[test]
+fn a_packed_cell_says_the_same_as_its_places() {
+    let [built, others] = village();
+    let scene = scene_of(&built, &others);
+    let all: HashMap<IVec2, Sites> = (0..9)
+        .map(|i| IVec2::new(i % 3, i / 3) - 1)
+        .map(|it| (it, Sites::new(&scene.around(it), Apart::One)))
+        .collect();
+    let sites = &all[&IVec2::ZERO];
+    let words = sites.pack(|it| all.get(&it));
+    let (lowest, layers) = sites.heights();
+    let side = CELL / BLOCK;
+    let filled = |at: IVec3, size: i32| {
+        let cell = at.truncate().div_euclid(IVec2::splat(CELL));
+        let sites = &all[&cell];
+        let at = at - (cell * CELL).extend(0);
+        // Only probes that are closer say how close they are.
+        let apart = sites.apart(at);
+        apart.is_some_and(|it| it as i32 <= size)
+    };
+    let mut inside = [0; 2];
+    for i in 0..CELL * CELL * BLOCK * layers as i32 {
+        let at = IVec3::new(i % CELL, i / CELL % CELL, i / CELL.pow(2)) + IVec3::Z * lowest * BLOCK;
+        let (block, within) = (
+            at.div_euclid(IVec3::splat(BLOCK)),
+            at.rem_euclid(IVec3::splat(BLOCK)),
+        );
+        let table = ((block.z - lowest) * side + block.y) * side + block.x;
+        let record = words[table as usize] as usize;
+        if record == 0 {
+            assert!(
+                sites.find(at).is_none() && sites.apart(at).is_none(),
+                "{at}"
+            );
+            continue;
+        }
+        let record = &words[record..record + RECORD];
+        let bit = within.x + within.y * 4 + within.z * 16;
+        let has = |first: usize| {
+            let both = u64::from(record[first]) | u64::from(record[first + 1]) << 32;
+            (both >> bit & 1 == 1, (both & ((1 << bit) - 1)).count_ones())
+        };
+        let (is_there, before) = has(1);
+        assert_eq!(sites.find(at), is_there.then(|| record[0] + before), "{at}");
+        assert_eq!(has(3).0, filled(at, 1), "{at}");
+        // One that is deep inside has nothing but such cubes two metres around it, but for what
+        // is under the ground.
+        let (is_inside, is_deep) = (has(5).0, has(8).0);
+        assert!(is_inside || !is_deep, "{at}");
+        let reach = if is_deep { 2 } else { i32::from(is_inside) };
+        for i in 0..8 * reach.pow(3) {
+            let width = 2 * reach;
+            let there = at + IVec3::new(i % width, i / width % width, i / width.pow(2)) - reach;
+            let beside = |up: i32| filled(there + IVec3::Z * up, 1);
+            let is_covered = beside(0) || (1..64).any(beside) && !(-64..0).any(beside);
+            assert!(is_covered, "{at} {there}");
+        }
+        inside[0] += i32::from(is_inside);
+        inside[1] += i32::from(is_deep);
+    }
+    assert!(inside[1] > 1000 && inside[0] > inside[1], "{inside:?}");
 }
 
 #[test]
@@ -850,6 +917,9 @@ fn directions_are_spread_evenly() {
         let next = next.map(|it| it.1.dot(*along)).fold(-1.0, f32::max);
         // 20 to 30 degrees.
         assert!((0.87..0.95).contains(&next), "{i}: {next}");
+        // The same from four sides.
+        let turned = Vec3::new(-along.y, along.x, along.z);
+        assert!(directions().contains(&turned), "{i}");
     }
 }
 

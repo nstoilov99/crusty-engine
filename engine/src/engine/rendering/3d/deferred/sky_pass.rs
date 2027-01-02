@@ -1,6 +1,7 @@
 //! Works out the sky of a frame by direction, for whoever reads it (`sky.glsl`).
 
 use super::frame_uniforms::FrameSetRing;
+use super::pass_pipeline::compute_pipeline;
 use crate::engine::ecs::components::Sky;
 use crate::engine::ecs::sky::checked_sky;
 use crate::engine::rendering::rendering_3d::{Atmosphere, SkyLight, REST_TABLE, SUN_TABLE};
@@ -10,12 +11,8 @@ use std::sync::Arc;
 use vulkano::command_buffer::{AutoCommandBufferBuilder, PrimaryAutoCommandBuffer};
 use vulkano::descriptor_set::allocator::StandardDescriptorSetAllocator;
 use vulkano::descriptor_set::DescriptorSet;
-use vulkano::device::{Device, DeviceOwned};
-use vulkano::pipeline::compute::ComputePipelineCreateInfo;
-use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
-use vulkano::pipeline::{
-    ComputePipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
-};
+use vulkano::device::Device;
+use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint};
 use vulkano::shader::ShaderModule;
 
 pub mod sky_view_cs {
@@ -119,7 +116,6 @@ impl SkyTables {
 /// A shader that works something out of the frame's set.
 struct Step {
     pipeline: Arc<ComputePipeline>,
-    layout: Arc<PipelineLayout>,
     /// For each slot of the frame uniforms.
     sets: Vec<Arc<DescriptorSet>>,
     groups: [u32; 3],
@@ -132,19 +128,10 @@ impl Step {
         frame: &FrameSetRing,
         descriptor_sets: &Arc<StandardDescriptorSetAllocator>,
     ) -> Result<Self, Box<dyn Error>> {
-        let device = shader.device().clone();
-        let stage =
-            PipelineShaderStageCreateInfo::new(shader.entry_point("main").ok_or("no shader")?);
-        let layout = PipelineLayout::new(
-            device.clone(),
-            PipelineDescriptorSetLayoutCreateInfo::from_stages([&stage])
-                .into_pipeline_layout_create_info(device.clone())?,
-        )?;
-        let info = ComputePipelineCreateInfo::stage_layout(stage, layout.clone());
+        let pipeline = compute_pipeline(shader)?;
         Ok(Self {
-            pipeline: ComputePipeline::new(device, None, info)?,
-            sets: frame.sets(descriptor_sets, &layout, 0)?,
-            layout,
+            sets: frame.sets(descriptor_sets, pipeline.layout(), 0)?,
+            pipeline,
             groups,
         })
     }
@@ -179,7 +166,7 @@ impl SkyPass {
         slot: usize,
     ) -> Result<(), Box<dyn Error>> {
         for step in &self.steps {
-            let (layout, set) = (step.layout.clone(), step.sets[slot].clone());
+            let (layout, set) = (step.pipeline.layout().clone(), step.sets[slot].clone());
             builder
                 .bind_pipeline_compute(step.pipeline.clone())?
                 .bind_descriptor_sets(PipelineBindPoint::Compute, layout, 0, set)?;

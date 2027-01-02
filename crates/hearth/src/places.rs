@@ -12,7 +12,7 @@ use glam::{IVec2, IVec3, Vec2, Vec3};
 pub const BLOCK: i32 = 4;
 /// A probe is no closer to a surface than this.
 const CLOSE: f32 = 0.02;
-/// So much higher than the ground is what closer probes are for, and so far they go above it.
+/// So much higher than the ground is what closer probes are for.
 const HIGH: f32 = 1.0;
 /// The columns go this far beyond the cell, as what stands there has probes around it, too.
 const BEYOND: i32 = 8;
@@ -214,6 +214,18 @@ fn bit(within: IVec3) -> u32 {
     (within.x + within.y * BLOCK + within.z * BLOCK * BLOCK) as u32
 }
 
+/// Of the cube of 2 m.
+fn half_bit(within: IVec3) -> u32 {
+    let half = within / 2;
+    (half.x + half.y * 2 + half.z * 4) as u32
+}
+
+/// How a [`Block`] is packed: the number of its first probe, its places, its cubes of 1 m and
+/// which corners are inside these, all in two halves each. Then its cubes of 2 m in 8 bits, that
+/// of 4 m in one, and the corners inside them in as many. Last, in two halves again, which corners
+/// have only such around them that are inside cubes of 1 m, too.
+pub const RECORD: usize = 10;
+
 /// The places of a cell's probes, measured from its corner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sites {
@@ -223,7 +235,12 @@ pub struct Sites {
     lowest: i32,
     table: Vec<u32>,
     places: Vec<IVec3>,
+    /// For cubes of 1, 2 and 4 m, and each column of them, how high the lowest filled one is.
+    lows: [Vec<i32>; 3],
 }
+
+/// In a column without a filled cube.
+const NO_CUBE: i32 = i32::MIN;
 
 impl Sites {
     /// The same for every `near` that has all that is less than [`FAR`] from the cell.
@@ -234,6 +251,7 @@ impl Sites {
             lowest: filled.low / BLOCK,
             table: Vec::new(),
             places: Vec::new(),
+            lows: [&filled.one, &filled.two, &filled.four].map(Cubes::lows),
         };
         let wanted = filled.places();
         // Beside the corners and edges of what is on whole metres.
@@ -306,15 +324,92 @@ impl Sites {
 
     /// How far apart the probes around the cube of 1 m from here on are.
     pub fn apart(&self, at: IVec3) -> Option<Apart> {
-        let (block, within) = self.block(at)?;
-        let half = within / 2;
-        if block.one >> bit(within) & 1 == 1 {
-            return Some(Apart::One);
+        let mut all = [Apart::One, Apart::Two, Apart::Four].into_iter();
+        all.find(|it| self.is_filled(at, *it))
+    }
+
+    /// Whether the cube of this size that a place is in has its probes.
+    fn is_filled(&self, at: IVec3, size: Apart) -> bool {
+        self.block(at).is_some_and(|(block, within)| match size {
+            Apart::One => block.one >> bit(within) & 1 == 1,
+            Apart::Two => block.two >> half_bit(within) & 1 == 1,
+            Apart::Four => block.four,
+        })
+    }
+
+    /// The same, or whether only higher ones have them there: it is under the ground then.
+    fn is_covered(&self, at: IVec3, size: Apart) -> bool {
+        let side = CELL / size as i32;
+        let column = at / size as i32;
+        let lows = &self.lows[(size as usize).ilog2() as usize];
+        at.z < lows[(column.y * side + column.x) as usize] || self.is_filled(at, size)
+    }
+
+    fn layers(&self) -> usize {
+        self.table.len() / (CELL / BLOCK).pow(2) as usize
+    }
+
+    /// The lowest block, and how many there are from there up.
+    pub(crate) fn heights(&self) -> (i32, u32) {
+        (self.lowest, self.layers() as u32)
+    }
+
+    /// For each block where its record is, from the start of these words on, or 0, and then the
+    /// records ([`RECORD`]). `beside` gives the places of the cells around.
+    pub fn pack<'a>(&'a self, beside: impl Fn(IVec2) -> Option<&'a Sites>) -> Vec<u32> {
+        let is_covered = |at: IVec3, size: Apart| {
+            let cell = at.truncate().div_euclid(IVec2::splat(CELL));
+            let at = at - (cell * CELL).extend(0);
+            let sites = if cell == IVec2::ZERO {
+                Some(self)
+            } else {
+                beside(cell)
+            };
+            sites.is_some_and(|it| it.is_covered(at, size))
+        };
+        // Whether all eight cubes around a corner have their probes.
+        let is_inside = |at: IVec3, size: Apart| {
+            let mut around = (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2));
+            around.all(|it| is_covered(at - it * size as i32, size))
+        };
+        let is_deep = |at: IVec3| {
+            let mut around = (0..64).map(|i| IVec3::new(i % 4, i / 4 % 4, i / 16) - 2);
+            around.all(|it| is_covered(at + it, Apart::One))
+        };
+        let side = CELL / BLOCK;
+        let mut words = vec![0; self.table.len()];
+        for (i, number) in (0..).zip(&self.table) {
+            let at = IVec3::new(i % side, i / side % side, i / side.pow(2) + self.lowest);
+            let (mut one, mut deep, mut wide) = (0u64, 0u64, 0u32);
+            for place in 0..BLOCK.pow(3) {
+                let within = IVec3::new(place % BLOCK, place / BLOCK % BLOCK, place / BLOCK.pow(2));
+                let at = at * BLOCK + within;
+                if is_inside(at, Apart::One) {
+                    one |= 1 << place;
+                    deep |= u64::from(is_deep(at)) << place;
+                }
+                if within % 2 == IVec3::ZERO {
+                    wide |= u32::from(is_inside(at, Apart::Two)) << half_bit(within);
+                }
+                if within == IVec3::ZERO {
+                    wide |= u32::from(is_inside(at, Apart::Four)) << 8;
+                }
+            }
+            let block = number.checked_sub(1).map(|i| &self.blocks[i as usize]);
+            // Under the ground there can be corners of cubes above it, and nothing else.
+            if block.is_none() && one == 0 && wide == 0 {
+                continue;
+            }
+            words[i as usize] = words.len() as u32;
+            let halves = |it: u64| [it as u32, (it >> 32) as u32];
+            let of = |part: fn(&Block) -> u64| halves(block.map_or(0, part));
+            words.push(block.map_or(0, |it| it.first));
+            words.extend([of(|it| it.places), of(|it| it.one), halves(one)].concat());
+            let cubes = of(|it| u64::from(it.two) | u64::from(it.four) << 8)[0];
+            words.push(cubes | wide << 9);
+            words.extend(halves(deep));
         }
-        if block.two >> (half.x + half.y * 2 + half.z * 4) & 1 == 1 {
-            return Some(Apart::Two);
-        }
-        block.four.then_some(Apart::Four)
+        words
     }
 }
 
@@ -347,6 +442,19 @@ impl Cubes {
 
     fn has(&self, at: IVec3) -> bool {
         self.index(at).is_some_and(|i| self.filled[i])
+    }
+
+    /// For each column in the cell how high its lowest filled one is.
+    fn lows(&self) -> Vec<i32> {
+        let side = CELL / self.size;
+        let high = self.low + self.filled.len() as i32 / self.side.pow(2);
+        let low = |i: i32| {
+            let at = IVec3::new(i % side, i / side, 0) * self.size;
+            let mut heights = (self.low..high).map(|z| z * self.size);
+            let found = heights.find(|z| self.has(at.with_z(*z)));
+            found.unwrap_or(NO_CUBE)
+        };
+        (0..side * side).map(low).collect()
     }
 
     /// Fills those at this side that reach into these heights.
@@ -407,20 +515,20 @@ impl Filled {
                 true => Apart::One,
                 false => apart,
             };
-            let (low, to) = (low.floor() as i32, (top + HIGH).ceil() as i32);
+            let low = low.floor() as i32;
+            // One cube above all that is in the cubes around the top.
+            let above = |size: f32| (top + size).ceil() as i32;
+            // Those around it, too: what is in a cube beside a wall is not at the edge then, and
+            // has all its light from the same probes.
             for i in 0..9 {
+                let from = |side: IVec2| columns.ground(side).map_or(low, |it| it.min(low));
                 let side = at + around(i);
-                let from = columns.ground(side).map_or(low, |it| it.min(low));
-                if apart_at(side) < Apart::Four {
-                    filled.two.fill(side, from, to);
-                }
                 if apart_at(side) == Apart::One {
-                    filled.one.fill(side, from, to);
+                    filled.one.fill(side, from(side), above(1.0));
                 }
-                // A passage from the closer ones to the wide ones.
                 let side = at + around(i) * 2;
-                if apart_at(side) == Apart::One {
-                    filled.two.fill(side, low, to);
+                if apart_at(side) < Apart::Four {
+                    filled.two.fill(side, from(side), above(2.0));
                 }
             }
         }

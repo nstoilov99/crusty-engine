@@ -183,8 +183,10 @@ void main() {
         : 1.0;
 
     float ssao = texture(ssao_map, frag_uv).r;
-    vec3 ambient = indirect_reflected(N, V, albedo, roughness, metallic, lights.ambient_above,
-                                      lights.ambient_below) * ao * ssao;
+    Indirect indirect = indirect_light(frame.has_probes != 0, frame.camera_position + relative_pos,
+                                       unfolded(normals.zw), N, mirrored_from(N, V, roughness),
+                                       roughness, lights.ambient_above, lights.ambient_below);
+    vec3 ambient = indirect_reflected(indirect, N, V, albedo, roughness, metallic) * ao * ssao;
 
     // Emissive is added after shadow — it's a light source, not a shadow receiver.
     vec3 emissive = texture(g_emissive, frag_uv).rgb;

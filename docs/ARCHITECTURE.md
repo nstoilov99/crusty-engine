@@ -2503,7 +2503,7 @@ Hearth, the indirect light of M20, is held against a path tracer on the CPU. Not
 
 ### Probes: where they are and what they see (M20.5)
 
-`crates/hearth` works out what Hearth's probes need, cell by cell, on any thread. It knows nothing of the engine, and no frame uses it before M20.6. [ADR 0009](adr/0009-hearth-indirect-light.md) has the reasons.
+`crates/hearth` works out what Hearth's probes need, cell by cell, on any thread. It knows nothing of the engine. [ADR 0009](adr/0009-hearth-indirect-light.md) has the reasons.
 
 | Step | Where | What it does |
 |---|---|---|
@@ -2514,6 +2514,22 @@ Hearth, the indirect light of M20, is held against a path tracer on the CPU. Not
 | How dense | `Apart::of`, `pool.rs` | By the distance to the camera. `share_out` takes probes from the farthest cells when the pool is short |
 
 A probe belongs to the cell that it stands in. The probes at its first two sides are also the corners of the last cubes of the cell before, which can be closer. So they are always 1 m apart around what is built, and no cell has to know how dense another one is.
+
+### Light from the probes (M20.6)
+
+Tests draw with them so far. The game gives `DeferredRenderer::render` no list of cells, and its pictures are those from before.
+
+| Step | Where | What it does |
+|---|---|---|
+| From a scene to cells | `engine/src/engine/world/probes.rs` | `scene_of(&Still)`, and `capture` for cells with their density, by all threads. Each gives a `hearth::Packed`: a table of blocks, their records, the places, and what each probe sees |
+| The pool | `deferred/hearth_pass.rs` | Fixed buffers for 262,144 probes and 2,097,152 words of tables and records, which are there only while a frame has a list of cells. `plan` compares the list with that of the last frame that the GPU got, and says what to copy and what to light. Only `submitted` makes that the state to go on from |
+| Lighting them | `hearth_light.comp`, the graph's pass `hearth`, between the sky and the lighting | A sixteenth of the pool in each frame, in turn, and 16 rounds at once where probes are new. Each round is written beside the pool and copied in after |
+| Reading them | `hearth.glsl`, called by `indirect_light` | The eight around a place, without those that do not see it. 1, 2 and 4 m pass into each other, and into the sky's light outside of all of them |
+| The tests | `deferred_renderer/tests/hearth_light.rs` | Closed rooms, the room with a window, the houses and lines over the floor against the tracer; a lost frame, a place used again, another window size |
+
+**How a place finds its probes.** A grid of 64 × 64 cells goes around: a cell has the entry at the rest of its place, which says which cell it is, and where its table starts. The table has the blocks of 4 m, and a block's record the number of its first probe, a bit for each place, for each filled cube, and for each corner that is inside of such. All of it is in the frame's own descriptor set, as the lighting pass has all four that Vulkan guarantees.
+
+**Where two densities meet.** A corner counts as inside when all eight cubes around it are filled, and the share of the closer probes goes from corner to corner. Of the 1 m probes a corner counts half when one beside it is not inside, so they pass over two metres. The cubes are filled a column of them around what is built, so a wall never stands at the edge.
 
 ### What a cell can carry (M16)
 
