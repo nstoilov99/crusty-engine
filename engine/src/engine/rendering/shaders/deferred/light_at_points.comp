@@ -45,9 +45,10 @@ void main() {
     Point point = points[gl_GlobalInvocationID.x];
     vec3 relative_pos = point.position.xyz - frame.camera_position;
     vec3 normal = point.normal.xyz;
+    ivec3 cell = hearth_cell(point.position.xyz);
     Indirect indirect =
-        indirect_light(frame.has_probes != 0, point.position.xyz, normal, normal, normal,
-                       point.position.w, light.ambient_above.rgb, light.ambient_below.rgb);
+        indirect_light(frame.has_probes != 0, cell, point.position.xyz - vec3(cell), normal,
+                       normal, normal, point.position.w, light.ambient_above.rgb, light.ambient_below.rgb);
     float sun = sun_shadow(relative_pos, normal, light.to_sun, light.shadow_normal_offset);
     shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), indirect.on_white, sun,
                                              vec4(indirect.mirrored, 0.0));

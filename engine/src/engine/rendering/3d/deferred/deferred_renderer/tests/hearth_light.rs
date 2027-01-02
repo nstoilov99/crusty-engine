@@ -121,7 +121,7 @@ fn a_turned_room_with_thin_walls_has_hardly_any_light() {
     stage.light.ambient_above = [1.0; 3];
     stage.light.ambient_below = [1.0; 3];
     let (middle, half) = (Vec3::new(30.3, 30.3, 1.6), Vec3::new(2.0, 1.7, 1.25));
-    let side = |i: usize| (i / 2, if i % 2 == 0 { -1.0 } else { 1.0 });
+    let side = |i: usize| (i / 2, if i.is_multiple_of(2) { -1.0 } else { 1.0 });
     let floor = (Vec3::new(32.0, 32.0, -0.5), Vec3::new(200.0, 200.0, 0.5));
     let ground = box_of(floor.0, floor.1, Quat::IDENTITY);
     for (thick, turn) in [0.2, 0.05, 0.02]
@@ -175,12 +175,12 @@ fn a_turned_room_with_thin_walls_has_hardly_any_light() {
 /// A box by its middle and half of its size, turned around the middle.
 fn box_of(middle: Vec3, half: Vec3, turned: Quat) -> Vec<Triangle> {
     let side = |i: usize| {
-        let along = Vec3::AXES[i / 2] * if i % 2 == 0 { -1.0 } else { 1.0 };
+        let along = Vec3::AXES[i / 2] * if i.is_multiple_of(2) { -1.0 } else { 1.0 };
         let (u, v) = (Vec3::AXES[(i / 2 + 1) % 3], Vec3::AXES[(i / 2 + 2) % 3]);
         let at = |a: f32, b: f32| middle + turned * (half * (along + u * a + v * b));
         let [a, b, c, d] = [at(-1.0, -1.0), at(1.0, -1.0), at(-1.0, 1.0), at(1.0, 1.0)];
         // The front is where its corners go round clockwise.
-        match i % 2 == 0 {
+        match i.is_multiple_of(2) {
             true => [[a, b, c], [b, d, c]],
             false => [[a, c, b], [b, c, d]],
         }
@@ -215,11 +215,8 @@ fn a_room_with_a_window_has_about_the_light_that_comes_in() {
     let meshes = scene.meshes(&stage);
     let probes = stage.probes.take();
     for hour in [7.0, 12.0, 17.5] {
-        // They are gone with the second frame without them.
         stage.probes = None;
-        for _ in 0..2 {
-            scene.draw(&mut stage, &meshes, hour, CAMERA);
-        }
+        scene.draw(&mut stage, &meshes, hour, CAMERA);
         stage.probes = probes.clone();
         for _ in 0..8 {
             scene.draw(&mut stage, &meshes, hour, CAMERA);
@@ -301,8 +298,6 @@ fn light_has_no_edges_where_the_reference_has_none() {
         let meshes = scene.meshes(&stage);
         let right = under_the_sky(scene, 12.0, line, if i < 2 { 0.01 } else { 0.02 });
         let middle = mean(&right);
-        // The gate's. In the patch of light behind the window, probes 1 m apart take up to 2.8.
-        let times = if i < 2 { 2.0 } else { 3.0 };
         for (name, apart) in DENSITIES {
             stage.probes = Some(captured(scene, apart));
             scene.draw(&mut stage, &meshes, 12.0, CAMERA);
@@ -315,9 +310,12 @@ fn light_has_no_edges_where_the_reference_has_none() {
             let pairs = pairs.filter(|i| away(*i, i + 1) < 0.11 && is_free(*i) && is_free(i + 1));
             let pairs: Vec<_> = pairs.collect();
             for &at in &pairs {
-                // The reference's largest step as far around as the probes are apart: they have
-                // a shadow's edge anywhere between two of them.
-                let around = if name == "1 m" { 1.05 } else { 2.05 };
+                // The reference's largest step as far around as the closest probes are apart: they
+                // have a shadow's edge anywhere between two of them.
+                let around = if name == "2 m" { 2.05 } else { 1.05 };
+                // Twice that is the gate's. In the patch of light behind the window probes 1 m
+                // apart take up to 2.8.
+                let times = if i >= 2 && name == "1 m" { 3.0 } else { 2.0 };
                 let near = pairs.iter().filter(|i| away(**i, at) < around);
                 let most = near.map(|i| (luminance(right[i + 1]) - luminance(right[*i])).abs());
                 let most = most.fold(0.0, f32::max);
@@ -411,6 +409,20 @@ fn a_lost_frame_and_a_place_used_again_leave_nothing_behind() {
     assert!(
         street.light() == other.light(),
         "after a lost frame without probes"
+    );
+    // And one that is lost after one that was not.
+    for it in [&mut street, &mut other] {
+        it.stage.probes = None;
+        it.draw(15.0);
+    }
+    street.stage.record(&Camera3D::new(1.0, 1.0).view(), &[]);
+    for it in [&mut street, &mut other] {
+        it.stage.probes = Some(wide.clone());
+        it.draw(12.0);
+    }
+    assert!(
+        street.light() == other.light(),
+        "after probes that were gone"
     );
     for it in [&mut street, &mut other] {
         it.draw(9.0);

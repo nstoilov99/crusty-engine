@@ -76,8 +76,8 @@ void main() {
         vec3 at = vec3(place.x >> 12 & 63u, place.x >> 18 & 63u, int(place.y));
         float distance = hearth_distance(seen);
         normals[i] = hearth_normal(seen);
-        vec3 light = from_surface(ivec3(corner * 64, 0), at + along * distance, normals[i],
-                                  seen.y >> 24);
+        precise vec3 met = at + along * distance;
+        vec3 light = from_surface(ivec3(corner * 64, 0), met, normals[i], seen.y >> 24);
         arrives[i] = vec4(light * unpackUnorm4x8(seen.y).rgb, distance);
     }
     barrier();

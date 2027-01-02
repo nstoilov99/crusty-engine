@@ -94,7 +94,7 @@ pub type Seen = [u32; 2];
 pub(crate) fn place_of(seen: Seen, from: Vec3, direction: usize) -> Option<(Vec3, Vec3)> {
     let distance = seen[0] & 0xffff;
     (distance != SKY).then(|| {
-        let along = directions()[direction] * (distance as f32 / STEPS * FAR);
+        let along = directions()[direction] * (distance as f32 * (FAR / STEPS));
         (from + along, unpack_normal(seen[0] >> 16))
     })
 }

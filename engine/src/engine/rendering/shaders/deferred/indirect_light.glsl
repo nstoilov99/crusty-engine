@@ -38,14 +38,15 @@ vec3 mirrored_from(vec3 N, vec3 V, float roughness) {
     return normalize(mix(reflect(-V, N), N, roughness * roughness * roughness));
 }
 
-// What comes to a surface. `position` is in the world, `surface` its own normal, which N is not
+// What comes to a surface. `position` is from the corner `cell` of a cell (`hearth_cell`),
+// as a place of the world loses digits far from the origin; `surface` is its own normal, which N is not
 // where a texture bends that, and `towards` what `mirrored_from` says.
 struct Indirect {
     vec3 on_white;  // what a white one sends to the eye
     vec3 mirrored;  // what comes from `towards`, over as wide a part as the roughness mirrors
 };
 
-Indirect indirect_light(bool has_probes, vec3 position, vec3 surface, vec3 N, vec3 towards,
+Indirect indirect_light(bool has_probes, ivec3 cell, vec3 position, vec3 surface, vec3 N, vec3 towards,
                         float roughness, vec3 above, vec3 below) {
     Indirect light;
     light.on_white = outside_on_white(N, above, below);
@@ -58,8 +59,7 @@ Indirect indirect_light(bool has_probes, vec3 position, vec3 surface, vec3 N, ve
         hearth_harmonics(N, asks.on_white);
         hearth_harmonics(towards, asks.ahead);
         float outside;
-        ivec3 cell = ivec3(ivec2(floor(position.xy)) >> 6 << 6, 0);
-        Arrives it = hearth_at(cell, position - vec3(cell), asks, -1, outside);
+        Arrives it = hearth_at(cell, position, asks, -1, outside);
         light.on_white = light.on_white * outside + it.on_white;
         // Four numbers do not say where the sky ends, so it starts before their half.
         float sky = mix(smoothstep(0.1, 0.5, it.sky / max(1.0 - outside, 1e-3)), 1.0, outside);

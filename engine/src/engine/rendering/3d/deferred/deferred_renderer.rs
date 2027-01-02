@@ -1150,19 +1150,21 @@ impl DeferredRenderer {
         probes: Option<&[Arc<Packed>]>,
         sample: Option<u32>,
     ) -> Result<Option<Work>, RenderError> {
-        // They go only after a frame without them was not lost.
+        // Once the GPU got a frame without them they are gone, whatever comes next.
         let is_gone = self.hearth_pass.as_ref().is_some_and(HearthPass::is_unused);
-        if (probes.is_some() && self.hearth_pass.is_none()) || (probes.is_none() && is_gone) {
+        if is_gone || (probes.is_some() && self.hearth_pass.is_none()) {
             self.hearth_pass = None;
             self.frame_set.set_probes(None);
             let sets = &self.descriptor_set_allocator;
-            if probes.is_some() {
+            let pass = probes.map(|_| {
                 let frame = &mut self.frame_set;
-                let pass = HearthPass::new(&self.device, &self.allocator, sets, frame)?;
-                self.hearth_pass = Some(pass);
-            }
+                HearthPass::new(&self.device, &self.allocator, sets, frame)
+            });
+            let pass = pass.transpose()?;
             self.lighting_frame_sets =
                 self.frame_set.sets(sets, &self.lighting_pass.layout(), 3)?;
+            // Only now: without these sets the next frame begins here again.
+            self.hearth_pass = pass;
         }
         let Some(hearth) = &mut self.hearth_pass else {
             return Ok(None);

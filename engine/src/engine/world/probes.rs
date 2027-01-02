@@ -17,7 +17,8 @@ pub fn scene_of(still: &Still) -> Scene {
     ])
 }
 
-/// The probes of these cells and what they see, in the same order. This takes long.
+/// The probes of these cells, each there once, and what they see, in the same order. This takes
+/// long.
 pub fn capture(scene: &Scene, cells: &[(IVec2, Apart)]) -> Vec<Arc<Packed>> {
     let of_cell = |(cell, apart): &(IVec2, Apart)| {
         let near = scene.around(*cell);

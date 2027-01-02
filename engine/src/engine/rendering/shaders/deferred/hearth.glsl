@@ -49,7 +49,7 @@ bool hearth_is_sky(uvec2 seen) {
 }
 
 float hearth_distance(uvec2 seen) {
-    return float(seen.x & 0xffffu) / 65534.0 * HEARTH_FAR;
+    return float(seen.x & 0xffffu) * (HEARTH_FAR / 65534.0);
 }
 
 // The spherical harmonics in a direction.
@@ -63,6 +63,11 @@ void hearth_harmonics(vec3 d, out float all[9]) {
     all[6] = 0.315392 * (3.0 * d.z * d.z - 1.0);
     all[7] = 1.092548 * d.x * d.z;
     all[8] = 0.546274 * (d.x * d.x - d.y * d.y);
+}
+
+// The corner of the cell that a place of the world is in.
+ivec3 hearth_cell(vec3 position) {
+    return ivec3(ivec2(floor(position.xy)) >> 6 << 6, 0);
 }
 
 // Where the record of the block around a place starts in the words, 0 without one.
@@ -237,7 +242,8 @@ Arrives hearth_around(ivec3 cell, vec3 at, int size, Asks asks, int seen_by, out
 // from the corner `cell` of a cell, as it was when `seen_by` was made: far from the origin a
 // place of the world can be in another cube.
 Arrives hearth_at(ivec3 cell, vec3 position, Asks asks, int seen_by, out float outside) {
-    vec3 at = position + asks.normal * HEARTH_OFF;
+    // As the CPU adds it, without a step left out: both have to find the same cube.
+    precise vec3 at = position + asks.normal * HEARTH_OFF;
     ivec3 place = cell + ivec3(floor(at));
     uint record = hearth_record(place);
     Arrives sum = Arrives(vec3(0.0), vec3(0.0), 0.0);
