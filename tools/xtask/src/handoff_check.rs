@@ -43,6 +43,8 @@ const PUBLISHES: u32 = 6;
 const HOPPING: Duration = Duration::from_secs(2);
 /// With the time in which the server is down.
 const IN_TRANSIT_MS: f64 = 5000.0;
+/// The number of `BorderState::Full`.
+const FULL: usize = 1;
 /// A player who comes back stands where the rows had them, but for a falling centimetre.
 const SAME_PLACE_M: f32 = 0.05;
 
@@ -242,8 +244,8 @@ impl Check<'_> {
         self.wait_until("the border is open", || {
             let query = format!("SELECT state FROM border WHERE zone_id = {to}");
             let rows = self.ask.rows(self.zones[from as usize], &query)?;
-            // `BorderState::Full`: the number of the variant, and what is in it.
-            Ok(rows.first().is_some_and(|row| row[0][0] == 1))
+            // The number of the variant, and what is in it.
+            Ok(rows.first().is_some_and(|row| row[0][0] == FULL))
         })?;
         crowd.tell("walk")?;
         crowd.wait_for("at the wall")?;
@@ -575,6 +577,12 @@ fn stand_where_they_were(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::handoffs::server_variants;
+
+    #[test]
+    fn a_full_border_has_the_number_of_the_server() {
+        assert_eq!(server_variants("BorderState")[FULL], "Full");
+    }
 
     #[test]
     fn the_time_of_a_line_in_the_servers_log() {

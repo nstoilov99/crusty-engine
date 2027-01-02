@@ -5,11 +5,15 @@
 
 use spacetimedb::spacetimedb_lib as __lib;
 
+pub mod actor_type;
 pub mod input_sample_type;
+pub mod target_type;
 pub mod world_cell_type;
 pub mod zone_type;
 
+pub use actor_type::Actor;
 pub use input_sample_type::InputSample;
+pub use target_type::Target;
 pub use world_cell_type::WorldCell;
 pub use zone_type::Zone;
 
@@ -226,7 +230,7 @@ impl spacetimedb::rt::RemoteReducer for ask_transfer {
 #[sats(crate = __lib)]
 pub struct CastAbilityArgs {
     pub ability_id: ::core::primitive::u16,
-    pub target_entity_id: ::core::primitive::u64,
+    pub target: ::core::option::Option<Target>,
 }
 
 #[doc(hidden)]
@@ -271,45 +275,45 @@ macro_rules! __spacetimedb_typecheck_outbox_cast_ability_ability_id {
 pub(crate) use __spacetimedb_typecheck_outbox_cast_ability_ability_id;
 
 #[doc(hidden)]
-macro_rules! __spacetimedb_typecheck_outbox_cast_ability_target_entity_id_reject_duplicate {
+macro_rules! __spacetimedb_typecheck_outbox_cast_ability_target_reject_duplicate {
     ($module:ident;) => {};
-    ($module:ident; ($index:literal, $field:ident : $ty:ty as target_entity_id), $($rest:tt)*) => {
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as target), $($rest:tt)*) => {
         compile_error!(concat!(
             "outbox has multiple columns matching remote reducer parameter `",
-            stringify!(target_entity_id),
+            stringify!(target),
             "`"
         ));
     };
     ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
-        $module::__spacetimedb_typecheck_outbox_cast_ability_target_entity_id_reject_duplicate!($module; $($rest)*);
+        $module::__spacetimedb_typecheck_outbox_cast_ability_target_reject_duplicate!($module; $($rest)*);
     };
 }
 
 #[doc(hidden)]
-pub(crate) use __spacetimedb_typecheck_outbox_cast_ability_target_entity_id_reject_duplicate;
+pub(crate) use __spacetimedb_typecheck_outbox_cast_ability_target_reject_duplicate;
 
 #[doc(hidden)]
-macro_rules! __spacetimedb_typecheck_outbox_cast_ability_target_entity_id {
+macro_rules! __spacetimedb_typecheck_outbox_cast_ability_target {
     ($module:ident;) => {{
         compile_error!(concat!(
             "outbox has no column matching remote reducer parameter `",
-            stringify!(target_entity_id),
+            stringify!(target),
             "`"
         ));
         0u16
     }};
-    ($module:ident; ($index:literal, $field:ident : $ty:ty as target_entity_id), $($rest:tt)*) => {{
-        let _ = |x: $ty| { let _: ::core::primitive::u64 = x; };
-        $module::__spacetimedb_typecheck_outbox_cast_ability_target_entity_id_reject_duplicate!($module; $($rest)*);
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as target), $($rest:tt)*) => {{
+        let _ = |x: $ty| { let _: ::core::option::Option::<$module::Target> = x; };
+        $module::__spacetimedb_typecheck_outbox_cast_ability_target_reject_duplicate!($module; $($rest)*);
         $index
     }};
     ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
-        $module::__spacetimedb_typecheck_outbox_cast_ability_target_entity_id!($module; $($rest)*)
+        $module::__spacetimedb_typecheck_outbox_cast_ability_target!($module; $($rest)*)
     };
 }
 
 #[doc(hidden)]
-pub(crate) use __spacetimedb_typecheck_outbox_cast_ability_target_entity_id;
+pub(crate) use __spacetimedb_typecheck_outbox_cast_ability_target;
 
 #[doc(hidden)]
 macro_rules! __spacetimedb_typecheck_outbox_cast_ability {
@@ -317,7 +321,7 @@ macro_rules! __spacetimedb_typecheck_outbox_cast_ability {
         #[allow(unused_imports)]
         use $module as __outbox_receiver;
         &[__outbox_receiver::__spacetimedb_typecheck_outbox_cast_ability_ability_id!(__outbox_receiver; $($columns)*),
-            __outbox_receiver::__spacetimedb_typecheck_outbox_cast_ability_target_entity_id!(__outbox_receiver; $($columns)*)]
+            __outbox_receiver::__spacetimedb_typecheck_outbox_cast_ability_target!(__outbox_receiver; $($columns)*)]
     }};
 }
 
@@ -330,7 +334,7 @@ pub struct cast_ability;
 impl spacetimedb::rt::RemoteReducer for cast_ability {
     const NAME: &'static str = "cast_ability";
     const SIGNATURE_HASH: &'static str =
-        "4a19fb59bdaff8ba2a1e30ba7bc2375b6085c92c7475f10f0859cc96523b6ffd";
+        "1dc46a2971bc44acc9a3aa6cf7d7718fe0bbd4173702e12486e7b59b4ef09568";
     type Args = CastAbilityArgs;
 }
 
@@ -1951,7 +1955,7 @@ macro_rules! __spacetimedb_outbox {
             #[target]
             pub target: $module::Identity,
             pub ability_id: ::core::primitive::u16,
-            pub target_entity_id: ::core::primitive::u64,
+            pub target: ::core::option::Option::<$module::Target>,
         }
     };
     (cast_ability, $module:ident, accessor = $accessor:ident $(, name = $name:literal)?) => {
@@ -1963,7 +1967,7 @@ macro_rules! __spacetimedb_outbox {
             #[target]
             pub target: $module::Identity,
             pub ability_id: ::core::primitive::u16,
-            pub target_entity_id: ::core::primitive::u64,
+            pub target: ::core::option::Option::<$module::Target>,
         }
     };
     (connected_to, $module:ident $(, name = $name:literal)?) => {

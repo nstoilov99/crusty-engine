@@ -34,26 +34,19 @@ struct Record {
 /// How an acknowledgement compared with the prediction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AckCheck {
-    /// Whether it answered an input that was still open. Otherwise the server
-    /// moved the player on without one, or is more than `MAX_UNANSWERED` behind,
-    /// and the newest state is compared.
-    pub on_record: bool,
-    /// How far beside the answer the prediction for that input was, in metres.
-    pub error: f32,
+    /// How far beside the answer the prediction for that input was, in metres. `None` if it
+    /// answered no input that was still open: the server moved the player on without one, or
+    /// is more than `MAX_UNANSWERED` behind. The way from there to the newest state is no
+    /// error, it grows with the delay.
+    pub error: Option<f32>,
     /// How far the newest predicted position moved, if it was corrected.
     pub jump: Option<f32>,
 }
 
 impl AckCheck {
-    /// The position error: whichever of the two is more. Off the record `error` is no such
-    /// thing. It is the way from an old answer to the newest state, which grows with the
-    /// delay.
+    /// The position error: whichever of the two is more.
     pub fn off(&self) -> f32 {
-        let jump = self.jump.unwrap_or(0.0);
-        match self.on_record {
-            true => self.error.max(jump),
-            false => jump,
-        }
+        self.error.unwrap_or(0.0).max(self.jump.unwrap_or(0.0))
     }
 }
 
@@ -222,13 +215,10 @@ impl Prediction {
         }
 
         let pos_err = (predicted.pos - server.pos).length();
+        let error = on_record.then_some(pos_err);
         let yaw_err = angle_diff(predicted.yaw, server.yaw).abs();
         if pos_err <= POS_EPSILON && yaw_err <= YAW_EPSILON {
-            return Some(AckCheck {
-                on_record,
-                error: pos_err,
-                jump: None,
-            });
+            return Some(AckCheck { error, jump: None });
         }
 
         // Mispredict: reset to the server state, replay unacked inputs, and
@@ -245,8 +235,7 @@ impl Prediction {
         self.state = Some(new_state);
         self.prev_state = None;
         Some(AckCheck {
-            on_record,
-            error: pos_err,
+            error,
             jump: Some((new_state.pos - state.pos).length()),
         })
     }
@@ -380,21 +369,19 @@ mod tests {
         assert_eq!(ack(&mut prediction, 0, &start, 0.0), None, "a new epoch");
         let states = walk(&mut prediction, 4);
         let right = AckCheck {
-            on_record: true,
-            error: 0.0,
+            error: Some(0.0),
             jump: None,
         };
         assert_eq!(ack(&mut prediction, 1, &states[0], 0.0), Some(right));
 
         // Half a metre off at input 2: the two inputs after it run again.
         let found = ack(&mut prediction, 2, &states[1], 0.5).unwrap();
-        assert!(found.on_record);
         assert!((found.jump.unwrap() - 0.5).abs() < 0.01, "{found:?}");
-        assert!((found.error - 0.5).abs() < 0.01, "{found:?}");
+        assert!((found.error.unwrap() - 0.5).abs() < 0.01, "{found:?}");
 
         // The answer to input 2 once more, of which nothing is known by now.
         let again = ack(&mut prediction, 2, &states[1], 0.5).unwrap();
-        assert!(!again.on_record);
+        assert_eq!(again.error, None);
     }
 
     /// An input came late, and the server made that step without one.
@@ -415,11 +402,7 @@ mod tests {
             let states = walk(&mut prediction, under_way);
             let check = ack(&mut prediction, 60, &states[0], 0.0).unwrap();
             let step = PLAYER_SPEED_MPS * MOVE_DT;
-            assert!(!check.on_record);
-            assert!(
-                (check.error - step * (under_way - 1) as f32).abs() < 0.01,
-                "{check:?}"
-            );
+            assert_eq!(check.error, None);
             assert!((check.off() - step).abs() < 0.01, "{check:?}");
         }
     }
@@ -477,7 +460,7 @@ mod tests {
             if answers.len() > late {
                 let (seq, state) = answers.pop_front().expect("just counted");
                 let check = ack(&mut prediction, seq, &state, 0.0).expect("no new epoch");
-                worst = worst.max(check.error).max(check.jump.unwrap_or(0.0));
+                worst = worst.max(check.off());
             }
         }
         (worst, prediction.state.expect("seeded").pos.x)

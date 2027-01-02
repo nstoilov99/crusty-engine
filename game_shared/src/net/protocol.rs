@@ -61,6 +61,24 @@ pub struct ActorRef {
     pub generation: u32,
 }
 
+/// Whom an ability is meant for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    pub who: ActorRef,
+    /// The zone whose row of them the client shows.
+    pub zone_id: u32,
+}
+
+impl Target {
+    pub fn of_row(id: ActorId, row: NetId) -> Self {
+        let generation = row.generation;
+        Self {
+            who: ActorRef { id, generation },
+            zone_id: row.zone_id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EntityKind {
     Player,
@@ -83,6 +101,12 @@ pub struct EntityState {
     pub hp_max: f32,
     pub alive: bool,
     pub server_time_us: u64,
+}
+
+impl EntityState {
+    pub fn as_target(&self) -> Target {
+        Target::of_row(self.actor, self.row)
+    }
 }
 
 /// M8 D3: far-tier sample — position only, no combat fields. Never fed to

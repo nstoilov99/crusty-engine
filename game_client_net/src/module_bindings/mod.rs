@@ -14,6 +14,7 @@ pub mod account_table;
 pub mod account_type;
 pub mod active_cast_table;
 pub mod active_cast_type;
+pub mod actor_type;
 pub mod admit_outbox_type;
 pub mod admit_player_reducer;
 pub mod admitted_type;
@@ -42,6 +43,7 @@ pub mod entity_allocator_type;
 pub mod entity_coarse_table;
 pub mod entity_coarse_type;
 pub mod failing_results_type;
+pub mod flight_type;
 pub mod handoff_log_type;
 pub mod happened_type;
 pub mod held_intent_type;
@@ -80,6 +82,7 @@ pub mod set_player_limit_reducer;
 pub mod submit_inputs_reducer;
 pub mod take_over_reducer;
 pub mod taken_over_type;
+pub mod target_type;
 pub mod tick_timer_type;
 pub mod tombstone_table;
 pub mod tombstone_type;
@@ -98,6 +101,7 @@ pub use account_table::*;
 pub use account_type::Account;
 pub use active_cast_table::*;
 pub use active_cast_type::ActiveCast;
+pub use actor_type::Actor;
 pub use admit_outbox_type::AdmitOutbox;
 pub use admit_player_reducer::admit_player;
 pub use admitted_type::Admitted;
@@ -126,6 +130,7 @@ pub use entity_allocator_type::EntityAllocator;
 pub use entity_coarse_table::*;
 pub use entity_coarse_type::EntityCoarse;
 pub use failing_results_type::FailingResults;
+pub use flight_type::Flight;
 pub use handoff_log_type::HandoffLog;
 pub use happened_type::Happened;
 pub use held_intent_type::HeldIntent;
@@ -164,6 +169,7 @@ pub use set_player_limit_reducer::set_player_limit;
 pub use submit_inputs_reducer::submit_inputs;
 pub use take_over_reducer::take_over;
 pub use taken_over_type::TakenOver;
+pub use target_type::Target;
 pub use tick_timer_type::TickTimer;
 pub use tombstone_table::*;
 pub use tombstone_type::Tombstone;
@@ -191,7 +197,7 @@ pub enum Reducer {
     },
     CastAbility {
         ability_id: u16,
-        target_entity_id: u64,
+        target: Option<Target>,
     },
     ConnectedTo {
         zones: Vec<u32>,
@@ -298,13 +304,12 @@ impl __sdk::Reducer for Reducer {
                     transfer: transfer.clone(),
                 })
             }
-            Reducer::CastAbility {
-                ability_id,
-                target_entity_id,
-            } => __sats::bsatn::to_vec(&cast_ability_reducer::CastAbilityArgs {
-                ability_id: ability_id.clone(),
-                target_entity_id: target_entity_id.clone(),
-            }),
+            Reducer::CastAbility { ability_id, target } => {
+                __sats::bsatn::to_vec(&cast_ability_reducer::CastAbilityArgs {
+                    ability_id: ability_id.clone(),
+                    target: target.clone(),
+                })
+            }
             Reducer::ConnectedTo { zones } => {
                 __sats::bsatn::to_vec(&connected_to_reducer::ConnectedToArgs {
                     zones: zones.clone(),
@@ -569,7 +574,7 @@ impl __sdk::DbUpdate for DbUpdate {
             .with_updates_by_pk(|row| &row.entity_id);
         diff.projectile = cache
             .apply_diff_to_table::<Projectile>("projectile", &self.projectile)
-            .with_updates_by_pk(|row| &row.entity_id);
+            .with_updates_by_pk(|row| &row.attack);
         diff.tombstone = cache
             .apply_diff_to_table::<Tombstone>("tombstone", &self.tombstone)
             .with_updates_by_pk(|row| &row.entity_id);

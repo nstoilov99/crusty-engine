@@ -104,7 +104,7 @@ impl Window {
 
     pub fn ack(&mut self, check: AckCheck) {
         self.acks += 1;
-        self.acks_off_record += u64::from(!check.on_record);
+        self.acks_off_record += u64::from(check.error.is_none());
         if let Some(jump) = check.jump {
             let millimetres = (jump * 1000.0).round() as u64;
             *self.corrections.entry(millimetres).or_default() += 1;
@@ -274,8 +274,7 @@ mod tests {
         let first = Instant::now();
         let at = |ms| first + Duration::from_millis(ms);
         let check = |error, jump| AckCheck {
-            on_record: true,
-            error,
+            error: Some(error),
             jump,
         };
         let mut crossings = Crossings::default();
@@ -311,12 +310,12 @@ mod tests {
     #[test]
     fn every_correction_counts() {
         let mut window = Window::default();
-        for (on_record, jump) in [(true, None), (true, Some(0.25)), (false, Some(9.0))] {
-            window.ack(AckCheck {
-                on_record,
-                error: 0.0,
-                jump,
-            });
+        for (error, jump) in [
+            (Some(0.0), None),
+            (Some(0.0), Some(0.25)),
+            (None, Some(9.0)),
+        ] {
+            window.ack(AckCheck { error, jump });
         }
         assert_eq!((window.acks, window.acks_off_record), (3, 1));
         assert_eq!(window.corrections, Counts::from([(250, 1), (9000, 1)]));

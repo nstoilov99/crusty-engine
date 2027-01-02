@@ -197,10 +197,12 @@ fn the_same_number_in_two_zones() {
     // An ability on the one over there does not hit the one here.
     let (here, there) = (own(&here), own(&there));
     let hp = |p: &Player, who: EntityState| seen(p, who.actor).expect("in sight").hp;
-    player.client.cast_ability(STRIKE.0, Some(there.row));
+    player
+        .client
+        .cast_ability(STRIKE.0, Some(there.as_target()));
     player.rest(1.0);
     assert_eq!((hp(&player, here), hp(&player, there)), (here.hp, there.hp));
-    player.client.cast_ability(STRIKE.0, Some(here.row));
+    player.client.cast_ability(STRIKE.0, Some(here.as_target()));
     player.wait("a hit here", |p| hp(p, here) < here.hp);
     assert_eq!(hp(&player, there), there.hp);
 }

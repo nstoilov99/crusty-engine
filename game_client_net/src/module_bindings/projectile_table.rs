@@ -164,30 +164,30 @@ impl<'ctx> __sdk::WithUpdate for ProjectileTableHandle<'ctx> {
     }
 }
 
-/// Access to the `entity_id` unique index on the table `projectile`,
+/// Access to the `attack` unique index on the table `projectile`,
 /// which allows point queries on the field of the same name
-/// via the [`ProjectileEntityIdUnique::find`] method.
+/// via the [`ProjectileAttackUnique::find`] method.
 ///
 /// Users are encouraged not to explicitly reference this type,
 /// but to directly chain method calls,
-/// like `ctx.db.projectile().entity_id().find(...)`.
-pub struct ProjectileEntityIdUnique<'ctx> {
+/// like `ctx.db.projectile().attack().find(...)`.
+pub struct ProjectileAttackUnique<'ctx> {
     imp: __sdk::UniqueConstraintHandle<Projectile, u64>,
     phantom: std::marker::PhantomData<&'ctx super::RemoteTables>,
 }
 
 impl<'ctx> ProjectileTableHandle<'ctx> {
-    /// Get a handle on the `entity_id` unique index on the table `projectile`.
-    pub fn entity_id(&self) -> ProjectileEntityIdUnique<'ctx> {
-        ProjectileEntityIdUnique {
-            imp: self.imp.get_unique_constraint::<u64>("entity_id"),
+    /// Get a handle on the `attack` unique index on the table `projectile`.
+    pub fn attack(&self) -> ProjectileAttackUnique<'ctx> {
+        ProjectileAttackUnique {
+            imp: self.imp.get_unique_constraint::<u64>("attack"),
             phantom: std::marker::PhantomData,
         }
     }
 }
 
-impl<'ctx> ProjectileEntityIdUnique<'ctx> {
-    /// Find the subscribed row whose `entity_id` column value is equal to `col_val`,
+impl<'ctx> ProjectileAttackUnique<'ctx> {
+    /// Find the subscribed row whose `attack` column value is equal to `col_val`,
     /// if such a row is present in the client cache.
     pub fn find(&self, col_val: &u64) -> Option<Projectile> {
         self.imp.find(col_val)
@@ -197,7 +197,7 @@ impl<'ctx> ProjectileEntityIdUnique<'ctx> {
 #[doc(hidden)]
 pub(super) fn register_table(client_cache: &mut __sdk::ClientCache<super::RemoteModule>) {
     let _table = client_cache.get_or_make_table::<Projectile>("projectile");
-    _table.add_unique_constraint::<u64>("entity_id", |row| &row.entity_id);
+    _table.add_unique_constraint::<u64>("attack", |row| &row.attack);
 }
 
 #[doc(hidden)]

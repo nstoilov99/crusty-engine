@@ -3,6 +3,7 @@
 
 #![allow(unused, clippy::all)]
 use super::active_cast_type::ActiveCast;
+use super::target_type::Target;
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 /// Table handle for the table `active_cast`.

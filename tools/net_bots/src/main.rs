@@ -38,7 +38,7 @@ use game_client_net::{OnlinePlayer, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::MOVE_DT;
-use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, NetId};
+use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, Target};
 use game_shared::net::schema::WORLD_COLLISION;
 use game_shared::net::traits::{DisconnectReason, NeighbourEvent, NetClient, NetEvent};
 
@@ -294,7 +294,7 @@ struct Bot {
     next_cast: Instant,
     next_sample: Instant,
     /// Another player who is alive.
-    target: Option<NetId>,
+    target: Option<Target>,
     /// `churn`: when it leaves or comes back.
     next_flip: Instant,
     connected: bool,
@@ -593,7 +593,8 @@ impl Bot {
     /// moved.
     fn sample(&mut self, now: Instant, args: &Args, windows: &mut Windows) {
         let players = self.client.online_players();
-        self.target = players.iter().find(|p| p.alive).map(|p| p.row);
+        let alive = players.iter().find(|p| p.alive);
+        self.target = alive.map(|p| Target::of_row(p.actor, p.row));
         let swaps = self.client.interest_swap_count();
         let Some(window) = windows.at(now) else {
             self.swaps = (swaps, swaps, 0);

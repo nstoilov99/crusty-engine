@@ -408,9 +408,14 @@ impl Borders {
     pub fn now(ctx: &ReducerContext) -> Option<Self> {
         let here = this_zone(ctx)?.zone_id;
         let (zones, borders) = (ctx.db.zone(), ctx.db.border());
-        let open = borders.iter().filter(|border| border.state == BorderState::Open);
+        let open = borders
+            .iter()
+            .filter(|border| border.state == BorderState::Open);
         Some(Self {
-            place: Arc::new(Place::new(here, zones.iter().map(|z| (z.zone_id, z.places())))?),
+            place: Arc::new(Place::new(
+                here,
+                zones.iter().map(|z| (z.zone_id, z.places())),
+            )?),
             open: open.map(|border| border.zone_id).collect(),
         })
     }
@@ -538,7 +543,7 @@ fn set_neighbour_state(ctx: &ReducerContext, state: NeighbourState) {
 /// Part of `tick`.
 pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
     lapse(ctx, now);
-    let second = tick % TICKS_PER_SEC == 0;
+    let second = tick.is_multiple_of(TICKS_PER_SEC);
     let world = world(ctx);
     let room = second.then(|| room(ctx));
     let places = here.places();
