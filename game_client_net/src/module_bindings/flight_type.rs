@@ -4,13 +4,24 @@
 #![allow(unused, clippy::all)]
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
+use super::damage_type::Damage;
+use super::over_type::Over;
+
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub struct Flight {
     pub attack: u64,
     pub caster: u64,
-    pub ability_id: u16,
+    pub damage: Damage,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
     pub launched_at_micros: i64,
+    pub shared_with: Vec<u32>,
+    pub over: Option<Over>,
 }
 
 impl __sdk::InModule for Flight {
@@ -23,8 +34,16 @@ impl __sdk::InModule for Flight {
 pub struct FlightCols {
     pub attack: __sdk::__query_builder::Col<Flight, u64>,
     pub caster: __sdk::__query_builder::Col<Flight, u64>,
-    pub ability_id: __sdk::__query_builder::Col<Flight, u16>,
+    pub damage: __sdk::__query_builder::Col<Flight, Damage>,
+    pub x: __sdk::__query_builder::Col<Flight, f32>,
+    pub y: __sdk::__query_builder::Col<Flight, f32>,
+    pub z: __sdk::__query_builder::Col<Flight, f32>,
+    pub vx: __sdk::__query_builder::Col<Flight, f32>,
+    pub vy: __sdk::__query_builder::Col<Flight, f32>,
+    pub vz: __sdk::__query_builder::Col<Flight, f32>,
     pub launched_at_micros: __sdk::__query_builder::Col<Flight, i64>,
+    pub shared_with: __sdk::__query_builder::Col<Flight, Vec<u32>>,
+    pub over: __sdk::__query_builder::Col<Flight, Option<Over>>,
 }
 
 impl __sdk::__query_builder::HasCols for Flight {
@@ -33,8 +52,16 @@ impl __sdk::__query_builder::HasCols for Flight {
         FlightCols {
             attack: __sdk::__query_builder::Col::new(table_name, "attack"),
             caster: __sdk::__query_builder::Col::new(table_name, "caster"),
-            ability_id: __sdk::__query_builder::Col::new(table_name, "ability_id"),
+            damage: __sdk::__query_builder::Col::new(table_name, "damage"),
+            x: __sdk::__query_builder::Col::new(table_name, "x"),
+            y: __sdk::__query_builder::Col::new(table_name, "y"),
+            z: __sdk::__query_builder::Col::new(table_name, "z"),
+            vx: __sdk::__query_builder::Col::new(table_name, "vx"),
+            vy: __sdk::__query_builder::Col::new(table_name, "vy"),
+            vz: __sdk::__query_builder::Col::new(table_name, "vz"),
             launched_at_micros: __sdk::__query_builder::Col::new(table_name, "launched_at_micros"),
+            shared_with: __sdk::__query_builder::Col::new(table_name, "shared_with"),
+            over: __sdk::__query_builder::Col::new(table_name, "over"),
         }
     }
 }

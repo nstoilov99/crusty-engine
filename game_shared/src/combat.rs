@@ -121,8 +121,9 @@ pub struct Ability {
     #[schema(range(0.0..))]
     pub mana_cost: f32,
     /// How far away the target can be; the radius for `NovaAoe`; 0 for `Heal`. The server
-    /// goes through all cells in this distance.
-    #[schema(range(0.0..=100.0), unit = "m")]
+    /// goes through all cells in this distance. At most what a zone can judge of an attack at
+    /// somebody in it: it has the ground 64 m around, and they may be 12 m outside.
+    #[schema(range(0.0..=52.0), unit = "m")]
     pub range_m: f32,
     /// The damage, or what `Heal` gives back.
     #[schema(range(0.0..))]
@@ -416,7 +417,7 @@ mod tests {
         use crate::motion::combat::{fly, HitKind, Projectile, SweepOutcome};
         let cfg = MotionConfig::default();
         let (caster, target) = (1, 2);
-        for range in 2..=100 {
+        for range in 2..=52 {
             let range = range as f32;
             for speed in [slowest_projectile(range), 200.0] {
                 let eye = Vec3::Z * EYE_OFFSET_M;

@@ -228,6 +228,118 @@ impl spacetimedb::rt::RemoteReducer for ask_transfer {
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
+pub struct AttacksFromNeighbourArgs {
+    pub world: ::core::primitive::u64,
+    pub attacks: ::std::vec::Vec<::std::vec::Vec<::core::primitive::u8>>,
+}
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_attacks_from_neighbour_world_reject_duplicate {
+    ($module:ident;) => {};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as world), $($rest:tt)*) => {
+        compile_error!(concat!(
+            "outbox has multiple columns matching remote reducer parameter `",
+            stringify!(world),
+            "`"
+        ));
+    };
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_attacks_from_neighbour_world_reject_duplicate!($module; $($rest)*);
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_attacks_from_neighbour_world_reject_duplicate;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_attacks_from_neighbour_world {
+    ($module:ident;) => {{
+        compile_error!(concat!(
+            "outbox has no column matching remote reducer parameter `",
+            stringify!(world),
+            "`"
+        ));
+        0u16
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as world), $($rest:tt)*) => {{
+        let _ = |x: $ty| { let _: ::core::primitive::u64 = x; };
+        $module::__spacetimedb_typecheck_outbox_attacks_from_neighbour_world_reject_duplicate!($module; $($rest)*);
+        $index
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_attacks_from_neighbour_world!($module; $($rest)*)
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_attacks_from_neighbour_world;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_attacks_from_neighbour_attacks_reject_duplicate {
+    ($module:ident;) => {};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as attacks), $($rest:tt)*) => {
+        compile_error!(concat!(
+            "outbox has multiple columns matching remote reducer parameter `",
+            stringify!(attacks),
+            "`"
+        ));
+    };
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_attacks_from_neighbour_attacks_reject_duplicate!($module; $($rest)*);
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_attacks_from_neighbour_attacks_reject_duplicate;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_attacks_from_neighbour_attacks {
+    ($module:ident;) => {{
+        compile_error!(concat!(
+            "outbox has no column matching remote reducer parameter `",
+            stringify!(attacks),
+            "`"
+        ));
+        0u16
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as attacks), $($rest:tt)*) => {{
+        let _ = |x: $ty| { let _: ::std::vec::Vec::<::std::vec::Vec::<::core::primitive::u8>> = x; };
+        $module::__spacetimedb_typecheck_outbox_attacks_from_neighbour_attacks_reject_duplicate!($module; $($rest)*);
+        $index
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_attacks_from_neighbour_attacks!($module; $($rest)*)
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_attacks_from_neighbour_attacks;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_attacks_from_neighbour {
+    ($module:path, { $($columns:tt)* }) => {{
+        #[allow(unused_imports)]
+        use $module as __outbox_receiver;
+        &[__outbox_receiver::__spacetimedb_typecheck_outbox_attacks_from_neighbour_world!(__outbox_receiver; $($columns)*),
+            __outbox_receiver::__spacetimedb_typecheck_outbox_attacks_from_neighbour_attacks!(__outbox_receiver; $($columns)*)]
+    }};
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_attacks_from_neighbour;
+
+#[allow(non_camel_case_types)]
+pub struct attacks_from_neighbour;
+
+impl spacetimedb::rt::RemoteReducer for attacks_from_neighbour {
+    const NAME: &'static str = "attacks_from_neighbour";
+    const SIGNATURE_HASH: &'static str =
+        "9221e496a090a960cf2837ffc7eb7542313cf25000612bb73f9ca9b438b667e3";
+    type Args = AttacksFromNeighbourArgs;
+}
+
+#[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
+#[sats(crate = __lib)]
 pub struct CastAbilityArgs {
     pub ability_id: ::core::primitive::u16,
     pub target: ::core::option::Option<Target>,
@@ -655,6 +767,75 @@ impl spacetimedb::rt::RemoteReducer for dev_fail_results {
     const SIGNATURE_HASH: &'static str =
         "a5627bd8356d580242e6598dcd48c34991d2a954567c5af588a5157a7240b0da";
     type Args = DevFailResultsArgs;
+}
+
+#[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
+#[sats(crate = __lib)]
+pub struct DevHoldAttacksArgs {
+    pub on: ::core::primitive::bool,
+}
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_dev_hold_attacks_on_reject_duplicate {
+    ($module:ident;) => {};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as on), $($rest:tt)*) => {
+        compile_error!(concat!(
+            "outbox has multiple columns matching remote reducer parameter `",
+            stringify!(on),
+            "`"
+        ));
+    };
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_dev_hold_attacks_on_reject_duplicate!($module; $($rest)*);
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_dev_hold_attacks_on_reject_duplicate;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_dev_hold_attacks_on {
+    ($module:ident;) => {{
+        compile_error!(concat!(
+            "outbox has no column matching remote reducer parameter `",
+            stringify!(on),
+            "`"
+        ));
+        0u16
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as on), $($rest:tt)*) => {{
+        let _ = |x: $ty| { let _: ::core::primitive::bool = x; };
+        $module::__spacetimedb_typecheck_outbox_dev_hold_attacks_on_reject_duplicate!($module; $($rest)*);
+        $index
+    }};
+    ($module:ident; ($index:literal, $field:ident : $ty:ty as $other:ident), $($rest:tt)*) => {
+        $module::__spacetimedb_typecheck_outbox_dev_hold_attacks_on!($module; $($rest)*)
+    };
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_dev_hold_attacks_on;
+
+#[doc(hidden)]
+macro_rules! __spacetimedb_typecheck_outbox_dev_hold_attacks {
+    ($module:path, { $($columns:tt)* }) => {{
+        #[allow(unused_imports)]
+        use $module as __outbox_receiver;
+        &[__outbox_receiver::__spacetimedb_typecheck_outbox_dev_hold_attacks_on!(__outbox_receiver; $($columns)*)]
+    }};
+}
+
+#[doc(hidden)]
+pub(crate) use __spacetimedb_typecheck_outbox_dev_hold_attacks;
+
+#[allow(non_camel_case_types)]
+pub struct dev_hold_attacks;
+
+impl spacetimedb::rt::RemoteReducer for dev_hold_attacks {
+    const NAME: &'static str = "dev_hold_attacks";
+    const SIGNATURE_HASH: &'static str =
+        "a5627bd8356d580242e6598dcd48c34991d2a954567c5af588a5157a7240b0da";
+    type Args = DevHoldAttacksArgs;
 }
 
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
@@ -1946,6 +2127,30 @@ macro_rules! __spacetimedb_outbox {
             pub transfer: ::core::primitive::u64,
         }
     };
+    (attacks_from_neighbour, $module:ident $(, name = $name:literal)?) => {
+        #[::spacetimedb::generated_outbox_table(accessor = attacks_from_neighbour_outbox $(, name = $name)?, outbox($module::attacks_from_neighbour))]
+        pub struct AttacksFromNeighbourOutbox {
+            #[primary_key]
+            #[auto_inc]
+            pub msg_id: u64,
+            #[target]
+            pub target: $module::Identity,
+            pub world: ::core::primitive::u64,
+            pub attacks: ::std::vec::Vec::<::std::vec::Vec::<::core::primitive::u8>>,
+        }
+    };
+    (attacks_from_neighbour, $module:ident, accessor = $accessor:ident $(, name = $name:literal)?) => {
+        #[::spacetimedb::generated_outbox_table(accessor = $accessor $(, name = $name)?, outbox($module::attacks_from_neighbour))]
+        pub struct AttacksFromNeighbourOutbox {
+            #[primary_key]
+            #[auto_inc]
+            pub msg_id: u64,
+            #[target]
+            pub target: $module::Identity,
+            pub world: ::core::primitive::u64,
+            pub attacks: ::std::vec::Vec::<::std::vec::Vec::<::core::primitive::u8>>,
+        }
+    };
     (cast_ability, $module:ident $(, name = $name:literal)?) => {
         #[::spacetimedb::generated_outbox_table(accessor = cast_ability_outbox $(, name = $name)?, outbox($module::cast_ability))]
         pub struct CastAbilityOutbox {
@@ -2052,6 +2257,28 @@ macro_rules! __spacetimedb_outbox {
     (dev_fail_results, $module:ident, accessor = $accessor:ident $(, name = $name:literal)?) => {
         #[::spacetimedb::generated_outbox_table(accessor = $accessor $(, name = $name)?, outbox($module::dev_fail_results))]
         pub struct DevFailResultsOutbox {
+            #[primary_key]
+            #[auto_inc]
+            pub msg_id: u64,
+            #[target]
+            pub target: $module::Identity,
+            pub on: ::core::primitive::bool,
+        }
+    };
+    (dev_hold_attacks, $module:ident $(, name = $name:literal)?) => {
+        #[::spacetimedb::generated_outbox_table(accessor = dev_hold_attacks_outbox $(, name = $name)?, outbox($module::dev_hold_attacks))]
+        pub struct DevHoldAttacksOutbox {
+            #[primary_key]
+            #[auto_inc]
+            pub msg_id: u64,
+            #[target]
+            pub target: $module::Identity,
+            pub on: ::core::primitive::bool,
+        }
+    };
+    (dev_hold_attacks, $module:ident, accessor = $accessor:ident $(, name = $name:literal)?) => {
+        #[::spacetimedb::generated_outbox_table(accessor = $accessor $(, name = $name)?, outbox($module::dev_hold_attacks))]
+        pub struct DevHoldAttacksOutbox {
             #[primary_key]
             #[auto_inc]
             pub msg_id: u64,

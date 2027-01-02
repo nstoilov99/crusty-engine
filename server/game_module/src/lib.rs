@@ -32,6 +32,7 @@ use spacetimedb::{
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+mod across;
 mod attacks;
 mod handoff;
 mod neighbour;
@@ -639,31 +640,6 @@ fn insert_player(ctx: &ReducerContext, p: Player, own: OwnPlayer) {
         .player_pos()
         .insert(player_pos(&own, now_micros(ctx)));
     ctx.db.own_player().insert(own);
-}
-
-/// Everybody who can be hit now: players online and NPCs, if alive.
-fn live_targets(ctx: &ReducerContext) -> Broadphase {
-    let mut bp = Broadphase::new();
-    for held in ctx.db.held_intent().iter() {
-        let id = held.entity_id;
-        if ctx
-            .db
-            .player()
-            .entity_id()
-            .find(id)
-            .is_some_and(|p| p.alive)
-        {
-            if let Some(own) = ctx.db.own_player().entity_id().find(id) {
-                bp.insert(id, own.pos());
-            }
-        }
-    }
-    for n in ctx.db.npc().iter() {
-        if n.alive {
-            bp.insert(n.entity_id, Vec3::new(n.x, n.y, n.z));
-        }
-    }
-    bp
 }
 
 /// Once per start of the module, which is after an update and after a crash.
@@ -1616,7 +1592,8 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
     let mut inputs: Vec<PendingInput> = ctx.db.pending_input().iter().collect();
     inputs.sort_by_key(|i| (i.entity_id, i.seq));
     let online: Vec<HeldIntent> = ctx.db.held_intent().iter().collect();
-    let borders = (!online.is_empty()).then(|| Borders::now(ctx)).flatten();
+    let is_needed = !online.is_empty() || attacks::anything_flies(ctx);
+    let borders = is_needed.then(|| Borders::now(ctx)).flatten();
     let waits_for_inputs = handoff::waits_for_inputs(ctx);
     let mut players_stepped = 0u64;
     let mut coarse_writes = 0u64;
@@ -1747,7 +1724,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         }
     }
 
-    let projectile_writes = attacks::move_tick(ctx, &cfg, store, now);
+    let projectile_writes = attacks::move_tick(ctx, &cfg, store, borders.as_ref(), now);
     bump_metrics(ctx, players_stepped, 0, projectile_writes, coarse_writes);
     Ok(())
 }

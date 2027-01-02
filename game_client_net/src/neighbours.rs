@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use game_shared::border::Place;
 use game_shared::net::traits::{NeighbourEvent, NetEvent};
-use game_shared::world_grid::cell_coord;
+use game_shared::world_grid::{cell_coord, cell_id_from_position};
 use game_shared::zones::area;
 use glam::IVec2;
 
@@ -371,6 +371,14 @@ impl Neighbours {
     /// See [`World::place`].
     pub fn place(&self, zone: u32) -> Option<Arc<Place>> {
         self.world.as_ref()?.place(zone)
+    }
+
+    /// Whose cell a place is in.
+    pub fn owner(&self, at: [f32; 3]) -> Option<u32> {
+        let cell = cell_id_from_position(at[0], at[1]);
+        let mut zones = self.world.as_ref()?.zones.iter();
+        let zone = zones.find(|zone| zone.cells.contains(&cell))?;
+        Some(zone.zone_id)
     }
 
     pub fn area(&self, zone: u32) -> Option<Arc<Cells>> {

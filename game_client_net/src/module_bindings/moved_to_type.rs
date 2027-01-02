@@ -8,6 +8,7 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 #[sats(crate = __lib)]
 pub struct MovedTo {
     pub player: __sdk::Identity,
+    pub character_id: u64,
     pub zone_id: u32,
 }
 
@@ -20,6 +21,7 @@ impl __sdk::InModule for MovedTo {
 /// Provides typed access to columns for query building.
 pub struct MovedToCols {
     pub player: __sdk::__query_builder::Col<MovedTo, __sdk::Identity>,
+    pub character_id: __sdk::__query_builder::Col<MovedTo, u64>,
     pub zone_id: __sdk::__query_builder::Col<MovedTo, u32>,
 }
 
@@ -28,6 +30,7 @@ impl __sdk::__query_builder::HasCols for MovedTo {
     fn cols(table_name: &'static str) -> Self::Cols {
         MovedToCols {
             player: __sdk::__query_builder::Col::new(table_name, "player"),
+            character_id: __sdk::__query_builder::Col::new(table_name, "character_id"),
             zone_id: __sdk::__query_builder::Col::new(table_name, "zone_id"),
         }
     }
@@ -37,6 +40,7 @@ impl __sdk::__query_builder::HasCols for MovedTo {
 ///
 /// Provides typed access to indexed columns for query building.
 pub struct MovedToIxCols {
+    pub character_id: __sdk::__query_builder::IxCol<MovedTo, u64>,
     pub player: __sdk::__query_builder::IxCol<MovedTo, __sdk::Identity>,
 }
 
@@ -44,6 +48,7 @@ impl __sdk::__query_builder::HasIxCols for MovedTo {
     type IxCols = MovedToIxCols;
     fn ix_cols(table_name: &'static str) -> Self::IxCols {
         MovedToIxCols {
+            character_id: __sdk::__query_builder::IxCol::new(table_name, "character_id"),
             player: __sdk::__query_builder::IxCol::new(table_name, "player"),
         }
     }

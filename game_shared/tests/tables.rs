@@ -554,7 +554,7 @@ fn no_ability_has_numbers_that_its_kind_cannot_have() {
         (
             "range_m: 8.0",
             "range_m: 1000000.0",
-            "nova, range_m: it has to be from 0 to 100",
+            "nova, range_m: it has to be from 0 to 52",
         ),
         (
             "cooldown_secs: 5.0",

@@ -230,7 +230,7 @@ fn abilities() -> Rows {
     let nova = rows.get_mut("nova").expect("there");
     (nova.mana_cost, nova.amount, nova.cooldown_secs) = (0.0, 1.0, 3.0);
     let bolt = rows.get_mut("firebolt").expect("there");
-    (bolt.range_m, bolt.projectile_speed_mps) = (61.0, 60.0);
+    (bolt.range_m, bolt.projectile_speed_mps) = (51.0, 50.0);
     (bolt.cast_secs, bolt.mana_cost, bolt.amount) = (0.6, 1.0, 5.0);
     rows
 }
@@ -374,7 +374,7 @@ fn a_cooldown_changes_while_people_play() {
 fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
     let mut game = game();
     // No NPC walks between them.
-    game.stand([40.0, 40.0, 2.0], [40.0, -20.0, 2.0]);
+    game.stand([40.0, 40.0, 2.0], [40.0, -10.0, 2.0]);
     let old = abilities();
     let mana = |game: &Game| game.caster.client.own_combat().expect("own rows").mana;
     let start = |game: &mut Game| {

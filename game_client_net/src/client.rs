@@ -27,6 +27,7 @@ use glam::{IVec2, Vec2, Vec3};
 use spacetimedb_sdk::{credentials, DbContext, Table};
 
 use crate::clock::NetClock;
+use crate::flights::Flights;
 use crate::link::{player_row, take, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{
     self as rows, cast_ability, connected_to, despawn_npc, dev_damage, dev_teleport, enter_world,
@@ -212,6 +213,7 @@ pub struct SpacetimeNetClient {
     /// player is under way they stay: nobody knows yet how that ends.
     walls: Option<(u32, Walls)>,
     sight: Sight,
+    flights: Flights,
     /// How many handoffs the player had when a zone last had them.
     handoffs: Option<u32>,
     /// How many zones sent this login on.
@@ -271,6 +273,7 @@ impl SpacetimeNetClient {
             told_zones: None,
             walls: None,
             sight: Sight::default(),
+            flights: Flights::default(),
             handoffs: None,
             followed: 0,
             me: None,
@@ -566,27 +569,24 @@ impl SpacetimeNetClient {
         }
     }
 
-    /// In-flight projectiles from the client cache (cell-scoped sub). The
+    /// In-flight projectiles from the client cache (cell-scoped sub), each once. The
     /// renderer extrapolates from the last server step (M7 D4) — polled per
     /// frame, no events.
-    pub fn projectiles(&self) -> Vec<ProjectileView> {
-        let of = |link: &Link| -> Vec<_> {
+    pub fn projectiles(&mut self) -> Vec<ProjectileView> {
+        let mut rows = Vec::new();
+        for link in self.links() {
             let Some(zone_id) = link.zone_id() else {
-                return Vec::new();
+                continue;
             };
-            let projectiles = link.conn.db.projectile();
-            projectiles
-                .iter()
-                .map(|p| ProjectileView {
-                    attack: p.attack,
-                    zone_id,
-                    pos: [p.x, p.y, p.z],
-                    vel: [p.vx, p.vy, p.vz],
-                    server_time_us: p.at_micros.max(0) as u64,
-                })
-                .collect()
-        };
-        self.links().flat_map(of).collect()
+            rows.extend(link.conn.db.projectile().iter().map(|p| ProjectileView {
+                attack: p.attack,
+                zone_id,
+                pos: [p.x, p.y, p.z],
+                vel: [p.vx, p.vy, p.vz],
+                server_time_us: p.at_micros.max(0) as u64,
+            }));
+        }
+        self.flights.show(rows, |at| self.neighbours.owner(at))
     }
 
     /// The other players in full detail who are logged in, the dead included,
