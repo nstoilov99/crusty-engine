@@ -359,7 +359,7 @@ fn back_before_the_result() {
 #[test]
 #[ignore = "cargo xtask zones-check"]
 fn who_logs_out_is_where_they_stopped() {
-    own_home();
+    let _alone = alone();
     let mut player = log_in(0, "stops-playing");
     go(&mut player, [64.5, 150.0]);
     // The way here wrote the far row, and this is half a second later.

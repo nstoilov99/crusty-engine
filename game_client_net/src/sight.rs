@@ -11,7 +11,7 @@ use game_shared::net::protocol::{ActorId, Seen, WorldSnapshot};
 /// then that zone has told everybody, unless it is not there any more.
 const WAIT: Duration = Duration::from_secs(5);
 /// Nobody has an old row of somebody for so long after the last one.
-const FORGET: Duration = Duration::from_secs(60);
+const FORGET: Duration = Duration::from_secs(60 * 60);
 
 struct Known {
     /// Of the row that counts. An older one does not any more, also if this one is out of
@@ -205,7 +205,7 @@ mod tests {
         ann.is(&[(2, full(1))], false, 0.0);
         ann.is(&[], false, 1.0);
         assert_eq!(ann.0.players.len(), 1);
-        ann.is(&[], false, 62.0);
+        ann.is(&[], false, 3602.0);
         assert_eq!(ann.0.players.len(), 0);
     }
 }

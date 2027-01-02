@@ -149,6 +149,11 @@ impl Crossings {
     /// The next handoff whose time is over, and how far off it was. To be asked all the time.
     /// One without an answer after it says nothing.
     pub fn measured(&mut self, now: Instant) -> Option<(Instant, f32)> {
+        // Before the loop, which may leave a handoff there each time.
+        let oldest = self.changed.front().copied().unwrap_or(now);
+        while (self.checks.front()).is_some_and(|(when, _)| *when + AROUND.0 < oldest) {
+            self.checks.pop_front();
+        }
         while let Some(at) = self.changed.pop_front() {
             if now < at + AROUND.1 {
                 self.changed.push_front(at);
@@ -160,9 +165,6 @@ impl Crossings {
             if checks.clone().any(|(when, _)| *when > at) {
                 return Some((at, checks.fold(0.0, |most, (_, off)| most.max(*off))));
             }
-        }
-        while (self.checks.front()).is_some_and(|(when, _)| *when + AROUND.0 < now) {
-            self.checks.pop_front();
         }
         None
     }
@@ -295,6 +297,15 @@ mod tests {
         crossings.check(at(12_050), check(0.7, None));
         assert_eq!(crossings.measured(at(13_700)), Some((at(10_000), 0.4)));
         assert_eq!(crossings.measured(at(13_700)), Some((at(11_600), 0.7)));
+        // One a second, so that there is always another one that is not over.
+        for ms in (20_000..80_000).step_by(50) {
+            if ms % 1000 == 0 {
+                crossings.handed_over(at(ms));
+            }
+            crossings.check(at(ms), check(0.1, None));
+            while crossings.measured(at(ms)).is_some() {}
+        }
+        assert!(crossings.checks.len() < 100, "{}", crossings.checks.len());
     }
 
     #[test]

@@ -428,6 +428,14 @@ impl NetSession {
         )
     }
 
+    /// This game does not have the world that the server announced, and goes on offline.
+    #[cfg(not(feature = "editor"))]
+    pub fn refuse_world(&mut self) {
+        self.world_scene = None;
+        self.client.disconnect();
+    }
+
+    #[cfg(feature = "editor")]
     pub fn disconnect(&mut self) {
         self.client.disconnect();
     }
@@ -489,7 +497,10 @@ fn end_notice(why: &DisconnectReason, offline: bool) -> String {
         DisconnectReason::SessionReplaced => {
             "You were signed out, because you joined from somewhere else."
         }
-        DisconnectReason::UserRequested => "You left the server.",
+        // See `NetSession::refuse_world`: nothing else in the game does that.
+        DisconnectReason::UserRequested => {
+            "This game does not have the world of the server. Look for an update."
+        }
         DisconnectReason::VersionMismatch { .. }
         | DisconnectReason::CollisionMismatch { .. }
         | DisconnectReason::WorldMismatch { .. } => {

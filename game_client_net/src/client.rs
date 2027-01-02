@@ -1002,7 +1002,9 @@ impl SpacetimeNetClient {
             return;
         }
         let in_play = session.is_some();
-        self.pump_walls(in_play);
+        // The zone plays them already, before the client hears of it.
+        let takes_over = !in_play && row.as_ref().is_some_and(|(p, _)| self.takes_over(p));
+        self.pump_walls(in_play || takes_over);
         if in_play {
             self.between = None;
         } else {
@@ -1032,7 +1034,9 @@ impl SpacetimeNetClient {
             self.pump_goal([own.x, own.y, own.z]);
         } else if self.takes_over(&p) {
             // Right behind it. With a slow connection its answer would come so late that the
-            // inputs until then are more than the zone queues.
+            // inputs until then are more than the zone queues. They may lead to a border whose
+            // other side this client has lost meanwhile.
+            self.tell_zones();
             self.send_inputs(p.epoch);
         }
         self.pump_interest([own.x, own.y]);
