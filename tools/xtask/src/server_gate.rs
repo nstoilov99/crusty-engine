@@ -594,7 +594,7 @@ impl Handoffs {
     }
 }
 
-/// What a zone has counted. `AttackCounts` of `server/game_module/src/hits.rs` explains it.
+/// What a zone has counted. `AttackCounts` of `server/game_module/src/across.rs` explains it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Attacks([u64; Self::COLUMNS.len()]);
 

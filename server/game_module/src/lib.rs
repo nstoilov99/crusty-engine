@@ -7,8 +7,7 @@
 //! These tables ARE the save system — player rows are never deleted on
 //! disconnect.
 
-use attacks::{damage_entity, respawn_player, Target};
-use game_shared::border::HANDOFF_AT_M;
+use game_shared::border::{HANDOFF_AT_M, OUTSIDE_M};
 use game_shared::collision::format::{collision_hash, ManifestChunk};
 use game_shared::collision::{ChunkStore, CELL_MISSING};
 use game_shared::combat::{
@@ -31,6 +30,7 @@ use spacetimedb::{
 };
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use targets::{damage_entity, respawn_player, Target};
 
 mod across;
 mod attacks;
@@ -38,6 +38,7 @@ mod flights;
 mod handoff;
 mod hits;
 mod neighbour;
+mod targets;
 
 /// The server's part of the Claw scripts in `content/scripts` (`build.rs`).
 #[cfg(feature = "claw")]
@@ -421,6 +422,12 @@ pub struct AbilityCooldown {
     ability_id: u16,
     started_at_micros: i64,
     ready_at_micros: i64,
+}
+
+/// The numbers that an ability has now, and what it does. `None` if it is taken away.
+pub fn ability_now(ctx: &ReducerContext, id: u16) -> Option<(Ability, AbilityKind)> {
+    let row = ctx.db.ability().id().find(id)?;
+    Some((row, combat::ability(AbilityId(id))?.kind))
 }
 
 /// At most one in-progress cast per entity (new cast replaces). Public so

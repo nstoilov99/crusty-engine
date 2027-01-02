@@ -288,14 +288,14 @@ struct TravellingCooldown {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// A number that no other zone gives. Of a zone below 65536, see § 1.1 of the contract.
-pub fn number_of_zone(zone_id: u32, n: u64) -> u64 {
+/// The `n`th number of a zone, that no other zone gives. Of a zone below 65536, see § 1.1 of the contract.
+pub fn unique_number(zone_id: u32, n: u64) -> u64 {
     u64::from(zone_id) << 48 | n
 }
 
 /// The `n`th transfer that a zone starts. Numbers of one zone follow each other.
 fn transfer_id(from_zone: u32, n: u64) -> u64 {
-    number_of_zone(from_zone, n)
+    unique_number(from_zone, n)
 }
 
 fn from_zone(transfer: u64) -> u32 {
@@ -636,7 +636,7 @@ pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
     if second {
         ask_for_lost_results(ctx);
         forget(ctx, tick, now);
-        hits::forget(ctx, now);
+        attacks::forget(ctx, now);
     }
 }
 
@@ -841,7 +841,7 @@ pub fn admit_player(ctx: &ReducerContext, transfer: u64, traveller: Vec<u8>) -> 
     may_take_over(ctx, entity_id, t.player, transfer, now);
     log(ctx, Happened::Admitted, t.player, transfer);
     hits::bring_hits(ctx, t.character_id, t.hits);
-    hits::catch_up(ctx, entity_id, t.sent_at_micros, now);
+    attacks::catch_up(ctx, entity_id, t.sent_at_micros, now);
     Ok(())
 }
 
@@ -945,7 +945,7 @@ fn roll_back(ctx: &ReducerContext, transfer: u64) {
         crossing.not_before_micros = now + OFFER_AGAIN_MICROS;
     });
     may_take_over(ctx, p.entity_id, player, transfer, now);
-    hits::catch_up(ctx, p.entity_id, transit.started_at_micros, now);
+    attacks::catch_up(ctx, p.entity_id, transit.started_at_micros, now);
 }
 
 fn may_take_over(ctx: &ReducerContext, entity_id: u64, player: Identity, transfer: u64, now: i64) {

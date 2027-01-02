@@ -12,7 +12,7 @@ use super::for_zone_type::ForZone;
 pub enum Waiting {
     Aimed(Aimed),
 
-    For(ForZone),
+    ForZone(ForZone),
 }
 
 impl __sdk::InModule for Waiting {

@@ -3,13 +3,11 @@
 
 use spacetimedb::{table, ReducerContext, SpacetimeType, Table};
 
-use crate::across::{self, Attack};
-use crate::attacks::{live_targets, resolve_target, row_of_character};
-use crate::flights::{self, FLIGHT_KEPT_MICROS};
+use crate::across::{self, count, is_late, Attack, AttackCounts, OLDEST_MICROS};
+use crate::flights::FLIGHT_KEPT_MICROS;
+use crate::targets::{damage_entity, live_targets, resolve_target, row_of_character};
 use crate::*;
 
-/// What is older does nothing any more, in any zone.
-pub const OLDEST_MICROS: i64 = 1_000_000;
 /// As long as a flight can still hit somebody, and longer than a [`Nova`] can.
 const HIT_KEPT_MICROS: i64 = FLIGHT_KEPT_MICROS;
 /// As long as a handoff can take that is still admitted, and its player may not have met one that
@@ -51,68 +49,6 @@ pub struct TravellingHit {
     until_micros: i64,
 }
 
-/// For the load test: what there was of attacks between this zone and others since the
-/// database began. Written only when something happens.
-#[table(accessor = attack_counts)]
-#[derive(Default)]
-pub struct AttackCounts {
-    #[primary_key]
-    id: u32, // always 0
-    pub calls: u64,
-    /// The attacks in those.
-    pub sent: u64,
-    /// Calls to a zone that had got one in the same movement tick. There should be none.
-    pub again: u64,
-    /// Those of casters in other zones that hit somebody here.
-    pub strikes: u64,
-    pub bolts: u64,
-    pub novas: u64,
-    /// The target was dead, too far away or behind something.
-    pub refused: u64,
-    pub late: u64,
-    /// No zone that this one knows has the target, or it does not answer.
-    pub lost: u64,
-    /// The attack was done with somebody already, in this zone or another one.
-    pub twice: u64,
-    /// The last movement tick that told somebody, and the zones that it told.
-    told_at_micros: i64,
-    told: Vec<u32>,
-}
-
-impl AttackCounts {
-    pub fn called(&mut self, zone_id: u32, attacks: u64, now: i64) {
-        if self.told_at_micros != now {
-            self.told_at_micros = now;
-            self.told.clear();
-        }
-        self.again += u64::from(self.told.contains(&zone_id));
-        self.told.push(zone_id);
-        self.calls += 1;
-        self.sent += attacks;
-    }
-}
-
-pub fn count(ctx: &ReducerContext, change: impl FnOnce(&mut AttackCounts)) {
-    let table = ctx.db.attack_counts();
-    let old = table.id().find(0);
-    let is_new = old.is_none();
-    let mut counts = old.unwrap_or_default();
-    change(&mut counts);
-    match is_new {
-        true => table.insert(counts),
-        false => table.id().update(counts),
-    };
-}
-
-/// Whether it is too late for what was done then.
-pub fn is_late(ctx: &ReducerContext, at_micros: i64, now: i64) -> bool {
-    let is_late = now - at_micros > OLDEST_MICROS;
-    if is_late {
-        count(ctx, |n| n.late += 1);
-    }
-    is_late
-}
-
 /// The one way in which an attack does damage that another zone may have too. `kind` is where
 /// to count it if its caster is in another zone.
 pub fn hit(
@@ -150,7 +86,7 @@ fn note(ctx: &ReducerContext, attack: u64, character_id: u64, until_micros: i64)
     });
 }
 
-/// Whether another zone has told of somebody whom it hit, or this one did and it flies on.
+/// Whom this zone has hit, or who has brought it along.
 pub fn hit_anybody(ctx: &ReducerContext, attack: u64) -> bool {
     ctx.db
         .recent_hit()
@@ -172,7 +108,7 @@ pub fn was_hit(ctx: &ReducerContext, attack: u64, entity_id: u64) -> bool {
 /// Everybody within its radius but for its caster, in all zones.
 pub fn cast_nova(ctx: &ReducerContext, nova: Nova, now: i64) {
     let at = Vec3::new(nova.x, nova.y, nova.z);
-    let near = Borders::now(ctx).map(|b| b.place.near(at, nova.range_m + across::OUTSIDE_M));
+    let near = Borders::now(ctx).map(|b| b.place.near(at, nova.range_m + OUTSIDE_M));
     let near = near.unwrap_or_default();
     for zone in &near {
         across::tell(ctx, *zone, Attack::Nova(nova.clone()));
@@ -212,16 +148,8 @@ fn hit_by_nova(ctx: &ReducerContext, nova: &Nova, id: u64, now: i64) {
     }
 }
 
-/// Somebody is in this zone from now on whom no zone could hit since `since`. What got to
-/// where they stand in the meantime hits them now, and so does a Nova that the other zone had
-/// not heard of when they left it.
+/// The Novas that the other zone had not heard of when somebody left it. See [`attacks::catch_up`].
 pub fn catch_up(ctx: &ReducerContext, entity_id: u64, since: i64, now: i64) {
-    let Some((store, at)) =
-        collision_store(ctx).zip(ctx.db.own_player().entity_id().find(entity_id))
-    else {
-        return;
-    };
-    let (cfg, at) = (MotionConfig::default(), at.pos());
     let novas: Vec<Nova> = (ctx.db.recent_nova().iter())
         .filter(|nova| nova.at_micros >= since - OLDEST_MICROS)
         .filter(|nova| !was_hit(ctx, nova.attack, entity_id))
@@ -229,7 +157,6 @@ pub fn catch_up(ctx: &ReducerContext, entity_id: u64, since: i64, now: i64) {
     for nova in novas {
         hit_by_nova(ctx, &nova, entity_id, now);
     }
-    flights::catch_up(ctx, &cfg, &store, entity_id, at, since, now);
 }
 
 /// For the next zone: what has hit them, and every Nova that this zone has heard of.
@@ -257,7 +184,6 @@ pub fn bring_hits(ctx: &ReducerContext, character_id: u64, hits: Vec<TravellingH
     }
 }
 
-/// Part of `tick`, once a second.
 pub fn forget(ctx: &ReducerContext, now: i64) {
     let hits: Vec<u64> = (ctx.db.recent_hit().iter())
         .filter(|hit| hit.until_micros <= now)
@@ -273,5 +199,4 @@ pub fn forget(ctx: &ReducerContext, now: i64) {
     for attack in novas {
         ctx.db.recent_nova().attack().delete(attack);
     }
-    flights::forget(ctx, now);
 }

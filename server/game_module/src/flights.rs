@@ -4,9 +4,9 @@
 use game_shared::combat::{steps_flown, PROJECTILE_STEPS, STEP_MICROS};
 use game_shared::motion::combat::{fly_steps, HitKind, Projectile as SimProjectile, SweepOutcome};
 
-use crate::across::{self, Aimed, Attack};
-use crate::attacks::{ability_now, eye, live_targets, resolve_target, row_of_character};
-use crate::hits::{self, OLDEST_MICROS};
+use crate::across::{self, Aimed, Attack, OLDEST_MICROS};
+use crate::hits;
+use crate::targets::{eye, live_targets, resolve_target, row_of_character};
 use crate::*;
 
 /// A neighbour hears so early of a projectile that comes near.
@@ -15,14 +15,14 @@ const WARNING_SECS: f32 = 0.2;
 /// before them. Word of it takes about as long.
 const STEPS_APART: u32 = 2;
 /// Longer than any flies, so no late copy flies again.
-pub const FLIGHT_KEPT_MICROS: i64 = (PROJECTILE_STEPS as i64 + 20) * STEP_MICROS;
+pub const FLIGHT_KEPT_MICROS: i64 = PROJECTILE_STEPS as i64 * STEP_MICROS + OLDEST_MICROS;
 
 /// In-flight firebolt (M7 D4): launched when the cast is done, moved in `move_tick`, gone when
 /// it hits or after [`combat::PROJECTILE_STEPS`]. Clients draw it on from the last step.
 /// `cell_id` is that of each step: a bolt crosses a 64 m cell in about 2 s.
 #[table(accessor = projectile, public)]
 pub struct Projectile {
-    /// See [`attack_id`].
+    /// See [`crate::attacks::attack_id`].
     #[primary_key]
     attack: u64,
     x: f32,
@@ -187,16 +187,16 @@ pub fn fly(
             pos: Vec3::new(row.x, row.y, row.z),
             vel: Vec3::new(row.vx, row.vy, row.vz),
         };
-        let late = now - row.at_micros;
+        let age = now - row.at_micros;
         let last = steps_flown(flight.launched_at_micros, row.at_micros);
-        if late > OLDEST_MICROS {
+        if age > OLDEST_MICROS {
             // This zone stood still, and whoever is there now was not there then. The others fly on.
             ctx.db.projectile().attack().delete(row.attack);
             continue;
         }
         // Before the steps, or a hit in one of them would be the first that others hear of it.
         if let Some(borders) = borders {
-            share(ctx, &mut flight, at, borders, row.at_micros, late);
+            share(ctx, &mut flight, at, borders, row.at_micros, age);
         }
         let end = flight.over.map_or(PROJECTILE_STEPS, |over| over.step);
         let due = steps_flown(flight.launched_at_micros, now).min(end);
@@ -224,17 +224,17 @@ pub fn fly(
 }
 
 /// Gives a copy to each zone that the projectile comes near to and that has none. It was `at`
-/// that place at `at_micros`, and that is `late` ago.
+/// that place at `at_micros`, and that is `age` ago.
 fn share(
     ctx: &ReducerContext,
     flight: &mut Flight,
     at: SimProjectile,
     borders: &Borders,
     at_micros: i64,
-    late: i64,
+    age: i64,
 ) {
-    let soon = WARNING_SECS + late as f32 / 1e6;
-    let mut near = (borders.place).near(at.pos, across::OUTSIDE_M + at.vel.length() * soon);
+    let soon = WARNING_SECS + age as f32 / 1e6;
+    let mut near = (borders.place).near(at.pos, OUTSIDE_M + at.vel.length() * soon);
     near.retain(|zone| !flight.shared_with.contains(zone) && handoff::answers(ctx, *zone));
     if near.is_empty() || flight.over.is_some() {
         return;
@@ -305,7 +305,7 @@ pub fn from_neighbour(
         // Flies here already, or is over.
         (Some(_), None) => {}
         (Some(ours), Some(over)) => ends_elsewhere(ctx, cfg, ours, over, zone),
-        (None, None) if hits::is_late(ctx, theirs.told_at_micros, now) => {}
+        (None, None) if across::is_late(ctx, theirs.told_at_micros, now) => {}
         (None, over) => {
             let flight = Flight {
                 shared_with: vec![zone],

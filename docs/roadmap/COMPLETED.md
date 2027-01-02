@@ -6119,9 +6119,10 @@ A re-check of the fixes (7 of 10) found five small things, all fixed: the larges
 REVIEWS
 **Deferred ledger**
 
-- **A bolt can hit two people of two zones** who stand within 3 m along its way, until both zones know of the first hit. With late calls between the zones they can stand farther apart.
+- **A bolt can hit two people of two zones** who stand within two ticks of flight along its way (3 m for a Firebolt), until both zones know of the first hit. With late calls between the zones they can stand farther apart.
 - **An attack at somebody is lost if their handoff was refused and the result of that got lost too:** their zone believes for up to a second that the next one has them.
 - **An attack at somebody in another zone costs** even if it turns out to be out of range or behind something: only that zone knows, and the cast has been answered by then.
+- **With zones on several hosts their clocks have to agree:** how old an attack is, and where a bolt is, goes by the clock of the zone that it comes from. M17.7 has them on one host.
 - **If a zone does not answer for 1 s, attacks at its people are lost.** The same goes for bolts in a zone that stood still for so long.
 - **Abilities that help others** do not go over a border. There are none yet.
 

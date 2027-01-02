@@ -2416,14 +2416,15 @@ What a client does so that neither its player nor anybody who watches notices a 
 
 ## Fighting over a Border (M17.6)
 
-Why it is so is in ADR 0006, decision 9. The server's part has four files, in `server/game_module/src`:
+Why it is so is in ADR 0006, decision 9. The server's part has five files, in `server/game_module/src`. Read them in this order:
 
 | File | What is in it |
 |---|---|
-| `attacks.rs` | Abilities: who may cast what at whom, and what happens then |
+| `targets.rs` | Who can be hit here, and what damage and a new life do to them |
+| `across.rs` | Where a target is, and the calls between zones. It gives what comes in to the next three |
+| `hits.rs` | Whom an attack has hit, and Novas |
 | `flights.rs` | Projectiles: their steps, and the copies that other zones fly |
-| `hits.rs` | Whom an attack has hit, Novas, and what gets to somebody who just arrived |
-| `across.rs` | Where a target is, and the calls between zones |
+| `attacks.rs` | Abilities: who may cast what at whom. Its `move_tick` moves the projectiles, then ends the casts that are due, then sends what there is to tell |
 
 ```
  caster's zone                                    target's zone
@@ -2449,7 +2450,7 @@ Why it is so is in ADR 0006, decision 9. The server's part has four files, in `s
 | `attack_counts` | How many calls, attacks and hits there were, for `server-gate fight-100` |
 | `Flights` (`game_client_net/src/flights.rs`) | One row for each bolt: that of the zone that owns the place where it is |
 
-An attack at a target that is more than 1 s old is dropped: then the border is as good as closed.
+An attack that took more than 1 s to get to its target is dropped: then the border is as good as closed.
 
 ## Streamed Worlds and Terrain (M16.8)
 

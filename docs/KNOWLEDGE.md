@@ -2465,7 +2465,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **After a change of `attacks_from_neighbour` or of what it takes, generate the module's own bindings again,** as for the other calls between zones. They
   need a module that compiles: take `outbox(…)` and `#[target]` from `attack_outbox`, generate into `server/game_module/src/neighbour`, and put them back.
   A change of `Attack` itself needs no new bindings, but a higher `ATTACK`.
-- **Code that hits somebody goes through `hits::hit`** if another zone may have the attack too, and through `damage_entity` only if none can.
+- **Code that hits somebody goes through `hits::hit`** if another zone may have the attack too, and through `targets::damage_entity` only if none can.
 - **Who can be hit is in `live_targets`:** who is played, and who has arrived but whose client has not taken over. Whoever is in transit is not in it.
 - **Live tests of borders run on a server in memory** (`zones-check` has one beside the one that it kills). With other programs at the disk the server waited
   for it for over a second: no zone hears of another then, all borders close, and attacks are dropped, as they should.
