@@ -461,7 +461,7 @@ fn a_full_zone() {
     limit(0, 0);
     let refused = Player::connect(client("full-new"), &database(0)).refused();
     limit(0, 250);
-    assert_eq!(refused, DisconnectReason::WorldFull);
+    assert_eq!(refused, DisconnectReason::ZoneFull);
 }
 
 /// The client is gone before the zone knows how it ended.

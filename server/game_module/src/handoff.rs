@@ -408,9 +408,14 @@ impl Borders {
     pub fn now(ctx: &ReducerContext) -> Option<Self> {
         let here = this_zone(ctx)?.zone_id;
         let (zones, borders) = (ctx.db.zone(), ctx.db.border());
-        let open = borders.iter().filter(|border| border.state == BorderState::Open);
+        let open = borders
+            .iter()
+            .filter(|border| border.state == BorderState::Open);
         Some(Self {
-            place: Arc::new(Place::new(here, zones.iter().map(|z| (z.zone_id, z.places())))?),
+            place: Arc::new(Place::new(
+                here,
+                zones.iter().map(|z| (z.zone_id, z.places())),
+            )?),
             open: open.map(|border| border.zone_id).collect(),
         })
     }

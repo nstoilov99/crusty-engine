@@ -6,8 +6,9 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Duration;
 
-use common::{env, login, login_file, own_home, publisher, Player, Raw};
+use common::{env, login, login_file, own_home, publisher, slow_way, Player, Raw};
 use game_client_net::module_bindings::{
     admit_player, ask_transfer, dev_fail_results, enter_world, report_to_neighbour,
     set_player_limit, take_over, Zone,
@@ -16,11 +17,11 @@ use game_client_net::SpacetimeNetClient;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::net::protocol::{ActorId, EntityKind};
 use game_shared::net::schema::{test_character_id, WORLD_COLLISION};
-use game_shared::net::traits::DisconnectReason;
+use game_shared::net::traits::{DisconnectReason, NetClient};
 use game_shared::world_grid::{cell_coord, cell_key};
 use game_shared::zones::area;
 use glam::{IVec2, Vec3};
-use spacetimedb_sdk::DbContext;
+use spacetimedb_sdk::{credentials, DbContext};
 
 fn world() -> String {
     env("CHECK_DATABASE")
@@ -264,6 +265,34 @@ fn a_login_from_before_is_used(zones: &[Zone]) {
     }
 }
 
+/// The next attempt may have got another one by then, and a character with it.
+fn a_login_that_nobody_waits_for_is_not_stored() {
+    let round_trip = Duration::from_millis(300);
+    let server = slow_way(round_trip, None);
+    let port = server.rsplit(':').next().expect("a port");
+    let stored = |name: &str| {
+        let file = format!("rust-engine-{}@{port}-{name}", world());
+        credentials::File::new(file).load().expect("readable")
+    };
+    let connect = |name: &str| {
+        let mut client = client();
+        client.set_net_id(name.to_string());
+        Player::connect_to(client, server.clone(), &world())
+    };
+    // Several, as it is a matter of luck whether the thread still reads the login.
+    let mut left: Vec<_> = (0..8).map(|n| connect(&format!("left-{n}"))).collect();
+    for player in &mut left {
+        player.client.disconnect();
+    }
+    let stays = connect("stays").entered();
+    std::thread::sleep(round_trip * 4);
+    assert!(stored("stays").is_some());
+    for n in 0..8 {
+        assert_eq!(stored(&format!("left-{n}")), None, "{n}");
+    }
+    drop(stays);
+}
+
 #[test]
 #[ignore = "cargo xtask zones-check"]
 fn four_zones() {
@@ -280,6 +309,7 @@ fn four_zones() {
     a_login_of_another_world_is_not_used(&zones[0]);
     a_login_of_another_world_is_not_used(&zones[2]);
     a_login_from_before_is_used(&zones);
+    a_login_that_nobody_waits_for_is_not_stored();
 }
 
 #[test]

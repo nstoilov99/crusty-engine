@@ -22,7 +22,7 @@ use game_shared::motion::combat::{
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::schema::{
-    accept_input, test_character_id, PROTOCOL_VERSION, TOMBSTONE_TTL_SECS, WORLD_IS_FULL, WORLD_SCENE,
+    accept_input, test_character_id, PROTOCOL_VERSION, TOMBSTONE_TTL_SECS, WORLD_SCENE, ZONE_FULL,
 };
 use game_shared::world_grid::{cell_coord, cell_id_from_position};
 use game_shared::zones::{self, area, touch, START_ZONE};
@@ -1029,7 +1029,7 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
         return Ok(());
     }
     if !handoff::has_room_for(ctx, player.as_ref().map(|p| p.entity_id)) {
-        return Err(WORLD_IS_FULL.into());
+        return Err(ZONE_FULL.into());
     }
     let account = match ctx.db.account().identity().find(ctx.sender()) {
         Some(account) => account,
@@ -2119,7 +2119,10 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         own.grounded = state.grounded;
         // Also of somebody who stands there since a handoff was rolled back.
         let to = crossing(pos);
-        if let Some(to) = to.zip(walls.as_ref()).and_then(|(zone, walls)| handoff::way_to(ctx, zone, &p, walls, now)) {
+        if let Some(to) = to
+            .zip(walls.as_ref())
+            .and_then(|(zone, walls)| handoff::way_to(ctx, zone, &p, walls, now))
+        {
             handoff::let_go(ctx, p, own, &to, now);
             players_stepped += 1;
             continue;

@@ -17,9 +17,7 @@ use game_shared::net::local::local_port;
 use game_shared::net::protocol::{
     ActorId, ClientInput, EntityState, ModuleAddr, NetId, Seen, WorldSnapshot,
 };
-use game_shared::net::schema::{
-    version_compatible, MAX_UNANSWERED, PROTOCOL_VERSION, WORLD_IS_FULL,
-};
+use game_shared::net::schema::{version_compatible, MAX_UNANSWERED, PROTOCOL_VERSION, ZONE_FULL};
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
 use game_shared::world_grid::{
     cell_coord, cell_id_from_position, chunk_coord, chunk_origin, re_anchor, CHUNK_SIZE,
@@ -1364,8 +1362,8 @@ impl NetClient for SpacetimeNetClient {
                         self.enter_world_sent = false;
                         return;
                     }
-                    let why = match why == WORLD_IS_FULL {
-                        true => DisconnectReason::WorldFull,
+                    let why = match why == ZONE_FULL {
+                        true => DisconnectReason::ZoneFull,
                         false => DisconnectReason::EntryRefused(why),
                     };
                     self.fail(out, why);

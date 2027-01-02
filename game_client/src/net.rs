@@ -493,7 +493,7 @@ fn end_notice(why: &DisconnectReason, offline: bool) -> String {
         DisconnectReason::ConnectionLost(_) if offline => "There is no connection to the server.",
         DisconnectReason::ConnectionLost(_) => "The connection to the server was lost.",
         DisconnectReason::NoAnswer => "The server does not answer.",
-        DisconnectReason::WorldFull => "This part of the world is full.",
+        DisconnectReason::ZoneFull => "This part of the world is full.",
         DisconnectReason::EntryRefused(_) => "You cannot join right now.",
         DisconnectReason::SessionReplaced => {
             "You were signed out, because you joined from somewhere else."
