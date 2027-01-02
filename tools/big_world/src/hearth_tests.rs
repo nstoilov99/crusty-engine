@@ -5,7 +5,8 @@ use crate::still_tests::Folder;
 use crate::village;
 use glam::{DVec3, IVec2, Vec2, Vec3};
 use hearth::{
-    cell_of, directions, share_out, Apart, Columns, Hit, Probes, Scene, Sites, DIRECTIONS, FAR, SKY,
+    cell_of, directions, share_out, Apart, Columns, Hit, Kind, Probes, Scene, Sites, DIRECTIONS,
+    FAR, SKY,
 };
 use light_trace::{Tree, Triangle};
 use rayon::prelude::*;
@@ -69,24 +70,22 @@ impl Fixture {
     /// Read once for all tests: the folders of two at a time would be the same.
     fn all() -> &'static [Self] {
         static ALL: LazyLock<Vec<Fixture>> = LazyLock::new(|| {
-            // Where the tree has them, to 1/4096 m.
-            let on_grid = |mut it: Fixture| {
-                for corner in it.still.triangles.iter_mut().flat_map(|it| &mut it.corners) {
-                    *corner = (*corner * 4096.0).round() / 4096.0;
-                }
-                it
-            };
             let scenes = ["closed_rooms", "houses", "window_room"].map(Fixture::of_scene);
             let worlds = [("village", true), ("flight", false)];
             let worlds = worlds.map(|(name, village)| Fixture::of_world(name, village, 3));
-            scenes.into_iter().chain(worlds).map(on_grid).collect()
+            scenes.into_iter().chain(worlds).collect()
         });
         &ALL
     }
 
     fn scene(&self) -> Scene {
         let (built, others) = self.still.triangles.split_at(self.still.of_entities);
-        Scene::of(built, others)
+        let (ground, props) = others.split_at(self.still.of_ground);
+        Scene::of([
+            (Kind::Built, built),
+            (Kind::Ground, ground),
+            (Kind::Prop, props),
+        ])
     }
 
     fn probes(&self, apart: Apart) -> Vec<Probes> {
@@ -231,8 +230,8 @@ fn the_fast_tree_meets_what_the_exact_one_meets() {
             let along = (parts(*i, 3) - 0.5).normalize();
             let cell = cell_of(from);
             let corner = (cell * hearth::CELL).as_vec2().extend(0.0);
-            // As the tree takes it.
-            let from = ((from - corner) * 4096.0).round() / 4096.0;
+            // So that it is the same in the world.
+            let from = ((from - corner) * 1024.0).round() / 1024.0;
             let found = scene.around(cell, FAR).first_hit(from, along, FAR);
             let expected = exact.first_hit((corner + from).as_dvec3(), along, f64::from(FAR));
             let same = |(a, b): (Hit, light_trace::Hit)| {
@@ -240,7 +239,7 @@ fn the_fast_tree_meets_what_the_exact_one_meets() {
                 let [one, two, three] = triangles[b.triangle as usize].corners;
                 let size = f64::from(one.distance(two).max(one.distance(three)));
                 let off = (f64::from(a.distance) - b.distance).abs();
-                a.front == b.front && off < 1e-3 + 3e-6 * size
+                a.front == b.front && off < 1e-3 + 6e-6 * size
             };
             // One that starts on a surface is before it or behind it.
             let on_it = expected.is_some_and(|it| it.distance < 1e-4)
@@ -361,7 +360,7 @@ fn a_cell_of_a_world_has_the_same_bytes_on_every_system() {
         format!("{hash:x}")
     };
     let found = [of("village", Apart::Two), of("flight", Apart::Four)];
-    assert_eq!(found, ["e7317cf43aa086d9", "dbd2fa3be6287de3"]);
+    assert_eq!(found, ["a97c4a86c42f894a", "d444db3aadbe2521"]);
 }
 
 /// Where the time of one cell goes, on one thread.

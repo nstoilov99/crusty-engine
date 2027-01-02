@@ -6715,6 +6715,7 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 - **A probe belongs to the cell that it stands in,** and no cell knows how dense its neighbours are. At its first two sides the probes are always 1 m apart around what is built, as the cell before may need them. That is 10% more probes in the village.
 - **A ray says which probes see a captured place,** and not the planes of the spike, which let a room that is turned leak. It costs 0.3 s more for a cell near the camera.
 - **How high something is built comes from its triangles,** cut to each square metre, and not from rays. So a thin wall is never missed.
+- **Ground, what is built and props are told apart.** Probes need to know what the ground is: a box that is buried under it is not.
 
 **Acceptance**
 
@@ -6723,9 +6724,9 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 | The same bytes in any order, on Linux and Windows | Proven by tests: twelve cells in order and by all threads, and the hashes of those, of a cell of the village and of one of the flight, which CI compares on both systems |
 | What a probe keeps is what going through every triangle gives | Proven by `a_probe_keeps_what_is_there`, in all five fixtures. Some of the probes, spread over all: every one takes hours |
 | No probe in the closed rooms sees the sky | Proven for all three rooms and at every distance between probes |
-| A cell of the flight in 0.1 s, one of the village in 0.35 s and 2 s, and the sun at most twice that | Measured on one thread of the build server: 0.02 s, 0.25 s and 1.22 s until it shows; the sun 0.04 s, 0.30 s and 1.61 s |
-| The hits of the exact tree for 100,000 rays in each fixture, and watertight | Proven: at most 3 of them are another, each through an edge or where two surfaces cross. Some 140,000 rays to edges and corners of the ground all meet it, and 400,000 to the line between two cells |
-| The flight has at most 40,000 probes, and the village fits | 27,872, and 210,386 of 262,144. The rule is tested with 131,072 and 65,536 |
+| A cell of the flight in 0.1 s, one of the village in 0.35 s and 2 s, and the sun at most twice that | Measured on one thread of the build server: 0.03 s, 0.26 s and 1.26 s until it shows; the sun 0.04 s, 0.31 s and 1.69 s |
+| The hits of the exact tree for 100,000 rays in each fixture, and watertight | Proven: each one that is another goes through an edge or where two surfaces cross. Some 140,000 rays to edges and corners of the ground all meet it, and 400,000 to the line between two cells |
+| The flight has at most 40,000 probes, and the village fits | 27,870, and 210,407 of 262,144. The rule is tested with 131,072 and 65,536 |
 
 **Deferred ledger**
 

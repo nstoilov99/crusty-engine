@@ -2058,11 +2058,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 
 - **No sine, and no other function of the system's library,** in `crates/hearth`. Linux and Windows round them differently, and a cell has to give the same bytes on both. Roots and the four basic operations are exact. Two tests pin the bytes of cells by a hash:
   when one fails on one system only, look for such a function.
-- **Corners and the starts of rays are on a grid of 1/4096 m.** So they have the same numbers measured from two cells, and nothing gets through between the ground of both. A corner that is only `f32` does not: near the origin of the world it has more digits than 64 m away.
-- **Ground and roofs without an underside are no solids.** The spike counted how often a ray comes out of something, and a single sheet counts as well: it kept half of the probes under the ground, and would have taken all of them below a tree of single leaves. So only what is closed counts, and what is lower than
-  the lowest surface that faces up is under the ground. A mesh with a hole in it, as a rock without a bottom, keeps the probes inside. They see only backs.
+- **Corners and rays stay where they are in the world,** and are not measured from a cell's corner. Two triangles that share an edge have the same numbers for it only as long as nobody rounds them: one corner moved by 0.1 mm opens a crack, or an edge with a corner in it on one side.
+  For a mesh this means that its corners are turned into places of the world once, and not once for each cell. 16 km from the origin an `f32` still has steps of 1 to 2 mm.
+- **Ground and roofs without an underside are no solids.** The spike counted how often a ray comes out of something, and a single sheet counts as well: it kept half of the probes under the ground, and would have taken all of them below a tree of single leaves. So only what is closed counts: what is left of a mesh when
+  every triangle goes that has an edge without a partner, again and again. A flag on a wall does not open the house. A mesh with a hole in it, as a rock without a bottom, keeps the probes inside. They see only backs.
+  What is lower than the terrain is under the ground, unless it has a floor below and a ceiling above, as a cellar. Without terrain the lowest surface that faces up is the ground.
 - **An empty child of a box has to be masked out.** Its box from infinity to minus infinity is hit by every ray, as the test for a box swaps the two.
-- **What is more than 192 m from a cell throws no shadow into it,** also not on a place that a probe sees 190 m away. In the village and in the flight 2 places in 10,000 at most are lit by that and should not be.
+- **What is more than 192 m from a cell throws no shadow into it,** also not on a place that a probe sees 190 m away. Every ray ends at that line, and not where a part of the scene happens to end, or a stone beside a tower would change the tower's shadow. In the village and in the flight 2 places in 10,000 at most are lit by that and should not be.
 - **`a_cell_is_ready_in_time` holds the times,** and only runs when asked: `cargo test -p big_world --lib a_cell_is_ready -- --ignored --nocapture`, on a computer that does nothing else.
 
 ## Sky Light Gotchas (M20.4)

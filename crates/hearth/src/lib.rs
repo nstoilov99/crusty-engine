@@ -17,7 +17,7 @@ mod tree;
 pub use capture::{directions, Probes, Seen, DIRECTIONS, FAR, SKY};
 pub use places::{Apart, Block, Columns, Sites, BLOCK};
 pub use pool::share_out;
-pub use scene::{cell_of, Hit, Near, Part, Scene, CELL};
+pub use scene::{cell_of, Hit, Kind, Near, Part, Scene, CELL};
 
 pub use light_trace::Triangle;
 

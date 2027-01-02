@@ -36,8 +36,10 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Still {
     pub triangles: Vec<Triangle>,
-    /// So many of them, the first ones, are of entities. The others are ground and props.
+    /// So many of them, the first ones, are of entities, and so many after those of the ground.
+    /// The others are props.
     pub of_entities: usize,
+    pub of_ground: usize,
     /// What could not be read, and why.
     pub missing: BTreeSet<String>,
 }
@@ -234,6 +236,7 @@ impl<'a> Surfaces<'a> {
         for cell in cells {
             self.add_ground(&terrain, *cell, painted.as_ref());
         }
+        self.still.of_ground = self.still.triangles.len() - self.still.of_entities;
 
         let lists = near.iter().filter_map(|it| it.props.as_ref());
         for list in lists.chain(&world.large_props) {

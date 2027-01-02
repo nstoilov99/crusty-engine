@@ -860,12 +860,12 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 
 | One thread of the build server, a cell of the village | The spike | Since M20.5, until it shows | The sun at all places after that |
 |---|---|---|---|
-| 1 m apart | 15 s, or 4.9 s with the sun at one place | 1.22 s, 22,959 probes | 1.61 s |
-| 2 m | 2.9 s | 0.25 s, 4,162 | 0.30 s |
+| 1 m apart | 15 s, or 4.9 s with the sun at one place | 1.26 s, 22,959 probes | 1.69 s |
+| 2 m | 2.9 s | 0.26 s, 4,162 | 0.31 s |
 | 4 m | 0.6 s | 0.08 s, 986 | 0.08 s |
 
-Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third. That is 6.9 s of work until they show and another 8.6 s for the sun at all places, for three threads,
-without the reading of the cells. The village has 210,386 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
+Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third. That is 7.2 s of work until they show and another 9 s for the sun at all places, for three threads,
+without the reading of the cells. The village has 210,407 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
 
 **Open, for the owner, before M20.6:** the room with a window does not hold "95% of its points off by at most 25% of the reference's mean", with no density that fits. Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
 and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. Proposed: 75% of the points and the sum within 15% from 9 to 15 h; half of the points and the sum within 50% at 7, at 17:30 and under the sky alone; and the line as it was for M22, with ray tracing. Until the owner has said yes, the old line stands.

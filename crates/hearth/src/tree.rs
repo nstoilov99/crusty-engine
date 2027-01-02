@@ -377,15 +377,6 @@ impl Ray {
         }
     }
 
-    /// The same one, seen from another origin.
-    pub fn moved(&self, by: Vec3) -> Self {
-        let mut moved = Self { ..*self };
-        for (from, by) in moved.from.iter_mut().zip(by.to_array()) {
-            *from += Vec4::splat(by);
-        }
-        moved
-    }
-
     /// How far it is to each of four boxes, and a bit for those it gets to.
     fn reaches(&self, min: &Four3, max: &Four3, until: f32) -> (Vec4, u32) {
         let (mut near, mut far) = (Vec4::ZERO, Vec4::splat(until));

@@ -44,13 +44,18 @@ fn turned(part: f32) -> Quat {
 
 const ROOM: [[f32; 3]; 2] = [[20.0, 20.0, 0.0], [28.0, 30.0, 3.0]];
 
-/// Where the tree has them.
-fn on_grid(mut triangles: Vec<Triangle>) -> Vec<Triangle> {
-    for corner in triangles.iter_mut().flat_map(|it| &mut it.corners) {
-        *corner = scene::on_grid(*corner);
-    }
-    triangles
+/// The first triangles of `others` are ground if there are as many as [`village`] has, and all
+/// of them if not.
+fn scene_of(built: &[Triangle], others: &[Triangle]) -> Scene {
+    let (ground, props) = others.split_at(others.len().min(GROUND));
+    Scene::of([
+        (Kind::Built, built),
+        (Kind::Ground, ground),
+        (Kind::Prop, props),
+    ])
 }
+
+const GROUND: usize = 128 * 128 * 2;
 
 /// Bumpy ground over some cells, rocks on it, a closed room and a house without a wall.
 fn village() -> [Vec<Triangle>; 2] {
@@ -90,7 +95,7 @@ fn village() -> [Vec<Triangle>; 2] {
         // Over the edge of the cell.
         box_of([58.3, 40.1, -4.0], [70.2, 48.7, 5.3], turned(0.3), Vec3::X),
     ];
-    [built.concat(), others].map(on_grid)
+    [built.concat(), others]
 }
 
 fn probes_of(scene: &Scene, cell: IVec2, apart: Apart) -> Probes {
@@ -110,7 +115,7 @@ fn hash(words: impl IntoIterator<Item = u32>) -> u64 {
 #[test]
 fn a_cell_gives_the_same_bytes_in_any_order_and_on_any_system() {
     let [built, others] = village();
-    let scene = Scene::of(&built, &others);
+    let scene = scene_of(&built, &others);
     let all: Vec<_> = [Apart::One, Apart::Two, Apart::Four]
         .into_iter()
         .flat_map(|apart| (0..4).map(move |i| (IVec2::new(i % 2, i / 2), apart)))
@@ -135,14 +140,14 @@ fn a_cell_gives_the_same_bytes_in_any_order_and_on_any_system() {
     by_many.reverse();
     assert_eq!(in_order, by_many);
     let of_all = hash(in_order.iter().map(|it| (*it ^ *it >> 32) as u32));
-    assert_eq!(of_all, 0x9380_898c_f17a_e97c, "{of_all:#x}");
+    assert_eq!(of_all, 0x7272_efcd_2d46_8cc6, "{of_all:#x}");
 }
 
 /// Not even surfaces that close nothing.
 #[test]
 fn what_is_far_away_changes_nothing() {
     let [built, mut others] = village();
-    let near = Scene::of(&built, &others).around(IVec2::ZERO, FAR);
+    let near = scene_of(&built, &others).around(IVec2::ZERO, FAR);
     for i in 0..200 {
         let angle = Vec3::new(part(i) - 0.5, part(i + 500) - 0.5, 0.0).normalize();
         let at = Vec3::new(32.0, 32.0, part(i + 900) * 300.0) + angle * 400.0;
@@ -152,7 +157,7 @@ fn what_is_far_away_changes_nothing() {
             color: Vec3::ONE,
         });
     }
-    let all = Scene::of(&built, &others).around(IVec2::ZERO, 1e4);
+    let all = scene_of(&built, &others).around(IVec2::ZERO, 1e4);
     for apart in [Apart::One, Apart::Two, Apart::Four] {
         let [one, other] = [&near, &all].map(|it| Sites::new(it, &Columns::new(it), apart));
         assert!(one == other, "{apart:?}");
@@ -162,7 +167,7 @@ fn what_is_far_away_changes_nothing() {
 #[test]
 fn rays_meet_what_the_exact_tree_says() {
     let [built, others] = village();
-    let scene = Scene::of(&built, &others);
+    let scene = scene_of(&built, &others);
     let all = [built, others].concat();
     let exact = Tree::new(all.clone());
     let near = scene.around(IVec2::ZERO, 1e4);
@@ -180,7 +185,7 @@ fn rays_meet_what_the_exact_tree_says() {
         let found = found.expect("a surface");
         // The same triangle, by its color and its normal.
         let is_it = |triangle: &Triangle| {
-            let alone = Scene::of(&[], &[*triangle]).around(IVec2::ZERO, 1e4);
+            let alone = scene_of(&[], &[*triangle]).around(IVec2::ZERO, 1e4);
             let hit = alone.first_hit(from, along, FAR);
             hit.is_some_and(|it| {
                 let close = (f64::from(it.distance) - expected.distance).abs() < 1e-3;
@@ -202,8 +207,8 @@ fn rays_meet_what_the_exact_tree_says() {
 #[test]
 fn nothing_gets_through_between_two_triangles() {
     let [_, ground] = village();
-    let ground = &ground[..128 * 128 * 2];
-    let near = Scene::of(&[], ground).around(IVec2::ZERO, 1e4);
+    let ground = &ground[..GROUND];
+    let near = scene_of(&[], ground).around(IVec2::ZERO, 1e4);
     let missed = (0..ground.len() * 20).into_par_iter().filter(|i| {
         // To a place on an edge, and right to a corner.
         let it = &ground[i / 20];
@@ -221,6 +226,52 @@ fn nothing_gets_through_between_two_triangles() {
     assert_eq!(missed.count(), 0);
 }
 
+#[test]
+fn a_floor_in_pieces_is_met_as_the_exact_tree_says() {
+    let sheet = |corners: &[[f32; 3]]| {
+        let corners = corners.as_chunks::<3>().0.iter();
+        let corners = corners.map(|it| it.map(Vec3::from));
+        corners
+            .map(|corners| Triangle {
+                corners,
+                color: Vec3::ONE,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (
+        [-1.285_888_7, 24.117_188, 0.0],
+        [-1.285_644_5, 26.117_188, 0.0],
+    );
+    let middle = [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
+    let (west, east) = ([-20.0, 25.0, 0.0], [20.0, 25.0, 0.0]);
+    // The edge between both is whole on one side and has a corner in it on the other.
+    let split = sheet(&[west, b, a, a, middle, east, middle, b, east]);
+    let slab = |from: f32, to: f32| {
+        box_of(
+            [from, 0.0, -1.0],
+            [to, 64.0, 0.0],
+            Quat::IDENTITY,
+            Vec3::ONE,
+        )
+    };
+    let slabs = [slab(-4096.0, 1.0 / 4096.0), slab(1.0 / 4096.0, 10.0)].concat();
+    let from = Vec3::new(0.0, 32.0, 4.0);
+    for (floor, from, along) in [
+        (split, from, directions()[49]),
+        (
+            slabs,
+            from - Vec3::Z * 3.0,
+            Vec3::new(1.041_406_2e-4, 0.0, -1.0),
+        ),
+    ] {
+        let found = scene_of(&[], &floor).around(IVec2::ZERO, FAR);
+        let found = found.first_hit(from, along, FAR).expect("a floor");
+        let expected = Tree::new(floor).first_hit(from.as_dvec3(), along, 192.0);
+        let off = f64::from(found.distance) - expected.expect("a floor").distance;
+        assert!(off.abs() < 1e-3, "{off}");
+    }
+}
+
 /// Two triangles of two cells, whose corners are not round numbers in either.
 #[test]
 fn nothing_gets_through_between_two_cells() {
@@ -234,7 +285,7 @@ fn nothing_gets_through_between_two_cells() {
                 color: Vec3::ONE,
             })
         });
-        let near = Scene::of(&[], &floor.concat()).around(IVec2::ZERO, FAR);
+        let near = scene_of(&[], &floor.concat()).around(IVec2::ZERO, FAR);
         let to_edge = (0..2000).map(|n| {
             let to = Vec3::new(x, 2.5 + part(n) * 59.0, 0.0);
             let from = to + Vec3::new(part(n + 9) * 9.0 - 4.0, part(n + 99) * 9.0 - 4.0, 4.0);
@@ -249,7 +300,7 @@ fn nothing_gets_through_between_two_cells() {
 #[test]
 fn a_ray_says_which_side_it_met() {
     let cube = box_of([1.0; 3], [3.0; 3], Quat::IDENTITY, Vec3::ONE);
-    let near = Scene::of(&cube, &[]).around(IVec2::ZERO, 10.0);
+    let near = scene_of(&cube, &[]).around(IVec2::ZERO, 10.0);
     for axis in Vec3::AXES.into_iter().chain(Vec3::AXES.map(|it| -it)) {
         let middle = Vec3::new(2.1, 2.2, 1.9);
         let inside = near.first_hit(middle, axis, 10.0).expect("a wall");
@@ -266,7 +317,7 @@ fn a_ray_says_which_side_it_met() {
 #[test]
 fn probes_stand_closer_around_what_is_built_and_in_nothing() {
     let [built, others] = village();
-    let scene = Scene::of(&built, &others);
+    let scene = scene_of(&built, &others);
     let near = scene.around(IVec2::ZERO, FAR);
     let columns = Columns::new(&near);
     let [one, two, four] =
@@ -296,7 +347,7 @@ fn probes_stand_closer_around_what_is_built_and_in_nothing() {
         assert!(sites.find(IVec3::new(24, 24, 0)).is_none(), "on the floor");
     }
     // Rocks have none.
-    let rocks = Scene::of(&[], &others).around(IVec2::ZERO, FAR);
+    let rocks = scene_of(&[], &others).around(IVec2::ZERO, FAR);
     let sites = Sites::new(&rocks, &Columns::new(&rocks), Apart::One);
     assert!(sites.places().iter().all(|at| *at % 4 == IVec3::ZERO));
 }
@@ -319,7 +370,7 @@ fn no_probe_is_in_a_wall_or_left_out_in_the_open() {
         Quat::IDENTITY,
         Vec3::ONE,
     );
-    let scene = Scene::of(&boxes.concat(), &ground);
+    let scene = scene_of(&boxes.concat(), &ground);
     let near = scene.around(IVec2::ZERO, FAR);
     let sites = Sites::new(&near, &Columns::new(&near), Apart::One);
     let distance = |at: Vec3, min: Vec3, max: Vec3, turn: Quat| {
@@ -360,7 +411,7 @@ fn no_probe_is_in_a_wall_or_left_out_in_the_open() {
 #[test]
 fn a_closed_room_sees_no_sky() {
     let [built, others] = village();
-    let scene = Scene::of(&built, &others);
+    let scene = scene_of(&built, &others);
     for apart in [Apart::One, Apart::Two] {
         let probes = probes_of(&scene, IVec2::ZERO, apart);
         let [low, high] = ROOM.map(Vec3::from);
@@ -385,7 +436,7 @@ fn a_closed_room_sees_no_sky() {
 #[test]
 fn a_probe_sees_a_place_that_nothing_stands_before() {
     let [built, others] = village();
-    let scene = Scene::of(&built, &others);
+    let scene = scene_of(&built, &others);
     let exact = Tree::new([built, others].concat());
     for densities in [
         [Apart::One, Apart::Two],
@@ -469,7 +520,7 @@ fn a_room_over_two_cells_has_light_on_both_sides() {
         Quat::IDENTITY,
         Vec3::ONE,
     );
-    let scene = Scene::of(&built.concat(), &ground);
+    let scene = scene_of(&built.concat(), &ground);
     let east = probes_of(&scene, IVec2::X, Apart::Two);
     let near = scene.around(IVec2::X, FAR);
     for apart in [Apart::One, Apart::Two, Apart::Four] {
@@ -520,7 +571,7 @@ fn a_surface_that_closes_nothing_has_probes_on_both_sides() {
         [40.5, 20.0, 5.9],
     ]);
     let built = [roof, wall].concat();
-    let near = Scene::of(&built, &ground).around(IVec2::ZERO, FAR);
+    let near = scene_of(&built, &ground).around(IVec2::ZERO, FAR);
     let sites = Sites::new(&near, &Columns::new(&near), Apart::One);
     for at in [[15, 15, 2], [15, 15, 4], [40, 15, 3], [41, 15, 3]] {
         assert!(sites.find(at.into()).is_some(), "{at:?}");
@@ -528,10 +579,145 @@ fn a_surface_that_closes_nothing_has_probes_on_both_sides() {
     assert!(sites.places().iter().all(|it| it.z > 0));
 }
 
+/// A box that is closed has none inside, whatever touches it, is above it or is cut into it.
+#[test]
+fn what_is_closed_has_no_probes_inside() {
+    let cube = box_of(
+        [8.0, 8.0, 0.0],
+        [12.0, 12.0, 4.0],
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    let triangle = |corners: [[f32; 3]; 3]| {
+        let corners = corners.map(Vec3::from);
+        Triangle {
+            corners,
+            color: Vec3::ONE,
+        }
+    };
+    let flag = triangle([[8.0, 8.0, 4.0], [12.0, 8.0, 4.0], [10.0, 6.0, 4.0]]);
+    // Both triangles at an edge get one corner more, very close to another.
+    let (from, to) = (Vec3::new(8.0, 8.0, 4.0), Vec3::new(12.0, 8.0, 4.0));
+    let new = Vec3::new(8.000_1, 8.0, 4.0);
+    let cut = cube.iter().flat_map(|it| {
+        let on_edge = it.corners.contains(&from) && it.corners.contains(&to);
+        let piece = |gone: Vec3| {
+            let corners = it.corners.map(|at| if at == gone { new } else { at });
+            Triangle { corners, ..*it }
+        };
+        if on_edge {
+            vec![piece(from), piece(to)]
+        } else {
+            vec![*it]
+        }
+    });
+    let cut: Vec<_> = cut.collect();
+    assert_eq!(cut.len(), 14);
+    let above = box_of(
+        [-100.0, -100.0, 160.0],
+        [125.0, 125.0, 220.0],
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    let mut with_flag = cube.clone();
+    with_flag.push(flag);
+    let ground = box_of(
+        [-90.0, -90.0, -5.0],
+        [150.0, 150.0, -0.3],
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    for (i, built) in [cube.clone(), with_flag, cut, [cube, above].concat()]
+        .iter()
+        .enumerate()
+    {
+        let near = scene_of(built, &ground).around(IVec2::ZERO, FAR);
+        let sites = Sites::new(&near, &Columns::new(&near), Apart::One);
+        let inside = |at: &&IVec3| {
+            at.cmpge(IVec3::new(8, 8, 0)).all() && at.cmple(IVec3::new(12, 12, 4)).all()
+        };
+        assert_eq!(sites.places().iter().filter(inside).count(), 0, "{i}");
+        assert!(sites.find(IVec3::new(7, 10, 2)).is_some(), "{i}");
+    }
+}
+
+#[test]
+fn what_is_under_the_ground_takes_no_probes_from_above_it() {
+    let [_, mut others] = village();
+    others.truncate(GROUND);
+    let wall = |min: [f32; 3], max: [f32; 3]| box_of(min, max, Quat::IDENTITY, Vec3::ONE);
+    let buried = wall([4.0, 4.0, -16.0], [20.0, 20.0, -12.0]);
+    // From 30 to 40 m, with half a metre of floor, ceiling and walls.
+    let cellar = [
+        wall([29.5, 29.5, -9.5], [40.5, 40.5, -9.0]),
+        wall([29.5, 29.5, -5.0], [40.5, 40.5, -4.5]),
+        wall([29.5, 29.5, -9.5], [30.0, 40.5, -4.5]),
+        wall([40.0, 29.5, -9.5], [40.5, 40.5, -4.5]),
+        wall([29.5, 29.5, -9.5], [40.5, 30.0, -4.5]),
+        wall([29.5, 40.0, -9.5], [40.5, 40.5, -4.5]),
+    ];
+    let built = [buried, cellar.concat()].concat();
+    let near = scene_of(&built, &others).around(IVec2::ZERO, FAR);
+    let columns = Columns::new(&near);
+    let bare = scene_of(&[], &others).around(IVec2::ZERO, FAR);
+    let bare = Sites::new(&bare, &Columns::new(&bare), Apart::Four);
+    for apart in [Apart::One, Apart::Two, Apart::Four] {
+        let sites = Sites::new(&near, &columns, apart);
+        assert!(
+            bare.places().iter().all(|it| sites.find(*it).is_some()),
+            "{apart:?}"
+        );
+        let under = sites.places().iter().filter(|it| it.z < -2);
+        let (mut rooms, mut all) = (0, 0);
+        for at in under {
+            all += 1;
+            let low = at.cmpgt(IVec3::new(30, 30, -9)).all();
+            rooms += u32::from(low && at.cmplt(IVec3::new(40, 40, -5)).all());
+        }
+        assert_eq!(rooms, all, "{apart:?}");
+        assert!(apart == Apart::Four || rooms > 10, "{apart:?}: {rooms}");
+    }
+}
+
+#[test]
+fn what_is_too_far_away_is_so_whatever_is_beside_it() {
+    let ground = box_of(
+        [-200.0, -200.0, -9.0],
+        [400.0, 200.0, 0.0],
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    let wall = box_of(
+        [260.0, 15.0, 0.0],
+        [261.0, 30.0, 120.0],
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    let corners = [
+        [255.0, 2.0, -10.0],
+        [260.0, 2.0, -10.0],
+        [260.0, 3.0, -10.0],
+    ];
+    let corners = corners.map(Vec3::from);
+    let beside = [
+        wall.clone(),
+        vec![Triangle {
+            corners,
+            color: Vec3::ONE,
+        }],
+    ]
+    .concat();
+    for built in [wall, beside] {
+        let near = scene_of(&built, &ground).around(IVec2::ZERO, FAR);
+        let (from, along) = (Vec3::new(161.7, 23.6, 0.01), Vec3::new(1.0, 0.0, 1.0));
+        assert!(!near.is_hit(from, along, FAR));
+    }
+}
+
 #[test]
 fn closer_probes_keep_what_the_wider_ones_saw() {
     let [built, others] = village();
-    let scene = Scene::of(&built, &others);
+    let scene = scene_of(&built, &others);
     let wide = probes_of(&scene, IVec2::ZERO, Apart::Two);
     let fresh = probes_of(&scene, IVec2::ZERO, Apart::One);
     // Without anything around only what was known can come out the same.
@@ -566,7 +752,7 @@ fn what_sees_a_place_is_looked_up_again_where_probes_changed() {
             Vec3::ONE,
         )
     });
-    let scene = Scene::of(&[built, houses.concat()].concat(), &others);
+    let scene = scene_of(&[built, houses.concat()].concat(), &others);
     let probes = probes_of(&scene, IVec2::ZERO, Apart::Two);
     let near = scene.around(IVec2::ZERO, FAR);
     let cells = (0..9).map(|i| IVec2::new(i % 3, i / 3) - 1);
@@ -612,7 +798,7 @@ fn the_sun_reaches_what_nothing_stands_before() {
         Quat::IDENTITY,
         Vec3::ONE,
     );
-    let scene = Scene::of(&wall, &ground);
+    let scene = scene_of(&wall, &ground);
     let near = scene.around(IVec2::ZERO, FAR);
     let sites = Sites::new(&near, &Columns::new(&near), Apart::Two);
     let probes = Probes::new(IVec2::ZERO, &near, sites, None);
@@ -729,7 +915,7 @@ fn a_scene_has_the_cells_that_something_touches() {
         Quat::IDENTITY,
         Vec3::ONE,
     );
-    let scene = Scene::of(&[], &floor);
+    let scene = scene_of(&[], &floor);
     let expected = (0..8).map(|i| IVec2::new(i % 4 - 1, i / 4));
     assert_eq!(scene.cells(), expected.collect::<Vec<_>>());
 }
