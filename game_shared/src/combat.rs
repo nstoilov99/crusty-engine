@@ -351,8 +351,8 @@ pub fn can_cast(
 }
 
 /// Resolved view of a cast target (the caller looks up the row).
-/// `connected` is `true` for NPCs and for players with a live session —
-/// offline player rows persist and must not be targetable.
+/// `connected` is `true` for NPCs and for players who are played, also while their client is
+/// still on its way from another zone. The rows of the others persist and are no targets.
 #[derive(Debug, Clone, Copy)]
 pub struct TargetView {
     pub entity_id: u64,
