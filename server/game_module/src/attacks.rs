@@ -1,18 +1,38 @@
 //! Abilities: who may cast what at whom, and what happens then (M7 D3, D4).
 
+use game_shared::combat::{steps_flown, PROJECTILE_STEPS, STEP_MICROS};
+use game_shared::motion::combat::{
+    fly as fly_steps, hitscan, Hit, HitKind, Projectile as SimProjectile, SweepOutcome,
+};
+
 use crate::*;
 
-/// In-flight firebolt (M7 D4): spawned at cast completion, stepped in
-/// `move_tick` with `projectile_step`, deleted on hit or after
-/// `PROJECTILE_LIFETIME_SECS`. Public — clients render by extrapolating from
-/// the last server step. `cell_id` is recomputed per step (M8: a firebolt
-/// crosses a 64 m cell in ~2 s, so fixed-at-spawn would misfile it).
+/// Whom an ability is meant for: one life of a player or an NPC (contract § 1.1).
+#[derive(SpacetimeType, Clone, Copy, PartialEq)]
+pub struct Target {
+    who: Actor,
+    generation: u32,
+    /// The zone whose row of them the client shows. It is a part of an NPC's name, and for a
+    /// player only where to look first.
+    zone_id: u32,
+}
+
+#[derive(SpacetimeType, Clone, Copy, PartialEq)]
+pub enum Actor {
+    /// The `character_id`.
+    Player(u64),
+    /// The `entity_id` in its zone.
+    Npc(u64),
+}
+
+/// In-flight firebolt (M7 D4): launched when the cast is done, moved in `move_tick`, gone when
+/// it hits or after [`combat::PROJECTILE_STEPS`]. Clients draw it on from the last step.
+/// `cell_id` is that of each step: a bolt crosses a 64 m cell in about 2 s.
 #[table(accessor = projectile, public)]
 pub struct Projectile {
+    /// See [`attack_id`].
     #[primary_key]
-    entity_id: u64,
-    caster_entity_id: u64,
-    ability_id: u16,
+    attack: u64,
     x: f32,
     y: f32,
     z: f32,
@@ -21,8 +41,25 @@ pub struct Projectile {
     vz: f32,
     #[index(btree)]
     cell_id: u64,
-    spawned_at_micros: i64,
-    last_update_micros: i64,
+    /// When it was there. Its steps follow each other in 50 ms, whenever the ticks come.
+    at_micros: i64,
+}
+
+/// What only the server needs of a projectile.
+#[table(accessor = flight)]
+pub struct Flight {
+    #[primary_key]
+    attack: u64,
+    /// The `character_id`: no NPC casts.
+    caster: u64,
+    ability_id: u16,
+    launched_at_micros: i64,
+}
+
+/// A number that no other zone gives.
+fn attack_id(ctx: &ReducerContext) -> u64 {
+    let zone = this_zone(ctx).map_or(0, |zone| zone.zone_id);
+    u64::from(zone) << 48 | alloc_entity_id(ctx)
 }
 
 /// Combat-relevant view of a target row (player or NPC) plus its position.
@@ -55,6 +92,21 @@ fn resolve_target(ctx: &ReducerContext, entity_id: u64) -> Option<ResolvedTarget
             },
             pos: Vec3::new(n.x, n.y, n.z),
         })
+}
+
+/// The row of this life here, online or not.
+fn row_of(ctx: &ReducerContext, target: &Target) -> Option<u64> {
+    match target.who {
+        Actor::Player(character_id) => {
+            let p = ctx.db.player().character_id().find(character_id)?;
+            (p.generation == target.generation).then_some(p.entity_id)
+        }
+        Actor::Npc(entity_id) => {
+            let n = ctx.db.npc().entity_id().find(entity_id)?;
+            let is_here = this_zone(ctx)?.zone_id == target.zone_id;
+            (is_here && n.generation == target.generation).then_some(entity_id)
+        }
+    }
 }
 
 fn eye(capsule_center: Vec3) -> Vec3 {
@@ -207,7 +259,7 @@ fn hits_target(
 pub fn cast_ability(
     ctx: &ReducerContext,
     ability_id: u16,
-    target_entity_id: u64,
+    target: Option<Target>,
 ) -> Result<(), String> {
     let caster = ctx
         .db
@@ -243,13 +295,13 @@ pub fn cast_ability(
     )
     .map_err(cast_err)?;
 
-    let target = if target_entity_id == 0 {
-        None
-    } else {
-        Some(
-            resolve_target(ctx, target_entity_id)
-                .ok_or(cast_err(combat::CastError::TargetNotFound))?,
-        )
+    let aimed_at = target;
+    let found = |target| row_of(ctx, target).and_then(|row| resolve_target(ctx, row));
+    let target = match &target {
+        None => None,
+        Some(target) => {
+            Some(found(target).ok_or_else(|| cast_err(combat::CastError::TargetNotFound))?)
+        }
     };
     combat::target_legal(kind, caster.entity_id, target.as_ref().map(|t| &t.view))
         .map_err(cast_err)?;
@@ -273,7 +325,7 @@ pub fn cast_ability(
             ActiveCast {
                 entity_id: caster.entity_id,
                 ability_id,
-                target_entity_id,
+                target: aimed_at,
                 cell_id: caster.cell_id,
                 start_micros: now,
                 finish_micros: now + combat::micros(ability.cast_secs) as i64,
@@ -349,7 +401,8 @@ fn complete_cast(
             ctx.db.player().entity_id().update(caster);
         }
         AbilityKind::Projectile => {
-            let Some(t) = resolve_target(ctx, cast.target_entity_id) else {
+            let target = cast.target.and_then(|target| row_of(ctx, &target));
+            let Some(t) = target.and_then(|row| resolve_target(ctx, row)) else {
                 return;
             };
             if !t.view.alive
@@ -362,24 +415,20 @@ fn complete_cast(
             own.mana -= ability.mana_cost;
             ctx.db.own_player().entity_id().update(own);
             upsert_cooldown(ctx, cast.entity_id, &ability, now);
-            let cell_id = caster.cell_id;
-            let origin = eye(caster_pos);
+            let from = eye(caster_pos);
             let speed = ability.projectile_speed_mps;
-            let vel = launch(origin, eye(t.pos), speed, cfg.gravity);
-            ctx.db.projectile().insert(Projectile {
-                entity_id: alloc_entity_id(ctx),
-                caster_entity_id: cast.entity_id,
+            let start = SimProjectile {
+                pos: from,
+                vel: launch(from, eye(t.pos), speed, cfg.gravity),
+            };
+            let attack = attack_id(ctx);
+            ctx.db.flight().insert(Flight {
+                attack,
+                caster: caster.character_id,
                 ability_id: cast.ability_id,
-                x: origin.x,
-                y: origin.y,
-                z: origin.z,
-                vx: vel.x,
-                vy: vel.y,
-                vz: vel.z,
-                cell_id,
-                spawned_at_micros: now,
-                last_update_micros: now,
+                launched_at_micros: now,
             });
+            ctx.db.projectile().insert(projectile(attack, start, now));
         }
         AbilityKind::Strike | AbilityKind::NovaAoe => {} // instant; never queued
     }
@@ -387,61 +436,8 @@ fn complete_cast(
 
 /// Part of `move_tick`, after the players have moved. Returns how many projectiles it moved.
 pub fn move_tick(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, now: i64) -> u64 {
-    // M7 D4: step in-flight projectiles against one shared broadphase of
-    // live targets. Runs before due-cast completion, so fresh spawns take
-    // their first step next tick (never in their spawn transaction).
-    let mut projectile_writes = 0u64;
-    let projectiles: Vec<Projectile> = ctx.db.projectile().iter().collect();
-    if !projectiles.is_empty() {
-        let bp = live_targets(ctx);
-        let lifetime = combat::micros(combat::PROJECTILE_LIFETIME_SECS) as i64;
-        // Caster transparency window: the bolt spawns at the caster's eye,
-        // inside their own capsule — it goes through them for two ticks.
-        let grace = 2 * (MOVE_TICK_MS as i64) * 1000;
-        for mut row in projectiles {
-            if now - row.spawned_at_micros >= lifetime {
-                ctx.db.projectile().entity_id().delete(row.entity_id);
-                continue;
-            }
-            let dt = ((now - row.last_update_micros).max(0) as f32) / 1_000_000.0;
-            let sim = SimProjectile {
-                pos: Vec3::new(row.x, row.y, row.z),
-                vel: Vec3::new(row.vx, row.vy, row.vz),
-            };
-            let is_new = now - row.spawned_at_micros < grace;
-            let caster = is_new.then_some(row.caster_entity_id);
-            let flying = match projectile_step(cfg, store, &bp, caster, sim, cfg.gravity, dt) {
-                SweepOutcome::Hit(hit) => match hit.kind {
-                    HitKind::Entity { entity_id } => {
-                        if let Some((ability, _)) = ability_now(ctx, row.ability_id) {
-                            damage_entity(ctx, entity_id, ability.amount, now);
-                        }
-                        None
-                    }
-                    HitKind::World { .. } => None,
-                },
-                SweepOutcome::Flying(p) => Some(p),
-            };
-            match flying {
-                Some(p) => {
-                    row.x = p.pos.x;
-                    row.y = p.pos.y;
-                    row.z = p.pos.z;
-                    row.vx = p.vel.x;
-                    row.vy = p.vel.y;
-                    row.vz = p.vel.z;
-                    row.cell_id = cell_id_from_position(p.pos.x, p.pos.y);
-                    row.last_update_micros = now;
-                    ctx.db.projectile().entity_id().update(row);
-                    projectile_writes += 1;
-                }
-                None => {
-                    ctx.db.projectile().entity_id().delete(row.entity_id);
-                }
-            }
-        }
-    }
-
+    // Before the casts that end now, so a projectile takes its first step in the next tick.
+    let moved = fly(ctx, cfg, store, now);
     // M7 D3: due casts resolve after movement consumption (normative order).
     let due: Vec<ActiveCast> = ctx
         .db
@@ -453,5 +449,69 @@ pub fn move_tick(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, n
         ctx.db.active_cast().entity_id().delete(cast.entity_id);
         complete_cast(ctx, cfg, store, &cast, now);
     }
-    projectile_writes
+    moved
+}
+
+fn projectile(attack: u64, at: SimProjectile, at_micros: i64) -> Projectile {
+    Projectile {
+        attack,
+        x: at.pos.x,
+        y: at.pos.y,
+        z: at.pos.z,
+        vx: at.vel.x,
+        vy: at.vel.y,
+        vz: at.vel.z,
+        cell_id: cell_id_from_position(at.pos.x, at.pos.y),
+        at_micros,
+    }
+}
+
+/// Takes each projectile as many steps on as are due, mostly one.
+fn fly(ctx: &ReducerContext, cfg: &MotionConfig, store: &ChunkStore, now: i64) -> u64 {
+    let flights: Vec<Flight> = ctx.db.flight().iter().collect();
+    if flights.is_empty() {
+        return 0;
+    }
+    let targets = live_targets(ctx);
+    let mut moved = 0;
+    for flight in flights {
+        let Some(row) = ctx.db.projectile().attack().find(flight.attack) else {
+            continue;
+        };
+        let at = SimProjectile {
+            pos: Vec3::new(row.x, row.y, row.z),
+            vel: Vec3::new(row.vx, row.vy, row.vz),
+        };
+        let caster = ctx.db.player().character_id().find(flight.caster);
+        let caster = caster.map(|p| p.entity_id);
+        let launched = flight.launched_at_micros;
+        let last = steps_flown(launched, row.at_micros);
+        let due = steps_flown(launched, now);
+        let due = due.min(PROJECTILE_STEPS);
+        let flown = fly_steps(cfg, store, &targets, caster, at, last + 1..=due);
+        let at = match flown {
+            SweepOutcome::Flying(at) if due < PROJECTILE_STEPS => at,
+            over => {
+                if let SweepOutcome::Hit(Hit {
+                    kind: HitKind::Entity { entity_id },
+                    ..
+                }) = over
+                {
+                    if let Some((ability, _)) = ability_now(ctx, flight.ability_id) {
+                        damage_entity(ctx, entity_id, ability.amount, now);
+                    }
+                }
+                ctx.db.projectile().attack().delete(flight.attack);
+                ctx.db.flight().attack().delete(flight.attack);
+                continue;
+            }
+        };
+        if due > last {
+            let at_micros = launched + i64::from(due) * STEP_MICROS;
+            let row = projectile(flight.attack, at, at_micros);
+            ctx.db.projectile().attack().update(row);
+            moved += 1;
+        }
+    }
+    moved
 }

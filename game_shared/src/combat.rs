@@ -23,8 +23,10 @@ pub const MANA_REGEN_PER_SEC: f32 = 5.0;
 pub const PLAYER_HP_MAX: f32 = 100.0;
 pub const PLAYER_MANA_MAX: f32 = 100.0;
 pub const NPC_HP_MAX: f32 = 50.0;
-/// Projectiles that hit nothing are deleted after this long.
-pub const PROJECTILE_LIFETIME_SECS: f32 = 3.0;
+/// Of one step of a projectile, `MOVE_DT`.
+pub const STEP_MICROS: i64 = 50_000;
+/// A projectile that hits nothing is gone after so many steps, 3 s.
+pub const PROJECTILE_STEPS: u32 = 60;
 /// Eye height above the capsule center for LoS rays (both endpoints).
 pub const EYE_OFFSET_M: f32 = 0.6;
 
@@ -286,6 +288,13 @@ fn slowest_projectile(range_m: f32) -> f32 {
     fast.next().unwrap_or(200.0)
 }
 
+/// How many steps a projectile has done at `now`. They are so many whenever the ticks come,
+/// and in each zone that has it. A tick that is a little early does its step.
+pub fn steps_flown(launched_at_micros: i64, now: i64) -> u32 {
+    let early = STEP_MICROS / 10;
+    ((now - launched_at_micros + early).max(0) / STEP_MICROS).min(i64::from(u32::MAX)) as u32
+}
+
 pub fn ability(id: AbilityId) -> Option<&'static AbilityDef> {
     ABILITIES.iter().find(|a| a.id == id)
 }
@@ -404,7 +413,7 @@ mod tests {
     fn the_slowest_and_the_fastest_projectile_hit_a_target() {
         use crate::collision::ChunkStore;
         use crate::motion::broadphase::Broadphase;
-        use crate::motion::combat::{projectile_step, HitKind, Projectile, SweepOutcome};
+        use crate::motion::combat::{fly, HitKind, Projectile, SweepOutcome};
         let cfg = MotionConfig::default();
         let (caster, target) = (1, 2);
         for range in 2..=100 {
@@ -414,29 +423,35 @@ mod tests {
                 let mut targets = Broadphase::new();
                 targets.insert(caster, Vec3::ZERO);
                 targets.insert(target, Vec3::X * range);
-                let mut bolt = Projectile {
+                let bolt = Projectile {
                     pos: eye,
                     vel: launch(eye, eye + Vec3::X * range, speed, cfg.gravity),
                 };
-                let mut hit = None;
                 let store = ChunkStore::new();
-                let steps = (PROJECTILE_LIFETIME_SECS / MOVE_DT) as u32;
-                for step in 1..steps {
-                    // As the server does it for two ticks.
-                    let passed = (step <= 2).then_some(caster);
-                    let step =
-                        projectile_step(&cfg, &store, &targets, passed, bolt, cfg.gravity, MOVE_DT);
-                    match step {
-                        SweepOutcome::Flying(next) => bolt = next,
-                        SweepOutcome::Hit(h) => {
-                            hit = Some(h.kind);
-                            break;
-                        }
-                    }
-                }
+                let steps = 1..=PROJECTILE_STEPS;
+                let hit = match fly(&cfg, &store, &targets, Some(caster), bolt, steps) {
+                    SweepOutcome::Hit(hit) => hit,
+                    SweepOutcome::Flying(at) => panic!("{range} m, {speed} m/s: at {at:?}"),
+                };
                 let wanted = HitKind::Entity { entity_id: target };
-                assert_eq!(hit, Some(wanted), "{range} m, {speed} m/s");
+                assert_eq!(hit.kind, wanted, "{range} m, {speed} m/s");
             }
+        }
+    }
+
+    #[test]
+    fn a_projectile_does_its_steps_whenever_the_ticks_come() {
+        assert_eq!(STEP_MICROS, micros(MOVE_DT) as i64);
+        let steps = |now| steps_flown(1_000_000, now);
+        assert_eq!(steps(999_000), 0);
+        assert_eq!(steps(1_044_000), 0);
+        // Early, late, and a tick that did not come.
+        assert_eq!(steps(1_046_000), 1);
+        assert_eq!(steps(1_094_000), 1);
+        assert_eq!(steps(1_150_000), 3);
+        // What the row says it has done.
+        for step in 0..=PROJECTILE_STEPS {
+            assert_eq!(steps(1_000_000 + i64::from(step) * STEP_MICROS), step);
         }
     }
 

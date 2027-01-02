@@ -7,7 +7,7 @@
 //! These tables ARE the save system — player rows are never deleted on
 //! disconnect.
 
-use attacks::{damage_entity, respawn_player};
+use attacks::{damage_entity, respawn_player, Target};
 use game_shared::border::HANDOFF_AT_M;
 use game_shared::collision::format::{collision_hash, ManifestChunk};
 use game_shared::collision::{ChunkStore, CELL_MISSING};
@@ -17,9 +17,6 @@ use game_shared::combat::{
 };
 use game_shared::hash::fnv1a_64;
 use game_shared::motion::broadphase::Broadphase;
-use game_shared::motion::combat::{
-    hitscan, projectile_step, HitKind, Projectile as SimProjectile, SweepOutcome,
-};
 use game_shared::motion::{self, MotionConfig, MotionState, MoveIntent};
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::schema::{
@@ -432,7 +429,7 @@ pub struct ActiveCast {
     #[primary_key]
     entity_id: u64,
     ability_id: u16,
-    target_entity_id: u64,
+    target: Option<Target>,
     #[index(btree)]
     cell_id: u64,
     start_micros: i64,

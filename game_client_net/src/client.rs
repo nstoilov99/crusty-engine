@@ -15,7 +15,7 @@ use game_shared::border::Walls;
 use game_shared::combat::{self, Abilities, Ability, AbilityId, NO_ABILITIES};
 use game_shared::net::local::local_port;
 use game_shared::net::protocol::{
-    ActorId, ClientInput, EntityState, ModuleAddr, NetId, Seen, WorldSnapshot,
+    ActorId, ClientInput, EntityState, ModuleAddr, NetId, Seen, Target, WorldSnapshot,
 };
 use game_shared::net::schema::{version_compatible, MAX_UNANSWERED, PROTOCOL_VERSION, ZONE_FULL};
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
@@ -31,7 +31,7 @@ use crate::link::{player_row, take, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{
     self as rows, cast_ability, connected_to, despawn_npc, dev_damage, dev_teleport, enter_world,
     run_parity_trace, submit_inputs, take_over, AbilityCooldownTableAccess, AbilityTableAccess,
-    ActiveCastTableAccess, ArrivalTableAccess, BorderState, BorderTableAccess, Config,
+    ActiveCastTableAccess, Actor, ArrivalTableAccess, BorderState, BorderTableAccess, Config,
     DbConnection, InputSample, OwnPlayer, ParityResultTableAccess, Player, ProjectileTableAccess,
     TransitTableAccess,
 };
@@ -66,8 +66,10 @@ pub fn local_time_us() -> u64 {
 /// extrapolates `pos + vel·dt − ½·g·dt²·ẑ` from `server_time_us`.
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectileView {
-    /// Its generation is always 1: a projectile has one life (contract §1.1).
-    pub row: NetId,
+    /// The same number in every zone that has it.
+    pub attack: u64,
+    /// The zone whose row this is.
+    pub zone_id: u32,
     pub pos: [f32; 3],
     pub vel: [f32; 3],
     pub server_time_us: u64,
@@ -119,7 +121,6 @@ pub struct Cooldown {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ActiveCastView {
     pub ability_id: u16,
-    pub target_entity_id: u64,
     pub start_us: u64,
     pub finish_us: u64,
 }
@@ -453,18 +454,19 @@ impl SpacetimeNetClient {
         }
     }
 
-    /// M7 D6: request a cast. Fire-and-forget — nobody is told of a refusal, by the server
-    /// or here; the client observes effects (hp/mana/cooldown rows).
-    ///
-    /// A target in another zone is not sent: its number may be somebody else's in
-    /// this one (contract §1.1).
-    pub fn cast_ability(&mut self, ability_id: u16, target: Option<NetId>) {
-        let Some(conn) = self.conn() else {
-            return;
-        };
-        if target.is_none_or(|row| self.zone_id() == Some(row.zone_id)) {
-            let entity_id = target.map_or(0, |row| row.entity_id);
-            let _ = conn.reducers.cast_ability(ability_id, entity_id);
+    /// M7 D6: request a cast. Fire-and-forget — nobody is told of a refusal; the client
+    /// observes effects (hp/mana/cooldown rows).
+    pub fn cast_ability(&mut self, ability_id: u16, target: Option<Target>) {
+        if let Some(conn) = self.conn() {
+            let target = target.map(|target| rows::Target {
+                who: match target.who.id {
+                    ActorId::Player(character_id) => Actor::Player(character_id),
+                    ActorId::Npc { entity_id, .. } => Actor::Npc(entity_id),
+                },
+                generation: target.who.generation,
+                zone_id: target.zone_id,
+            });
+            let _ = conn.reducers.cast_ability(ability_id, target);
         }
     }
 
@@ -515,7 +517,6 @@ impl SpacetimeNetClient {
             .find(&p.entity_id)
             .map(|c| ActiveCastView {
                 ability_id: c.ability_id,
-                target_entity_id: c.target_entity_id,
                 start_us: c.start_micros.max(0) as u64,
                 finish_us: c.finish_micros.max(0) as u64,
             });
@@ -542,7 +543,6 @@ impl SpacetimeNetClient {
             .find(&row.entity_id)
             .map(|c| ActiveCastView {
                 ability_id: c.ability_id,
-                target_entity_id: c.target_entity_id,
                 start_us: c.start_micros.max(0) as u64,
                 finish_us: c.finish_micros.max(0) as u64,
             })
@@ -578,14 +578,11 @@ impl SpacetimeNetClient {
             projectiles
                 .iter()
                 .map(|p| ProjectileView {
-                    row: NetId {
-                        zone_id,
-                        entity_id: p.entity_id,
-                        generation: 1,
-                    },
+                    attack: p.attack,
+                    zone_id,
                     pos: [p.x, p.y, p.z],
                     vel: [p.vx, p.vy, p.vz],
-                    server_time_us: p.last_update_micros.max(0) as u64,
+                    server_time_us: p.at_micros.max(0) as u64,
                 })
                 .collect()
         };

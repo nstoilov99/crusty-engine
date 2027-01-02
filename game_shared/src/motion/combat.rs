@@ -5,7 +5,7 @@
 //! only in M6 — no replication; M7 decides projectile representation.
 
 use super::broadphase::Broadphase;
-use super::MotionConfig;
+use super::{MotionConfig, MOVE_DT};
 use crate::collision::{ChunkStore, TriangleFlags, TriangleId};
 use glam::Vec3;
 use parry3d::math::{Point, Vector};
@@ -108,6 +108,29 @@ pub struct Projectile {
 pub enum SweepOutcome {
     Hit(Hit),
     Flying(Projectile),
+}
+
+/// It starts inside the body of its caster, and goes through them for so many steps.
+const PASSES_CASTER_STEPS: u32 = 2;
+
+/// Takes a projectile through these of its steps, which count from 1 at the launch, or to the
+/// first hit.
+pub fn fly(
+    cfg: &MotionConfig,
+    store: &ChunkStore,
+    targets: &Broadphase,
+    caster: Option<u64>,
+    mut at: Projectile,
+    steps: std::ops::RangeInclusive<u32>,
+) -> SweepOutcome {
+    for step in steps {
+        let passed = caster.filter(|_| step <= PASSES_CASTER_STEPS);
+        match projectile_step(cfg, store, targets, passed, at, cfg.gravity, MOVE_DT) {
+            SweepOutcome::Flying(next) => at = next,
+            hit => return hit,
+        }
+    }
+    SweepOutcome::Flying(at)
 }
 
 /// One fixed-step projectile advance (the server's movement tick, 50 ms):

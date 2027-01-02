@@ -176,7 +176,7 @@ impl Game {
 
     fn cast(&mut self, id: u16) {
         let target = self.target.world.as_ref().and_then(|w| w.own_state());
-        let target = target.expect("in the world").row;
+        let target = target.expect("in the world").as_target();
         self.caster.client.cast_ability(id, Some(target));
     }
 
