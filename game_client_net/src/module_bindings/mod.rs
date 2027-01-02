@@ -14,13 +14,19 @@ pub mod account_table;
 pub mod account_type;
 pub mod active_cast_table;
 pub mod active_cast_type;
+pub mod actor_type;
 pub mod admit_outbox_type;
 pub mod admit_player_reducer;
 pub mod admitted_type;
+pub mod aimed_type;
 pub mod arrival_table;
 pub mod arrival_type;
 pub mod ask_outbox_type;
 pub mod ask_transfer_reducer;
+pub mod attack_counts_type;
+pub mod attack_outbox_type;
+pub mod attack_type;
+pub mod attacks_from_neighbour_reducer;
 pub mod border_state_type;
 pub mod border_table;
 pub mod border_type;
@@ -33,17 +39,23 @@ pub mod config_table;
 pub mod config_type;
 pub mod connected_to_reducer;
 pub mod crossing_type;
+pub mod damage_type;
 pub mod despawn_npc_reducer;
 pub mod dev_damage_reducer;
 pub mod dev_fail_results_reducer;
+pub mod dev_hold_attacks_reducer;
+pub mod dev_teleport_npc_reducer;
 pub mod dev_teleport_reducer;
 pub mod enter_world_reducer;
 pub mod entity_allocator_type;
 pub mod entity_coarse_table;
 pub mod entity_coarse_type;
 pub mod failing_results_type;
+pub mod flight_type;
+pub mod for_zone_type;
 pub mod handoff_log_type;
 pub mod happened_type;
+pub mod held_attacks_type;
 pub mod held_intent_type;
 pub mod input_sample_type;
 pub mod keeps_place_type;
@@ -53,8 +65,10 @@ pub mod move_timer_type;
 pub mod moved_to_table;
 pub mod moved_to_type;
 pub mod neighbour_state_type;
+pub mod nova_type;
 pub mod npc_table;
 pub mod npc_type;
+pub mod over_type;
 pub mod own_player_table;
 pub mod own_player_type;
 pub mod parity_result_table;
@@ -71,21 +85,27 @@ pub mod projectile_table;
 pub mod projectile_type;
 pub mod publish_abilities_reducer;
 pub mod put_collision_reducer;
+pub mod queued_type;
+pub mod recent_hit_type;
+pub mod recent_nova_type;
 pub mod report_outbox_type;
 pub mod report_to_neighbour_reducer;
 pub mod run_parity_trace_reducer;
 pub mod seed_offline_players_reducer;
 pub mod set_build_id_reducer;
 pub mod set_player_limit_reducer;
+pub mod shot_type;
 pub mod submit_inputs_reducer;
 pub mod take_over_reducer;
 pub mod taken_over_type;
+pub mod target_type;
 pub mod tick_timer_type;
 pub mod tombstone_table;
 pub mod tombstone_type;
 pub mod transit_table;
 pub mod transit_type;
 pub mod use_world_reducer;
+pub mod waiting_type;
 pub mod world_cell_type;
 pub mod zone_table;
 pub mod zone_type;
@@ -98,13 +118,19 @@ pub use account_table::*;
 pub use account_type::Account;
 pub use active_cast_table::*;
 pub use active_cast_type::ActiveCast;
+pub use actor_type::Actor;
 pub use admit_outbox_type::AdmitOutbox;
 pub use admit_player_reducer::admit_player;
 pub use admitted_type::Admitted;
+pub use aimed_type::Aimed;
 pub use arrival_table::*;
 pub use arrival_type::Arrival;
 pub use ask_outbox_type::AskOutbox;
 pub use ask_transfer_reducer::ask_transfer;
+pub use attack_counts_type::AttackCounts;
+pub use attack_outbox_type::AttackOutbox;
+pub use attack_type::Attack;
+pub use attacks_from_neighbour_reducer::attacks_from_neighbour;
 pub use border_state_type::BorderState;
 pub use border_table::*;
 pub use border_type::Border;
@@ -117,17 +143,23 @@ pub use config_table::*;
 pub use config_type::Config;
 pub use connected_to_reducer::connected_to;
 pub use crossing_type::Crossing;
+pub use damage_type::Damage;
 pub use despawn_npc_reducer::despawn_npc;
 pub use dev_damage_reducer::dev_damage;
 pub use dev_fail_results_reducer::dev_fail_results;
+pub use dev_hold_attacks_reducer::dev_hold_attacks;
+pub use dev_teleport_npc_reducer::dev_teleport_npc;
 pub use dev_teleport_reducer::dev_teleport;
 pub use enter_world_reducer::enter_world;
 pub use entity_allocator_type::EntityAllocator;
 pub use entity_coarse_table::*;
 pub use entity_coarse_type::EntityCoarse;
 pub use failing_results_type::FailingResults;
+pub use flight_type::Flight;
+pub use for_zone_type::ForZone;
 pub use handoff_log_type::HandoffLog;
 pub use happened_type::Happened;
+pub use held_attacks_type::HeldAttacks;
 pub use held_intent_type::HeldIntent;
 pub use input_sample_type::InputSample;
 pub use keeps_place_type::KeepsPlace;
@@ -137,8 +169,10 @@ pub use move_timer_type::MoveTimer;
 pub use moved_to_table::*;
 pub use moved_to_type::MovedTo;
 pub use neighbour_state_type::NeighbourState;
+pub use nova_type::Nova;
 pub use npc_table::*;
 pub use npc_type::Npc;
+pub use over_type::Over;
 pub use own_player_table::*;
 pub use own_player_type::OwnPlayer;
 pub use parity_result_table::*;
@@ -155,21 +189,27 @@ pub use projectile_table::*;
 pub use projectile_type::Projectile;
 pub use publish_abilities_reducer::publish_abilities;
 pub use put_collision_reducer::put_collision;
+pub use queued_type::Queued;
+pub use recent_hit_type::RecentHit;
+pub use recent_nova_type::RecentNova;
 pub use report_outbox_type::ReportOutbox;
 pub use report_to_neighbour_reducer::report_to_neighbour;
 pub use run_parity_trace_reducer::run_parity_trace;
 pub use seed_offline_players_reducer::seed_offline_players;
 pub use set_build_id_reducer::set_build_id;
 pub use set_player_limit_reducer::set_player_limit;
+pub use shot_type::Shot;
 pub use submit_inputs_reducer::submit_inputs;
 pub use take_over_reducer::take_over;
 pub use taken_over_type::TakenOver;
+pub use target_type::Target;
 pub use tick_timer_type::TickTimer;
 pub use tombstone_table::*;
 pub use tombstone_type::Tombstone;
 pub use transit_table::*;
 pub use transit_type::Transit;
 pub use use_world_reducer::use_world;
+pub use waiting_type::Waiting;
 pub use world_cell_type::WorldCell;
 pub use zone_table::*;
 pub use zone_type::Zone;
@@ -189,9 +229,13 @@ pub enum Reducer {
     AskTransfer {
         transfer: u64,
     },
+    AttacksFromNeighbour {
+        world: u64,
+        attacks: Vec<Vec<u8>>,
+    },
     CastAbility {
         ability_id: u16,
-        target_entity_id: u64,
+        target: Option<Target>,
     },
     ConnectedTo {
         zones: Vec<u32>,
@@ -206,10 +250,18 @@ pub enum Reducer {
     DevFailResults {
         on: bool,
     },
+    DevHoldAttacks {
+        on: bool,
+    },
     DevTeleport {
         x: f32,
         y: f32,
         z: f32,
+    },
+    DevTeleportNpc {
+        entity_id: u64,
+        x: f32,
+        y: f32,
     },
     EnterWorld,
     Ping {
@@ -262,12 +314,15 @@ impl __sdk::Reducer for Reducer {
         match self {
             Reducer::AdmitPlayer { .. } => "admit_player",
             Reducer::AskTransfer { .. } => "ask_transfer",
+            Reducer::AttacksFromNeighbour { .. } => "attacks_from_neighbour",
             Reducer::CastAbility { .. } => "cast_ability",
             Reducer::ConnectedTo { .. } => "connected_to",
             Reducer::DespawnNpc { .. } => "despawn_npc",
             Reducer::DevDamage { .. } => "dev_damage",
             Reducer::DevFailResults { .. } => "dev_fail_results",
+            Reducer::DevHoldAttacks { .. } => "dev_hold_attacks",
             Reducer::DevTeleport { .. } => "dev_teleport",
+            Reducer::DevTeleportNpc { .. } => "dev_teleport_npc",
             Reducer::EnterWorld => "enter_world",
             Reducer::Ping { .. } => "ping",
             Reducer::PublishAbilities { .. } => "publish_abilities",
@@ -298,13 +353,18 @@ impl __sdk::Reducer for Reducer {
                     transfer: transfer.clone(),
                 })
             }
-            Reducer::CastAbility {
-                ability_id,
-                target_entity_id,
-            } => __sats::bsatn::to_vec(&cast_ability_reducer::CastAbilityArgs {
-                ability_id: ability_id.clone(),
-                target_entity_id: target_entity_id.clone(),
-            }),
+            Reducer::AttacksFromNeighbour { world, attacks } => {
+                __sats::bsatn::to_vec(&attacks_from_neighbour_reducer::AttacksFromNeighbourArgs {
+                    world: world.clone(),
+                    attacks: attacks.clone(),
+                })
+            }
+            Reducer::CastAbility { ability_id, target } => {
+                __sats::bsatn::to_vec(&cast_ability_reducer::CastAbilityArgs {
+                    ability_id: ability_id.clone(),
+                    target: target.clone(),
+                })
+            }
             Reducer::ConnectedTo { zones } => {
                 __sats::bsatn::to_vec(&connected_to_reducer::ConnectedToArgs {
                     zones: zones.clone(),
@@ -326,11 +386,23 @@ impl __sdk::Reducer for Reducer {
                     on: on.clone(),
                 })
             }
+            Reducer::DevHoldAttacks { on } => {
+                __sats::bsatn::to_vec(&dev_hold_attacks_reducer::DevHoldAttacksArgs {
+                    on: on.clone(),
+                })
+            }
             Reducer::DevTeleport { x, y, z } => {
                 __sats::bsatn::to_vec(&dev_teleport_reducer::DevTeleportArgs {
                     x: x.clone(),
                     y: y.clone(),
                     z: z.clone(),
+                })
+            }
+            Reducer::DevTeleportNpc { entity_id, x, y } => {
+                __sats::bsatn::to_vec(&dev_teleport_npc_reducer::DevTeleportNpcArgs {
+                    entity_id: entity_id.clone(),
+                    x: x.clone(),
+                    y: y.clone(),
                 })
             }
             Reducer::EnterWorld => __sats::bsatn::to_vec(&enter_world_reducer::EnterWorldArgs {}),
@@ -569,7 +641,7 @@ impl __sdk::DbUpdate for DbUpdate {
             .with_updates_by_pk(|row| &row.entity_id);
         diff.projectile = cache
             .apply_diff_to_table::<Projectile>("projectile", &self.projectile)
-            .with_updates_by_pk(|row| &row.entity_id);
+            .with_updates_by_pk(|row| &row.attack);
         diff.tombstone = cache
             .apply_diff_to_table::<Tombstone>("tombstone", &self.tombstone)
             .with_updates_by_pk(|row| &row.entity_id);

@@ -543,8 +543,8 @@ fn no_ability_has_numbers_that_its_kind_cannot_have() {
         ),
         (
             "range_m: 25.0",
-            "range_m: 50.0",
-            "firebolt, projectile_speed_mps: it has to be at least 49 for a Projectile",
+            "range_m: 45.0",
+            "firebolt, projectile_speed_mps: it has to be at least 46 for a Projectile",
         ),
         (
             "mps: 30.0",
@@ -554,7 +554,7 @@ fn no_ability_has_numbers_that_its_kind_cannot_have() {
         (
             "range_m: 8.0",
             "range_m: 1000000.0",
-            "nova, range_m: it has to be from 0 to 100",
+            "nova, range_m: it has to be from 0 to 47",
         ),
         (
             "cooldown_secs: 5.0",

@@ -4,18 +4,20 @@
 #![allow(unused, clippy::all)]
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
+use super::target_type::Target;
+
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub(super) struct CastAbilityArgs {
     pub ability_id: u16,
-    pub target_entity_id: u64,
+    pub target: Option<Target>,
 }
 
 impl From<CastAbilityArgs> for super::Reducer {
     fn from(args: CastAbilityArgs) -> Self {
         Self::CastAbility {
             ability_id: args.ability_id,
-            target_entity_id: args.target_entity_id,
+            target: args.target,
         }
     }
 }
@@ -35,8 +37,8 @@ pub trait cast_ability {
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
     /// /// Use [`cast_ability:cast_ability_then`] to run a callback after the reducer completes.
-    fn cast_ability(&self, ability_id: u16, target_entity_id: u64) -> __sdk::Result<()> {
-        self.cast_ability_then(ability_id, target_entity_id, |_, _| {})
+    fn cast_ability(&self, ability_id: u16, target: Option<Target>) -> __sdk::Result<()> {
+        self.cast_ability_then(ability_id, target, |_, _| {})
     }
 
     /// Request that the remote module invoke the reducer `cast_ability` to run as soon as possible,
@@ -48,7 +50,7 @@ pub trait cast_ability {
     fn cast_ability_then(
         &self,
         ability_id: u16,
-        target_entity_id: u64,
+        target: Option<Target>,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
             + Send
@@ -60,18 +62,13 @@ impl cast_ability for super::RemoteReducers {
     fn cast_ability_then(
         &self,
         ability_id: u16,
-        target_entity_id: u64,
+        target: Option<Target>,
 
         callback: impl FnOnce(&super::ReducerEventContext, Result<Result<(), String>, __sdk::InternalError>)
             + Send
             + 'static,
     ) -> __sdk::Result<()> {
-        self.imp.invoke_reducer_with_callback(
-            CastAbilityArgs {
-                ability_id,
-                target_entity_id,
-            },
-            callback,
-        )
+        self.imp
+            .invoke_reducer_with_callback(CastAbilityArgs { ability_id, target }, callback)
     }
 }

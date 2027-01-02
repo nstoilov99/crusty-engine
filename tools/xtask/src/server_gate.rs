@@ -20,12 +20,12 @@ use crate::at;
 use crate::handoffs::{HANDOFF_MS, Zones, percentile, settled, times};
 use crate::process::{stop, wait};
 use crate::project::{build_tool, nearest_rank, root, target_dir, write_json};
-use crate::spacetime::{Server, check_cli};
+use crate::spacetime::{Asker, Server, check_cli};
 use crate::world::{Database, Division, Filler};
 
 const USAGE: &str = "usage: cargo xtask server-gate [--runs <n>] [--minutes <n>] \
                      [--offline <players>] [--soak] [uniform-<bots> | hotspot-<bots> | \
-                     churn-<bots> | thrash-<bots> | seam-<bots> | seams-<bots> …]";
+                     churn-<bots> | thrash-<bots> | seam-<bots> | seams-<bots> | fight-<bots> …]";
 
 /// What the gate asks for. Anything less is a look and no gate.
 const SCENARIOS: [&str; 4] = ["uniform-250", "hotspot-250", "churn-100", "thrash-50"];
@@ -68,13 +68,15 @@ enum Kind {
     Seam,
     /// Along the borders of four.
     Seams,
+    /// Over the border of two zones.
+    Fight,
 }
 
 impl Kind {
     /// The bots play in this many of the zones, from the first on. 0: the world is one.
     fn zones(self) -> usize {
         match self {
-            Self::Seam => 2,
+            Self::Seam | Self::Fight => 2,
             Self::Seams => 4,
             _ => 0,
         }
@@ -158,6 +160,7 @@ fn scenario(name: &str, minutes: u64) -> Result<Scenario, String> {
         "thrash" => Kind::Thrash,
         "seam" => Kind::Seam,
         "seams" => Kind::Seams,
+        "fight" => Kind::Fight,
         _ => return Err(wrong()),
     };
     let bots = bots.parse().ok().filter(|bots| *bots > 0);
@@ -469,23 +472,28 @@ fn timing(ticks: &Ticks, window: &Window, bars: Bars) -> Vec<Line> {
         let tenths = window.round_trips.percentile(part);
         tenths.map(|tenths| tenths as f64 / 10.0)
     };
-    let ms = |what, value, bar: Option<f64>| match bar {
-        Some(bar) => held(what, value, "ms", Bar::AtMost(bar)),
-        None => measured(what, value, "ms"),
-    };
+    let ms = |what, value, bar: Option<f64>| line(what, value, "ms", bar.map(Bar::AtMost));
     let rate = Some(ticks.worst_rate());
-    let what = "ticks, worst minute";
     vec![
-        match bars.rate {
-            Some(bar) => held(what, rate, "/s", Bar::AtLeast(bar)),
-            None => measured(what, rate, "/s"),
-        },
+        line(
+            "ticks, worst minute",
+            rate,
+            "/s",
+            bars.rate.map(Bar::AtLeast),
+        ),
         ms("move_tick p95", ticks.percentile(0.95), bars.tick_p95),
         ms("move_tick maximum", ticks.percentile(1.0), bars.tick_max),
         ms("round trip p50", trip(0.5), bars.trip_p50),
         ms("round trip p95", trip(0.95), bars.trip_p95),
         pings(window),
     ]
+}
+
+fn line(what: &str, value: Option<f64>, unit: &str, bar: Option<Bar>) -> Line {
+    match bar {
+        Some(bar) => held(what, value, unit, bar),
+        None => measured(what, value, unit),
+    }
 }
 
 fn measured(what: &str, value: Option<f64>, unit: &str) -> Line {
@@ -557,7 +565,6 @@ impl Handoffs {
         let least = f64::from(scenario.bots) * scenario.minutes as f64 / 2.0;
         let of = |part| percentile(self.times.clone(), part);
         let off_by = |part| off.percentile(part).map(|mm| mm as f64 / 1000.0);
-        let wrong = self.wrong.first().cloned().unwrap_or_default();
         vec![
             held("players handed over", Some(count), "", Bar::AtLeast(least)),
             measured("handoff to the first input, p50", of(0.5), "ms"),
@@ -582,26 +589,58 @@ impl Handoffs {
                 Bar::AtMost(HANDOFF_OFF_M),
             ),
             shown("handoffs rolled back", self.rolled_back),
-            Line {
-                value: format!("{} {wrong}", self.wrong.len())
-                    .trim_end()
-                    .to_string(),
-                ..held(
-                    "players missing or twice",
-                    Some(self.wrong.len() as f64),
-                    "",
-                    Bar::AtMost(0.0),
-                )
-            },
+            missing_or_twice(Some(&self.wrong)),
         ]
+    }
+}
+
+/// What a zone has counted. `AttackCounts` of `server/game_module/src/across.rs` explains it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Attacks([u64; Self::COLUMNS.len()]);
+
+impl Attacks {
+    const COLUMNS: [&str; 10] = [
+        "calls", "sent", "again", "strikes", "bolts", "novas", "refused", "late", "lost", "twice",
+    ];
+
+    fn since(&self, before: &Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] - before.0[i]))
+    }
+
+    fn column(what: &str) -> usize {
+        let column = Self::COLUMNS.iter().position(|column| *column == what);
+        column.expect("one of the columns")
+    }
+
+    fn get(&self, what: &str) -> u64 {
+        self.0[Self::column(what)]
+    }
+
+    /// Of these zones, now.
+    fn read(ask: &Asker, databases: &[&str]) -> Result<Vec<Self>, String> {
+        let query = format!("SELECT {} FROM attack_counts", Self::COLUMNS.join(", "));
+        let of = |database: &&str| {
+            let rows = ask.rows(database, &query)?;
+            // There is none before the first attack.
+            let Some(row) = rows.first() else {
+                return Ok(Self::default());
+            };
+            let numbers = (0..Self::COLUMNS.len()).map(|i| row[i].as_u64());
+            let numbers: Option<Vec<u64>> = numbers.collect();
+            let numbers = numbers.and_then(|numbers| numbers.try_into().ok());
+            (numbers.map(Self)).ok_or_else(|| format!("'{query}' answered {row}"))
+        };
+        databases.iter().map(of).collect()
     }
 }
 
 /// Everything about one run of one scenario.
 struct Measured {
     report: Report,
-    /// Of `seams`.
+    /// Of `seams` and `fight`.
     handoffs: Option<Handoffs>,
+    /// Of `fight`: of each zone, when the window began and after every minute.
+    attacks: Vec<Vec<Attacks>>,
     /// Of the first zone, or the only one.
     ticks: Ticks,
     /// Of each zone that had any, by its number.
@@ -637,9 +676,11 @@ fn alone(machine: &Machine) -> Line {
 fn load(scenario: &Scenario, run: &Measured) -> Line {
     let full = 20.0 * f64::from(scenario.bots) * run.machine.seconds();
     let part = 100.0 * run.report.main.inputs_due as f64 / full;
-    // Churn is away for 1 to 3 s after every 10 to 20 s.
+    // Churn is away for 1 to 3 s after every 10 to 20 s. Who fights is dead for 5 s now and then,
+    // and stands still for a seventh of the time, to cast.
     let least = match scenario.kind {
         Kind::Churn => 75.0,
+        Kind::Fight => 70.0,
         _ => 90.0,
     };
     let what = "inputs of all bots";
@@ -667,7 +708,7 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
         Kind::Uniform => UNIFORM,
         Kind::Hotspot => HOTSPOT,
         Kind::Churn => CHURN,
-        Kind::Thrash | Kind::Seam | Kind::Seams => NO_BARS,
+        Kind::Thrash | Kind::Seam | Kind::Seams | Kind::Fight => NO_BARS,
     };
     let mut lines = match scenario.kind.zones() {
         0 => timing(&run.ticks, main, bars),
@@ -762,6 +803,10 @@ fn worst<T>(
 /// What bots saw over the borders of zones, and how each zone did.
 fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     let main = &run.report.main;
+    let bars = match scenario.kind {
+        Kind::Fight => UNIFORM,
+        _ => NO_BARS,
+    };
     let mut lines = Vec::new();
     for zone in 0..scenario.kind.zones() as u32 {
         let ticks = run.zones.get(&zone);
@@ -769,13 +814,25 @@ fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
         let trip = |part| Some(trips?.percentile(part)? as f64 / 10.0);
         let of = |what: &str| format!("zone {zone}: {what}");
         let rate = ticks.map(Ticks::worst_rate);
-        lines.push(measured(&of("ticks, worst minute"), rate, "/s"));
-        let p95 = ticks.and_then(|ticks| ticks.percentile(0.95));
-        lines.push(measured(&of("move_tick p95"), p95, "ms"));
-        lines.push(measured(&of("round trip p50"), trip(0.5), "ms"));
-        lines.push(measured(&of("round trip p95"), trip(0.95), "ms"));
+        let least = bars.rate.map(Bar::AtLeast);
+        lines.push(line(&of("ticks, worst minute"), rate, "/s", least));
+        let tick = |part| ticks.and_then(|ticks| ticks.percentile(part));
+        for (what, ms, bar) in [
+            ("move_tick p95", tick(0.95), bars.tick_p95),
+            ("move_tick maximum", tick(1.0), bars.tick_max),
+            ("round trip p50", trip(0.5), bars.trip_p50),
+            ("round trip p95", trip(0.95), bars.trip_p95),
+        ] {
+            lines.push(line(&of(what), ms, "ms", bar.map(Bar::AtMost)));
+        }
     }
     lines.push(pings(main));
+    let lost = Some(run.report.neighbours_lost as f64);
+    lines.push(held("links lost", lost, "", Bar::AtMost(0.0)));
+    if scenario.kind == Kind::Fight {
+        lines.extend(fights(scenario, run));
+        return lines;
+    }
 
     // Of the bots of a zone half walk along each of its borders. So the link to a zone
     // beside it is opened and closed again by one half, and the one across the corner by all.
@@ -828,9 +885,58 @@ fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
                 .lines(scenario, &main.crossings),
         );
     }
-    let lost = Some(run.report.neighbours_lost as f64);
-    lines.push(held("links lost", lost, "", Bar::AtMost(0.0)));
     lines
+}
+
+/// `fight`: what got over the border.
+fn fights(scenario: &Scenario, run: &Measured) -> Vec<Line> {
+    let mut lines = Vec::new();
+    // Each bot casts each of the three four times a minute if it lives.
+    let enough = f64::from(scenario.bots) / 2.0;
+    // Each minute of each zone.
+    let minutes = |zone: usize| {
+        let pairs = run.attacks.windows(2);
+        pairs.map(move |pair| pair[1][zone].since(&pair[0][zone]))
+    };
+    for zone in 0..scenario.kind.zones() {
+        let of = |what: &str| format!("zone {zone}: {what}");
+        let all: Vec<Attacks> = minutes(zone).collect();
+        // A run that was stopped has fewer.
+        let whole = all.len() as u64 == scenario.minutes;
+        for what in ["strikes", "bolts", "novas"] {
+            let least = all.iter().map(|n| n.get(what)).min().filter(|_| whole);
+            let least = least.map(|least| least as f64);
+            let what = of(&format!("{what} from beyond, worst minute"));
+            lines.push(held(&what, least, "", Bar::AtLeast(enough)));
+        }
+        let sum = |what| all.iter().map(|n| n.get(what)).sum::<u64>();
+        let again = whole.then(|| sum("again") as f64);
+        let what = of("second calls to a zone in one tick");
+        lines.push(held(&what, again, "", Bar::AtMost(0.0)));
+        for (what, n) in [
+            ("calls", sum("calls")),
+            ("attacks sent", sum("sent")),
+            ("attacks refused", sum("refused")),
+            ("attacks too late", sum("late")),
+            ("attacks at somebody who is gone", sum("lost")),
+            ("hits that were not the first", sum("twice")),
+        ] {
+            lines.push(shown(&of(what), n));
+        }
+    }
+    let wrong = run.handoffs.as_ref().map(|handoffs| &handoffs.wrong[..]);
+    lines.push(missing_or_twice(wrong));
+    lines
+}
+
+/// Who is not in exactly one zone. `None` if nobody has looked.
+fn missing_or_twice(wrong: Option<&[String]>) -> Line {
+    let count = wrong.map(|wrong| wrong.len() as f64);
+    let mut line = held("players missing or twice", count, "", Bar::AtMost(0.0));
+    if let Some(first) = wrong.and_then(|wrong| wrong.first()) {
+        line.value = format!("{} {first}", line.value);
+    }
+    line
 }
 
 /// The verdict of one run.
@@ -1043,6 +1149,22 @@ fn unix_time() -> Duration {
     since.unwrap_or_default()
 }
 
+/// The abilities of the file with a tenth of their damage, for a Nova that hits dozens:
+/// most of the players should be alive most of the time.
+fn weak_abilities() -> Result<String, String> {
+    let file = root().join("content/data/abilities.table");
+    let text = fs::read_to_string(&file).map_err(at(&file))?;
+    let line = |line: &str| match line.split_once("amount: ") {
+        Some((before, amount)) => {
+            let amount = amount.trim_end_matches(',').parse::<f32>();
+            let amount = amount.map_err(|e| format!("{}: {line}: {e}", file.display()))?;
+            Ok(format!("{before}amount: {:?},\n", amount / 10.0))
+        }
+        None => Ok(format!("{line}\n")),
+    };
+    text.lines().map(line).collect()
+}
+
 fn measure(
     root: &Path,
     dir: &Path,
@@ -1092,6 +1214,13 @@ fn measure(
         let limit = [scenario.bots.to_string()];
         run.server.call(name, "set_player_limit", &limit)?;
     }
+    let names: Vec<&str> = databases.iter().map(|d| d.name.as_str()).collect();
+    if scenario.kind == Kind::Fight {
+        let weak = serde_json::to_string(&weak_abilities()?).map_err(|e| e.to_string())?;
+        for name in &names {
+            (run.server).call(name, "publish_abilities", std::slice::from_ref(&weak))?;
+        }
+    }
     // The bots of one zone after another, by the zones' numbers.
     let modules: Vec<_> = databases.iter().map(|d| d.name.as_str()).collect();
     let modules = modules[..scenario.kind.zones().max(1)].join(",");
@@ -1136,7 +1265,21 @@ fn measure(
     let warm = run.sample_until(from, &server)?;
     // Of the warm-up only the last one counts.
     run.samples.drain(..run.samples.len() - 1);
+    let mut attacks = Vec::new();
     let main = match warm {
+        Some(_) if scenario.kind == Kind::Fight => {
+            let (ask, zones) = (run.server.asker()?, &names[..scenario.kind.zones()]);
+            attacks.push(Attacks::read(&ask, zones)?);
+            let mut last = warm;
+            for minute in 1..=scenario.minutes as u32 {
+                last = run.sample_until(from + Duration::from_secs(60) * minute, &server)?;
+                if last.is_none() {
+                    break;
+                }
+                attacks.push(Attacks::read(&ask, zones)?);
+            }
+            last
+        }
         Some(_) => run.sample_until(to, &server)?,
         None => None,
     };
@@ -1181,13 +1324,14 @@ fn measure(
     let first = ticks.values().next().ok_or("no zone has a tick")?;
     let measured = length.min(window.1.at.saturating_sub(from));
     let whole = |ticks: &Vec<Tick>| Ticks::of(ticks, from, measured);
-    let names: Vec<&str> = databases.iter().map(|d| d.name.as_str()).collect();
-    let handoffs = (scenario.kind == Kind::Seams && stopped.is_none())
+    let is_audited = matches!(scenario.kind, Kind::Seams | Kind::Fight);
+    let handoffs = (is_audited && stopped.is_none())
         .then(|| Handoffs::read(&run.server, &names, from, to))
         .transpose()?;
     Ok(Measured {
         report,
         handoffs,
+        attacks,
         ticks: whole(first),
         zones: ticks.iter().map(|(id, of)| (*id, whole(of))).collect(),
         recovery_ticks: recovery.map(|from| Ticks::of(first, from, RECOVERY)),
@@ -1480,7 +1624,7 @@ mod tests {
             corrections: Counts::default(),
             acks_off_record: 0,
             crossings: Counts([(500, 125)].into()),
-            zone_trips: BTreeMap::new(),
+            zone_trips: BTreeMap::from([0, 1].map(|zone| (zone, Counts([(400, 990)].into())))),
             beyond: everywhere(Counts([(250, 10)].into())),
             longest_gap: 1000,
             twice: 0,
@@ -1507,8 +1651,12 @@ mod tests {
                 rolled_back: 3,
                 wrong: Vec::new(),
             }),
+            // One call in each tick, and a hit of each kind for each bot.
+            attacks: [[5; 10], [1005, 1205, 5, 55, 55, 55, 5, 5, 5, 5]]
+                .map(|counts| vec![Attacks(counts); 2])
+                .to_vec(),
             ticks: ticks(),
-            zones: BTreeMap::new(),
+            zones: BTreeMap::from([0, 1].map(|zone| (zone, ticks()))),
             recovery_ticks: Some(ticks()),
             machine: Machine {
                 window: (sample(0, 0.0, 100, 0.0), sample(60, 60.0, 110, 150.0)),
@@ -1528,7 +1676,7 @@ mod tests {
 
     #[test]
     fn every_bar_holds_at_its_limit() {
-        for name in SCENARIOS.iter().chain(&SEAMS) {
+        for name in SCENARIOS.iter().chain(&SEAMS).chain(&["fight-100"]) {
             assert_eq!(failures(name, &good()), [""; 0], "{name}");
         }
     }
@@ -1536,7 +1684,7 @@ mod tests {
     #[test]
     fn every_bar_fails_beyond_its_limit() {
         type Change = fn(&mut Measured);
-        let cases: [(&str, &str, Change); 32] = [
+        let cases: [(&str, &str, Change); 40] = [
             ("uniform-250", "ticks, worst minute", |run| {
                 run.ticks.rates[0] = 19.49;
             }),
@@ -1650,6 +1798,41 @@ mod tests {
             }),
             ("seams-250", "links lost", |run| {
                 run.report.neighbours_lost = 1;
+            }),
+            ("fight-100", "zone 1: ticks, worst minute", |run| {
+                run.zones.get_mut(&1).expect("there").rates[0] = 19.49;
+            }),
+            ("fight-100", "zone 0: move_tick p95", |run| {
+                run.zones.get_mut(&0).expect("there").ms.fill(35.1);
+            }),
+            ("fight-100", "zone 1: round trip p95", |run| {
+                let trips = Counts([(1, 940), (801, 60)].into());
+                run.report.main.zone_trips.insert(1, trips);
+            }),
+            (
+                "fight-100",
+                "zone 0: strikes from beyond, worst minute",
+                |run| run.attacks[1][0].0[Attacks::column("strikes")] = 54,
+            ),
+            (
+                "fight-100",
+                "zone 1: bolts from beyond, worst minute",
+                |run| run.attacks[1][1].0[Attacks::column("bolts")] = 54,
+            ),
+            (
+                "fight-100",
+                "zone 1: novas from beyond, worst minute",
+                |run| run.attacks[1][1].0[Attacks::column("novas")] = 54,
+            ),
+            (
+                "fight-100",
+                "zone 0: second calls to a zone in one tick",
+                |run| {
+                    run.attacks[1][0].0[Attacks::column("again")] = 6;
+                },
+            ),
+            ("fight-100", "players missing or twice", |run| {
+                run.handoffs = None;
             }),
         ];
         for (scenario, what, change) in cases {

@@ -4,120 +4,18 @@
 
 mod common;
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use common::{env, login, own_home, rows, Player, Raw};
-use game_client_net::module_bindings::{
-    dev_fail_results, dev_teleport, enter_world, set_player_limit, take_over,
+use common::{
+    actor, alone, at, border_is, character, client, database, env, go, is_in, limit, log_in, login,
+    lose_results, plays, rows, walk_until, Player, Raw,
 };
-use game_client_net::SpacetimeNetClient;
+use game_client_net::module_bindings::{dev_teleport, enter_world, take_over};
 use game_shared::border::CLOSED_AT_M;
 use game_shared::combat::NOVA;
-use game_shared::net::protocol::ActorId;
 use game_shared::net::schema::PLAYER_SPEED_MPS;
 use game_shared::net::traits::{DisconnectReason, NetEvent};
 use serde_json::Value;
-
-/// One test after the other, whatever became of the one before.
-fn alone() -> MutexGuard<'static, ()> {
-    static TURN: Mutex<()> = Mutex::new(());
-    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    own_home();
-    turn
-}
-
-fn database(zone: u32) -> String {
-    let world = env("CHECK_DATABASE");
-    match zone {
-        0 => world,
-        _ => format!("{world}-{zone}"),
-    }
-}
-
-fn client(name: &str) -> SpacetimeNetClient {
-    let mut client = SpacetimeNetClient::new();
-    client.set_world(env("CHECK_DATABASE"));
-    client.set_net_id(name.to_string());
-    client
-}
-
-fn log_in(zone: u32, name: &str) -> Player {
-    Player::connect(client(name), &database(zone)).entered()
-}
-
-fn owner(zone: u32) -> Raw {
-    Raw::connect(&database(zone), Some(env("CHECK_LOGIN")))
-}
-
-/// The results of handoffs from that zone get lost, or not any more.
-fn lose_results(zone: u32, lose: bool) {
-    assert_eq!(call!(owner(zone), dev_fail_results_then, lose), Ok(()));
-}
-
-fn limit(zone: u32, players: u32) {
-    assert_eq!(call!(owner(zone), set_player_limit_then, players), Ok(()));
-}
-
-fn actor(player: &Player) -> ActorId {
-    player.client.actor().expect("in the world")
-}
-
-fn character(player: &Player) -> u64 {
-    match actor(player) {
-        ActorId::Player(character_id) => character_id,
-        other => panic!("{other} is no player"),
-    }
-}
-
-fn is_in(player: &Player, zone: u32) -> bool {
-    player.client.zone_id() == Some(zone)
-}
-
-fn at(player: &Player) -> [f32; 2] {
-    let [x, y, _] = player.pos.expect("a position");
-    [x, y]
-}
-
-/// To a place on the ground, in any zone.
-fn go(player: &mut Player, [x, y]: [f32; 2]) {
-    let zone = u32::from(x < 0.0) + 2 * u32::from(y < 0.0);
-    player.client.dev_go([x, y, 30.0]);
-    player.wait(&format!("at {x} {y}"), |p| {
-        let near = p.pos.is_some_and(|at| (at[0] - x).hypot(at[1] - y) < 0.5);
-        near && p.grounded && is_in(p, zone)
-    });
-    plays(player);
-}
-
-/// An input that is sent now is used.
-fn plays(player: &mut Player) {
-    let ack = player.ack;
-    player.walk([0.0, 0.0], 1);
-    player.wait("an input is used", |p| p.ack.1 > ack.1 && p.all_used());
-    assert_eq!(player.left, None);
-}
-
-/// Walks until that is so.
-fn walk_until(player: &mut Player, dir: [f32; 2], what: &str, done: impl Fn(&Player) -> bool) {
-    for _ in 0..200 {
-        if done(player) {
-            return;
-        }
-        player.walk(dir, 1);
-    }
-    panic!(
-        "not {what}, at {:?} in {:?}",
-        at(player),
-        player.client.zone_id()
-    );
-}
-
-fn border_is(player: &mut Player, zone: u32, open: bool) {
-    player.wait(&format!("the border to {zone}: {open}"), |p| {
-        p.client.crosses_to(zone) == open
-    });
-}
 
 /// In how many zones somebody has a row of each kind, once that has settled.
 fn is_once(character: u64) -> u32 {
@@ -461,7 +359,7 @@ fn a_full_zone() {
     limit(0, 0);
     let refused = Player::connect(client("full-new"), &database(0)).refused();
     limit(0, 250);
-    assert_eq!(refused, DisconnectReason::WorldFull);
+    assert_eq!(refused, DisconnectReason::ZoneFull);
 }
 
 /// The client is gone before the zone knows how it ended.

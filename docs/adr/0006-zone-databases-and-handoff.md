@@ -1,8 +1,7 @@
 # ADR 0006 — One database for each zone, and how a player gets from one to the next
 
 **Status:** accepted (2026-12-28) with the plan of M17, after three rounds of council review.
-Decisions 1 to 8 are built (M17.1 to M17.5); M17.6 and M17.7 in [the roadmap](../roadmap/ROADMAP.md)
-do the rest. What building them changed is marked in the text.
+All of them are built (M17.1 to M17.6); M17.7 in [the roadmap](../roadmap/ROADMAP.md) measures the whole. What building them changed is marked in the text.
 
 ## Context
 
@@ -93,6 +92,27 @@ again if the reducer for it fails; and some 900 calls a second are far too few t
    for 1 s. The price: whoever is just in transit is missed, a hit that the other zone refuses
    costs mana and cooldown, and a bolt can hit two people of different zones who stand about a
    metre apart.
+   *Changed 2027-01-02 (M17.6). The price, compared with a fight in one zone: an attack at somebody in another zone costs even if that zone
+   refuses it, and a bolt can hit a second person of another zone, mostly within two ticks of flight, 3 m for a Firebolt. Who is in transit is no longer missed.*
+   - **Nobody is safe by crossing.** In transit still nobody is hit. But whoever is admitted, or rolled
+     back, is tested there against what got to that place since they were let go: the steps of the
+     bolts there, and the Novas that the zone they left had not heard of. And they can be hit from then on, before their client is there, or a
+     client could make its player safe by taking its time.
+   - **What is done with a player goes along with them,** for 4 s: each attack that hit them, and each Nova
+     that their zone has heard of, hit or not. No other zone looks at it again.
+   - **An attack at somebody in transit waits** until the call to the next zone has run, and follows them there
+     or hits them here. So it cannot get there before them.
+   - **A bolt flies in steps of 50 ms counted from its launch,** so step n is the same place in every
+     zone. Each zone gives a copy to those it comes near to, before it flies on itself, and who ends it
+     tells them in which step. They fly theirs up to that step: somebody of theirs may stand nearer. If the bolt
+     hit somebody, they fly the last two steps before it only. If two zones know of a hit, the first step counts.
+   - **Until that is heard, a bolt can hit a second person in the other zone.** The two are farther apart if the calls between the zones are late.
+   - **A bolt that goes to another zone keeps the numbers of its first zone, as they were when the other one got its copy.** One that stays
+     in its zone takes the newest at the hit, as before (ADR 0008).
+   - **What is more than 1 s late does nothing:** an attack, a copy of a bolt, and a bolt in a zone that
+     stood still for so long.
+   - **The range of an ability is at most 47 m:** a zone has the ground for 64 m beyond its border, and
+     somebody can stand 17 m outside, after a rollback. There is a wall, as at a closed border.
 10. **SpacetimeDB is upgraded first,** to a release with several calls under way. On 2.19.0 the last
     of 50 small calls queued at once arrives after 0.06 s, so a handoff starts with a call for each
     player; the gate measures whole handoffs. A call for several players would need one result for

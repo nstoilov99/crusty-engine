@@ -6,8 +6,9 @@
 use super::protocol::{ActorId, ActorRef};
 use uuid::Uuid;
 
-/// v12: M17.5, a border says why it is closed, and `take_over` names the connected zones.
-pub const PROTOCOL_VERSION: u32 = 12;
+/// v13: M17.6, `cast_ability` takes a `Target`, a projectile is named by its attack, and zones tell
+/// each other of attacks over a border.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// The scene that the server's module simulates, below `content/`. The server
 /// announces it in its `config` row.
@@ -25,8 +26,8 @@ pub const INPUT_SEND_HZ: u32 = 20;
 /// (contract § 5), and a server takes no more.
 pub const MAX_UNANSWERED: usize = 40;
 
-/// Why a zone refuses a login when it has no room. The client knows it by this.
-pub const WORLD_IS_FULL: &str = "this part of the world is full";
+/// What a zone without room answers to a login. For the client, which has words of its own.
+pub const ZONE_FULL: &str = "zone_full";
 
 /// Shared walk speed, consumed by `MotionConfig::default()` on both sides
 /// (M6: the server is authoritative; the client predicts with the same

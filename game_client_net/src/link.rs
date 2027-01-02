@@ -522,7 +522,7 @@ pub(crate) fn player_row(zone_id: u32, p: &Player) -> NetId {
     }
 }
 
-fn player_state(zone_id: u32, p: &Player, pos: &PlayerPos) -> EntityState {
+pub fn player_state(zone_id: u32, p: &Player, pos: &PlayerPos) -> EntityState {
     let pose = PackedPose {
         cell_id: pos.cell_id,
         x: pos.x,

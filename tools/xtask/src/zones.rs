@@ -1,8 +1,8 @@
 //! `cargo xtask zones-check`: a world of four zones is hosted as `cargo xtask host
 //! --zones` does it, people play in each zone, the server is killed, and the world is
-//! hosted again. Then they look over the borders and cross them. The checks of what players
-//! see are the live tests in `zones.rs`, `seams.rs`, `handoff.rs` and
-//! `crossing.rs` of `game_client_net/tests`.
+//! hosted again. Then they look over the borders, cross them and fight over them. The
+//! checks of what players see are the live tests in `zones.rs`, `seams.rs`, `handoff.rs`,
+//! `crossing.rs` and `fights.rs` of `game_client_net/tests`.
 
 use std::fs;
 use std::time::Duration;
@@ -135,6 +135,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     if !test("after_a_kill")? {
         return Ok(false);
     }
+    // On a busy machine the disk holds a server up for a second and more, and then its borders
+    // close, as they should. So this one keeps nothing.
+    let quick = Throwaway::new("zones-check-quick")?;
+    quick.server.start(true)?;
+    publish(&quick.server, &four, false)?;
     let seams = [
         "two_over_a_border",
         "four_at_the_corner",
@@ -145,7 +150,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         "leaving_while_a_neighbour_opens",
         "a_neighbour_that_cannot_be_reached",
     ];
-    if !run.live_tests(WORLD, "seams", &seams)? {
+    if !quick.live_tests(WORLD, "seams", &seams)? {
         return Ok(false);
     }
     let handoff = [
@@ -162,7 +167,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         "casting_and_dying_on_the_way",
         "who_logs_out_is_where_they_stopped",
     ];
-    if !run.live_tests(WORLD, "handoff", &handoff)? {
+    if !quick.live_tests(WORLD, "handoff", &handoff)? {
         return Ok(false);
     }
     let crossing = [
@@ -177,7 +182,30 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         "a_full_zone_is_a_wall",
         "a_border_that_closes_on_the_way",
     ];
-    if !run.live_tests(WORLD, "crossing", &crossing)? {
+    if !quick.live_tests(WORLD, "crossing", &crossing)? {
+        return Ok(false);
+    }
+    let fights = [
+        "as_if_there_were_no_border",
+        "a_wall_between_them",
+        "an_npc_over_the_border",
+        "a_nova_while_somebody_crosses",
+        "a_strike_while_somebody_crosses",
+        "a_bolt_while_somebody_crosses",
+        "at_the_corner_and_back",
+        "who_stands_in_the_way",
+        "who_stands_behind",
+        "who_stood_far_before",
+        "the_attacker_crosses",
+        "before_the_client_has_taken_over",
+        "a_kill_over_the_border",
+        "two_zones_with_other_numbers",
+        "the_old_zone_does_not_know_yet",
+        "a_handoff_that_is_refused",
+        "attacks_that_come_late",
+        "only_a_neighbour_tells_of_attacks",
+    ];
+    if !quick.live_tests(WORLD, "fights", &fights)? {
         return Ok(false);
     }
 

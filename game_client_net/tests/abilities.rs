@@ -176,7 +176,7 @@ impl Game {
 
     fn cast(&mut self, id: u16) {
         let target = self.target.world.as_ref().and_then(|w| w.own_state());
-        let target = target.expect("in the world").row;
+        let target = target.expect("in the world").as_target();
         self.caster.client.cast_ability(id, Some(target));
     }
 
@@ -230,7 +230,7 @@ fn abilities() -> Rows {
     let nova = rows.get_mut("nova").expect("there");
     (nova.mana_cost, nova.amount, nova.cooldown_secs) = (0.0, 1.0, 3.0);
     let bolt = rows.get_mut("firebolt").expect("there");
-    (bolt.range_m, bolt.projectile_speed_mps) = (61.0, 60.0);
+    (bolt.range_m, bolt.projectile_speed_mps) = (46.0, 50.0);
     (bolt.cast_secs, bolt.mana_cost, bolt.amount) = (0.6, 1.0, 5.0);
     rows
 }
@@ -374,8 +374,9 @@ fn a_cooldown_changes_while_people_play() {
 fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
     let mut game = game();
     // No NPC walks between them.
-    game.stand([40.0, 40.0, 2.0], [40.0, -20.0, 2.0]);
-    let old = abilities();
+    game.stand([40.0, 40.0, 2.0], [40.0, -5.0, 2.0]);
+    // Long enough to publish in, on a busy machine too.
+    let old = with(&abilities(), "firebolt", |it| it.cast_secs = 2.5);
     let mana = |game: &Game| game.caster.client.own_combat().expect("own rows").mana;
     let start = |game: &mut Game| {
         game.publish(&old);
@@ -393,7 +394,7 @@ fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
         (it.mana_cost, it.amount, it.cast_secs) = (60.0, 7.0, 10.0);
     }));
     game.wait("flying", |game| game.seen.is_flying());
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(5));
     assert!(mana(&game) < 50.0, "{}", mana(&game));
     game.is_hit_to(hp - 7.0);
 
@@ -426,7 +427,8 @@ fn a_cast_and_a_bolt_end_by_the_newest_numbers() {
     // The fastest one does not go past somebody who is near.
     game.stand([40.0, 40.0, 2.0], [40.0, 35.0, 2.0]);
     game.publish(&with(&old, "firebolt", |it| {
-        it.projectile_speed_mps = 200.0
+        // Faster than it is cast anew.
+        (it.projectile_speed_mps, it.cast_secs) = (200.0, 0.6);
     }));
     game.cast_until_hit(FIREBOLT.0);
     assert_eq!(game.hp(), hp - 5.0);

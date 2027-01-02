@@ -34,11 +34,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use game_client_net::prediction::Prediction;
-use game_client_net::{OnlinePlayer, SpacetimeNetClient};
+use game_client_net::SpacetimeNetClient;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::MOVE_DT;
-use game_shared::net::protocol::{ActorId, ClientInput, ModuleAddr, NetId};
+use game_shared::net::protocol::{ActorId, ClientInput, EntityState, ModuleAddr, Target};
 use game_shared::net::schema::WORLD_COLLISION;
 use game_shared::net::traits::{DisconnectReason, NeighbourEvent, NetClient, NetEvent};
 
@@ -48,6 +48,7 @@ use report::{input_slots, Crossings, Presence, Report, Window, INPUT_INTERVAL};
 const BOTS_PER_THREAD: usize = 5;
 
 const STRIKE: u16 = 1;
+const FIREBOLT: u16 = 2;
 const NOVA: u16 = 3;
 
 /// How far a wandering bot strays from its place.
@@ -70,6 +71,19 @@ const SEAM_SPREAD: f32 = 8.0;
 /// Of `seams`: how far from the corner a bot walks. The two far zones open and close
 /// between these.
 const ARM: (f32, f32) = (16.0, 210.0);
+
+/// Of `fight`: the two sides stand in two rows along that border, so far from it and up to so
+/// far from the middle. They come from the second distance: nearer to it somebody on the wrong
+/// side would stay in the other zone.
+const ROW: (f32, f32) = (0.8, 24.0);
+const BEHIND: f32 = 8.0;
+/// Nobody stands still in a fight, and a client that does sends nothing: so far to either side.
+const SIDESTEP: f32 = 1.0;
+/// But for a Firebolt, which a step would end: from so long before its cast, until after it.
+const STOPS: Duration = Duration::from_millis(300);
+const CASTS: Duration = Duration::from_millis(1800);
+/// What a bot of `fight` casts, in turn. The mana comes back as fast as these cost it.
+const ROUND: [u16; 3] = [STRIKE, FIREBOLT, NOVA];
 
 /// On which side of the origin the zones of the greybox lie.
 fn side(zone: usize) -> [f32; 2] {
@@ -102,6 +116,7 @@ enum Scenario {
     Thrash,
     Seam,
     Seams,
+    Fight,
 }
 
 struct Args {
@@ -149,6 +164,7 @@ fn parse_args() -> Result<Args, String> {
         "thrash" => Scenario::Thrash,
         "seam" => Scenario::Seam,
         "seams" => Scenario::Seams,
+        "fight" => Scenario::Fight,
         other => return Err(format!("no scenario is called '{other}'")),
     };
     // From wall-clock time once; everything after is on a clock that no time
@@ -253,7 +269,7 @@ impl Rng {
 type Known = Mutex<HashMap<ActorId, u32>>;
 
 /// How old the state of a player is.
-fn age(unix: u64, p: &OnlinePlayer) -> Duration {
+fn age(unix: u64, p: &EntityState) -> Duration {
     Duration::from_micros(unix.saturating_sub(p.server_time_us))
 }
 
@@ -292,9 +308,11 @@ struct Bot {
     /// When the next input is due; `None` while it has nothing to send.
     next_input: Option<Instant>,
     next_cast: Instant,
+    casts: usize,
+    stands_until: Instant,
     next_sample: Instant,
     /// Another player who is alive.
-    target: Option<NetId>,
+    target: Option<Target>,
     /// `churn`: when it leaves or comes back.
     next_flip: Instant,
     connected: bool,
@@ -328,6 +346,7 @@ impl Bot {
                 let place = SEAM.map(|center| scatter(center, SEAM_SPREAD));
                 [place[0] * side(zone)[0], place[1]]
             }
+            Scenario::Fight => [ROW.0 * side(zone)[0], scatter(SEAM[1], ROW.1)],
             // How far it is on its way, and how far beside the border.
             Scenario::Seams => {
                 let (near, far) = ARM;
@@ -375,6 +394,8 @@ impl Bot {
             next_heading: now,
             next_input: None,
             next_cast: stagger(Duration::from_secs(6)),
+            casts: number as usize,
+            stands_until: now,
             next_sample: stagger(SAMPLE_INTERVAL),
             target: None,
             connected: true,
@@ -431,10 +452,25 @@ impl Bot {
             self.client.dev_go([place[0], place[1], 30.0]);
             self.placed = Some(place);
         }
-        let peaceful = matches!(args.scenario, Scenario::Seam | Scenario::Seams);
-        if now >= self.next_cast && self.alive && !peaceful {
-            self.next_cast = now + self.rng.seconds(3.0, 6.0);
-            let ability = self.target.map_or(NOVA, |_| STRIKE);
+        let ready = match args.scenario {
+            Scenario::Seam | Scenario::Seams => false,
+            Scenario::Fight => self.target.is_some() && self.to(self.home) < 2.0 * SIDESTEP,
+            _ => true,
+        };
+        if now >= self.next_cast && self.alive && ready {
+            let ability = match (args.scenario, self.target) {
+                (Scenario::Fight, _) => ROUND[self.casts % 3],
+                (_, Some(_)) => STRIKE,
+                (_, None) => NOVA,
+            };
+            self.casts += 1;
+            if ability == FIREBOLT {
+                self.stands_until = now + CASTS;
+            }
+            self.next_cast = match args.scenario {
+                Scenario::Fight => now + self.rng.seconds(4.5, 5.5),
+                _ => now + self.rng.seconds(3.0, 6.0),
+            };
             self.client.cast_ability(ability, self.target);
         }
     }
@@ -461,12 +497,14 @@ impl Bot {
         let yaw = dir[1].atan2(dir[0]);
         self.prediction
             .update(MOVE_DT, dir, yaw, sprint, false, &mut self.outgoing);
+        // Who stands still has nothing to say.
+        let due = (!self.outgoing.is_empty()).then_some(due);
         for input in self.outgoing.drain(..) {
             self.seq = input.seq;
             self.client.send_input(&input);
         }
         self.client.set_interest_hint([self.pos[0], self.pos[1]]);
-        Some(due)
+        due
     }
 
     fn poll(&mut self, windows: &mut Windows) {
@@ -593,7 +631,19 @@ impl Bot {
     /// moved.
     fn sample(&mut self, now: Instant, args: &Args, windows: &mut Windows) {
         let players = self.client.online_players();
-        self.target = players.iter().find(|p| p.alive).map(|p| p.row);
+        let mut alive = players.iter().filter(|p| p.alive);
+        let alive = match args.scenario {
+            Scenario::Fight => {
+                let own = self.playing_in();
+                let beyond = alive.filter(|p| p.row.zone_id != own);
+                beyond.min_by(|a, b| {
+                    let [a, b] = [a, b].map(|p| self.to([p.pos[0], p.pos[1]]));
+                    a.total_cmp(&b)
+                })
+            }
+            _ => alive.next(),
+        };
+        self.target = alive.map(|p| Target::of_row(p.actor, p.row));
         let swaps = self.client.interest_swap_count();
         let Some(window) = windows.at(now) else {
             self.swaps = (swaps, swaps, 0);
@@ -653,6 +703,11 @@ impl Bot {
         }
     }
 
+    /// How far it is to there.
+    fn to(&self, [x, y]: [f32; 2]) -> f32 {
+        (x - self.pos[0]).hypot(y - self.pos[1])
+    }
+
     /// Where it belongs now.
     fn place(&self, now: Instant, args: &Args) -> [f32; 2] {
         match args.scenario {
@@ -663,6 +718,8 @@ impl Bot {
                 let side = if self.across { -1.0 } else { 1.0 };
                 on_arm(self.zone, self.number, [end, side * self.home[1]])
             }
+            Scenario::Fight if self.placed.is_none() => [BEHIND * side(self.zone)[0], self.home[1]],
+            Scenario::Fight => self.home,
             Scenario::Hotspot if now < args.to => self.spot,
             Scenario::Hotspot => self.home,
             Scenario::Thrash => [BORDER, self.home[1]],
@@ -675,18 +732,27 @@ impl Bot {
         let to_place = [place[0] - self.pos[0], place[1] - self.pos[1]];
         let mut sprint = false;
         if args.scenario == Scenario::Seams {
-            let gone = |[x, y]: [f32; 2]| (x - self.pos[0]).hypot(y - self.pos[1]);
-            if gone(self.progress.0) > 2.0 {
+            if self.to(self.progress.0) > 2.0 {
                 self.progress = ([self.pos[0], self.pos[1]], now);
             }
             // At the end, or something is in the way.
             let stuck = now.duration_since(self.progress.1) > Duration::from_secs(3);
-            if gone(place) < ARRIVED || stuck {
+            if self.to(place) < ARRIVED || stuck {
                 self.outward = !self.outward;
                 self.across = !self.across;
                 self.progress.1 = now;
             }
             self.heading = to_place[1].atan2(to_place[0]);
+        } else if args.scenario == Scenario::Fight {
+            let stops = ROUND[self.casts % 3] == FIREBOLT && now + STOPS >= self.next_cast;
+            if self.to(place) < 2.0 * SIDESTEP && (stops || now < self.stands_until) {
+                return ([0.0, 0.0], false);
+            }
+            let side = if self.outward { SIDESTEP } else { -SIDESTEP };
+            if self.to([place[0], place[1] + side]) < SIDESTEP / 2.0 {
+                self.outward = !self.outward;
+            }
+            self.heading = (to_place[1] + side).atan2(to_place[0]);
         } else if args.scenario == Scenario::Thrash {
             if to_place[0].abs() > PACE {
                 self.heading = 0f32.atan2(to_place[0]);

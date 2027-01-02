@@ -12,13 +12,13 @@ pub mod module_bindings;
 mod client;
 mod clock;
 pub mod fill_world;
+mod flights;
 mod link;
 mod neighbours;
 pub mod prediction;
 mod sight;
 
 pub use client::{
-    local_time_us, ActiveCastView, Closed, Cooldown, OnlinePlayer, OwnCombat, ProjectileView,
-    SpacetimeNetClient,
+    local_time_us, ActiveCastView, Closed, Cooldown, OwnCombat, ProjectileView, SpacetimeNetClient,
 };
 pub use clock::NetClock;

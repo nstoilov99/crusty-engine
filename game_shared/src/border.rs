@@ -14,6 +14,10 @@ use crate::zones::area;
 pub const HANDOFF_AT_M: f32 = 4.0;
 /// A closed border is a wall here.
 pub const CLOSED_AT_M: f32 = 3.0;
+/// Nobody walks farther outside their zone, over an open border either: what fights over a border
+/// counts on it. Somebody whose handoff was rolled back gets as far: where they were let go, and
+/// the 40 inputs that their client brings then, at a sprint.
+pub const OUTSIDE_M: f32 = 17.0;
 /// The wall before the end of the collision that a zone has: wider than a player, who
 /// would stand over nothing.
 pub const EDGE_M: f32 = 1.0;
@@ -73,9 +77,15 @@ impl Place {
 
     /// Whether another zone has a place so near, along each axis.
     pub fn near_border(&self, at: Vec3, within: f32) -> bool {
-        near_cells(chunk_coord(at)).any(|cell| {
-            self.others.contains_key(&cell.into()) && axis_distance(cell, at.truncate()) <= within
-        })
+        !self.near(at, within).is_empty()
+    }
+
+    /// Which zones have a place so near, along each axis. It sees no further than a cell.
+    pub fn near(&self, at: Vec3, within: f32) -> BTreeSet<u32> {
+        near_cells(chunk_coord(at))
+            .filter(|cell| axis_distance(*cell, at.truncate()) <= within)
+            .filter_map(|cell| self.others.get(&cell.into()).copied())
+            .collect()
     }
 
     /// Where somebody who went from `from` to `to` in one step gets. `open` says whether the
@@ -92,14 +102,23 @@ impl Place {
             outside if outside < CLOSED_AT_M + 0.1 => outside.max(CLOSED_AT_M),
             outside => outside.max(HANDOFF_AT_M),
         };
-        // Whoever is past that one, because something else put or pushed them there, may come back.
+        let far = self.outside(from).max(OUTSIDE_M);
+        // Whoever is past the last one, because something else put or pushed them there, may come back.
         let past = self.past_edge(from);
         let allowed = |at: Vec3| {
-            self.past_edge(at) <= past
-                && (self.neighbour(at).is_none_or(&open) || self.outside(at) <= limit)
+            let limit = match self.neighbour(at) {
+                Some(zone) if open(zone) => far,
+                Some(_) => limit,
+                None => f32::MAX,
+            };
+            self.past_edge(at) <= past && self.outside(at) <= limit
         };
-        let x = furthest(from.x, to.x, limit, |x| allowed(Vec3::new(x, from.y, to.z)));
-        let y = furthest(from.y, to.y, limit, |y| allowed(Vec3::new(x, y, to.z)));
+        let x = furthest(from.x, to.x, [limit, far], |x| {
+            allowed(Vec3::new(x, from.y, to.z))
+        });
+        let y = furthest(from.y, to.y, [limit, far], |y| {
+            allowed(Vec3::new(x, y, to.z))
+        });
         Vec3::new(x, y, to.z)
     }
 
@@ -145,17 +164,21 @@ impl Walls {
 }
 
 /// The end of the way from `from` to `to`, or the last wall on it that is allowed. All walls
-/// are `limit` or [`EDGE_M`] beside the line between two cells. A step is far shorter than a
+/// are one of `limits` or [`EDGE_M`] beside the line between two cells. A step is far shorter than a
 /// cell.
-fn furthest(from: f32, to: f32, limit: f32, allowed: impl Fn(f32) -> bool) -> f32 {
+fn furthest(from: f32, to: f32, limits: [f32; 2], allowed: impl Fn(f32) -> bool) -> f32 {
     if allowed(to) {
         return to;
     }
+    let [near, far] = limits;
     let (low, high) = (from.min(to), from.max(to));
     let line = (from / CHUNK_SIZE).round();
     let walls = [line - 1.0, line, line + 1.0]
         .into_iter()
-        .flat_map(|line| [-limit, -EDGE_M, EDGE_M, limit].map(|by| line * CHUNK_SIZE + by))
+        .flat_map(|line| {
+            [near, far, EDGE_M].map(|by| [line * CHUNK_SIZE - by, line * CHUNK_SIZE + by])
+        })
+        .flatten()
         .filter(|at| (low..=high).contains(at) && allowed(*at));
     walls.fold(from, |best, at| {
         match (at - from).abs() > (best - from).abs() {
@@ -222,6 +245,11 @@ mod tests {
         assert!(place.near_border(at(10.0, 100.0), 10.0));
         assert!(!place.near_border(at(10.1, 100.0), 10.0));
         assert!(place.near_border(at(-7.0, 100.0), 10.0));
+        let near = |x, y| Vec::from_iter(place.near(at(x, y), 20.0));
+        assert_eq!(near(19.0, 100.0), [1]);
+        assert_eq!(near(19.0, 19.0), [1, 2, 3]);
+        assert_eq!(near(-30.0, 21.0), [1]);
+        assert_eq!(near(21.0, 21.0), []);
     }
 
     #[test]
@@ -252,10 +280,10 @@ mod tests {
     }
 
     #[test]
-    fn an_open_border_is_none() {
+    fn an_open_border_is_a_wall_far_outside() {
         let place = corner();
         let end = walk(&place, at(1.0, 100.0), Vec3::new(-0.3, 0.0, 0.0), &[1]);
-        assert!((end.x + 29.0).abs() < 0.01, "{end}");
+        assert_eq!(end.x, -OUTSIDE_M);
         // Around the corner into one that is closed.
         let end = walk(&place, at(-2.0, 1.0), Vec3::new(0.0, -0.3, 0.0), &[1, 2]);
         assert_eq!(end.y, -3.0);
@@ -282,10 +310,9 @@ mod tests {
     #[test]
     fn the_end_of_the_margin_is_a_wall() {
         let place = corner();
-        let end = walk(&place, at(-50.0, 100.0), Vec3::new(-0.3, 0.0, 0.0), &[1, 3]);
-        assert_eq!(end.x, -63.0);
-        let end = walk(&place, at(-50.0, -50.0), Vec3::splat(-0.3), &[1, 2, 3]);
-        assert_eq!((end.x, end.y), (-63.0, -63.0));
+        // Where no zone is beyond the margin.
+        let end = walk(&place, at(300.0, 100.0), Vec3::new(0.3, 0.0, 0.0), &[]);
+        assert_eq!(end.x, 319.0);
         // The ground pushed them a little past it: no farther, but along it and back.
         let pushed = at(-63.04, 100.0);
         for (by, gets) in [(-0.2, 0.0), (0.2, 0.2)] {
