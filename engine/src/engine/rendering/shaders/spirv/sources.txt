@@ -25,7 +25,7 @@ fc79749b4242c3f3 deferred/frame_uniforms.glsl
 42047f0ad3e5e561 deferred/grid.frag
 d75c58ab5c239f94 deferred/grid.vert
 1a193564b4bacaf4 deferred/hearth.glsl
-cd0eed062b08d3fb deferred/hearth_light.comp
+912c3fde44be8f6b deferred/hearth_light.comp
 9eeffafa3cf799e2 deferred/indirect_light.glsl
 5a07ba9c1ea657b1 deferred/light_at_points.comp
 4f4f908bdc08482a deferred/light_clusters.comp
