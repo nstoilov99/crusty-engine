@@ -140,7 +140,7 @@ fn a_cell_gives_the_same_bytes_in_any_order_and_on_any_system() {
     by_many.reverse();
     assert_eq!(in_order, by_many);
     let of_all = hash(in_order.iter().map(|it| (*it ^ *it >> 32) as u32));
-    assert_eq!(of_all, 0xccf3_4254_4022_ff19, "{of_all:#x}");
+    assert_eq!(of_all, 0x1c1c_7923_640f_3dab, "{of_all:#x}");
 }
 
 /// Not even surfaces that close nothing.
@@ -246,6 +246,10 @@ fn a_floor_in_pieces_is_met_as_the_exact_tree_says() {
     let (west, east) = ([-20.0, 25.0, 0.0], [20.0, 25.0, 0.0]);
     // The edge between both is whole on one side and has a corner in it on the other.
     let split = sheet(&[west, b, a, a, middle, east, middle, b, east]);
+    let half = |x: f32, y: f32| [x - 1.285_675, y + 26.012_863, 0.0];
+    let (a, b, middle) = (half(11.0, -3.0), half(-11.0, 3.0), half(0.0, 0.0));
+    let (west, east) = (half(-3.0, -11.0), half(3.0, 11.0));
+    let short = sheet(&[a, west, middle, middle, west, b, a, b, east]);
     let slab = |from: f32, to: f32| {
         box_of(
             [from, 0.0, -1.0],
@@ -258,6 +262,7 @@ fn a_floor_in_pieces_is_met_as_the_exact_tree_says() {
     let from = Vec3::new(0.0, 32.0, 4.0);
     for (floor, from, along) in [
         (split, from, directions()[49]),
+        (short, from, directions()[49]),
         (
             slabs,
             from - Vec3::Z * 3.0,
@@ -935,7 +940,8 @@ fn without_cubes(near: &Near, sites: &Sites) -> usize {
 fn every_place_on_a_slope_is_between_probes() {
     let hills = |x: f32, y: f32| 6.0 * ((x * 0.13).sin() + (y * 0.11 + 1.0).sin());
     let diagonal = |x: f32, y: f32| (x + y) * 0.707;
-    for height in [&hills as &dyn Fn(f32, f32) -> f32, &diagonal] {
+    let steep = |x: f32, _: f32| 0.5 + 5.0 * x;
+    for height in [&hills as &dyn Fn(f32, f32) -> f32, &diagonal, &steep] {
         let mut ground = Vec::new();
         for i in 0..100 * 100 {
             let at = |a: i32, b: i32| {
@@ -976,4 +982,77 @@ fn a_field_over_a_dungeon_has_its_probes() {
     for apart in [Apart::One, Apart::Four] {
         assert_eq!(without_cubes(&near, &Sites::new(&near, apart)), 0);
     }
+    // The same without any ground that is called so.
+    let floor = slab([-90.0, -90.0, 0.0], [150.0, 150.0, 1.0]);
+    let near = scene_of(&[dungeon, floor].concat(), &[]).around(IVec2::ZERO);
+    for apart in [Apart::One, Apart::Four] {
+        let sites = Sites::new(&near, apart);
+        assert_eq!(without_cubes(&near, &sites), 0);
+        assert!(sites.find(IVec3::new(12, 12, 4)).is_some());
+    }
+}
+
+#[test]
+fn a_surface_that_is_there_twice_makes_nothing_solid() {
+    let slab = box_of(
+        [8.0, 8.0, 3.0],
+        [12.0, 12.0, 4.0],
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    let is_top = |it: &&Triangle| it.corners.iter().all(|at| at.z == 4.0);
+    let top: Vec<_> = slab.iter().filter(is_top).copied().collect();
+    assert_eq!(top.len(), 2);
+    // Cut along the other diagonal, too: each has its corner that is not on it.
+    let along = |it: &Triangle, other: &Triangle| {
+        let i = (0..3)
+            .find(|i| !other.corners.contains(&it.corners[*i]))
+            .expect("a corner");
+        let far = (0..3)
+            .find(|i| !it.corners.contains(&other.corners[*i]))
+            .expect("a corner");
+        let corners = [it.corners[i], it.corners[(i + 1) % 3], other.corners[far]];
+        Triangle { corners, ..*it }
+    };
+    let across = vec![along(&top[0], &top[1]), along(&top[1], &top[0])];
+    let ground = box_of(
+        [-90.0, -90.0, -5.0],
+        [150.0, 150.0, 0.0],
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    for twice in [vec![], top, across] {
+        for built in [
+            [slab.clone(), twice.clone()].concat(),
+            [twice, slab.clone()].concat(),
+        ] {
+            let near = scene_of(&built, &ground).around(IVec2::ZERO);
+            let sites = Sites::new(&near, Apart::One);
+            let under = (0..18).map(|i| IVec3::new(9 + i % 3, 9 + i / 3 % 3, 1 + i / 9));
+            assert!(under.clone().all(|at| sites.find(at).is_some()));
+        }
+    }
+}
+
+#[test]
+fn a_ray_ends_where_the_surroundings_end() {
+    let wall = box_of(
+        [255.0, 0.0, 0.0],
+        [265.0, 30.0, 50.0],
+        Quat::IDENTITY,
+        Vec3::ONE,
+    );
+    let near = scene_of(&wall, &[]).around(IVec2::ZERO);
+    let mut met = Vec::new();
+    near.walk(
+        Vec3::new(250.0, 10.0, 10.0),
+        Vec3::X,
+        f32::INFINITY,
+        |hit| {
+            met.push(hit.distance.round());
+            f32::INFINITY
+        },
+    );
+    met.dedup();
+    assert_eq!(met, [5.0]);
 }

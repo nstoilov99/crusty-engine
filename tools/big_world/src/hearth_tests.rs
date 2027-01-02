@@ -359,7 +359,7 @@ fn a_cell_of_a_world_has_the_same_bytes_on_every_system() {
         format!("{hash:x}")
     };
     let found = [of("village", Apart::Two), of("flight", Apart::Four)];
-    assert_eq!(found, ["ddfb7486b035df06", "ca03da3643dc9c2d"]);
+    assert_eq!(found, ["685c476eea77a929", "aa66b2fb80902efe"]);
 }
 
 /// Where the time of one cell goes, on one thread.

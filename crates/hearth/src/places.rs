@@ -52,6 +52,8 @@ impl Apart {
 struct Column {
     /// The lowest place of the ground.
     ground: f32,
+    /// The highest one, or where there is no ground that of all floors.
+    high: f32,
     /// The lowest floor of what is built there, if that is lower, and the top of it.
     low: f32,
     top: f32,
@@ -62,31 +64,36 @@ struct Columns(Vec<Option<Column>>);
 
 impl Columns {
     fn new(near: &Near) -> Self {
-        // The lowest floor of each kind and of all, and the top of what is built.
-        let none = [f32::MAX, f32::MAX, f32::MAX, f32::MIN];
+        // The lowest and the highest floor of the ground and of all, the lowest one of what is
+        // built, and the top of that.
+        let none = ([(f32::MAX, f32::MIN); 2], f32::MAX, f32::MIN);
         let mut columns = vec![none; (COLUMNS * COLUMNS) as usize];
         let sides = [-BEYOND as f32, (CELL + BEYOND) as f32].map(Vec2::splat);
         near.beside(sides, |kind, corners| {
             add_heights(corners, |i, low, high, is_floor| {
-                let [ground, built, all, top] = &mut columns[i];
+                let ([ground, all], built, top) = &mut columns[i];
                 if is_floor {
-                    *all = all.min(low);
-                    match kind {
-                        Kind::Ground => *ground = ground.min(low),
-                        Kind::Built => *built = built.min(low),
-                        Kind::Prop => {}
+                    *all = (all.0.min(low), all.1.max(high));
+                    if kind == Kind::Ground {
+                        *ground = (ground.0.min(low), ground.1.max(high));
                     }
                 }
                 if kind == Kind::Built {
+                    *built = if is_floor { built.min(low) } else { *built };
                     *top = top.max(high);
                 }
             });
         });
-        let columns = columns.into_iter().map(|[ground, built, all, top]| {
+        let columns = columns.into_iter().map(|([ground, all], built, top)| {
             // Where there is no ground it is the lowest surface that faces up.
-            let ground = if ground < f32::MAX { ground } else { all };
+            let (ground, high) = if ground.0 < f32::MAX { ground } else { all };
             let low = built.min(ground);
-            (ground < f32::MAX).then_some(Column { ground, low, top })
+            (ground < f32::MAX).then_some(Column {
+                ground,
+                high,
+                low,
+                top,
+            })
         });
         Self(columns.collect())
     }
@@ -367,7 +374,7 @@ impl Filled {
     fn new(columns: &Columns, apart: Apart) -> Self {
         let all = || columns.0.iter().flatten();
         let low = all().fold(f32::MAX, |low, it| low.min(it.low));
-        let high = all().fold(f32::MIN, |high, it| high.max(it.ground.max(it.top)));
+        let high = all().fold(f32::MIN, |high, it| high.max(it.high.max(it.top)));
         let (low, high) = match low <= high {
             true => (low.floor() as i32, high.ceil() as i32),
             false => (0, 0),
@@ -385,7 +392,10 @@ impl Filled {
         let around = |i: i32| IVec2::new(i % 3, i / 3) - 1;
         for i in 0..COLUMNS * COLUMNS {
             let at = IVec2::new(i % COLUMNS, i / COLUMNS) - BEYOND;
-            let Some(Column { ground, low, top }) = columns.at(at) else {
+            let Some(Column {
+                ground, low, top, ..
+            }) = columns.at(at)
+            else {
                 continue;
             };
             if top - ground <= HIGH && ground - low <= HIGH {
@@ -419,8 +429,11 @@ impl Filled {
         for i in 0..side * side {
             let at = IVec2::new(i % side, i / side) * BLOCK - BEFORE;
             let all = (0..BLOCK * BLOCK).map(|i| at + IVec2::new(i % BLOCK, i / BLOCK));
-            let grounds = || all.clone().filter_map(|at| columns.ground(at));
-            if let (Some(low), Some(high)) = (grounds().min(), grounds().max()) {
+            let grounds = all.filter_map(|at| columns.at(at));
+            let heights = grounds.map(|it| [it.ground, it.high].map(|it| it.floor() as i32));
+            if let Some([low, high]) =
+                heights.reduce(|[a, b], [low, high]| [a.min(low), b.max(high)])
+            {
                 let top = high.div_euclid(BLOCK) * BLOCK + 2 * BLOCK;
                 filled.four.fill(at, low, top);
             }

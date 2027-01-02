@@ -1,6 +1,6 @@
 //! Boxes in boxes, four at a time, and the triangles in them, four at a time.
 
-use glam::{BVec4A, Vec3, Vec4};
+use glam::{BVec4A, DVec3, Vec3, Vec4};
 
 /// How many places along an axis are tried to cut a box in two.
 const BINS: usize = 16;
@@ -8,6 +8,8 @@ const BINS: usize = 16;
 const DEEPEST_CHOICE: usize = 24;
 /// Three wait at each level. Below the deepest choice each level has a quarter of the one before.
 const STACK: usize = 3 * (DEEPEST_CHOICE + 16);
+/// Some steps of an `f32`: by how much at most it is rounded on which side of an edge a ray is.
+const ROUNDED: f32 = 1.0 / (1 << 21) as f32;
 /// A child that is no node.
 const LEAF: u32 = 1 << 31;
 
@@ -260,7 +262,16 @@ impl Tree {
         let mut left = until;
         self.boxes.walk(ray, until, |leaf, mut until| {
             let four = &self.leaves[leaf as usize];
-            let (distance, front, mut is_hit) = ray.meets(&four.corners);
+            let (mut distance, mut front, mut is_hit, mut is_close) = ray.meets(&four.corners);
+            while is_close != 0 {
+                let i = is_close.trailing_zeros() as usize;
+                is_close &= is_close - 1;
+                if let Some((far, is_front)) = ray.meets_exactly(four.each()[i]) {
+                    is_hit |= 1 << i;
+                    distance[i] = far;
+                    front.set(i, is_front);
+                }
+            }
             let mut before = u32::MAX;
             while is_hit != 0 {
                 let i = is_hit.trailing_zeros() as usize;
@@ -341,8 +352,8 @@ fn cut(items: &mut [Item], depth: usize, together: usize) -> (&mut [Item], &mut 
 }
 
 /// With what each box and each triangle needs of it. The triangles are met as in Woop, Benthin
-/// and Wald, "Watertight Ray/Triangle Intersection" (2013): two that share an edge work it out
-/// with the same numbers, so nothing gets through between them.
+/// and Wald, "Watertight Ray/Triangle Intersection" (2013), and close to an edge with longer
+/// numbers: nothing gets through between two that share one.
 pub struct Ray {
     from: Four3,
     /// 1 over the direction, with something very small for 0: infinity times 0 is no number.
@@ -351,6 +362,8 @@ pub struct Ray {
     /// corners go round as before.
     axes: [usize; 3],
     shear: Four3,
+    /// Where it starts, and its direction.
+    exact: [DVec3; 2],
 }
 
 impl Ray {
@@ -374,6 +387,7 @@ impl Ray {
             over: over.map(Vec4::splat),
             axes: [x, y, z],
             shear: [along[x] / along[z], along[y] / along[z], 1.0 / along[z]].map(Vec4::splat),
+            exact: [from, along].map(|it| it.as_dvec3()),
         }
     }
 
@@ -390,9 +404,9 @@ impl Ray {
         (near, near.cmple(far * 1.000_001).bitmask())
     }
 
-    /// How far it is to each of four triangles, whether it comes to their fronts, and a bit for
-    /// those that it meets.
-    fn meets(&self, corners: &[Four3; 3]) -> (Vec4, BVec4A, u32) {
+    /// How far it is to each of four triangles, whether it comes to their fronts, a bit for
+    /// those that it meets, and one for those with an edge so close that it is not known.
+    fn meets(&self, corners: &[Four3; 3]) -> (Vec4, BVec4A, u32, u32) {
         let [x, y, z] = self.axes;
         let [shear_x, shear_y, over_z] = self.shear;
         // As seen along the ray: what is left and up of it, and how far it is.
@@ -401,19 +415,52 @@ impl Ray {
             [
                 corner[x] - self.from[x] - shear_x * ahead,
                 corner[y] - self.from[y] - shear_y * ahead,
-                ahead * over_z,
+                ahead,
             ]
         });
-        // The neighbour at an edge gets the same with the other sign, to the last bit.
         let u = c[0] * b[1] - c[1] * b[0];
         let v = a[0] * c[1] - a[1] * c[0];
         let w = b[0] * a[1] - b[1] * a[0];
-        let zero = Vec4::ZERO;
-        let is_left = u.cmpge(zero) & v.cmpge(zero) & w.cmpge(zero);
-        let is_right = u.cmple(zero) & v.cmple(zero) & w.cmple(zero);
+        let largest = |of: [Vec4; 3]| of[0].max(of[1]).max(of[2]);
+        let beside = largest([a, b, c].map(|it| it[0].abs() + it[1].abs()));
+        let ahead = largest([a, b, c].map(|it| it[2].abs()));
+        let rounded = beside * (beside + ahead) * ROUNDED;
         let all = u + v + w;
-        let distance = (u * a[2] + v * b[2] + w * c[2]) / all;
-        let is_hit = (is_left | is_right) & all.cmpne(zero) & distance.cmpgt(zero);
-        (distance, all.cmplt(zero), is_hit.bitmask())
+        // All are turned so that what is inside is more than zero.
+        let front = all.cmplt(Vec4::ZERO);
+        let least = Vec4::select(front, -largest([u, v, w]), u.min(v).min(w));
+        let distance = (u * a[2] + v * b[2] + w * c[2]) / all * over_z;
+        let is_hit = least.cmpgt(rounded) & distance.cmpgt(Vec4::ZERO);
+        let is_close = least.abs().cmple(rounded);
+        (distance, front, is_hit.bitmask(), is_close.bitmask())
+    }
+
+    /// The same for one triangle with numbers twice as long. An edge is inside, as far as these
+    /// are rounded: so it is for what is on both of its sides, also where one of them has a
+    /// corner in the middle of the edge.
+    #[cold]
+    fn meets_exactly(&self, corners: [Vec3; 3]) -> Option<(f32, bool)> {
+        const ROUNDED: f64 = 1.0 / (1u64 << 48) as f64;
+        let [x, y, z] = self.axes;
+        let (from, along) = (self.exact[0], self.exact[1]);
+        let [a, b, c] = corners.map(|corner| {
+            let to = corner.as_dvec3() - from;
+            let ahead = to[z] / along[z];
+            [to[x] - along[x] * ahead, to[y] - along[y] * ahead, ahead]
+        });
+        let u = c[0] * b[1] - c[1] * b[0];
+        let v = a[0] * c[1] - a[1] * c[0];
+        let w = b[0] * a[1] - b[1] * a[0];
+        let front = u + v + w < 0.0;
+        let all = [a, b, c].into_iter().flatten();
+        let largest = all.fold(0.0, |largest: f64, it| largest.max(it.abs()));
+        let inside = |it: f64| {
+            let it = if front { -it } else { it };
+            (it >= -largest * largest * ROUNDED).then_some(it.max(0.0))
+        };
+        let (u, v, w) = (inside(u)?, inside(v)?, inside(w)?);
+        let distance = (u * a[2] + v * b[2] + w * c[2]) / (u + v + w);
+        // No number at all where it goes along the triangle.
+        (distance > 0.0).then_some((distance as f32, front))
     }
 }

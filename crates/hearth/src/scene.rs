@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 /// The sides of a cell.
 pub const CELL: i32 = 64;
-/// Two surfaces this close, in metres, are at the same place: what a distance is rounded by.
+/// Two surfaces this close, in metres, are at the same place: what a distance is rounded by. So
+/// of two that are closer, either may be met first.
 const SAME: f32 = 1e-4;
 
 pub fn cell_of(at: Vec3) -> IVec2 {
@@ -81,7 +82,9 @@ impl Part {
 const CLOSED: u32 = 1 << 24;
 
 /// For each triangle whether it is part of something closed: what is left when those go that
-/// have an edge which no other one has in the other direction, until there are none.
+/// have an edge which no other one has in the other direction, until there are none. Then those
+/// go that have an edge which more have in their direction than in the other, the last ones
+/// first: a surface that is there twice counts once.
 fn closed(triangles: &[[Vec3; 3]]) -> Vec<bool> {
     let mut numbers = HashMap::new();
     let mut number = |at: Vec3| {
@@ -107,17 +110,26 @@ fn closed(triangles: &[[Vec3; 3]]) -> Vec<bool> {
         edges[first..].iter().take_while(move |it| it.0 == edge)
     };
     let mut is_left = vec![true; triangles.len()];
-    let is_open = |i: u32, is_left: &[bool]| {
-        let mut edges = edges_of[i as usize].into_iter();
-        // One that two corners at the same place have has no length.
-        edges.any(|[a, b]| a != b && !with([b, a]).any(|it| is_left[it.1 as usize]))
-    };
-    let mut later: Vec<u32> = (0..triangles.len() as u32).rev().collect();
-    while let Some(i) = later.pop() {
-        if is_left[i as usize] && is_open(i, &is_left) {
-            is_left[i as usize] = false;
-            let others = edges_of[i as usize].into_iter();
-            later.extend(others.flat_map(|[a, b]| with([b, a])).map(|it| it.1));
+    for counted in [false, true] {
+        let is_open = |i: u32, is_left: &[bool]| {
+            let mut edges = edges_of[i as usize].into_iter();
+            edges.any(|[a, b]| {
+                let left = |edge| with(edge).filter(|it| is_left[it.1 as usize]);
+                let before = match counted {
+                    true => left([a, b]).take_while(|it| it.1 != i).count(),
+                    false => 0,
+                };
+                // One that two corners at the same place have has no length.
+                a != b && left([b, a]).nth(before).is_none()
+            })
+        };
+        let mut later: Vec<u32> = (0..triangles.len() as u32).rev().collect();
+        while let Some(i) = later.pop() {
+            if is_left[i as usize] && is_open(i, &is_left) {
+                is_left[i as usize] = false;
+                let others = edges_of[i as usize].into_iter();
+                later.extend(others.flat_map(|[a, b]| with([b, a])).map(|it| it.1));
+            }
         }
     }
     is_left
@@ -284,7 +296,8 @@ impl Near {
         // No number at all for one that goes along the side it is at.
         let beyond = to_side.to_array().into_iter().fold(f32::INFINITY, f32::min);
         let ray = Ray::new(from, along);
-        self.boxes.walk(&ray, until.min(beyond), |i, until| {
+        let limit = until.min(beyond);
+        self.boxes.walk(&ray, limit, |i, until| {
             let (number, part) = &self.parts[i as usize];
             let found = |triangle, distance, front| {
                 found(Hit {
@@ -292,6 +305,7 @@ impl Near {
                     distance,
                     front,
                 })
+                .min(limit)
             };
             part.tree.walk(&ray, until, found)
         });

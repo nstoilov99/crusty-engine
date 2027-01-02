@@ -6724,9 +6724,9 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 | The same bytes in any order, on Linux and Windows | Proven by tests: twelve cells in order and by all threads, and the hashes of those, of a cell of the village and of one of the flight, which CI compares on both systems |
 | What a probe keeps is what going through every triangle gives | Proven by `a_probe_keeps_what_is_there`, in all five fixtures. Of some probes, spread over all: 512 directions each in the village and the flight, and more where there are fewer triangles. Every one takes hours |
 | No probe in the closed rooms sees the sky | Proven for all three rooms and at every distance between probes |
-| A cell of the flight in 0.1 s, one of the village in 0.35 s and 2 s, and the sun at most twice that | Measured on one thread of the build server: 0.04 s, 0.24 s and 1.23 s until it shows; the sun 0.04 s, 0.31 s and 1.65 s |
+| A cell of the flight in 0.1 s, one of the village in 0.35 s and 2 s, and the sun at most twice that | Measured on one thread of the build server: 0.05 s, 0.25 s and 1.28 s until it shows; the sun 0.04 s, 0.33 s and 1.76 s |
 | The hits of the exact tree for 100,000 rays in each fixture, and watertight | Proven: each one that is another goes through an edge or where two surfaces cross. Some 140,000 rays to edges and corners of the ground all meet it, and 400,000 to the line between two cells |
-| The flight has at most 40,000 probes, and the village fits | 27,266, and 210,013 of 262,144. The rule is tested with 131,072 and 65,536 |
+| The flight has at most 40,000 probes, and the village fits | 29,521, and 211,747 of 262,144. The rule is tested with 131,072 and 65,536 |
 
 **Deferred ledger**
 
