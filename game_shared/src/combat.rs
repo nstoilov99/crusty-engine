@@ -24,7 +24,7 @@ pub const PLAYER_HP_MAX: f32 = 100.0;
 pub const PLAYER_MANA_MAX: f32 = 100.0;
 pub const NPC_HP_MAX: f32 = 50.0;
 /// Of one step of a projectile, `MOVE_DT`.
-pub const STEP_MICROS: i64 = 50_000;
+pub const STEP_MICROS: i64 = (MOVE_DT as f64 * 1e6) as i64;
 /// A projectile that hits nothing is gone after so many steps, 3 s.
 pub const PROJECTILE_STEPS: u32 = 60;
 /// Eye height above the capsule center for LoS rays (both endpoints).
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn a_projectile_does_its_steps_whenever_the_ticks_come() {
-        assert_eq!(STEP_MICROS, micros(MOVE_DT) as i64);
+        assert_eq!(STEP_MICROS, 50_000);
         let steps = |now| steps_flown(1_000_000, now);
         assert_eq!(steps(999_000), 0);
         assert_eq!(steps(1_044_000), 0);

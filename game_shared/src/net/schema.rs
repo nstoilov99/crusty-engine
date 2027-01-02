@@ -6,7 +6,8 @@
 use super::protocol::{ActorId, ActorRef};
 use uuid::Uuid;
 
-/// v12: M17.5, a border says why it is closed, and `take_over` names the connected zones.
+/// v13: M17.6, `cast_ability` takes a `Target`, a projectile is named by its attack, and zones tell
+/// each other of attacks over a border.
 pub const PROTOCOL_VERSION: u32 = 13;
 
 /// The scene that the server's module simulates, below `content/`. The server

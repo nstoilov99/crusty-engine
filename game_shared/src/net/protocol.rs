@@ -65,12 +65,13 @@ pub struct ActorRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
     pub who: ActorRef,
-    /// The zone whose row of them the client shows.
+    /// The zone whose row of them the client shows. For an NPC the one in its [`ActorId`] too.
     pub zone_id: u32,
 }
 
 impl Target {
     pub fn of_row(id: ActorId, row: NetId) -> Self {
+        debug_assert!(!matches!(id, ActorId::Npc { zone_id, .. } if zone_id != row.zone_id));
         let generation = row.generation;
         Self {
             who: ActorRef { id, generation },
