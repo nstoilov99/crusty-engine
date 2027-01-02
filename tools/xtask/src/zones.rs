@@ -187,6 +187,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     }
     let fights = [
         "as_if_there_were_no_border",
+        "a_wall_between_them",
         "an_npc_over_the_border",
         "a_nova_while_somebody_crosses",
         "a_strike_while_somebody_crosses",

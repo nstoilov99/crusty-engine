@@ -242,6 +242,23 @@ fn as_if_there_were_no_border() {
     });
 }
 
+/// A wall of the greybox stands across the border of the zones 0 and 2.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn a_wall_between_them() {
+    let _alone = start();
+    let mut duel = Duel::new("wall", [97.2, 1.0], [98.8, -1.0]);
+    assert!(is_in(&duel.a, 0) && is_in(&duel.b, 2));
+    duel.wait("in sight", |duel| duel.seen().is_some());
+    duel.cast(STRIKE);
+    duel.lost(0.0, "a strike through the wall");
+    duel.cast(FIREBOLT);
+    duel.lost(0.0, "a firebolt through the wall");
+    // No wall stops a Nova, so they were near enough.
+    duel.nova();
+    duel.lost(15.0, "a nova through the wall");
+}
+
 /// The NPCs of zone 2 walk about some 50 m behind the border.
 #[test]
 #[ignore = "cargo xtask zones-check"]
@@ -489,6 +506,8 @@ fn a_kill_over_the_border() {
         duel.rest(1.05);
     }
     duel.wait("dead", |duel| duel.seen().is_some_and(|b| !b.alive));
+    // At the body: it gets there before the new life begins, and does nothing.
+    duel.cast(FIREBOLT);
     duel.wait("alive again", |duel| duel.hp() == 100.0);
     let new = duel.b.world.as_ref().and_then(|w| w.own_state()).copied();
     let new = new.expect("in the world");
