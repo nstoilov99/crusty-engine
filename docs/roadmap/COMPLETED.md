@@ -6751,6 +6751,42 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 - **It costs 0.26 ms on the RTX 5080,** with M20.3: 0.017 for the table and 0.25 in the lighting pass (measured with M20.2; 0.15 was planned). The owner accepted it for now (2027-01-01). M20.6 makes the table pictures that the GPU filters; until the baseline is taken anew with M20.7, `bench --check` reports the lighting pass as slower.
 - **At night metal is brighter than the sky it mirrors,** as all surfaces get extra light at night. It goes with the nights themselves, if the owner wants other ones.
 
+### M20.5 Probes: where they are, and what they see
+**Status:** ✅ **Complete** (2027-01-01), in [#230](https://github.com/nstoilov99/crusty-engine/pull/230). CRU-268.
+
+**Goal:** a cell gives its probes, and each one what it sees.
+
+**What there is now:** `crates/hearth`, without the engine: where the probes of a cell stand, what each sees in 64 directions, how much of that the sun reaches, and which probes see the same place. Nothing is drawn with it yet.
+
+**Decisions**
+
+- **A tree of our own, four boxes and four triangles at a time.** It gives 4 to 5 million rays each second on one thread, the spike's 0.9. A crate from elsewhere would have to give the same bits on both systems, and be watertight.
+- **Each cell has its own trees, and a small one goes over those around.** So a cell that comes or goes changes no other one.
+- **A probe belongs to the cell that it stands in,** and no cell knows how dense its neighbours are. At its first two sides the probes are always 1 m apart around what is built, as the cell before may need them. That is 10% more probes in the village.
+- **A ray says which probes see a captured place,** and not the planes of the spike, which let a room that is turned leak. It costs 0.3 s more for a cell near the camera.
+- **How high something is built comes from its triangles,** cut to each square metre, and not from rays. So a thin wall is never missed.
+- **Ground, what is built and props are told apart.** Probes need to know what the ground is: a box that is buried under it is not.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| The same bytes in any order, on Linux and Windows | Proven by tests: twelve cells in order and by all threads, and the hashes of those, of a cell of the village and of one of the flight, which CI compares on both systems |
+| What a probe keeps is what going through every triangle gives | Proven by `a_probe_keeps_what_is_there`, in all five fixtures. Of some probes, spread over all: 512 directions each in the village and the flight, and more where there are fewer triangles. Every one takes hours |
+| No probe in the closed rooms sees the sky | Proven for all three rooms and at every distance between probes |
+| A cell of the flight in 0.1 s, one of the village in 0.35 s and 2 s, and the sun at most twice that | Measured on one thread of the build server: 0.05 s, 0.25 s and 1.28 s until it shows; the sun 0.04 s, 0.33 s and 1.76 s |
+| The hits of the exact tree for 100,000 rays in each fixture, and watertight | Proven: each one that is another goes through an edge or where two surfaces cross. Some 140,000 rays to edges and corners of the ground all meet it, and 400,000 to the line between two cells |
+| The flight has at most 40,000 probes, and the village fits | 29,521, and 211,747 of 262,144. The rule is tested with 131,072 and 65,536 |
+
+**Deferred ledger**
+
+- **A mesh that is not closed keeps the probes inside of it.** They see only backs and give no light. If that makes dark spots, M20.6 can leave them out by what they see.
+- **Probes around what is built fill its whole height.** So they grow with the volume: a hall 20 m high over a whole cell has 79,000 near the camera, and one of 2 × 2 cells leaves most of the world 4 m apart. Houses and closed blocks are fine. Wider probes in the empty middle of a hall would do it; no content needs them yet.
+- **Something closed that floats without any ground below,** as a platform in space, has its own top as the ground. Its sides and its bottom have no probes, and the sky's light as before.
+- **Over flat ground there are two layers of probes and not three,** as in the spike that the numbers are from: the third is at the ground or under it. The plan's text said three above. One more would give the flight 40,400.
+- **A scene without a streamed world of more than some 400 cells** has more probes than the pool, even 4 m apart. There the farthest cells get none, and the sky's light as before. The plan said "never none", which holds for every streamed world.
+- **`still::read` still keeps the editor's save waiting** until it has read everything (from M20.1). Only tests call it. For M20.6, which calls it first.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

@@ -36,6 +36,10 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Still {
     pub triangles: Vec<Triangle>,
+    /// So many of them, the first ones, are of entities, and so many after those of the ground.
+    /// The others are props.
+    pub of_entities: usize,
+    pub of_ground: usize,
     /// What could not be read, and why.
     pub missing: BTreeSet<String>,
 }
@@ -55,6 +59,7 @@ pub fn read(files: &AssetFiles, scene: &str, cells: &[IVec2]) -> Result<Still, S
     let mut world = hecs::World::new();
     spawn_scene(&registry, &mut world, file);
     surfaces.add_entities(&world);
+    surfaces.still.of_entities = surfaces.still.triangles.len();
 
     let manifest = world_manifest_rel(&scene).filter(|path| files.exists(path));
     if let Some(path) = manifest.filter(|_| !cells.is_empty()) {
@@ -231,6 +236,7 @@ impl<'a> Surfaces<'a> {
         for cell in cells {
             self.add_ground(&terrain, *cell, painted.as_ref());
         }
+        self.still.of_ground = self.still.triangles.len() - self.still.of_entities;
 
         let lists = near.iter().filter_map(|it| it.props.as_ref());
         for list in lists.chain(&world.large_props) {

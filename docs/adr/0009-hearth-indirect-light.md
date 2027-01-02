@@ -22,9 +22,9 @@ Measured against the path tracer of M20.1 (`light_trace`), at 7, 9, 12, 15 and 1
    farther back, along each axis. 64 bytes in all.
 4. **A place takes the eight probes around it, 3 cm off its surface, and leaves out those that do not see it:** if it lies more than 10 cm behind the
    plane of one of the three things that the probe met in the directions nearest to it. 50 cm for probes that are 4 m apart. Without any probe left there is no indirect light.
-   The same rule holds for captured places; there it is worked out on the CPU, 8 bits for each, and again when probes around it come or go.
+   The same rule holds for captured places; there it is worked out on the CPU, 8 bits for each, and again when probes around it come or go. (Since M20.5 a ray to each of the eight says it there, so no bounce goes through the wall of a turned room.)
 5. **Probes are 1 m apart around what is built** and nearer than 32 m to the camera, in whole cells: from the ground to a metre above its top and a metre around it, with a ring of 2 m probes outside.
-   2 m apart up to two cells away, and 4 m elsewhere, in three layers over the ground. "Built" is an entity of M20.1's list that stands more than a metre above the ground in that column. Nothing stands in a solid or within 2 cm of a surface.
+   2 m apart up to two cells away, and 4 m elsewhere, in cubes two high over the ground: three layers, the lowest of which is mostly under it. "Built" is an entity of M20.1's list that stands more than a metre above the ground in that column. Nothing stands in a solid or within 2 cm of a surface.
 6. **A table of blocks of 4 m finds them:** the number of the first probe, one bit for each of 64 places, and one for each cell that is filled.
 
 ## Numbers
@@ -79,9 +79,11 @@ What else was tried, each against the same reference:
 - **The capture is the narrow place, not the GPU.** The plan had 1 s for a cell of the village near the camera. The trial needs 15 s: 27,278 probes, 2.1 s for what they see and 11.5 s for the sun at
   eight places for each direction. It was built to be right and not fast, with a tree of `f64` that takes one ray at a time, 0.9 million in a second. At 20 m/s across the cells' corners three such cells come each 4.5 s, nine with probes 2 m apart and thirteen with 4 m.
   So M20.5 builds a tree for speed, keeps what the wider probes have captured already, and a cell shows with the sun at one place for each direction. That is as good outdoors; the other seven are for a small patch of sun in a room, and come when a thread is free. If that is not enough, the density falls.
+  M20.5 did so: 1.3 s for such a cell and 0.25 s with probes 2 m apart, with all that it needs to show, and 1.7 s and 0.3 s more for the sun at all places. The density stays.
 - **The CPU has lasting work:** about 5 thread-seconds each time the sun has moved a step, with a full pool and the trial's tree (worked out from 1 million rays in a second). With steps of 1° that is half a thread while the sun is up, in a day of an hour.
   Where a game's day is shorter, the steps get longer: a sun that is 4° old changes the light outdoors by 0.4% in the mean, but by 53% at the worst point, where a shadow's edge has moved on.
-- **The triangles of the loaded cells stay in memory** on the CPU as a tree for these rays.
+  With the tree of M20.5 it is about 1.2 s for the village and 1.5 s for a full pool, with one ray each (worked out from a cell's 0.13 s).
+- **The triangles of the loaded cells stay in memory** on the CPU as a tree for these rays. What a cell's probes see depends on all that is up to three cells away, so that has to be there first, and the same each time.
 - Beyond 128 m a room is as bright as today: probes 4 m apart find no wall.
 - **What a frame lights is written beside the pool first,** 1 MB for a sixteenth of it, and copied in after. Otherwise a probe reads some of its neighbours before and some after their turn, and no two runs are the same. The trial did without.
 - At the edge of the closer probes the light jumps by up to 17% over 10 cm. M20.6 mixes both over a metre.
