@@ -2,7 +2,7 @@
 
 use super::Stage;
 use crate::engine::rendering::rendering_3d::shadow::CASCADES;
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 use light_trace::Point;
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage};
@@ -31,6 +31,8 @@ pub struct Shade {
     pub sun: f32,
     /// `indirect_light`, before the surface's color.
     pub indirect: Vec3,
+    /// What a smooth one mirrors from straight ahead.
+    pub mirrored: Vec3,
     /// How much of its shadow each cascade gives.
     pub cascades: [f32; CASCADES],
 }
@@ -68,7 +70,7 @@ impl Probe {
     pub fn shades(&self, stage: &Stage, points: &[Point]) -> Vec<Shade> {
         let gpu = &stage.gpu;
         let points = points.iter().map(|point| probe_cs::Point {
-            position: point.position.extend(1.0).into(),
+            position: point.position.extend(0.0).into(),
             normal: point.normal.extend(0.0).into(),
         });
         let points = buffer(stage, points);
@@ -76,6 +78,7 @@ impl Probe {
             cascades: [-1.0; 4],
             indirect: [-1.0; 3],
             sun: -1.0,
+            mirrored: [-1.0; 4],
         };
         let shades = buffer(stage, (0..points.len() as usize).map(|_| nothing));
         let shadow_pass = &stage.renderer.shadow_pass;
@@ -138,6 +141,7 @@ impl Probe {
         let shade = |shade: &probe_cs::Shade| Shade {
             sun: shade.sun,
             indirect: shade.indirect.into(),
+            mirrored: Vec4::from(shade.mirrored).truncate(),
             cascades: shade.cascades,
         };
         let shades: Vec<_> = shades.iter().map(shade).collect();

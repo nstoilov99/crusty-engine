@@ -8,6 +8,7 @@ pub mod ground;
 pub mod lifecycle;
 pub mod near;
 pub mod paint;
+pub mod probes;
 mod props;
 pub mod sectors;
 pub mod still;

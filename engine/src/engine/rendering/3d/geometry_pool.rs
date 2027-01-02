@@ -24,14 +24,14 @@ pub trait BlockSource: Send + Sync + 'static {
 }
 
 /// The free parts of one buffer, by offset. Neighbours are always joined.
-#[derive(Debug)]
-struct FreeList {
+#[derive(Clone, Debug)]
+pub(crate) struct FreeList {
     size: u32,
     free: BTreeMap<u32, u32>,
 }
 
 impl FreeList {
-    fn new(size: u32) -> Self {
+    pub(crate) fn new(size: u32) -> Self {
         Self {
             size,
             free: BTreeMap::from([(0, size)]),
@@ -40,19 +40,19 @@ impl FreeList {
 
     /// The first gap that is large enough, so that a block fills from its
     /// start and its end stays free for something large.
-    fn find(&self, count: u32) -> Option<u32> {
+    pub(crate) fn find(&self, count: u32) -> Option<u32> {
         let (&offset, _) = self.free.iter().find(|(_, &free)| free >= count)?;
         Some(offset)
     }
 
-    fn take(&mut self, offset: u32, count: u32) {
+    pub(crate) fn take(&mut self, offset: u32, count: u32) {
         let free = self.free.remove(&offset).expect("the start of a gap");
         if free > count {
             self.free.insert(offset + count, free - count);
         }
     }
 
-    fn give_back(&mut self, mut offset: u32, mut count: u32) {
+    pub(crate) fn give_back(&mut self, mut offset: u32, mut count: u32) {
         if let Some((&before, &free)) = self.free.range(..offset).next_back() {
             debug_assert!(before + free <= offset, "given back twice");
             if before + free == offset {
@@ -67,7 +67,7 @@ impl FreeList {
         self.free.insert(offset, count);
     }
 
-    fn is_unused(&self) -> bool {
+    pub(crate) fn is_unused(&self) -> bool {
         self.free.get(&0) == Some(&self.size)
     }
 }

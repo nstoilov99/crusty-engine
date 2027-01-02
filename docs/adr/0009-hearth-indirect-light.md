@@ -18,7 +18,7 @@ Measured against the path tracer of M20.1 (`light_trace`), at 7, 9, 12, 15 and 1
    light follows every hour and weather, and each round adds a bounce.
 2. **The sun at a captured place is traced on the CPU, not looked up in the shadow map.** Each direction keeps in 4 bits how much of eight places around what it met
    the sun reaches. That is traced again when the sun has moved by 1 to 2 degrees: one ray where all eight agreed, all of them only at an edge.
-3. **What arrives is kept as nine numbers for each colour** (spherical harmonics), in half floats, and six small ones: how much less of it arrives half a metre
+3. **What arrives is kept as nine numbers for each colour** (spherical harmonics), in 16 bits under one power of two, and six small ones: how much less of it arrives half a metre
    farther back, along each axis. 64 bytes in all.
 4. **A place takes the eight probes around it, 3 cm off its surface, and leaves out those that do not see it:** if it lies more than 10 cm behind the
    plane of one of the three things that the probe met in the directions nearest to it. 50 cm for probes that are 4 m apart. Without any probe left there is no indirect light.
@@ -86,7 +86,11 @@ What else was tried, each against the same reference:
 - **The triangles of the loaded cells stay in memory** on the CPU as a tree for these rays. What a cell's probes see depends on all that is up to three cells away, so that has to be there first, and the same each time.
 - Beyond 128 m a room is as bright as today: probes 4 m apart find no wall.
 - **What a frame lights is written beside the pool first,** 1 MB for a sixteenth of it, and copied in after. Otherwise a probe reads some of its neighbours before and some after their turn, and no two runs are the same. The trial did without.
-- At the edge of the closer probes the light jumps by up to 17% over 10 cm. M20.6 mixes both over a metre.
+- At the edge of the closer probes the light jumps by up to 17% over 10 cm. M20.6 mixes both over two metres. One metre was not enough: the wider probes stand higher and see up to 20% more.
+- **The 64 directions stand in rings of four since M20.6,** each ring turned on by the golden part of a quarter, and no longer on one spiral. They are as even (no direction is more than 21° from one), and the same from the four sides that most walls have.
+  Under the sky alone the room with a window is now 12 to 19% too bright with 57 to 62% of its points within 25%; on the spiral it was 33 to 42% and 37 to 44%.
+- **What a probe sees ends 2 cm behind the plane that it met since M20.6,** and no longer 10: walls under 7 cm let light in.
+- **The ring of 2 m probes is two columns wide since M20.6,** and a cube higher. With one, a wall could stand at its edge, and light came in. The village has 233,780 probes with it.
 - From nothing, outdoors stands after 3 rounds, the room with a window after 12 to 18, a round being 16 frames. That is 3 to 5 s for a room, so what has just come or changed is lit in every frame until it stands.
 
 ## Alternatives considered

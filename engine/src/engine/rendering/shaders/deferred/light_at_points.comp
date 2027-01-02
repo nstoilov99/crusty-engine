@@ -5,7 +5,7 @@
 layout(local_size_x = 64) in;
 
 struct Point {
-    vec4 position;  // world space
+    vec4 position;  // world space, and the roughness
     vec4 normal;
 };
 layout(set = 0, binding = 0) readonly buffer Points {
@@ -13,8 +13,9 @@ layout(set = 0, binding = 0) readonly buffer Points {
 };
 struct Shade {
     vec4 cascades;  // `cascade_weights`
-    vec3 indirect;  // `indirect_light`
+    vec3 indirect;  // `indirect_light`, for a white surface
     float sun;      // `sun_shadow`
+    vec4 mirrored;  // and straight ahead
 };
 layout(set = 0, binding = 1) writeonly buffer Shades {
     Shade shades[];
@@ -27,6 +28,7 @@ layout(set = 0, binding = 1) writeonly buffer Shades {
 #include "sun_shadow.glsl"
 #include "sky.glsl"
 #include "sky_light.glsl"
+#include "normals.glsl"
 #include "indirect_light.glsl"
 
 layout(push_constant) uniform Light {
@@ -43,7 +45,11 @@ void main() {
     Point point = points[gl_GlobalInvocationID.x];
     vec3 relative_pos = point.position.xyz - frame.camera_position;
     vec3 normal = point.normal.xyz;
-    vec3 indirect = indirect_light(normal, light.ambient_above.rgb, light.ambient_below.rgb);
+    ivec3 cell = hearth_cell(point.position.xyz);
+    Indirect indirect =
+        indirect_light(frame.has_probes != 0, cell, point.position.xyz - vec3(cell), normal,
+                       normal, normal, point.position.w, light.ambient_above.rgb, light.ambient_below.rgb);
     float sun = sun_shadow(relative_pos, normal, light.to_sun, light.shadow_normal_offset);
-    shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), indirect, sun);
+    shades[gl_GlobalInvocationID.x] = Shade(cascade_weights(relative_pos), indirect.on_white, sun,
+                                             vec4(indirect.mirrored, 0.0));
 }

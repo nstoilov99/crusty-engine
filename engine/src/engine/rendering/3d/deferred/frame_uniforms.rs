@@ -62,13 +62,20 @@ impl FrameUniforms {
             last_clip_from_relative: last_clip_from_relative.to_cols_array_2d(),
             camera_position: camera.position.into(),
             has_last: has_last.into(),
-            last_camera_position: last.position.to_array().into(),
+            last_camera_position: last.position.into(),
+            has_probes: 0,
             render_size: render_size.into(),
             jitter: jitter.into(),
             output_size: output_size.into(),
             paint_materials: [0; 4],
             paint_metres: [0.0; 4],
         }
+    }
+
+    /// Whether the scene has its light from probes.
+    pub fn with_probes(mut self, has_probes: bool) -> Self {
+        self.has_probes = has_probes.into();
+        self
     }
 
     /// For the ground that is painted.
@@ -94,6 +101,19 @@ pub const SKY_BINDING: u32 = 3;
 pub const SKY_VIEW_BINDING: u32 = 4;
 pub const SKY_TABLES_BINDING: u32 = 5;
 pub const SKY_LIGHT_BINDING: u32 = 6;
+/// And the probes (`hearth.glsl`).
+pub const HEARTH_BINDING: u32 = 7;
+pub const HEARTH_SEEN_BINDING: u32 = 8;
+pub const HEARTH_LIGHT_BINDING: u32 = 9;
+
+/// The probes of `HearthPass`, one pool for all slots.
+#[derive(Clone)]
+pub struct ProbeBuffers {
+    /// Where they are.
+    pub blocks: Subbuffer<[u32]>,
+    pub seen: Subbuffer<[u32]>,
+    pub light: Subbuffer<[u32]>,
+}
 
 /// What the passes share in a frame, one of each for each slot.
 pub struct FrameSetRing {
@@ -111,6 +131,8 @@ pub struct FrameSetRing {
     sky_sampler: Arc<Sampler>,
     /// What it is worked out from, and the air that each is of.
     sky_tables: Vec<(Subbuffer<SkyTables>, Option<Arc<Atmosphere>>)>,
+    /// `None` while the scene has no light from probes, and no shader reads them.
+    probes: Option<ProbeBuffers>,
 }
 
 impl FrameSetRing {
@@ -200,6 +222,7 @@ impl FrameSetRing {
                 .into_iter()
                 .map(|buffer| (buffer, None))
                 .collect(),
+            probes: None,
         })
     }
 
@@ -260,6 +283,11 @@ impl FrameSetRing {
         &self.clusters[slot]
     }
 
+    /// The sets that are made from now on have these.
+    pub fn set_probes(&mut self, probes: Option<ProbeBuffers>) {
+        self.probes = probes;
+    }
+
     /// The set `index` of a pass, one for each slot, with what its layout has.
     pub fn sets(
         &self,
@@ -283,6 +311,12 @@ impl FrameSetRing {
             }
         };
         let set = |slot: usize| {
+            // A set has to have something there, which nobody reads.
+            let any = || self.clusters[slot].clone().reinterpret();
+            let [blocks, seen, light] = match self.probes.clone() {
+                Some(it) => [it.blocks, it.seen, it.light],
+                None => [any(), any(), any()],
+            };
             let writes = [
                 WriteDescriptorSet::buffer(0, self.buffers[slot].clone()),
                 WriteDescriptorSet::buffer(LOCAL_LIGHTS_BINDING, self.local_lights[slot].clone()),
@@ -291,6 +325,9 @@ impl FrameSetRing {
                 picture(SKY_VIEW_BINDING, &self.sky_views[slot]),
                 WriteDescriptorSet::buffer(SKY_TABLES_BINDING, self.sky_tables[slot].0.clone()),
                 picture(SKY_LIGHT_BINDING, &self.sky_lights[slot]),
+                WriteDescriptorSet::buffer(HEARTH_BINDING, blocks),
+                WriteDescriptorSet::buffer(HEARTH_SEEN_BINDING, seen),
+                WriteDescriptorSet::buffer(HEARTH_LIGHT_BINDING, light),
             ];
             let used =
                 |write: &WriteDescriptorSet| layout.bindings().contains_key(&write.binding());

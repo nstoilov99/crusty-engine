@@ -7,6 +7,7 @@
 //! lights to every pass on the frame set.
 
 use super::frame_uniforms::FrameUniforms;
+use super::pass_pipeline::compute_pipeline;
 use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::gpu_context::GpuContext;
 use crate::engine::rendering::common::readback;
@@ -19,11 +20,7 @@ use vulkano::command_buffer::{AutoCommandBufferBuilder, PrimaryAutoCommandBuffer
 use vulkano::descriptor_set::DescriptorSet;
 use vulkano::device::Device;
 use vulkano::image::Image;
-use vulkano::pipeline::compute::ComputePipelineCreateInfo;
-use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
-use vulkano::pipeline::{
-    ComputePipeline, PipelineBindPoint, PipelineLayout, PipelineShaderStageCreateInfo,
-};
+use vulkano::pipeline::{ComputePipeline, Pipeline, PipelineBindPoint, PipelineLayout};
 
 pub mod light_clusters_cs {
     vulkano_shaders::shader! {
@@ -53,19 +50,10 @@ pub struct LightClusterPass {
 
 impl LightClusterPass {
     pub fn new(device: Arc<Device>) -> Result<Self, Box<dyn Error>> {
-        let main = light_clusters_cs::load(device.clone())?
-            .entry_point("main")
-            .ok_or("light_clusters: no shader")?;
-        let stage = PipelineShaderStageCreateInfo::new(main);
-        let layout = PipelineLayout::new(
-            device.clone(),
-            PipelineDescriptorSetLayoutCreateInfo::from_stages([&stage])
-                .into_pipeline_layout_create_info(device.clone())?,
-        )?;
-        let info = ComputePipelineCreateInfo::stage_layout(stage, layout.clone());
+        let pipeline = compute_pipeline(light_clusters_cs::load(device)?)?;
         Ok(Self {
-            pipeline: ComputePipeline::new(device, None, info)?,
-            layout,
+            layout: pipeline.layout().clone(),
+            pipeline,
         })
     }
 

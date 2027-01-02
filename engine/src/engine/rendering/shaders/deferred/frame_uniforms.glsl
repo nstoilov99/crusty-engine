@@ -27,6 +27,7 @@ layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     vec3 camera_position;       // world space
     uint has_last;              // 0: nothing is known of the last frame
     vec3 last_camera_position;
+    uint has_probes;            // 0: nothing of `hearth.glsl` is to be read
     vec2 render_size;           // of what the scene is drawn to, in pixels
     vec2 jitter;                // so many of those pixels to the right and down
     vec2 output_size;           // of the finished picture, in its pixels
