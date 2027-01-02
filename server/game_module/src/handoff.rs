@@ -543,7 +543,7 @@ fn set_neighbour_state(ctx: &ReducerContext, state: NeighbourState) {
 /// Part of `tick`.
 pub fn tick(ctx: &ReducerContext, here: &Zone, tick: u64, now: i64) {
     lapse(ctx, now);
-    let second = tick % TICKS_PER_SEC == 0;
+    let second = tick.is_multiple_of(TICKS_PER_SEC);
     let world = world(ctx);
     let room = second.then(|| room(ctx));
     let places = here.places();
