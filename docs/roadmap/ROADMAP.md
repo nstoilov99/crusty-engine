@@ -854,7 +854,7 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 
 | The time on the RTX 5080, of 2.0 ms, with the pool full to 90% | p50 / p99 |
 |---|---|
-| The sky's light | 0.26 / 0.27 |
+| The sky's light | 0.26 / 0.27, and 0.07 since M20.6 made pictures of it |
 | Relighting a sixteenth of the probes, and reading them | 0.41 / 0.45 |
 | Kept for the reflections | 0.35 |
 
@@ -889,7 +889,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 - The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over a metre, as the spike jumped by up to 17% there. The light of M20.4 is only for what lies outside
   of all loaded cells or above all probes, with a soft passage.
 - The sky's reflection is held back by how much sky the probes see in that direction, so metal and gloss in the closed room do not show it.
-- M20.4's table of the sky becomes pictures that the GPU filters. It costs 0.25 ms in the lighting pass, which reads up to 12 entries for a pixel and mixes them by hand.
+- ✅ M20.4's table of the sky is pictures that the GPU filters. That takes 0.19 ms off the lighting pass, which read up to 12 entries for a pixel and mixed them by hand.
 - A debug view for the irradiance, and `indirect_light` in the quality presets, on in the floor preset.
 - Moving meshes read the probes as all else does, and a particle once for itself. Without a `Sky`, the scene's two colours are what comes from outside.
 - Until M20.8 a streamed world has the probes around its start, all loaded before the picture. `still::read` no longer keeps the editor's save waiting while it works out colours.
